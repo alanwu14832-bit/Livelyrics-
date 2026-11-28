@@ -12,7 +12,7 @@ import { probePlanProgram } from "@/lib/stage/program/probe";
 import type { SceneId, SceneProgram } from "@/lib/types";
 import { analyzeFindings } from "./findings";
 import { chooseClimax, offlineContext, offlineDesign } from "./offline";
-import { bandPairs, ensureSceneProgram, formWeights, genreFitForms, GENRE_RECENT_FACTORS, GENRE_RECENT_LATEST, motionBias, offlineSceneProgram, programFromDraft, sceneForms, songSeed, surfaceWeights } from "./scene-program";
+import { bandPairs, ensureSceneProgram, formWeights, genreFitForms, GENRE_RECENT_FACTORS, motionBias, offlineSceneProgram, programFromDraft, sceneForms, songSeed, surfaceWeights } from "./scene-program";
 import { AUDIT_SONGS, auditInput, auditSong } from "./testing/audit-songs";
 import { lookOfPlan, type RecentLook } from "./recent";
 
@@ -73,19 +73,21 @@ describe("M4 · the form is a weighted draw seeded by the song", () => {
     const fit = genreFitForms(f);
     const base = formWeights(f);
     const nudged = formWeights(f, { recentForms: ["horizon", "orbits", "bars", "strata", "ribbons", "pillars", "threads", "brush"] });
-    expect(nudged.horizon).toBeCloseTo(base.horizon * GENRE_RECENT_FACTORS[1] * GENRE_RECENT_LATEST, 2);
+    // round 29: the latest song's form sits out (the set rotation: never the same picture twice in a row)
+    expect(nudged.horizon).toBeLessThanOrEqual(0.02);
     expect(nudged.orbits).toBeCloseTo(base.orbits * GENRE_RECENT_FACTORS[1], 2);
     expect(nudged.horizon).toBeGreaterThan(0);
-    const floor = Math.min(...fit.map((x) => nudged[x]));
+    const floor = Math.min(...fit.filter((x) => x !== "horizon").map((x) => nudged[x]));
     for (const x of FORM_IDS) if (!fit.includes(x)) expect(nudged[x], x).toBeLessThan(floor);
     const twice = formWeights(f, { recentForms: ["bars", "horizon", "strata", "horizon"] });
-    expect(twice.horizon).toBeCloseTo(base.horizon * GENRE_RECENT_FACTORS[2], 1);
+    // (round 29: a form used twice sits out until the library has more songs than forms: formCap is 2)
+    expect(twice.horizon).toBeLessThanOrEqual(0.02);
     // without a genre the rotation is the only variety: a nudge for one use, nearly a ban for two
     const bare = analyzeFindings({ ...auditInput(auditSong("demo")), publicInfo: undefined });
     expect(bare.genre).toBeNull();
     const b0 = formWeights(bare);
     const b2 = formWeights(bare, { recentForms: ["bars", "horizon", "strata", "horizon"] });
-    expect(b2.horizon).toBeCloseTo(Math.max(0.02, b0.horizon * 0.04), 2);
+    expect(b2.horizon).toBeLessThanOrEqual(Math.max(0.02, b0.horizon * 0.04));
   });
 
   it("the texture follows the genre's surface and the imagery, the motion the strongest image", () => {

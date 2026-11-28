@@ -184,13 +184,12 @@ export function buildTargetPalette(input: TargetInput): TargetPalette {
   const start = (input.seed >>> 6) % family.variants.length;
   const worn = (v: number) => recentUses(input.looks, "palette", hueFamily(hexToHsl(oklchToHex({ L: 0.6, C: 0.15, H: family.variants[v][0] })).h));
   let variant = start;
-  for (let k = 0; k < family.variants.length; k++) {
-    const v = (start + k) % family.variants.length;
-    if (worn(v) < 2) {
-      variant = v;
-      break;
-    }
-  }
+  // round 29: never the previous song's primary family when another relationship is free; then one worn twice is skipped
+  const famOf = (v: number) => hueFamily(hexToHsl(oklchToHex({ L: 0.6, C: 0.15, H: family.variants[v][0] })).h);
+  const latest = input.looks?.[0]?.palette;
+  const order = Array.from({ length: family.variants.length }, (_, k) => (start + k) % family.variants.length);
+  const pickV = order.find((v) => worn(v) < 2 && famOf(v) !== latest) ?? order.find((v) => worn(v) < 2);
+  if (pickV != null) variant = pickV;
   const [hp0, ha0, hh0] = family.variants[variant];
   // the seed nudges every hue the same way (±7°), so two songs of one relationship still differ a little
   const jitter = (((input.seed >>> 8) % 15) - 7) as number;

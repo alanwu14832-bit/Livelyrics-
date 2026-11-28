@@ -615,7 +615,7 @@ function sectionRationale(ctx: SectionPlanCtx, list: readonly SectionDesign[], i
         const same = sameWall(ctx, earlier, d);
         return `${d.label}回到敘事${same ? `，仍是「${sc}」` : `，換成「${sc}」`}：${n} 句${first ? `從「${first}」接下去` : ""}，${d.energy > earlier.energy + 0.05 ? "比上一段主歌亮一點" : "和上一段主歌一樣收著"}。`;
       }
-      if (prog) return `${n} 句主歌${first ? `從「${first}」說起` : ""}（${move}），「${sc}」退到字的另一側、小小地站著，字小、放在主唱旁邊，不擋 IMAG。`;
+      if (prog) return `${n} 句主歌${first ? `從「${first}」說起` : ""}（${move}），「${sc}」退後、小小地站著，字小、放在主唱旁邊，不擋 IMAG。`;
       return `${n} 句主歌${first ? `從「${first}」說起` : ""}，「${sc}」壓在${d.energy < 0.45 ? "低" : "中低"}亮度（${move}），字小、放在主唱旁邊，不擋 IMAG。`;
     case "pre-chorus":
       return `導歌 ${n ? `${n} 句` : `${dur} 秒`}把張力往上推（${move}），「${sc}」一層層堆起來${next?.kind === "chorus" ? (prog ? "，形狀開始長大，留到副歌才打開" : `，先不放出副歌「${SCENES[next.scene].label}」的顏色`) : ""}。`;
@@ -889,7 +889,7 @@ function designerNotes(ctx: SectionPlanCtx, sections: SectionDesign[], title: st
     "## 現場注意",
     "- 任何狀況先按 **B** 全黑；樂團即興延長或跳段時，切到現場模式手動 cue。",
     "- 歌詞放在上方或側邊，避開主唱 IMAG 與觀眾頭部遮擋的下緣。",
-    ...(ctx.findings.genre && ctx.st.lines.length > 0 ? [`- ${ctx.findings.genre.label}：${ctx.findings.genre.live}`] : []),
+    ...(ctx.findings.genre && ctx.st.lines.length > 0 ? [`- ${ctx.findings.genre.label}：${ctx.st.sections.some((x) => x.kind === "chorus") && ctx.st.sections.filter((x) => x.kind === "chorus").every((x) => x.climax) ? ctx.findings.genre.live.replace(/副歌/g, "高潮") : ctx.findings.genre.live}`] : []),
     "",
     ctx.findings.info?.status.musicbrainz === "ok" || ctx.findings.info?.status.wikipedia === "ok"
       ? "> 這份方案由**離線設計師**依免費研究（MusicBrainz、維基百科的公開資料＋歌詞與音訊分析）自動產生，沒有使用 Claude。想要更完整的研究，可以在設計總覽用「用 claude.ai 研究」（用你自己的 claude.ai 帳號，不需 API 費用），或在首頁的「設定」加入 Anthropic API 金鑰。"
@@ -940,7 +940,9 @@ function findingsCues(cues: CueNote[], sections: readonly SectionDesign[], f: Fi
     // round 24 (m9): the microphone advice is the first chorus cue's; the genre's habit does not repeat it
     const said = out.some((c) => c.detail.includes("麥克風"));
     const live = said ? f.genre.live.replace(/[，；]?主唱把麥克風交給觀眾時保持(?:歌詞)?在畫面上/, "") : f.genre.live;
-    out.push({ time, title: `${anchor.label}前：${f.genre.label}的現場`, detail: live.slice(0, 240), kind: "highlight" });
+    // round 29: where the anchor is the song's one climax line (「高潮」, nothing repeats) or an unsung climax, the habit says 高潮
+    const climaxOnly = anchor.label.startsWith("高潮");
+    out.push({ time, title: `${anchor.label}前：${f.genre.label}的現場`, detail: (climaxOnly ? live.replace(/副歌/g, "高潮") : live).slice(0, 240), kind: "highlight" });
   }
   return capCues(out.sort((a, b) => a.time - b.time));
 }

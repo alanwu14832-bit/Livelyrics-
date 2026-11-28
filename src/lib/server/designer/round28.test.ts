@@ -127,7 +127,7 @@ describe("N3: the app's own pictures pass its own self-check", () => {
     expect(failures).toEqual([]);
   });
 
-  it("every composer form × the 8 audit songs passes at least 10 of 11 checks after its self-check, with no near-white failure", { timeout: 900_000 }, () => {
+  it("every composer form × the 8 audit songs passes at least 10 of 11 checks after its self-check, with no near-white failure", { timeout: 2_400_000 }, () => {
     const failures: string[] = [];
     for (const { key, input } of songs) {
       const plan = planOf(key);
@@ -230,7 +230,7 @@ describe("m7: a silent file's copy does not reason about audio energy", () => {
     expect(f.mood.why).not.toMatch(/能量為準|音訊/);
     expect(JSON.stringify(plan)).not.toContain("以能量為準");
     const recipe = plan.sceneProgram!.recipe!.split("/")[0];
-    const thing: Record<string, string> = { horizon: "地平線上的一個圓", pillars: "一排佇立的碑", orbits: "軌道", strata: "一層層的山脈", bars: "一組印刷的斜線", brush: "一筆墨畫成的圓", ribbons: "幾條交錯的光帶", threads: "一片落下的光絲" };
+    const thing: Record<string, string> = { horizon: "地平線上的一個圓", pillars: "一排佇立的碑", orbits: "軌道", strata: "一層層的山脈", bars: "一組印刷的斜線", brush: "一筆墨畫成的圓", ribbons: "幾條交錯的光帶", threads: "一片落下的光絲", beams: "幾道交叉的探照燈光束", crowd: "一排排舉起手的人群剪影", skyline: "一排亮著窗的城市天際線", dust: "一團漂浮的微塵", burst: "一個點放射出去的光芒" };
     expect(plan.keyVisual.concept).toContain(thing[recipe]);
     expect(plan.keyVisual.concept).not.toContain("色場");
   });

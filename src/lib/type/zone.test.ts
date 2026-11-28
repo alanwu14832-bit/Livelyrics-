@@ -97,6 +97,17 @@ describe("restraint", () => {
     }
   });
 
+  it("round 29: a whisper is quiet, not faint — never under WHISPER_FLOOR of the line's body size (a title card sets the body)", () => {
+    for (const energy of [0.05, 0.4, 0.8]) {
+      for (const text of [TEXTS[0], "鮮血染紅這面牆"]) {
+        const w = compose(text, "whisper", C169, LEFT, { key: false, energy });
+        const body = compose(text, "title-card", C169, LEFT, { key: false, energy });
+        if (!w.pieces.length || !body.pieces.length) continue;
+        expect(maxSize(w), `${text} @${energy}`).toBeGreaterThanOrEqual(maxSize(body) * 0.6);
+      }
+    }
+  });
+
   it("bleed and window are reserved for key lines (restrained lines become 巨字＋小字)", () => {
     expect(compose(TEXTS[3], "bleed", C169, null, { key: false }).recipe).toBe("giant-word");
     expect(compose(TEXTS[3], "window", C169, null, { key: false }).recipe).toBe("giant-word");
