@@ -2071,6 +2071,49 @@ isolation (COOP / COEP) would let ONNX Runtime use threads: the obvious next spe
   file's mood has no audio reasoning, and its concept names the form on the wall. m8 (2× thumbs) is not done: the
   CPU frame costs ~18× at 546 px on every saved plan.
 
+### Round 29: a bigger picture library
+
+- **Thirteen forms** (`stage/program/composer.ts`, `FORM_IDS`): the eight of rounds 12–27 plus five new families —
+  `beams` 探照燈的光束 (searchlights from a corner, the top edge or across the bottom; two thin beams in a verse, the rig
+  lights up in a chorus, beams joined with `max`), `crowd` 人群的剪影 (the audience seen from the stage: heads, shoulders,
+  raised arms inside their own cells, dark against the stage light behind them; the chorus stands everyone up),
+  `skyline` 城市的天際線 (blocks in columns with a lit window grid; the chorus raises every block and lights the sky behind),
+  `dust` 漂浮的塵 (a domain-warped cloud with motes; a swarm that swells past the edge), `burst` 放射的光芒 (rays of unequal
+  width and length from one point, a haze binding them). Each follows the grammar (`OPEN/BUILD/ESC/SC`), draws its colour
+  from `uPri` / `uAcc` and `inkOf`, fades under the words with `wordsMask` (and the scene's `koMask`), and has a wall name
+  (`FORM_LABELS`), an instrumental title, a concept noun (`concept.ts FORM_THING`), a relation (`RELATION_FOR_FORM`), a
+  motion table and a chorus growth. A typographic-pattern form was not built: the program can only read the line on
+  screen (`typeMask`), not a word texture, so a repeating lyric pattern could not be drawn without fighting the words.
+- **Genre fit** (`designer/scene-program.ts`): every genre's `FORM_WEIGHTS_BY_GENRE` row and the ballad table weigh the
+  new forms (punk → crowd / beams, city pop → skyline, shoegaze / ambient → dust, psychedelic → burst, metal → beams /
+  crowd …), the imagery table points 城市／霓虹／夜 → skyline, 舞／聲音／青春 → crowd, 光／訊號 → beams, 星／煙／夢 → dust,
+  火／天堂／戰 → burst, and the energy shape leans on them. `SCENE_SYSTEM` item 12 offers them to Claude (≈ 130 tokens).
+- **Verse composition** (`ComposerChoice.layout`, `LAYOUTS` 4, chosen by the song's seed, `ComposerInput.layout` forces
+  one): 0 opposite the words (as before), 1 anchored to the far bottom edge, 2 high in a corner (hanging lights for
+  `beams`), 3 a wide band / close to the middle line (a low row of heads, a thin cloud band, a fan from below the frame).
+  The generic ones live in `focalUv()` / `horizonY()` (blended to the chorus' grand layout by `layT()`), so the eight old
+  forms vary too; the new forms read `K_LAY` for their own variants. The chorus opens every layout to the same picture.
+- **Set rotation** (`scene-program.ts formWeights`, `palette-targets.ts`, `concept.ts`): over the library's last
+  `SET_WINDOW` (12) songs no form is used more than `formCap` = ceil((songs + 1) / forms) + 1 times, and never the latest
+  song's again; such a form sits at the weight floor (0.02) and the composer lists it last whatever the fit; a genre set
+  that is used up widens to the genre's next-best forms. A palette relationship avoids the previous song's primary hue
+  family when another is free; the palette sentence has five phrasings picked by the seed. `testing/set-variety.ts`
+  seeds twelve songs of one band (mixed genres, each its own tempo) one after another with the library the pipeline would
+  hand each, `set-variety.test.ts` asserts: no form twice in a row, none more than twice, no two similar consecutive
+  palettes (same hue family and OKLab ΔE < 0.09), no repeated concept sentence — in the running order, reversed and from
+  the middle; twelve songs of one genre keep forms and wording varied (a single genre has one colour family).
+  `node scripts/set-variety.cjs` prints the form / palette matrix.
+- **Leftovers**: a pop live cue says 高潮 where the section is a climax-only 「高潮」 (not 「副歌整行提前出現」); a dark
+  song's chorus relation is `plain` (the emo 「鮮血染紅這面牆」 first column was half hidden behind a slab, which is why it
+  read faint) and a whisper is never under `WHISPER_FLOOR` (0.62) of the line's body size.
+- **What the e2e saw**: an intro frame of the new forms was nearly black (`e2e-scene`: no pixel above sum 90), so the
+  quiet states keep a visible floor (skyline's sky glow and floor sheen, the crowd's stage light, the dust cloud), and the
+  brightest part of a chorus uses the accent / highlight pigment (`inkOf(uAcc)`, `uPal4`), never white. `e2e-type`'s
+  「bright」 block (a 64 × 36 block summing r+g+b > 450 — a near-white highlight) became 330 (≈ luma 0.43): since round 28 the
+  wall lights an area in palette colour (~ luma 0.5–0.75), and which form a song gets depends on its project id.
+  The verse sentences no longer say 「退到字的另一側」 (a layout may stand at an edge, high up or across the frame).
+  Not done: a typographic-pattern form (see above); the concept sentence does not name the verse layout.
+
 ### Cloud mode (Vercel)
 
 Vercel functions have a read-only, ephemeral filesystem (except `/tmp`), no shared memory between

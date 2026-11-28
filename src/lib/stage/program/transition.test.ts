@@ -136,7 +136,7 @@ function blobs(fr: Frame): number {
 }
 
 const program = (form: FormId) => {
-  const p = composeSceneProgram({ seed: 4242, forms: [form], weights: { [form]: 1 }, sections: [{ id: "a", kind: "verse", energy: 0.4 }, { id: "b", kind: "chorus", energy: 0.8 }], title: "t" });
+  const p = composeSceneProgram({ seed: 4242, forms: [form], layout: 0, weights: { [form]: 1 }, sections: [{ id: "a", kind: "verse", energy: 0.4 }, { id: "b", kind: "chorus", energy: 0.8 }], title: "t" });
   const v = validateProgram(p.source);
   if (!v.ok) throw new Error(v.errors.join("; "));
   return v.code;
@@ -198,7 +198,7 @@ describe("an instrumental uses the full frame and travels (round 18)", () => {
   };
 
   it("every form ignores the zone and every section names the same caption band", () => {
-    for (const form of ["horizon", "pillars", "orbits", "strata", "bars", "brush", "ribbons", "threads"] as FormId[]) {
+    for (const form of ["horizon", "pillars", "orbits", "strata", "bars", "brush", "ribbons", "threads", "beams", "crowd", "skyline", "dust", "burst"] as FormId[]) {
       const { code, program: p } = instrumental(form);
       expect(new Set(p.sections.map((s) => JSON.stringify(s.zone))).size).toBe(1);
       const left = render(code, draw({ zone: [0.08, 0.3, 0.46, 0.8] }));

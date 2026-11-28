@@ -59,31 +59,31 @@ const FORMS_BY_SCENE: Record<SceneId, FormId[]> = {
  * shape bends it, and an instrumental leans to shapes that hold a frame without words.
  */
 const FORM_WEIGHTS_BY_GENRE: Record<string, Partial<Record<FormId, number>>> = {
-  "post-rock": { pillars: 3.2, strata: 2, horizon: 1.2, orbits: 1, threads: 0.8, ribbons: 0.5, bars: 0.4, brush: 0.3 },
-  shoegaze: { ribbons: 3, threads: 2, orbits: 1.2, horizon: 1, strata: 0.8, brush: 0.5, pillars: 0.4, bars: 0.2 },
-  "dream-pop": { ribbons: 3, horizon: 2, orbits: 1.5, threads: 1, strata: 0.6, brush: 0.5, pillars: 0.3, bars: 0.15 },
-  "city-pop": { horizon: 3, ribbons: 2, bars: 1.5, orbits: 1.2, threads: 0.6, pillars: 0.5, strata: 0.5, brush: 0.2 },
-  "indie-rock": { bars: 2.2, horizon: 1.6, pillars: 1.4, threads: 1.2, orbits: 1.2, strata: 1, ribbons: 0.8, brush: 0.6 },
-  "indie-pop": { ribbons: 2.5, horizon: 2, orbits: 1.5, threads: 1, bars: 0.8, strata: 0.6, brush: 0.6, pillars: 0.3 },
-  folk: { strata: 3.2, brush: 2.2, horizon: 1.5, threads: 0.9, ribbons: 0.8, orbits: 0.6, pillars: 0.5, bars: 0.25 },
-  metal: { pillars: 3, bars: 2.2, threads: 1, strata: 0.8, orbits: 0.5, horizon: 0.4, brush: 0.15, ribbons: 0.15 },
+  "post-rock": { pillars: 3.2, strata: 2, horizon: 1.2, orbits: 1, threads: 0.8, ribbons: 0.5, bars: 0.4, brush: 0.3, beams: 1.9, dust: 1.8, burst: 0.9, skyline: 0.6, crowd: 0.5 },
+  shoegaze: { ribbons: 3, threads: 2, orbits: 1.2, horizon: 1, strata: 0.8, brush: 0.5, pillars: 0.4, bars: 0.2, dust: 2.8, beams: 1.6, burst: 0.8, crowd: 0.4, skyline: 0.3 },
+  "dream-pop": { ribbons: 3, horizon: 2, orbits: 1.5, threads: 1, strata: 0.6, brush: 0.5, pillars: 0.3, bars: 0.15, dust: 2.4, burst: 1.6, beams: 1, skyline: 0.3, crowd: 0.3 },
+  "city-pop": { horizon: 3, ribbons: 2, bars: 1.5, orbits: 1.2, threads: 0.6, pillars: 0.5, strata: 0.5, brush: 0.2, skyline: 2.6, beams: 1.5, burst: 0.6, dust: 0.5, crowd: 0.4 },
+  "indie-rock": { bars: 2.2, horizon: 1.6, pillars: 1.4, threads: 1.2, orbits: 1.2, strata: 1, ribbons: 0.8, brush: 0.6, crowd: 1.8, skyline: 1.5, beams: 1.3, burst: 0.7, dust: 0.6 },
+  "indie-pop": { ribbons: 2.5, horizon: 2, orbits: 1.5, threads: 1, bars: 0.8, strata: 0.6, brush: 0.6, pillars: 0.3, burst: 1.5, dust: 1.4, skyline: 1, crowd: 1, beams: 0.8 },
+  folk: { strata: 3.2, brush: 2.2, horizon: 1.5, threads: 0.9, ribbons: 0.8, orbits: 0.6, pillars: 0.5, bars: 0.25, dust: 1.8, crowd: 1.3, burst: 0.6, skyline: 0.2, beams: 0.2 },
+  metal: { pillars: 3, bars: 2.2, threads: 1, strata: 0.8, orbits: 0.5, horizon: 0.4, brush: 0.15, ribbons: 0.15, beams: 2.4, crowd: 2.2, burst: 1.2, skyline: 0.6, dust: 0.3 },
   // round 18: a shout song is printed and torn — slashed bars, one hard brush stroke — not a monument
-  punk: { bars: 3.2, brush: 2.8, threads: 1.2, pillars: 0.35, orbits: 0.5, strata: 0.4, horizon: 0.35, ribbons: 0.2 },
-  "post-punk": { bars: 2.5, brush: 1.8, pillars: 1.6, threads: 1.2, orbits: 1, strata: 0.6, horizon: 0.5, ribbons: 0.3 },
-  electronic: { orbits: 2.5, bars: 2, threads: 1.2, ribbons: 1, horizon: 0.9, pillars: 0.8, strata: 0.4, brush: 0.2 },
-  "hip-hop": { bars: 2.5, pillars: 2, orbits: 1, threads: 0.8, horizon: 0.6, ribbons: 0.5, brush: 0.5, strata: 0.4 },
-  rnb: { ribbons: 2.5, orbits: 2, horizon: 1.5, threads: 0.8, brush: 0.6, pillars: 0.5, strata: 0.4, bars: 0.4 },
-  jazz: { ribbons: 2.5, horizon: 1.8, brush: 1.5, orbits: 1.2, strata: 0.6, threads: 0.5, pillars: 0.5, bars: 0.4 },
-  "math-rock": { bars: 2.5, orbits: 2.2, threads: 1, pillars: 0.8, ribbons: 0.6, strata: 0.4, horizon: 0.4, brush: 0.3 },
-  emo: { threads: 2.5, pillars: 1.8, bars: 1.2, horizon: 1, orbits: 0.8, ribbons: 0.6, strata: 0.5, brush: 0.4 },
-  psychedelic: { orbits: 3, ribbons: 2.2, brush: 1, horizon: 1, threads: 0.6, strata: 0.6, bars: 0.5, pillars: 0.4 },
-  "alt-rock": { pillars: 2.4, bars: 2, horizon: 1.2, threads: 1, orbits: 0.9, strata: 0.8, ribbons: 0.5, brush: 0.4 },
-  ambient: { strata: 2.5, orbits: 2, horizon: 1.5, ribbons: 1.2, threads: 0.8, brush: 0.6, pillars: 0.6, bars: 0.1 },
-  pop: { horizon: 2.5, ribbons: 2, orbits: 1.4, threads: 0.9, bars: 0.8, strata: 0.7, brush: 0.5, pillars: 0.5 },
+  punk: { bars: 3.2, brush: 2.8, threads: 1.2, pillars: 0.35, orbits: 0.5, strata: 0.4, horizon: 0.35, ribbons: 0.2, crowd: 3, beams: 1.8, skyline: 1.2, burst: 1.1, dust: 0.3 },
+  "post-punk": { bars: 2.5, brush: 1.8, pillars: 1.6, threads: 1.2, orbits: 1, strata: 0.6, horizon: 0.5, ribbons: 0.3, skyline: 2, beams: 1.5, crowd: 1.3, burst: 0.5, dust: 0.5 },
+  electronic: { orbits: 2.5, bars: 2, threads: 1.2, ribbons: 1, horizon: 0.9, pillars: 0.8, strata: 0.4, brush: 0.2, beams: 2.4, burst: 1.6, skyline: 1, dust: 1.2, crowd: 1 },
+  "hip-hop": { bars: 2.5, pillars: 2, orbits: 1, threads: 0.8, horizon: 0.6, ribbons: 0.5, brush: 0.5, strata: 0.4, skyline: 2.6, crowd: 1.5, beams: 1.2, burst: 0.8, dust: 0.3 },
+  rnb: { ribbons: 2.5, orbits: 2, horizon: 1.5, threads: 0.8, brush: 0.6, pillars: 0.5, strata: 0.4, bars: 0.4, skyline: 1.5, dust: 1.4, beams: 1, burst: 0.8, crowd: 0.6 },
+  jazz: { ribbons: 2.5, horizon: 1.8, brush: 1.5, orbits: 1.2, strata: 0.6, threads: 0.5, pillars: 0.5, bars: 0.4, skyline: 1.6, dust: 1.3, crowd: 0.8, beams: 0.7, burst: 0.3 },
+  "math-rock": { bars: 2.5, orbits: 2.2, threads: 1, pillars: 0.8, ribbons: 0.6, strata: 0.4, horizon: 0.4, brush: 0.3, skyline: 1.5, burst: 1.5, beams: 1.2, dust: 0.6, crowd: 0.4 },
+  emo: { threads: 2.5, pillars: 1.8, bars: 1.2, horizon: 1, orbits: 0.8, ribbons: 0.6, strata: 0.5, brush: 0.4, crowd: 2.2, skyline: 1.4, dust: 1.3, beams: 0.8, burst: 0.3 },
+  psychedelic: { orbits: 3, ribbons: 2.2, brush: 1, horizon: 1, threads: 0.6, strata: 0.6, bars: 0.5, pillars: 0.4, burst: 2.4, dust: 2.2, beams: 1, crowd: 0.5, skyline: 0.3 },
+  "alt-rock": { pillars: 2.4, bars: 2, horizon: 1.2, threads: 1, orbits: 0.9, strata: 0.8, ribbons: 0.5, brush: 0.4, crowd: 1.6, beams: 1.5, skyline: 1.2, burst: 0.8, dust: 0.6 },
+  ambient: { strata: 2.5, orbits: 2, horizon: 1.5, ribbons: 1.2, threads: 0.8, brush: 0.6, pillars: 0.6, bars: 0.1, dust: 2.6, burst: 0.8, beams: 0.6, skyline: 0.3, crowd: 0.1 },
+  pop: { horizon: 2.5, ribbons: 2, orbits: 1.4, threads: 0.9, bars: 0.8, strata: 0.7, brush: 0.5, pillars: 0.5, beams: 1.6, burst: 1.5, crowd: 1.4, skyline: 1.1, dust: 0.9 },
 };
 
 /** Round 18: a ballad (抒情／情歌) is a wide, slow picture — a sun over the horizon, layered ridges. */
-const BALLAD_FORMS: Partial<Record<FormId, number>> = { horizon: 3.2, strata: 2.8, ribbons: 1.2, threads: 0.4, orbits: 0.6, brush: 0.6, pillars: 0.3, bars: 0.15 };
+const BALLAD_FORMS: Partial<Record<FormId, number>> = { horizon: 3.2, strata: 2.8, ribbons: 1.2, threads: 0.4, orbits: 0.6, brush: 0.6, pillars: 0.3, bars: 0.15, dust: 1.5, crowd: 0.8, skyline: 0.8, beams: 0.4, burst: 0.3 };
 const BALLAD_RE = /ballad|抒情|情歌|慢歌/i;
 
 const SHOUT_RE = /hardcore|screamo|grindcore|shout|吶喊|嘶吼/i;
@@ -136,44 +136,44 @@ export function transitionCharacterOf(findings: Findings): TransitionCharacter {
 /** Forms an imagery family calls for (most typical first) when the lexicon entry names none. */
 const FORMS_BY_IMAGERY: Record<string, FormId[]> = {
   rain: ["threads", "strata"],
-  tears: ["threads", "horizon"],
+  tears: ["threads", "dust"],
   snow: ["threads", "strata"],
-  storm: ["threads", "pillars"],
-  fire: ["threads", "pillars"],
+  storm: ["threads", "beams"],
+  fire: ["burst", "threads"],
   sea: ["horizon", "ribbons"],
   river: ["ribbons", "strata"],
   wind: ["ribbons", "threads"],
   road: ["ribbons", "horizon"],
   harbor: ["horizon", "ribbons"],
-  wings: ["ribbons", "orbits"],
+  wings: ["ribbons", "burst"],
   freedom: ["ribbons", "orbits"],
-  dream: ["ribbons", "orbits"],
-  smoke: ["ribbons", "strata"],
+  dream: ["dust", "ribbons"],
+  smoke: ["dust", "ribbons"],
   breath: ["ribbons", "brush"],
   wall: ["pillars", "strata"],
   door: ["pillars", "horizon"],
-  window: ["horizon", "pillars"],
+  window: ["skyline", "horizon"],
   home: ["strata", "horizon"],
-  light: ["orbits", "horizon"],
+  light: ["beams", "orbits"],
   moon: ["horizon", "orbits"],
-  dawn: ["horizon", "strata"],
+  dawn: ["horizon", "burst"],
   dusk: ["horizon", "strata"],
   summer: ["horizon", "orbits"],
-  heaven: ["orbits", "horizon"],
-  stars: ["orbits", "threads"],
+  heaven: ["burst", "orbits"],
+  stars: ["dust", "orbits"],
   universe: ["orbits", "horizon"],
-  night: ["orbits", "horizon"],
+  night: ["skyline", "orbits"],
   writing: ["brush", "strata"],
   memory: ["brush", "strata"],
   autumn: ["brush", "threads"],
   flower: ["brush", "orbits"],
   spring: ["brush", "ribbons"],
-  city: ["bars", "pillars"],
-  neon: ["bars", "orbits"],
+  city: ["skyline", "bars"],
+  neon: ["skyline", "beams"],
   train: ["bars", "ribbons"],
-  signal: ["bars", "orbits"],
-  screen: ["bars", "pillars"],
-  dance: ["orbits", "bars"],
+  signal: ["beams", "bars"],
+  screen: ["beams", "bars"],
+  dance: ["crowd", "beams"],
   metal: ["bars", "pillars"],
   glass: ["bars", "pillars"],
   forest: ["strata", "pillars"],
@@ -182,15 +182,15 @@ const FORMS_BY_IMAGERY: Record<string, FormId[]> = {
   wither: ["threads", "brush"],
   chains: ["bars", "pillars"],
   candle: ["orbits", "ribbons"],
-  war: ["pillars", "bars"],
+  war: ["burst", "pillars"],
   heart: ["orbits", "brush"],
-  voice: ["orbits", "ribbons"],
+  voice: ["crowd", "orbits"],
   eyes: ["orbits", "horizon"],
   embrace: ["brush", "ribbons"],
   lonely: ["pillars", "horizon"],
-  youth: ["bars", "threads"],
+  youth: ["crowd", "bars"],
   dark: ["pillars", "strata"],
-  ash: ["threads", "strata"],
+  ash: ["dust", "threads"],
   mirror: ["pillars", "horizon"],
 };
 
@@ -206,6 +206,13 @@ export interface FormWeightOptions {
    * weighs RECENT_USE_FACTORS by its count, the very latest RECENT_LATEST_FACTOR more
    */
   recentForms?: readonly string[];
+}
+
+/** Round 29: how many of the library's latest songs the set rotation looks at. */
+export const SET_WINDOW = 12;
+/** Round 29: the most one form may be used among `songs` recent songs plus the one being designed. */
+export function formCap(songs: number): number {
+  return Math.ceil((songs + 1) / FORM_IDS.length) + 1;
 }
 
 /** The latest song's form weighs this much more on top of its count (never the same picture twice in a row). */
@@ -283,20 +290,28 @@ export function formWeights(findings: Findings, opts: FormWeightOptions = {}): R
     w.bars += 0.8;
     w.pillars += 0.6;
     w.threads += 0.4;
+    w.crowd += 0.6;
+    w.beams += 0.5;
+    w.burst += 0.4;
   }
   if (a.light > 0.55) {
     w.horizon += 0.8;
     w.ribbons += 0.5;
     w.orbits += 0.4;
+    w.burst += 0.4;
+    w.beams += 0.3;
   }
   if (a.quadrant === "dark-slow" || a.quadrant === "gentle-float") {
     w.strata += 0.6;
     w.brush += 0.5;
     w.orbits += 0.4;
+    w.dust += 0.6;
   }
   if (a.quadrant === "release") {
     w.pillars += 0.5;
     w.horizon += 0.3;
+    w.crowd += 0.5;
+    w.burst += 0.4;
   }
   // an instrumental without a genre still leans to shapes that build up over a long song (round 23)
   if (!genre && opts.lyrics === false) {
@@ -313,12 +328,23 @@ export function formWeights(findings: Findings, opts: FormWeightOptions = {}): R
   const recent = (opts.recentForms ?? []).slice(0, RECENT_WINDOW).filter((f): f is FormId => (FORM_IDS as readonly string[]).includes(f));
   for (const f of new Set(recent)) w[f] *= factors[Math.min(2, recent.filter((x) => x === f).length)];
   if (recent[0]) w[recent[0]] *= genre ? GENRE_RECENT_LATEST : RECENT_LATEST_FACTOR;
-  // the genre's set leads: a form outside it stays under every form in it
+  // round 29: a set is not a song. Over the library's last SET_WINDOW songs no form is used more than formCap times
+  // (ceil(songs / forms) + 1), and never the very latest song's again: such a form sits out unless every form is out
+  const all = (opts.recentForms ?? []).slice(0, SET_WINDOW).filter((f): f is FormId => (FORM_IDS as readonly string[]).includes(f));
+  const cap = formCap(all.length);
+  const out = new Set<FormId>(FORM_IDS.filter((f) => all.filter((x) => x === f).length >= cap));
+  if (all[0]) out.add(all[0]);
+  if (out.size >= FORM_IDS.length) out.clear();
+  // the genre's set leads: a form outside it stays under every form in it (round 29: a set that is used up
+  // is widened to the genre's next-best forms, never back to a form that has had its turns)
   if (genre) {
-    const inSet = genreFitForms(findings, { lyrics: opts.lyrics });
+    const own = [...FORM_IDS].sort((a, b) => genre[b] - genre[a] || FORM_IDS.indexOf(a) - FORM_IDS.indexOf(b));
+    const inSet = genreFitForms(findings, { lyrics: opts.lyrics }).filter((f) => !out.has(f));
+    for (const f of own) if (inSet.length < 2 && !out.has(f) && !inSet.includes(f)) inSet.push(f);
     const floor = Math.min(...inSet.map((f) => w[f]));
     for (const f of FORM_IDS) if (!inSet.includes(f)) w[f] = Math.min(w[f], floor * OFF_GENRE_SHARE);
   }
+  for (const f of out) w[f] = Math.min(w[f], 0.02);
   for (const f of FORM_IDS) w[f] = Math.round(Math.max(0.02, w[f]) * 1000) / 1000;
   return w;
 }
@@ -626,6 +652,7 @@ export const SCENE_SYSTEM = `你是這個樂團的專職舞台視覺總監，也
    - 亮的面積（亮度 > 0.2）：主歌 < 10%，副歌 25–45%，副歌至少是主歌兩倍，最後一次副歌最大；用形狀變大、層數變多打開，不是整個畫面調亮。
    - 字後面要暗而安靜：副歌的主角長大越過字的位置時，用 col = mix(col, uBg, wordsMask(uv, 0.05)) 把它在字周圍羽化淡出；字的方塊裡亮部 ≤ 6%，不要有細條紋、圓環或邊緣穿過字。
    - 顏色在感知空間裡走：同色相改明度與彩度，換段走鄰近色相、不經過灰；暗部帶一點主色。
+12. 主角不必是山、日、柱：探照燈光束、從舞台看出去的人群剪影、城市天際線與窗格、漂浮的塵、放射的光芒都可以，依這首歌選；主歌不一定把小物件放在中央，可以貼著邊、站在高處一角或橫跨一帶，副歌才打開成大畫面。
 
 用繁體中文寫 title、concept、rationale 與每段的 note；程式碼只用 ASCII（註解可以中文）。`;
 
