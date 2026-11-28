@@ -106,7 +106,7 @@ const notBlank = (page, selector) =>
       let bright = 0;
       for (let i = 0; i < d.length; i += 4) {
         set.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
-        if (d[i] + d[i + 1] + d[i + 2] > 450) bright++;
+        if (d[i] + d[i + 1] + d[i + 2] > 330) bright++; // round 29: was 450 (a near-white highlight); the palette-only wall (round 28) lights an area to ~ luma 0.5, not white
       }
       return { ok: set.size > 6 && bright > 0, colours: set.size, bright };
     };

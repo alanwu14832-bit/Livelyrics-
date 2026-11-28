@@ -12,7 +12,7 @@ import { probePlanProgram } from "@/lib/stage/program/probe";
 import type { SceneId, SceneProgram } from "@/lib/types";
 import { analyzeFindings } from "./findings";
 import { chooseClimax, offlineContext, offlineDesign } from "./offline";
-import { bandPairs, ensureSceneProgram, formWeights, genreFitForms, GENRE_RECENT_FACTORS, GENRE_RECENT_LATEST, motionBias, offlineSceneProgram, programFromDraft, sceneForms, songSeed, surfaceWeights } from "./scene-program";
+import { bandPairs, ensureSceneProgram, formWeights, genreFitForms, GENRE_RECENT_FACTORS, motionBias, offlineSceneProgram, programFromDraft, sceneForms, songSeed, surfaceWeights } from "./scene-program";
 import { AUDIT_SONGS, auditInput, auditSong } from "./testing/audit-songs";
 import { lookOfPlan, type RecentLook } from "./recent";
 

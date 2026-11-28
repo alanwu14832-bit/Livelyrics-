@@ -949,7 +949,8 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float nn = 2.0 + (K_N - 2.0 + 2.0 + ESC()) * openT + 2.0 * SONG() * (1.0 - OPEN());
   float span = (K_LAY > 2.5 ? 0.36 : mix(0.07, 0.24, openT)) * max(aspect(), 1.0);
   vec3 bg = mix(uBg * 0.75, uBg * 1.1 + uPri * 0.04, uv.y);
-  vec3 lc = inkOf(mix(uPri, uAcc, 0.3));
+  vec3 lc = inkOf(mix(uPri, uAcc, 0.5));
+  vec3 lcHot = mix(inkOf(mix(uPri, uAcc, 0.8)), uPal4, 0.35);
   float beam = 0.0;
   float pool = 0.0;
   for (int i = 0; i < 7; i++) {
@@ -973,8 +974,10 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float haze = exp(-length((p - fp - vec2(0.0, down * 0.22)) * vec2(0.9, 1.2)) / (0.35 * SC())) * (0.05 + 0.6 * openT);
   vec3 col = bg;
   col = mix(col, mix(uPri, uAcc, 0.3) * 0.7, sat(haze * fog) * away);
-  col = mix(col, lc * (0.55 + 0.35 * light), sat(beam * fog * 0.9) * away);
-  col = mix(col, lc * 0.8, sat(pool * 0.5) * away);
+  col = mix(col, lc * (0.6 + 0.3 * light + 0.3 * openT), sat(beam * fog * 0.9) * away);
+  // the middle of a beam burns in the accent at full value (never white)
+  col = mix(col, lcHot, sat((beam - 0.55) * 2.2 * (0.3 + 0.7 * openT)) * away);
+  col = mix(col, lcHot, sat(pool * 0.7) * away);
   return col;
 }`,
       };
@@ -996,10 +999,13 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   vec2 fu = focalUv();
   vec2 fp = toP(fu);
   vec3 bg = mix(uBg * 0.7, uBg * 1.05, uv.y);
-  float gr = (0.2 + 0.42 * openT) * SC();
-  float g = exp(-pow(length((p - vec2(fp.x, -0.2)) * vec2(0.8, 1.35)) / gr, 2.0));
+  float gr = (0.2 + 0.2 * openT) * SC();
+  float g = exp(-pow(length((p - vec2(fp.x, -0.12)) * vec2(0.8, 1.35)) / gr, 2.0));
   float away = 1.0 - 0.95 * wordsMask(uv, 0.05);
-  vec3 col = mix(bg, mix(uPri, uAcc, 0.35) * 0.78, sat(g * (0.3 + 0.35 * light + 0.45 * openT)) * away);
+  vec3 col = mix(bg, inkOf(mix(uPri, uAcc, 0.35)) * (0.62 + 0.3 * openT), sat(g * (0.55 + 0.35 * light + 0.35 * openT)) * away);
+  // a hot core behind the crowd in a chorus (the same pigment at full value, never white)
+  float g2 = exp(-pow(length((p - vec2(fp.x, 0.0)) * vec2(0.9, 1.4)) / (0.3 * SC()), 2.0));
+  col = mix(col, mix(inkOf(uAcc), uPal4, 0.6), sat(g2 * 1.1 * openT) * away);
   float rim = 0.0;
   float edgeL = 0.5 * max(aspect(), 1.0);
   for (int i = 0; i < 3; i++) {
@@ -1067,16 +1073,16 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float inB = step(0.07, fx) * step(fx, 0.93) * step(uv.y, hgt) * step(floorY, uv.y);
   vec3 col = mix(uBg * 0.8, uBg * 1.1, uv.y);
   float away = 1.0 - 0.9 * wordsMask(uv, 0.05);
-  float glow = smoothstep(1.0, 0.0, (uv.y - floorY) * 1.25) * (0.05 + 0.9 * openT) * (0.7 + 0.3 * light);
-  col = mix(col, mix(uPri, uAcc, 0.2 + 0.4 * uv.y) * 0.78, sat(glow) * away);
+  float glow = smoothstep(1.0, 0.0, (uv.y - floorY) * 1.25) * (0.2 + 0.8 * openT) * (0.7 + 0.3 * light);
+  col = mix(col, inkOf(mix(uPri, uAcc, 0.45 + 0.4 * uv.y)) * (0.5 + 0.35 * openT * (1.0 - smoothstep(0.0, 0.5, uv.y - floorY))), sat(glow) * away);
   vec3 body = uBg * 0.22 + uPri * 0.03;
   float wy = (uv.y - floorY) / 0.028;
   float wr = floor(wy);
   float wc = floor(fx * 3.0);
   vec2 wf = vec2(fract(fx * 3.0), fract(wy));
   float win = step(0.22, wf.x) * step(wf.x, 0.78) * step(0.28, wf.y) * step(wf.y, 0.72);
-  float on = step(hash12(vec2(id * 3.0 + wc, wr) + uSeed), 0.06 + 0.12 * light + 0.42 * openT);
-  vec3 wcol = mix(uAcc, inkOf(uAcc), 0.5) * (0.5 + 0.4 * light);
+  float on = step(hash12(vec2(id * 3.0 + wc, wr) + uSeed), 0.1 + 0.16 * light + 0.42 * openT);
+  vec3 wcol = mix(uAcc, inkOf(uAcc), 0.6) * (0.6 + 0.4 * light);
   col = mix(col, body, inB);
   col = mix(col, wcol, inB * win * on * (1.0 - 0.9 * wordsMask(uv, 0.03)));
   col += mix(uPri, uAcc, 0.4) * exp(-abs(uv.y - hgt) * uRes.y * 0.35) * step(0.07, fx) * step(fx, 0.93) * step(0.05, prof) * 0.14 * (0.4 + 0.6 * openT);
@@ -1098,19 +1104,19 @@ const float K_GRAIN = ${f(grain)};
 // cloud (at the layout's corner, or a thin band across the frame); the chorus swells it past the frame's edge.
 vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float light = uParams.z;
-  float openT = max(OPEN(), 0.5 * BUILD());
+  float openT = max(OPEN(), 0.9 * BUILD());
   vec2 fp = toP(focalUv()) + mo();
   vec2 q = p - fp;
-  float R = (0.21 + 0.07 * uParams.x) * SC() * br();
+  float R = (0.23 + 0.07 * uParams.x) * SC() * br();
   vec2 w = vec2(fbm3(p * 2.2 + vec2(T() * 0.03, 0.0)), fbm3(p * 2.2 + vec2(5.2, -T() * 0.025))) - 0.5;
   float blob = length(q * vec2(1.0, 1.15)) / R;
-  float band = abs(q.y) / (R * 0.5) + abs(q.x) / (R * 9.0);
+  float band = abs(q.y) / (R * 0.42) + abs(q.x) / (R * 9.0);
   float dist = (K_LAY > 2.5 ? mix(band, blob, openT) : blob) + dot(w, vec2(1.0, -1.0)) * K_SWIRL * 0.8;
-  float dens = smoothstep(1.2, 0.0, dist + (fbm(p * 3.0 + w * 2.4 + vec2(0.0, T() * 0.02)) - 0.5) * 0.8);
+  float dens = smoothstep(1.3, 0.0, dist + (fbm(p * 3.0 + w * 2.4 + vec2(0.0, T() * 0.02)) - 0.5) * 0.8);
   float away = 1.0 - 0.95 * wordsMask(uv, 0.05);
   vec3 col = mix(uBg * 0.7, uBg * 1.05, uv.y);
   vec3 cc = mix(uPri, uAcc, 0.3 + 0.45 * sat(dist * 0.5)) * 0.8;
-  col = mix(col, cc, sat(dens * (0.3 + 0.4 * light + 0.5 * openT)) * away);
+  col = mix(col, cc, sat(dens * (0.44 + 0.4 * light + 0.5 * openT)) * away);
   col = mix(col, cc * 0.55, 0.16 * openT * away);
   float motes = 0.0;
   for (int i = 0; i < 2; i++) {
@@ -1155,9 +1161,9 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float haze = exp(-r * (7.0 - 4.3 * openT) / SC()) * (0.08 + 0.62 * openT);
   float away = 1.0 - 0.95 * wordsMask(uv, 0.05);
   vec3 col = mix(uBg * 0.7, uBg * 1.05, uv.y);
-  vec3 lc = mix(uPri, inkOf(uPri), 0.55);
+  vec3 lc = inkOf(mix(uPri, uAcc, 0.4));
   col = mix(col, mix(uPri, uAcc, 0.3) * 0.7, sat(haze) * away);
-  col = mix(col, lc * (0.55 + 0.3 * light), sat(ray * 0.85) * away);
+  col = mix(col, lc * (0.6 + 0.3 * light + 0.25 * openT), sat(ray * 0.85) * away);
   col = mix(col, inkOf(mix(uAcc, uPri, 0.3)) * 0.85, fill(r - 0.018 * SC()) * (K_LAY > 2.5 ? 0.0 : 1.0));
   return col;
 }`,
