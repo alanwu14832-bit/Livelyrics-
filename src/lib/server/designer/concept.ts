@@ -117,8 +117,9 @@ function factSentence(c: ConceptContext, variant: number): string {
   }
 }
 
-/** The palette in words, in one of four phrasings; the names never collide (palette.ts). */
+/** The palette in words, in one of five phrasings; the names never collide (palette.ts). */
 function paletteSentence(c: ConceptContext, skeleton: SkeletonId, variant: number): string {
+  void variant; // (round 29: the phrasing follows its own bits of the seed)
   const [bg, p1, p2] = [c.palette[0]?.name, c.palette[1]?.name, c.palette[2]?.name];
   if (!bg || !p1 || !p2) return "";
   // round 20: the background is usually the primary's darkest shade (深夜洋紅 under 洋紅): call it the
@@ -128,7 +129,20 @@ function paletteSentence(c: ConceptContext, skeleton: SkeletonId, variant: numbe
   if (skeleton === "ballad") return `大片${shade ? ground : `的${bg}`}，${p1}很省地用，${p2}只留給最亮的那一句。`;
   if (skeleton === "slow-build" || skeleton === "instrumental") return `${shade ? "從近乎全黑起手" : `${bg}打底`}，${p1}是慢慢累積的光，${p2}只在爆開的那一刻出現。`;
   if (skeleton === "chant") return shade ? `配色只有三個角色：黑、${p1}、${p2}，像一張影印的傳單。` : `配色只有三個角色：${bg}、${p1}、${p2}，像一張影印的傳單。`;
-  return variant % 2 === 0 ? `以${p1}與${p2}為主色，在${shade ? ground : `${bg}的背景`}上發光。` : `${shade ? ground : `${bg}的底`}、${p1}的光、${p2}的點綴，整首歌只有這三種顏色在說話。`;
+  // round 29: five phrasings picked by the seed (a set of songs in similar colours must not repeat one sentence)
+  const ground2 = shade ? ground : `${bg}的底`;
+  switch ((c.seed >>> 11) % 5) {
+    case 0:
+      return `以${p1}與${p2}為主色，在${shade ? ground : `${bg}的背景`}上發光。`;
+    case 1:
+      return `${ground2}、${p1}的光、${p2}的點綴，整首歌只有這三種顏色在說話。`;
+    case 2:
+      return `${p1}是站在畫面裡的那一個，${p2}是會動的那一個，${ground2}留給安靜的時候。`;
+    case 3:
+      return `${p1}撐起整張畫面，${p2}只出現在需要眼睛停下來的地方，其餘都留給${shade ? ground : bg}。`;
+    default:
+      return `色彩很克制：${p1}為主、${p2}為輔，${ground2}不搶戲。`;
+  }
 }
 
 /** 約 120 BPM、能量起伏好幾次、最高點在 0:48 — only when the tempo is confident and the song long enough. */
@@ -258,6 +272,11 @@ const FORM_THING: Record<string, string> = {
   brush: "一筆墨畫成的圓",
   ribbons: "幾條交錯的光帶",
   threads: "一片落下的光絲",
+  beams: "幾道交叉的探照燈光束",
+  crowd: "一排排舉起手的人群剪影",
+  skyline: "一排亮著窗的城市天際線",
+  dust: "一團漂浮的微塵",
+  burst: "一個點放射出去的光芒",
 };
 
 export interface WallFacts {

@@ -20,7 +20,7 @@
 import type { SceneProgram, SceneProgramSection, SectionKind, TypeRelation, TypeVoiceId, Zone } from "../../types";
 import { KIND_DEFAULTS } from "./model";
 
-export const FORM_IDS = ["horizon", "pillars", "orbits", "strata", "bars", "brush", "ribbons", "threads"] as const;
+export const FORM_IDS = ["horizon", "pillars", "orbits", "strata", "bars", "brush", "ribbons", "threads", "beams", "crowd", "skyline", "dust", "burst"] as const;
 export type FormId = (typeof FORM_IDS)[number];
 export const TEXTURE_IDS = ["film", "halftone", "paper", "scan"] as const;
 export type TextureId = (typeof TEXTURE_IDS)[number];
@@ -36,6 +36,11 @@ export const FORM_LABELS: Record<FormId, string> = {
   brush: "一筆墨",
   ribbons: "絲帶",
   threads: "落下的光絲",
+  beams: "探照燈的光束",
+  crowd: "人群的剪影",
+  skyline: "城市的天際線",
+  dust: "漂浮的塵",
+  burst: "放射的光芒",
 };
 /** Round 23 (N5): an instrumental's picture builds up over the song; its name says so. */
 export const INSTRUMENTAL_TITLES: Record<FormId, string> = {
@@ -47,6 +52,11 @@ export const INSTRUMENTAL_TITLES: Record<FormId, string> = {
   brush: "一圈圈的墨",
   ribbons: "一條條展開的光帶",
   threads: "越下越密的光絲",
+  beams: "一道道亮起的光束",
+  crowd: "越站越滿的人群",
+  skyline: "一棟棟亮起的城市",
+  dust: "越聚越濃的塵",
+  burst: "一道道放射的光",
 };
 export const TEXTURE_LABELS: Record<TextureId, string> = { film: "底片顆粒", halftone: "網點", paper: "紙纖維", scan: "掃描線" };
 export const MOTION_LABELS: Record<MotionId, string> = { drift: "漂移", breathe: "呼吸", rise: "上升", orbit: "繞行", sweep: "掃過" };
@@ -112,6 +122,8 @@ export interface ComposerInput {
   tune?: ComposerTune;
   /** round 28: another draw of the form's own parameters (the same form, texture and motion) */
   reroll?: number;
+  /** round 29: force a verse composition (0–3); by default the song's seed picks one */
+  layout?: number;
 }
 
 export interface ComposerTune {
@@ -132,6 +144,12 @@ export interface ComposerChoice {
   focalY: number;
   scale: number;
   speed: number;
+  /**
+   * Round 29: the verse composition (0 opposite the words, as before; 1 anchored to the far bottom edge;
+   * 2 high in a corner; 3 a wide band / close to the middle) — chosen by the song's seed, so the verse is
+   * not always one small object on black. The chorus opens every layout into the same grand picture.
+   */
+  layout: number;
 }
 
 // deterministic random stream (mulberry32)
@@ -169,6 +187,11 @@ const MOTION_FOR_FORM: Record<FormId, Partial<Record<MotionId, number>>> = {
   brush: { sweep: 1.2, breathe: 1, drift: 0.8 },
   ribbons: { drift: 1.2, sweep: 1, breathe: 0.8, orbit: 0.3 },
   threads: { drift: 1.2, sweep: 0.8, rise: 1 },
+  beams: { sweep: 1.8, breathe: 0.8, drift: 0.5 },
+  crowd: { breathe: 1.6, drift: 0.6, rise: 0.4 },
+  skyline: { drift: 1.2, breathe: 1, rise: 0.8 },
+  dust: { drift: 1.8, orbit: 1, rise: 0.8, breathe: 0.5 },
+  burst: { breathe: 1.4, orbit: 1.2, sweep: 0.6 },
 };
 
 /**
@@ -199,6 +222,10 @@ export const TIE_BAND = 0.2;
 /** Round 25: how much the song's surface weights are sharpened against the type voice's textures. */
 export const SURFACE_SHARPEN = 1.5;
 
+/** How many verse compositions a form has (round 29). */
+export const LAYOUTS = 4;
+export const LAYOUT_LABELS = ["字的另一側", "貼著下緣的一角", "高處的一角", "橫跨的一帶"] as const;
+
 /** The composer's choices for a song (exported for the UI label and the tests). */
 export function chooseComposition(input: ComposerInput): ComposerChoice {
   const r = rng((input.seed ^ Math.imul(input.salt ?? 0, 0x2c1b3c6d)) >>> 0);
@@ -218,7 +245,9 @@ export function chooseComposition(input: ComposerInput): ComposerChoice {
     const rest = Object.fromEntries(ranked.filter(([k]) => k !== lead).map(([k, w]) => [k, Math.pow(w, FORM_SHARPEN)])) as Partial<Record<FormId, number>>;
     const drawn: FormId[] = [lead, ...weightedOrder(rest, rng((input.seed ^ 0x51ed270b) >>> 0))];
     const fit = input.fit?.length ? input.fit : null;
-    const order: FormId[] = fit ? [...drawn.filter((f) => fit.includes(f)), ...drawn.filter((f) => !fit.includes(f))] : drawn;
+    // round 29: a form the library has used up (weight at its floor, 0.02: the designer's set rotation) goes last whatever the fit
+    const live = (f: FormId) => (input.weights![f] ?? 0) > 0.021;
+    const order: FormId[] = fit ? [...drawn.filter((f) => fit.includes(f) && live(f)), ...drawn.filter((f) => !fit.includes(f) && live(f)), ...drawn.filter((f) => !live(f))] : [...drawn.filter(live), ...drawn.filter((f) => !live(f))];
     form = order[salt % order.length] ?? forms[0] ?? "horizon";
     // the band's previous song wears this form with every texture it could: another form
     const worn = (input.avoid ?? []).filter((a) => a.form === form).map((a) => a.texture);
@@ -251,6 +280,7 @@ export function chooseComposition(input: ComposerInput): ComposerChoice {
     focalY: 0.3 + r() * 0.16,
     scale: 0.85 + r() * 0.35,
     speed: 0.5 + arousal * 0.9 + r() * 0.2,
+    layout: Math.min(LAYOUTS - 1, Math.max(0, Math.floor(input.layout ?? rng((input.seed ^ 0x7a3b19c5) >>> 0)() * LAYOUTS))),
   };
 }
 
@@ -270,19 +300,29 @@ const float K_FX = ${f(c.focalX)};
 const float K_FY = ${f(c.focalY)};
 const float K_SCALE = ${f(c.scale)};
 const float K_SPEED = ${f(c.speed)};
+const float K_LAY = ${f(c.layout)};
 
 vec2 toP(vec2 q) { return (q * uRes - 0.5 * uRes) / min(uRes.x, uRes.y); }
+// round 29: how far the chorus (or the build into it) has opened the verse's composition into the grand one
+float layT() { return max(smoothstep(1.5, 2.0, uMode) * (1.0 - step(2.5, uMode)), step(0.5, uMode) * (1.0 - step(1.5, uMode)) * smoothstep(0.0, 1.0, uSectionProgress)); }
 // the form stands opposite the words: the other side on a wide frame, the other half on a tall one
 vec2 focalUv() {
   vec2 z = zoneCenter();
   if (aspect() < 0.8) return vec2(0.5, z.y > 0.5 ? 0.3 : 0.68);
   // at least a fifth of the frame away from the words' block
   float fx = z.x < 0.5 ? max(K_FX, uZone.z + 0.2) : min(1.0 - K_FX, uZone.x - 0.2);
-  return vec2(clamp(fx, 0.18, 0.82), K_FY + 0.18);
+  vec2 std = vec2(clamp(fx, 0.18, 0.82), K_FY + 0.18);
+  if (K_LAY < 0.5) return std;
+  // round 29: the verse's other compositions: an edge, a high corner, close to the middle line (always the words' far side)
+  float side = z.x < 0.5 ? 1.0 : 0.0;
+  vec2 alt = K_LAY < 1.5 ? vec2(mix(0.1, 0.9, side), 0.26) : K_LAY < 2.5 ? vec2(mix(0.16, 0.84, side), 0.76) : vec2(mix(0.4, 0.6, side), 0.3);
+  return mix(alt, std, layT());
 }
 float horizonY() {
   if (aspect() < 0.8) return zoneCenter().y > 0.5 ? 0.26 : 0.56;
-  return K_FY;
+  if (K_LAY < 0.5) return K_FY;
+  float h = K_LAY < 1.5 ? 0.18 : K_LAY < 2.5 ? 0.44 : 0.3;
+  return mix(h, K_FY, layT());
 }
 float T() { return uTime * K_SPEED; }
 // round 23: a sung song's form does not build up over the song (its choruses do); words share the frame
@@ -312,6 +352,8 @@ const float K_FX = ${f(c.focalX)};
 const float K_FY = ${f(c.focalY)};
 const float K_SCALE = ${f(c.scale)};
 const float K_SPEED = ${f(c.speed)};
+const float K_LAY = 0.0;
+float layT() { return 1.0; }
 const float K_PH = ${f(c.focalX * 9.0)};
 
 vec2 toP(vec2 q) { return (q * uRes - 0.5 * uRes) / min(uRes.x, uRes.y); }
@@ -350,6 +392,11 @@ export const CHORUS_GROW: Record<FormId, number> = {
   brush: 1.7,
   ribbons: 1.2,
   threads: 1.6,
+  beams: 1.5,
+  crowd: 1.6,
+  skyline: 1.5,
+  dust: 1.7,
+  burst: 1.5,
 };
 /** How much more the last of several choruses grows than the first (on top of CHORUS_GROW − 1). */
 export const CHORUS_ESCALATE = 0.2;
@@ -740,6 +787,10 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   // gradient along the bars, never a cut rectangle; the chorus runs the bars right through
   float gap = zoneCenter().x < 0.5 ? cuv.x - uZone.z : uZone.x - cuv.x;
   float density = aspect() < 0.8 ? 1.0 : smoothstep(-0.35, 0.25, gap);
+  // round 29: the verse's other compositions — printed near the form's edge, in the upper band, in a low band
+  vec2 bfu = focalUv();
+  float lprof = K_LAY < 0.5 ? 1.0 : K_LAY < 1.5 ? exp(-pow((cuv.x - bfu.x) * aspect() / 0.3, 2.0)) : K_LAY < 2.5 ? smoothstep(0.45, 0.8, cuv.y) : smoothstep(0.62, 0.3, cuv.y);
+  density *= mix(lprof, 1.0, layT());
   float keep = step(1.0 - mix(density, 1.0, open), hash11(id * 5.3 + floor(sy)));
   // under the line on screen the segments give way whole, one by one as it fades in (uTypeAmt)
   vec2 wlo = uTypeBox.xy - 0.015;
@@ -875,6 +926,243 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
 }`,
       };
     }
+    case "beams": {
+      const n = 2 + Math.floor(r() * 3);
+      const fan = 0.14 + r() * 0.12;
+      const tw = 0.07 + r() * 0.05;
+      return {
+        recipe: `${n + 2} 道交叉的探照燈光束`,
+        code: `
+const float K_N = ${f(n)};
+const float K_FAN = ${f(fan)};
+const float K_TW = ${f(tw)};
+// round 29: searchlights. Verse: two thin beams from the layout's corner; chorus: the rig lights up (two more beams,
+// wider, longer) and a haze gathers above the pivots. Beams join with max(), never added up toward white.
+vec3 form(vec2 fc, vec2 uv, vec2 p) {
+  float light = uParams.z;
+  float openT = max(OPEN(), 0.5 * BUILD());
+  vec2 fu = focalUv();
+  vec2 fp = toP(fu);
+  float down = (K_LAY > 1.5 && K_LAY < 2.5) ? -1.0 : 1.0;
+  float py = down > 0.0 ? -0.46 : 0.46;
+  float lean = K_LAY > 2.5 ? 0.0 : (0.5 - fu.x) * 1.1;
+  float nn = 2.0 + (K_N - 2.0 + 2.0 + ESC()) * openT + 2.0 * SONG() * (1.0 - OPEN());
+  float span = (K_LAY > 2.5 ? 0.36 : mix(0.07, 0.24, openT)) * max(aspect(), 1.0);
+  vec3 bg = mix(uBg * 0.75, uBg * 1.1 + uPri * 0.04, uv.y);
+  vec3 lc = inkOf(mix(uPri, uAcc, 0.3));
+  float beam = 0.0;
+  float pool = 0.0;
+  for (int i = 0; i < 7; i++) {
+    float fi = float(i);
+    if (fi >= nn) break;
+    float grow = sat(nn - fi);
+    float k = fi / max(1.0, nn - 1.0) - 0.5;
+    vec2 pv = vec2(fp.x + k * 2.0 * span, py);
+    float a = lean + k * K_FAN * (1.0 + openT) + sin(T() * 0.13 + hash11(fi * 3.7 + uSeed) * TAU) * (0.1 + 0.16 * uParams.w) * (0.6 + 0.4 * openT);
+    vec2 d = vec2(sin(a), down * cos(a));
+    vec2 q = p - pv;
+    float along = dot(q, d);
+    float perp = q.x * d.y - q.y * d.x;
+    float hw = 0.006 + K_TW * max(along, 0.0) * SC() * (0.5 + 0.5 * openT);
+    float cov = (1.0 - smoothstep(0.5 * hw, hw, abs(perp))) * smoothstep(0.0, 0.04, along) * exp(-max(along, 0.0) * (2.4 - 1.5 * openT));
+    beam = max(beam, cov * grow * (0.75 + 0.25 * hash11(fi + 2.0)));
+    pool = max(pool, exp(-length(q) * 14.0) * grow);
+  }
+  float fog = 0.75 + 0.5 * vnoise(vec2(uv.x * 3.0 + T() * 0.02, uv.y * 4.0 - T() * 0.015));
+  float away = 1.0 - 0.95 * wordsMask(uv, 0.05);
+  float haze = exp(-length((p - fp - vec2(0.0, down * 0.22)) * vec2(0.9, 1.2)) / (0.35 * SC())) * (0.05 + 0.6 * openT);
+  vec3 col = bg;
+  col = mix(col, mix(uPri, uAcc, 0.3) * 0.7, sat(haze * fog) * away);
+  col = mix(col, lc * (0.55 + 0.35 * light), sat(beam * fog * 0.9) * away);
+  col = mix(col, lc * 0.8, sat(pool * 0.5) * away);
+  return col;
+}`,
+      };
+    }
+    case "crowd": {
+      const arms = 0.35 + r() * 0.4;
+      const rows = r() < 0.5 ? 2 : 3;
+      return {
+        recipe: `${rows} 排舉手的人群剪影`,
+        code: `
+const float K_ARMS = ${f(arms)};
+const float K_ROWS = ${f(rows)};
+// round 29: the audience seen from the stage: heads, shoulders and raised arms, dark against the stage light
+// behind them. Verse: a few heads along the bottom (the layout's corner, a thin row, or scattered); chorus: the
+// whole crowd stands, arms up, the light behind them fills the wall. Every figure stays inside its own cell.
+vec3 form(vec2 fc, vec2 uv, vec2 p) {
+  float light = uParams.z;
+  float openT = max(OPEN(), 0.5 * BUILD());
+  vec2 fu = focalUv();
+  vec2 fp = toP(fu);
+  vec3 bg = mix(uBg * 0.7, uBg * 1.05, uv.y);
+  float gr = (0.2 + 0.42 * openT) * SC();
+  float g = exp(-pow(length((p - vec2(fp.x, -0.2)) * vec2(0.8, 1.35)) / gr, 2.0));
+  float away = 1.0 - 0.95 * wordsMask(uv, 0.05);
+  vec3 col = mix(bg, mix(uPri, uAcc, 0.35) * 0.78, sat(g * (0.3 + 0.35 * light + 0.45 * openT)) * away);
+  float rim = 0.0;
+  float edgeL = 0.5 * max(aspect(), 1.0);
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    if (fi > K_ROWS - 0.5) break;
+    float depth = fi / max(1.0, K_ROWS - 1.0);
+    float hr = 0.021 + 0.011 * depth;
+    float cw = hr * 4.4;
+    float xs = p.x + edgeL + fi * 0.37 * cw;
+    float cell = floor(xs / cw);
+    float id = cell + fi * 41.0;
+    float xc = (cell + 0.5) * cw - edgeL - fi * 0.37 * cw + (hash11(id * 1.3) - 0.5) * 0.3 * hr;
+    float dx = abs(uv.x - fu.x) * aspect();
+    float occV = K_LAY < 0.5 ? exp(-pow(dx / 0.34, 2.0)) : K_LAY < 1.5 ? exp(-pow(dx / 0.17, 2.0)) : K_LAY < 2.5 ? 0.8 : 0.3;
+    float occ = mix(occV * (1.0 - 0.45 * depth), 1.0, openT);
+    float here = step(hash11(id * 2.7 + uSeed), occ);
+    float yTop = -0.5 + (0.045 + 0.03 * (1.0 - depth) + 0.17 * openT * (1.0 - 0.35 * depth)) * SC() * 0.8 + (hash11(id * 4.1) - 0.5) * 0.025;
+    vec2 hc = vec2(xc, yTop - hr);
+    float dHead = length(p - hc) - hr;
+    float sy = yTop - hr * 2.4;
+    float dBody = sdBox(p - vec2(xc, 0.5 * (sy + hr * 0.2 - 0.6)), vec2(hr * 1.85, 0.5 * (sy + hr * 0.2 + 0.6))) - hr * 0.35;
+    float d = min(dHead, dBody);
+    float armOn = step(1.0 - K_ARMS, hash11(id * 5.9 + 1.0)) * openT;
+    float len = hr * (3.0 + 2.5 * hash11(id * 6.3)) * (0.85 + 0.15 * sin(T() * 0.9 + hash11(id) * TAU));
+    float side = hash11(id * 7.7) < 0.5 ? -1.0 : 1.0;
+    vec2 a0 = vec2(xc + side * hr * 1.35, sy);
+    vec2 a1 = a0 + vec2(side * 0.1 * len * sin(T() * 0.7 + id), len);
+    float dArm = min(sdSegment(p, a0, a1) - hr * 0.3, length(p - a1) - hr * 0.36);
+    d = mix(d, min(d, dArm), armOn);
+    float body = fill(d) * here;
+    col = mix(col, uBg * (0.14 - 0.05 * depth), body);
+    rim = max(rim, exp(-abs(d) * 220.0) * here * (1.0 - body * 0.6));
+  }
+  col += mix(uPri, uAcc, 0.4) * rim * 0.22 * (0.3 + 0.7 * g) * away;
+  col = mix(col, uBg * 0.3, step(p.y, -0.5 + 0.012) * 0.5);
+  return col;
+}`,
+      };
+    }
+    case "skyline": {
+      const cols = 20 + Math.floor(r() * 12);
+      const tall = 0.28 + r() * 0.22;
+      return {
+        recipe: `${tall > 0.42 ? "高聳的" : "低矮的"}城市天際線與點亮的窗`,
+        code: `
+const float K_COLS = ${f(cols)};
+const float K_TALL = ${f(tall)};
+// round 29: architecture. Blocks in columns with a lit window grid; a verse keeps a few dark blocks and a handful of
+// windows (clustered, a lone tower at the edge, a low wide row, or scattered); the chorus raises every block and
+// lights the sky behind them, so the city stands as a silhouette against the song's colour.
+vec3 form(vec2 fc, vec2 uv, vec2 p) {
+  float light = uParams.z;
+  float openT = max(OPEN(), 0.5 * BUILD());
+  float floorY = aspect() < 0.8 ? 0.14 : 0.1;
+  vec2 fu = focalUv();
+  float cols = K_COLS * max(aspect(), 1.0) * 0.55;
+  float x = uv.x * cols;
+  float id = floor(x);
+  float fx = fract(x);
+  float dx = abs(uv.x - fu.x) * aspect();
+  float profV = K_LAY < 0.5 ? exp(-pow(dx / 0.42, 2.0)) : K_LAY < 1.5 ? exp(-pow(dx / 0.15, 2.0)) : K_LAY < 2.5 ? 0.3 : step(0.72, hash11(id * 3.1 + 1.0));
+  float profO = 0.4 + 0.6 * hash11(id * 2.3 + 5.0);
+  float prof = mix(profV, profO, openT);
+  float hgt = floorY + step(0.05, prof) * (0.035 + K_TALL * SC() * 0.8 * prof * pow(hash11(id * 1.37 + uSeed), 1.2)) * (1.0 + 0.4 * SONG());
+  float inB = step(0.07, fx) * step(fx, 0.93) * step(uv.y, hgt) * step(floorY, uv.y);
+  vec3 col = mix(uBg * 0.8, uBg * 1.1, uv.y);
+  float away = 1.0 - 0.9 * wordsMask(uv, 0.05);
+  float glow = smoothstep(1.0, 0.0, (uv.y - floorY) * 1.25) * (0.05 + 0.9 * openT) * (0.7 + 0.3 * light);
+  col = mix(col, mix(uPri, uAcc, 0.2 + 0.4 * uv.y) * 0.78, sat(glow) * away);
+  vec3 body = uBg * 0.22 + uPri * 0.03;
+  float wy = (uv.y - floorY) / 0.028;
+  float wr = floor(wy);
+  float wc = floor(fx * 3.0);
+  vec2 wf = vec2(fract(fx * 3.0), fract(wy));
+  float win = step(0.22, wf.x) * step(wf.x, 0.78) * step(0.28, wf.y) * step(wf.y, 0.72);
+  float on = step(hash12(vec2(id * 3.0 + wc, wr) + uSeed), 0.06 + 0.12 * light + 0.42 * openT);
+  vec3 wcol = mix(uAcc, inkOf(uAcc), 0.5) * (0.5 + 0.4 * light);
+  col = mix(col, body, inB);
+  col = mix(col, wcol, inB * win * on * (1.0 - 0.9 * wordsMask(uv, 0.03)));
+  col += mix(uPri, uAcc, 0.4) * exp(-abs(uv.y - hgt) * uRes.y * 0.35) * step(0.07, fx) * step(fx, 0.93) * step(0.05, prof) * 0.14 * (0.4 + 0.6 * openT);
+  col = mix(col, uBg * 0.3, step(uv.y, floorY));
+  col += mix(uPri, uAcc, 0.5) * exp(-abs(uv.y - floorY) * uRes.y * 0.2) * 0.1 * (0.4 + openT);
+  return col;
+}`,
+      };
+    }
+    case "dust": {
+      const swirl = 0.7 + r() * 0.9;
+      const grain = 14 + Math.floor(r() * 12);
+      return {
+        recipe: `${swirl > 1.2 ? "打著旋" : "緩緩飄"}的一團微塵`,
+        code: `
+const float K_SWIRL = ${f(swirl)};
+const float K_GRAIN = ${f(grain)};
+// round 29: a swarm of dust. A cloud (domain-warped noise) with motes inside it: a verse keeps a small drifting
+// cloud (at the layout's corner, or a thin band across the frame); the chorus swells it past the frame's edge.
+vec3 form(vec2 fc, vec2 uv, vec2 p) {
+  float light = uParams.z;
+  float openT = max(OPEN(), 0.5 * BUILD());
+  vec2 fp = toP(focalUv()) + mo();
+  vec2 q = p - fp;
+  float R = (0.21 + 0.07 * uParams.x) * SC() * br();
+  vec2 w = vec2(fbm3(p * 2.2 + vec2(T() * 0.03, 0.0)), fbm3(p * 2.2 + vec2(5.2, -T() * 0.025))) - 0.5;
+  float blob = length(q * vec2(1.0, 1.15)) / R;
+  float band = abs(q.y) / (R * 0.5) + abs(q.x) / (R * 9.0);
+  float dist = (K_LAY > 2.5 ? mix(band, blob, openT) : blob) + dot(w, vec2(1.0, -1.0)) * K_SWIRL * 0.8;
+  float dens = smoothstep(1.2, 0.0, dist + (fbm(p * 3.0 + w * 2.4 + vec2(0.0, T() * 0.02)) - 0.5) * 0.8);
+  float away = 1.0 - 0.95 * wordsMask(uv, 0.05);
+  vec3 col = mix(uBg * 0.7, uBg * 1.05, uv.y);
+  vec3 cc = mix(uPri, uAcc, 0.3 + 0.45 * sat(dist * 0.5)) * 0.8;
+  col = mix(col, cc, sat(dens * (0.3 + 0.4 * light + 0.5 * openT)) * away);
+  col = mix(col, cc * 0.55, 0.16 * openT * away);
+  float motes = 0.0;
+  for (int i = 0; i < 2; i++) {
+    float fi = float(i);
+    vec2 g = p * (K_GRAIN * (1.0 + 0.8 * fi)) + vec2(T() * (0.12 + 0.1 * fi), -T() * 0.07 * (1.0 + fi)) + w * 3.0 * K_SWIRL;
+    vec2 cell = floor(g);
+    vec2 o = (hash22(cell + fi * 17.0) - 0.5) * 0.6;
+    float m = smoothstep(0.17, 0.0, length(fract(g) - 0.5 - o)) * step(0.55, hash12(cell + 3.0 + fi));
+    motes = max(motes, m * (0.25 + 0.85 * dens) * (1.0 - 0.3 * fi));
+  }
+  col = mix(col, inkOf(mix(uPri, uAcc, 0.5)), sat(motes * (0.5 + 0.35 * light)) * away * (0.4 + 0.6 * sat(dens * 2.0)));
+  return col;
+}`,
+      };
+    }
+    case "burst": {
+      const n = 12 + Math.floor(r() * 9);
+      const spin = (r() < 0.5 ? -1 : 1) * (0.015 + r() * 0.03);
+      return {
+        recipe: `${n} 道放射的光芒`,
+        code: `
+const float K_N = ${f(n)};
+const float K_SPIN = ${f(spin)};
+// round 29: a radial burst. Rays of unequal width and length leave one point (the layout's corner, the top edge, a
+// point below the frame): a few short ones in a verse, the whole fan reaching past the edge in a chorus; a haze
+// binds the rays into one shape, the words' box is knocked out.
+vec3 form(vec2 fc, vec2 uv, vec2 p) {
+  float light = uParams.z;
+  float openT = max(OPEN(), 0.5 * BUILD());
+  vec2 fu = focalUv();
+  vec2 pv = K_LAY > 2.5 ? vec2(toP(fu).x, -0.62) : toP(fu) + mo();
+  vec2 q = p - pv;
+  float r = length(q);
+  float ang = atan(q.y, q.x + 1e-4);
+  float s = ang / TAU * K_N + T() * K_SPIN * K_N;
+  float id = floor(s);
+  float fr = fract(s);
+  float duty = (0.22 + 0.4 * hash11(id * 2.3 + uSeed)) * (0.7 + 0.5 * openT);
+  float present = step(1.0 - (0.28 + 0.7 * openT + 0.07 * ESC() * OPEN()), hash11(id * 7.1 + 3.0));
+  float L = (0.14 + 0.85 * hash11(id * 3.3 + 1.0)) * SC() * (0.55 + 0.85 * openT) * (1.0 + 0.2 * ESC() * OPEN());
+  float ray = smoothstep(0.0, 0.1, fr) * (1.0 - smoothstep(duty - 0.1, duty, fr)) * present * (1.0 - smoothstep(L * 0.45, L, r)) * smoothstep(0.0, 0.03, r);
+  float haze = exp(-r * (7.0 - 4.3 * openT) / SC()) * (0.08 + 0.62 * openT);
+  float away = 1.0 - 0.95 * wordsMask(uv, 0.05);
+  vec3 col = mix(uBg * 0.7, uBg * 1.05, uv.y);
+  vec3 lc = mix(uPri, inkOf(uPri), 0.55);
+  col = mix(col, mix(uPri, uAcc, 0.3) * 0.7, sat(haze) * away);
+  col = mix(col, lc * (0.55 + 0.3 * light), sat(ray * 0.85) * away);
+  col = mix(col, inkOf(mix(uAcc, uPri, 0.3)) * 0.85, fill(r - 0.018 * SC()) * (K_LAY > 2.5 ? 0.0 : 1.0));
+  return col;
+}`,
+      };
+    }
     default: {
       const density = 0.4 + r() * 0.6;
       return {
@@ -915,7 +1203,9 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   // the threads are the palette's light, mixed over the dark (never added up toward white): the
   // primary at their tail, the accent at their head, a little brighter where the chorus pours
   vec3 lc = atL(mix(uPri, uAcc, 0.25 + 0.35 * light + 0.3 * smoothstep(len * 0.6, 0.0, y)), 0.36 + 0.14 * light + 0.12 * op * band);
-  float a = thread * on * clear * step(floorY, uv.y) * (0.5 + 0.25 * uParams.x) * (1.0 + 0.55 * pour * (1.0 - 0.7 * K_DARK));
+  // round 29: the verse's other compositions: the rain falls near the form's edge, in its high corner, or in one band across
+  float lrain = K_LAY < 0.5 ? 1.0 : K_LAY < 1.5 ? exp(-pow((uv.x - fx) * aspect() / 0.3, 2.0)) : K_LAY < 2.5 ? exp(-pow((uv.x - fx) * aspect() / 0.5, 2.0)) * smoothstep(0.3, 0.75, uv.y) : exp(-pow((uv.y - 0.4) / 0.16, 2.0));
+  float a = thread * on * clear * step(floorY, uv.y) * mix(lrain, 1.0, layT()) * (0.5 + 0.25 * uParams.x) * (1.0 + 0.55 * pour * (1.0 - 0.7 * K_DARK));
   // the band's air takes the primary (the light the pouring threads bring), only in the band
   col = mix(col, atL(mix(uPri, uBg, 0.3), 0.29 + 0.03 * ESC()), sat(0.8 * max(OPEN(), 0.75 * SONG()) * band * smoothstep(floorY - 0.1, floorY + 0.45, uv.y)) * clear);
   // where the threads land on the form's side, a small pool of their light: the verse's subject (the
@@ -953,6 +1243,11 @@ const RELATION_FOR_FORM: Record<FormId, TypeRelation> = {
   brush: "knockout",
   ribbons: "lit",
   threads: "plain",
+  beams: "lit",
+  crowd: "lit",
+  skyline: "plain",
+  dust: "plain",
+  burst: "knockout",
 };
 
 function zoneFor(side: "left" | "right" | "wide", kind: SectionKind, r: () => number): Zone {
@@ -1011,7 +1306,9 @@ function sectionStates(input: ComposerInput, choice: ComposerChoice, r: () => nu
     if (i > 0 && s.kind !== "outro" && input.sections[i - 1].kind !== "intro") side = flip(side);
     const gain = (s.kind === "chorus" ? input.tune?.chorus : input.tune?.verse) ?? 1;
     const params = d.params.map((v, k) => Math.round(Math.min(1, Math.max(0, v * (k === 0 || k === 2 ? (0.75 + 0.5 * e) * gain : climb))) * 1000) / 1000);
-    const relation: TypeRelation = s.kind === "chorus" || s.kind === "solo" ? RELATION_FOR_FORM[choice.form] : "plain";
+    // round 29: a dark song's type is a whisper (small, quiet): never let it pass behind a slab (the emo chorus' first
+    // column 「鮮血染紅」 was half hidden by a pillar) — the words stay in the open
+    const relation: TypeRelation = (s.kind === "chorus" || s.kind === "solo") && !input.dark ? RELATION_FOR_FORM[choice.form] : "plain";
     const grows = nth > 0 ? `，比上一次更大${nth === choruses - 1 ? "、層次最多" : ""}` : "";
     const note =
       s.kind === "chorus"

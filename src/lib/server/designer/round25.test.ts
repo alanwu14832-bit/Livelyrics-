@@ -34,14 +34,15 @@ export function auditEight(): Array<{ key: string; input: DesignerInput }> {
 
 /** What each audit song's genre may wear (written out by hand, independent of the weight tables). */
 const GENRE_SET: Record<string, string[]> = {
-  demo: ["bars", "horizon", "pillars", "threads", "orbits"],
-  longlines: ["bars", "horizon", "pillars", "threads", "orbits"],
+  // (round 29: the five new families join the sets of the genres that wear them)
+  demo: ["bars", "horizon", "pillars", "threads", "orbits", "crowd", "skyline", "beams"],
+  longlines: ["bars", "horizon", "pillars", "threads", "orbits", "crowd", "skyline", "beams"],
   ballad: ["horizon", "strata"],
-  punk: ["bars", "brush"],
-  citypop: ["horizon", "ribbons", "bars"],
-  folk: ["strata", "brush"],
-  instrumental: ["strata", "horizon", "ribbons", "threads"],
-  emo: ["threads", "pillars", "brush"],
+  punk: ["bars", "brush", "crowd", "beams"],
+  citypop: ["horizon", "ribbons", "bars", "skyline", "beams"],
+  folk: ["strata", "brush", "dust", "crowd"],
+  instrumental: ["strata", "horizon", "ribbons", "threads", "beams", "dust"],
+  emo: ["threads", "pillars", "brush", "crowd", "skyline", "dust"],
 };
 
 const lyricsOf = (input: DesignerInput) => input.lyrics.lines.some((l) => l.text.trim());
@@ -88,10 +89,12 @@ describe("N3 · genre fit beats rotation", () => {
     const folk = eight.find((s) => s.key === "folk")!.input;
     const f = analyzeFindings(folk);
     // folk worn as strata twice: the brush takes over, the river's ribbons (outside folk) never do
+    // (round 29: a form used twice among the library's songs sits out — the set rotation — so the strata give way entirely)
     const w = formWeights(f, { lyrics: true, recentForms: ["strata", "strata", "brush"] });
-    expect(w.ribbons).toBeLessThan(Math.min(w.strata, w.brush));
+    expect(w.strata).toBeLessThanOrEqual(0.02);
+    expect(w.ribbons).toBeLessThan(w.brush);
     const punk = analyzeFindings(eight.find((s) => s.key === "punk")!.input);
-    const wp = formWeights(punk, { lyrics: true, recentForms: ["brush", "bars", "brush", "bars"] });
+    const wp = formWeights(punk, { lyrics: true, recentForms: ["crowd", "bars", "brush"] });
     for (const x of ["horizon", "ribbons", "orbits", "strata", "pillars", "threads"] as const) expect(wp[x], x).toBeLessThan(Math.min(wp.bars, wp.brush));
   });
 

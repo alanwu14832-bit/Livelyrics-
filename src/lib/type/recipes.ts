@@ -867,10 +867,15 @@ function split(r: RecipeCtx): Piece[] | null {
 // 低語 and 片名卡
 // ---------------------------------------------------------------------------
 
+/** Round 29: the least a whisper's size may be, as a share of the line's body size (calibrated on the emo / demo audit lines). */
+export const WHISPER_FLOOR = 0.62;
+
 function whisper(r: RecipeCtx): Piece[] | null {
   const { lt, frame: f } = r;
   const rd = f.read;
-  const size = f.minRead * lerp(1.0, 1.28, r.e);
+  // round 29: a whisper is quiet, not faint — never smaller than WHISPER_FLOOR of the line's body size (the dark emo chorus
+  // 「鮮血染紅這面牆」 read as a speck beside its picture at the legal minimum)
+  const size = Math.max(f.minRead * lerp(1.0, 1.28, r.e), r.body * WHISPER_FLOOR);
   const tracking = lt.latinOnly ? 0.08 : lerp(0.3, 0.16, r.d);
   // brush and ink whisper down a column; the others in one or two short rows
   const vertical = lt.cjk && (r.hint.orientation === "v" || (r.sys.voice === "ink" && r.hint.orientation !== "h"));
