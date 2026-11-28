@@ -48,7 +48,7 @@ const ROLE_NOTE: Record<string, string> = {
   留白: "幾乎只剩留白",
   微光: "只留一點點光",
   收光: "慢慢收回光",
-  退後: "畫面退後，形狀小小地站在字的另一側",
+  退後: "畫面退後，形狀退後、小小地站著，不搶字",
 };
 
 /** The program's name on the wall (its title), or null when no program draws the song. */

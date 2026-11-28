@@ -318,7 +318,7 @@ export function wallSentence(c: ConceptContext, skeleton: SkeletonId, w: WallFac
   }
   const short = `「${w.title}」`;
   const v = (c.seed >>> 9) % 3;
-  const small = ["小小地站在字的另一側", "退到字的另一側，只佔一角", "安靜地站在字的對面"][v];
+  const small = ["小小地、安靜地站著", "退得很小，只佔畫面的一小塊", "安靜地待在畫面的一角"][v];
   const verse = w.builds ? `主歌時它${small}，進${w.climaxOnly ? "最強烈的那一句" : "副歌"}前慢慢長大` : `主歌時它${small}`;
   let chorus: string;
   if (!w.chorusCount) chorus = `唱到最亮的那一段才長到最大${hook ? `，${hook}留在畫面上` : ""}`;

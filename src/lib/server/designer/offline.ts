@@ -615,7 +615,7 @@ function sectionRationale(ctx: SectionPlanCtx, list: readonly SectionDesign[], i
         const same = sameWall(ctx, earlier, d);
         return `${d.label}回到敘事${same ? `，仍是「${sc}」` : `，換成「${sc}」`}：${n} 句${first ? `從「${first}」接下去` : ""}，${d.energy > earlier.energy + 0.05 ? "比上一段主歌亮一點" : "和上一段主歌一樣收著"}。`;
       }
-      if (prog) return `${n} 句主歌${first ? `從「${first}」說起` : ""}（${move}），「${sc}」退到字的另一側、小小地站著，字小、放在主唱旁邊，不擋 IMAG。`;
+      if (prog) return `${n} 句主歌${first ? `從「${first}」說起` : ""}（${move}），「${sc}」退後、小小地站著，字小、放在主唱旁邊，不擋 IMAG。`;
       return `${n} 句主歌${first ? `從「${first}」說起` : ""}，「${sc}」壓在${d.energy < 0.45 ? "低" : "中低"}亮度（${move}），字小、放在主唱旁邊，不擋 IMAG。`;
     case "pre-chorus":
       return `導歌 ${n ? `${n} 句` : `${dur} 秒`}把張力往上推（${move}），「${sc}」一層層堆起來${next?.kind === "chorus" ? (prog ? "，形狀開始長大，留到副歌才打開" : `，先不放出副歌「${SCENES[next.scene].label}」的顏色`) : ""}。`;

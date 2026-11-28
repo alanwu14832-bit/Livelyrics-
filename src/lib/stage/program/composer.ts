@@ -1073,8 +1073,8 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float inB = step(0.07, fx) * step(fx, 0.93) * step(uv.y, hgt) * step(floorY, uv.y);
   vec3 col = mix(uBg * 0.8, uBg * 1.1, uv.y);
   float away = 1.0 - 0.9 * wordsMask(uv, 0.05);
-  float glow = smoothstep(1.0, 0.0, (uv.y - floorY) * 1.25) * (0.2 + 0.8 * openT) * (0.7 + 0.3 * light);
-  col = mix(col, inkOf(mix(uPri, uAcc, 0.45 + 0.4 * uv.y)) * (0.5 + 0.35 * openT * (1.0 - smoothstep(0.0, 0.5, uv.y - floorY))), sat(glow) * away);
+  float glow = smoothstep(1.0, 0.0, (uv.y - floorY) * 1.25) * (0.45 + 0.55 * openT) * (0.75 + 0.25 * light) * mix(0.25 + 0.75 * exp(-pow((uv.x - fu.x) * aspect() / 0.4, 2.0)), 1.0, openT);
+  col = mix(col, inkOf(mix(uPri, uAcc, 0.45 + 0.4 * uv.y)) * (0.62 + 0.3 * openT * (1.0 - smoothstep(0.0, 0.5, uv.y - floorY))), sat(glow) * away);
   vec3 body = uBg * 0.22 + uPri * 0.03;
   float wy = (uv.y - floorY) / 0.028;
   float wr = floor(wy);
@@ -1087,7 +1087,7 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   col = mix(col, wcol, inB * win * on * (1.0 - 0.9 * wordsMask(uv, 0.03)));
   col += mix(uPri, uAcc, 0.4) * exp(-abs(uv.y - hgt) * uRes.y * 0.35) * step(0.07, fx) * step(fx, 0.93) * step(0.05, prof) * 0.14 * (0.4 + 0.6 * openT);
   col = mix(col, uBg * 0.3, step(uv.y, floorY));
-  col += mix(uPri, uAcc, 0.5) * exp(-abs(uv.y - floorY) * uRes.y * 0.2) * 0.1 * (0.4 + openT);
+  col += mix(uPri, uAcc, 0.5) * exp(-abs(uv.y - floorY) * uRes.y * 0.2) * 0.2 * (0.6 + openT);
   return col;
 }`,
       };
@@ -1324,7 +1324,7 @@ function sectionStates(input: ComposerInput, choice: ComposerChoice, r: () => nu
           : s.kind === "bridge"
             ? `橋段換一個規則：${FORM_LABELS[choice.form]}變形`
             : s.kind === "verse"
-              ? "畫面退後，形狀小小地站在另一側"
+              ? "畫面退後，形狀退後、小小地站著"
               : s.kind === "pre-chorus"
                 ? "光慢慢打開，形狀開始長大"
                 : "只留一點點光";

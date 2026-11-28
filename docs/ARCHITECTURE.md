@@ -2106,6 +2106,13 @@ isolation (COOP / COEP) would let ONNX Runtime use threads: the obvious next spe
 - **Leftovers**: a pop live cue says 高潮 where the section is a climax-only 「高潮」 (not 「副歌整行提前出現」); a dark
   song's chorus relation is `plain` (the emo 「鮮血染紅這面牆」 first column was half hidden behind a slab, which is why it
   read faint) and a whisper is never under `WHISPER_FLOOR` (0.62) of the line's body size.
+- **What the e2e saw**: an intro frame of the new forms was nearly black (`e2e-scene`: no pixel above sum 90), so the
+  quiet states keep a visible floor (skyline's sky glow and floor sheen, the crowd's stage light, the dust cloud), and the
+  brightest part of a chorus uses the accent / highlight pigment (`inkOf(uAcc)`, `uPal4`), never white. `e2e-type`'s
+  「bright」 block (a 64 × 36 block summing r+g+b > 450 — a near-white highlight) became 330 (≈ luma 0.43): since round 28 the
+  wall lights an area in palette colour (~ luma 0.5–0.75), and which form a song gets depends on its project id.
+  The verse sentences no longer say 「退到字的另一側」 (a layout may stand at an edge, high up or across the frame).
+  Not done: a typographic-pattern form (see above); the concept sentence does not name the verse layout.
 
 ### Cloud mode (Vercel)
 
