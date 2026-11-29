@@ -10,7 +10,7 @@ import { AppHeader, Banner, Button, Disclosure, EmptyState, Skeleton, SkeletonGr
 import { ExportIcon, FileTextIcon, MonitorPlayIcon, PencilSimpleIcon, SparkleIcon, SwatchesIcon, TextAaIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { api, type ProcessRequest } from "@/lib/api-client";
 import { retryFrom } from "@/lib/process-runner";
-import type { PipelineEvent, Project } from "@/lib/types";
+import type { Asset, PipelineEvent, Project } from "@/lib/types";
 import { validPalette } from "@/components/home/ProjectArt";
 import { ProjectHeading } from "@/components/home/ProjectHeading";
 import { NOT_FOUND_HEADER_TITLE, ProjectNotFound } from "@/components/home/ProjectNotFound";
@@ -22,6 +22,7 @@ import { isNearlySilent, SILENT_DETAIL, SILENT_TITLE } from "@/lib/silence";
 import { AssetLibrary } from "@/components/assets/AssetLibrary";
 import { DirectionsSection } from "@/components/directions/DirectionsPanel";
 import { ManualClaudeSheet } from "@/components/manual/ManualClaudeSheet";
+import { AiBackgrounds } from "./AiBackgrounds";
 import { KeyVisualSummary } from "./KeyVisualSummary";
 import {
   applyEvents,
@@ -78,14 +79,19 @@ export function ProcessClient({
   steps,
   instruction,
   initial,
+  aiBackgroundsEnabled = false,
 }: {
   id: string;
   run: boolean;
   steps?: ProcessStep[];
   instruction?: string;
   initial?: ProcessHeaderInfo | null;
+  aiBackgroundsEnabled?: boolean;
 }) {
   const [project, setProject] = useState<Project | null>(null);
+  const refreshBackgroundAssets = useCallback((assets: Asset[]) => {
+    setProject((p) => p && JSON.stringify(p.assets) !== JSON.stringify(assets) ? { ...p, assets } : p);
+  }, []);
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [runState, setRunState] = useState<RunState>(initialRunState);
   const [lastRequest, setLastRequest] = useState<ProcessRequest | null>(null);
@@ -568,6 +574,10 @@ export function ProcessClient({
               reveal={showDone}
               scene={{ disabled: running, offline, onRegenerate: (instruction) => execute({ steps: ["scene"], instruction: instruction || undefined }), onProject: setProject }}
             />
+          )}
+
+          {aiBackgroundsEnabled && !running && project.plan && (
+            <AiBackgrounds id={project.id} onAssets={refreshBackgroundAssets} />
           )}
 
           {!hasDirections && showSummary && directions}

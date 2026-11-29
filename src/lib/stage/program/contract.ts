@@ -12,6 +12,7 @@
 // GLSL ES 1.00 / 3.00 common subset (WebGL2 with the WebGL1 fallback): constant loop bounds, no
 // arrays of uniforms, no round() / tanh(), no bit operations, no derivatives.
 
+import { WORDS_MASK } from "../scenes/words-mask";
 import { SECTION_KINDS, TYPE_RELATIONS } from "../../schema";
 import type { SectionKind, TypeRelation } from "../../types";
 
@@ -297,14 +298,7 @@ float zoneMask(vec2 uv, float soft) {
   return a.x * a.y * b.x * b.y;
 }
 vec2 zoneCenter() { return 0.5 * (uZone.xy + uZone.zw); }
-float wordsMask(vec2 uv, float soft) {
-  if (uTypeAmt < 0.002 || uTypeBox.z <= uTypeBox.x || uTypeBox.w <= uTypeBox.y) return 0.0;
-  vec2 lo = uTypeBox.xy - 0.02;
-  vec2 hi = uTypeBox.zw + 0.02;
-  vec2 a = smoothstep(lo - soft, lo + soft, uv);
-  vec2 b = 1.0 - smoothstep(hi - soft, hi + soft, uv);
-  return a.x * a.y * b.x * b.y * uTypeAmt;
-}
+${WORDS_MASK}
 float typeMask(vec2 uv) {
   vec4 t = TEX(uType, clamp(uv, 0.0, 1.0));
   return max(max(t.r, t.g), t.b) * uTypeAmt;

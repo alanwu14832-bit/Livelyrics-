@@ -15,6 +15,7 @@ import { StageRenderer, type GridReadback, type MediaDraw, type MediaLayerDraw, 
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { placementBox, writingModeFor } from "@/lib/stage/lyrics/layout";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo, type MediaLayerState } from "@/lib/stage/media/model";
+import { backgroundAt, backgroundDraw, stageBackgrounds } from "@/lib/stage/media/background";
 import { isVideoAsset, mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
 import { DEFAULT_OUTPUT, outputAspect, renderSize } from "@/lib/output";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
@@ -158,6 +159,7 @@ export class StageEngine {
   private assetsRef: unknown = undefined;
   private bandAssetsRef: unknown = undefined;
   private assets: Asset[] = [];
+  private backgrounds: Asset[] = [];
   private mediaKey = "";
   private lyricAmt = 0;
   private frozenAt: number | null = null;
@@ -310,10 +312,12 @@ export class StageEngine {
     if (raw !== this.assetsRef || project.bandAssets !== this.bandAssetsRef) {
       this.assetsRef = raw;
       this.bandAssetsRef = project.bandAssets;
+      this.backgrounds = stageBackgrounds(project);
       this.assets = stageAssets(project);
       this.assetMap = new Map(this.assets.map((a) => [a.id, a]));
     }
-    const assets = this.assets;
+    for (const background of this.backgrounds) used.add(background.id);
+    const assets = [...this.assets, ...this.backgrounds];
     const key = `${project.id}|${project.bandId ?? ""}|${assets.map((a) => `${a.id}:${a.file}:${a.scope ?? ""}`).join(",")}|${[...used].sort().join(",")}`;
     if (key === this.mediaKey) return;
     this.mediaKey = key;
@@ -810,6 +814,13 @@ export class StageEngine {
           this.errors++;
           if (this.errors <= 3) console.error("[Livelyrics] 素材圖層錯誤：", e);
         }
+        const backdrop = limiter && safety.flashLimit ? backgroundAt(this.backgrounds, this.frozenAt ?? t, project.meta.duration || project.analysis?.duration || 0) : null;
+        const box = backdrop && this.presence.showing ? (this.typeMode ? this.type.textBounds(this.output) : this.lyrics.textBounds()) : null;
+        const bgBox = backdrop ? mediaLyricBox(box, this.presence.showing, this.presence.style, lyricLook, this.output.lyricSafe, outputAspect(this.output)) : null;
+        const background = backdrop && bgBox ? backgroundDraw(
+          backdrop, this.media.frame(backdrop, now), outputAspect(this.output), this.color(look.colorway[1]), this.color(look.colorway[2]),
+          bgBox, this.presence.showing ? 1 : 0,
+        ) : null;
         const alpha = limiter ? limiter.alphaFor(dt) : 1;
         const ok = r.render({
           current: this.slotDraw(df.current, audio),
@@ -818,6 +829,7 @@ export class StageEngine {
           transition: df.transition ? { ...df.transition, look: transitionLook(project.plan, look.sectionIndex, look.colorway) } : null,
           clock: this.clock,
           media,
+          background,
           safety: safety.on ? { soften: safety.soften, gain: safety.gain, alpha, measure: limiter ? { ...grid, sync: false } : null } : null,
           type: typeDraw ? { ...typeDraw, relation: pd ? pd.relation : 0 } : null,
         });

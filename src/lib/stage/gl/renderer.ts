@@ -129,6 +129,14 @@ export interface MediaDraw {
   lyricAmount: number;
 }
 
+export interface BackgroundDraw extends Pick<MediaLayerDraw, "key" | "source" | "version" | "width" | "height"> {
+  uv: { sx: number; sy: number };
+  primary: RGB;
+  accent: RGB;
+  lyricBox: [number, number, number, number];
+  lyricAmount: number;
+}
+
 /** LED 安全模式 (phase 3): the final safety pass of the frame (see src/lib/stage/scenes/safety.ts). */
 export interface SafetyDraw {
   /** 0..1 highlight soften */
@@ -211,6 +219,7 @@ export interface RenderRequest {
   clock: number;
   /** band media over the scene (null / no layers = scene only) */
   media?: MediaDraw | null;
+  background?: BackgroundDraw | null;
   /** LED 安全模式: soften, flash low-pass and brightness cap as a final pass (null = off) */
   safety?: SafetyDraw | null;
   /** the type layer (字體藝術), composited before the safety pass; null = none */
@@ -747,7 +756,7 @@ export class StageRenderer {
   }
 
   /** Upload (or refresh) a media layer's texture; null when it cannot be used this frame. */
-  private mediaTexture(layer: MediaLayerDraw, unit: number): MediaTexture | null {
+  private mediaTexture(layer: Pick<MediaLayerDraw, "key" | "source" | "version" | "width" | "height" | "hold">, unit: number): MediaTexture | null {
     const gl = this.gl;
     const src = layer.source;
     if (!src || !(layer.width > 0) || !(layer.height > 0)) return null;
@@ -1029,7 +1038,10 @@ export class StageRenderer {
   /** Scene (+ transition), media and the type layer into `dest` (null = the screen). */
   private renderLayers(req: RenderRequest, dest: Target | null): boolean {
     const layers = (req.media?.layers ?? []).filter((l) => l.weight > 0.001 && l.source).slice(0, 2);
-    const mediaProg = layers.length ? this.mediaProgram() : null;
+    // The image can only reach the safety input framebuffer with an active flash detector.
+    const background = dest && req.safety?.measure && req.background?.source ? req.background : null;
+    const bgTex = background ? this.mediaTexture(background, 7) : null;
+    const mediaProg = layers.length || bgTex ? this.mediaProgram() : null;
     const type = req.type && req.type.alpha > 0.001 ? req.type : null;
     const typeProg = type ? this.typeProgram() : null;
     const under = typeProg?.program ? this.target(6) : null;
@@ -1041,7 +1053,7 @@ export class StageRenderer {
     // without the media pass (no layers, still compiling, no FBO) the scene goes straight on
     if (sceneTarget && mediaProg?.program) {
       this.drawSceneLayer(req, sceneTarget);
-      this.drawMedia(mediaProg, sceneTarget, layers, req.media!, out);
+      this.drawMedia(mediaProg, sceneTarget, layers, req.media, background, bgTex, out);
     } else this.drawSceneLayer(req, out);
     // the legibility guarantee aims at the contrast after the safety pass (its soften and cap)
     if (under && typeProg && type) this.drawType(typeProg, under, type, dest, false, req.safety?.soften ?? 0, req.safety?.gain ?? 1);
@@ -1499,7 +1511,10 @@ export class StageRenderer {
     gl.activeTexture(gl.TEXTURE0);
   }
 
-  private drawMedia(entry: ProgramEntry, scene: Target, layers: MediaLayerDraw[], media: MediaDraw, dest: Target | null = null) {
+  private drawMedia(
+    entry: ProgramEntry, scene: Target, layers: MediaLayerDraw[], media: MediaDraw | null | undefined,
+    background: BackgroundDraw | null, bgTex: MediaTexture | null, dest: Target | null,
+  ) {
     const gl = this.gl;
     const texA = layers[0] ? this.mediaTexture(layers[0], 4) : null;
     const texB = layers[1] ? this.mediaTexture(layers[1], 5) : null;
@@ -1531,10 +1546,22 @@ export class StageRenderer {
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, scene.tex);
     i1("uScene", 3);
-    f1("uTime", media.time);
-    const box = media.lyricBox;
-    f4("uLyricBox", box[0], box[1], box[2], box[3]);
-    f1("uLyricAmt", media.lyricAmount);
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D, bgTex?.tex ?? scene.tex);
+    i1("uBackground", 7);
+    f1("uBackgroundOn", background && bgTex ? 1 : 0);
+    if (background && bgTex) {
+      f2("uBackgroundScale", background.uv.sx, background.uv.sy);
+      f3("uBackgroundPrimary", background.primary);
+      f3("uBackgroundAccent", background.accent);
+      f4("uTypeBox", ...background.lyricBox);
+      f1("uTypeAmt", background.lyricAmount);
+    }
+    if (media) {
+      f1("uTime", media.time);
+      f4("uLyricBox", ...media.lyricBox);
+      f1("uLyricAmt", media.lyricAmount);
+    }
     const set = (suffix: "A" | "B", layer: MediaLayerDraw | undefined, tex: MediaTexture | null, unit: number) => {
       i1(`uTex${suffix}`, unit);
       if (!layer || !tex) {
@@ -1559,7 +1586,7 @@ export class StageRenderer {
     set("A", layers[0], texA, 4);
     set("B", layers[1], texB, 5);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    for (const unit of [3, 4, 5]) {
+    for (const unit of [3, 4, 5, 7]) {
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, null);
     }
