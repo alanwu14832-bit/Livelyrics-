@@ -4,7 +4,7 @@
 // page, and seeked to the position the media model asks for whenever they drift by more than
 // ~80 ms. Nothing here throws: a missing or broken asset simply has no source (no layer).
 
-import { assetFileUrl } from "@/lib/asset-scope";
+import { stageAssetFileUrl } from "@/lib/asset-scope";
 import { needsSeek } from "@/lib/stage/media/model";
 import type { Asset, Project } from "@/lib/types";
 
@@ -88,7 +88,7 @@ export class MediaSources {
   }
 
   private url(asset: Asset): string {
-    return assetFileUrl({ id: this.projectId, bandId: this.bandId }, asset);
+    return stageAssetFileUrl({ id: this.projectId, bandId: this.bandId }, asset);
   }
 
   private loadImage(asset: Asset) {

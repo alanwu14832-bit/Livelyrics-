@@ -379,7 +379,7 @@ if (require.main === module) {
         swapped = { id, plan };
         if (program) await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { ...program, source: PROBE_PROGRAM, title: "灰階探針" } } });
         else await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { version: 1, engine: "manual", title: "灰階探針", concept: "", source: PROBE_PROGRAM, sections: [], enabled: true } } });
-        for (const l of lines) probes.set(l.index, await grab(id, momentOf(l)));
+        for (const l of lines) probes.set(l.index, await grab(id, momentOf(l), "&background=0"));
       } finally {
         await restore();
       }

@@ -6,6 +6,7 @@
 // Ids are unique across both lists (the server checks new ids against both); if a hand-edited file
 // ever repeats one, the project's own asset wins.
 
+import { isAiBackground } from "./ai-background";
 import type { Asset, Project } from "./types";
 import { stageCollected } from "./visuals";
 
@@ -28,7 +29,7 @@ export function asBandAssets(assets: readonly Asset[] | null | undefined): Asset
  */
 export function stageAssets(project: (Pick<Project, "assets" | "bandAssets"> & Partial<Pick<Project, "collected">>) | null | undefined): Asset[] {
   if (!project) return [];
-  const uploaded = Array.isArray(project.assets) ? project.assets.filter((a) => a && typeof a.id === "string") : [];
+  const uploaded = Array.isArray(project.assets) ? project.assets.filter((a) => a && typeof a.id === "string" && !isAiBackground(a)) : [];
   const own = [...uploaded, ...stageCollected(Array.isArray(project.collected) ? project.collected : []).filter((a) => a && typeof a.id === "string" && !uploaded.some((u) => u.id === a.id))];
   const seen = new Set(own.map((a) => a.id));
   const out: Asset[] = own.map((a) => (a.scope === "band" ? { ...a, scope: "project" as const } : a));
@@ -50,4 +51,10 @@ export function resolveAsset(project: (Pick<Project, "assets" | "bandAssets"> & 
 export function assetFileUrl(project: Pick<Project, "id" | "bandId">, asset: Pick<Asset, "id" | "scope">): string {
   if (asset.scope === "band" && project.bandId) return bandAssetUrl(project.bandId, asset.id);
   return projectAssetUrl(project.id, asset.id);
+}
+
+/** Background textures are only served to the stage when AI background generation is enabled. */
+export function stageAssetFileUrl(project: Pick<Project, "id" | "bandId">, asset: Asset): string {
+  const url = assetFileUrl(project, asset);
+  return isAiBackground(asset) ? `${url}?ai-background=1` : url;
 }

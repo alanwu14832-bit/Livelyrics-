@@ -26,6 +26,7 @@ function one(sp: SearchParams, key: string): string | undefined {
  *   &t=<seconds>&play=0|1&cw=<colorway id>&chrome=0|1&guides=0|1&tp=0|1
  *   &gl=1 (force WebGL1) &aq=0 (no adaptive resolution) &intensity=&scale=&blackout=1&freeze=1&lyrics=0
  *   &slowmo=<1..20> (slow-motion section transitions for inspection)
+ *   &background=0 (hide generated background stills for comparison and the grey legibility probe)
  *   &safe=0 (LED 安全模式 off: the designed flash / bloom transitions, full brightness)
  *   字體藝術: &project=<id> (a stored project) &voice=mv-card|title-sequence|ink|glitch
  *   &aspect=16:9|32:9|9:16 (the output canvas) &gen=<n> (another draw of the voice's rules)
@@ -52,6 +53,7 @@ export default async function StageLabPage({ searchParams }: { searchParams: Pro
     lyrics: one(sp, "lyrics"),
     slowmo: one(sp, "slowmo"),
     safe: one(sp, "safe"),
+    background: one(sp, "background"),
     project: one(sp, "project"),
     voice: one(sp, "voice"),
     aspect: one(sp, "aspect"),

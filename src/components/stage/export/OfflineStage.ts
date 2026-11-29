@@ -29,6 +29,7 @@ import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
 import { StageRenderer, type MediaDraw, type MediaLayerDraw, type ProgramDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
+import { backgroundAt, backgroundDraw, stageBackgrounds } from "@/lib/stage/media/background";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo } from "@/lib/stage/media/model";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
 import { beatIndexAt, buildSceneClock, offlineSceneFrame, type OfflineSceneFrame, type SceneClock } from "@/lib/stage/offline";
@@ -180,6 +181,7 @@ export class OfflineStage {
   private clock: SceneClock;
   private typography: StageTypography;
   private assetMap: Map<string, Asset>;
+  private backgrounds: Asset[];
   private colorCache = new Map<string, RGB>();
   private seed: number;
   private lastT: number | null = null;
@@ -242,6 +244,7 @@ export class OfflineStage {
     this.painter = new LyricPainter(this.lyrics.root, this.cjkFamily);
 
     this.assetMap = new Map(stageAssets(project).map((a) => [a.id, a]));
+    this.backgrounds = stageBackgrounds(project);
     this.seed = (hashString(project.id || "stage") % 1000) / 37;
     this.clock = buildSceneClock(project);
     let maxTex = 4096;
@@ -342,7 +345,9 @@ export class OfflineStage {
     // media
     const used = new Set<string>();
     for (const s of project.plan?.sections ?? []) if (s?.media?.assetId && this.assetMap.has(s.media.assetId)) used.add(s.media.assetId);
-    const failed = await this.media.load(project, [...this.assetMap.values()], used);
+    const backgrounds = this.limiter && this.safety.flashLimit ? this.backgrounds : [];
+    for (const background of backgrounds) used.add(background.id);
+    const failed = await this.media.load(project, [...this.assetMap.values(), ...backgrounds], used);
     if (failed.length) warnings.push(`素材無法解碼，將不會出現在影片中：${failed.join("、")}`);
 
     // shaders: compile everything the plan needs now (the live stage compiles lazily)
@@ -475,6 +480,14 @@ export class OfflineStage {
     const typeDraw = this.typeMode && chain === 0 && this.typeDraw ? { ...this.typeDraw, relation: pd ? pd.relation : 0 } : null;
     // the background variant (chain 1) has no lyric: the program sees no type mask either
     const noType = (d: ProgramDraw | null) => (d && chain === 1 ? { ...d, typeAmt: 0 } : d);
+    const backdrop = limiter && s.flashLimit ? backgroundAt(this.backgrounds, t, this.project.meta.duration || this.project.analysis?.duration || 0) : null;
+    const box = backdrop && chain === 0 ? (this.typeMode ? this.type.textBounds(this.output) : this.lyrics.textBounds()) : null;
+    const lyricsOn = chain === 0 && this.lyricAmt > 0.001;
+    const bgBox = backdrop ? mediaLyricBox(box, lyricsOn, frame.lyricLook.lyricStyle, frame.lyricLook, this.output.lyricSafe, outputAspect(this.output)) : null;
+    const background = backdrop && bgBox ? backgroundDraw(
+      backdrop, await this.media.frame(backdrop, 0), outputAspect(this.output), this.color(frame.look.colorway[1]), this.color(frame.look.colorway[2]),
+      bgBox, lyricsOn ? 1 : 0,
+    ) : null;
     const pacer = this.pacer;
     const ok = r.render({
       current: { ...this.slotDraw(frame.current, audio, t, beatIndex), program: noType(pd) },
@@ -482,6 +495,7 @@ export class OfflineStage {
       transition: frame.transition ? { ...frame.transition, look: transitionLook(this.project.plan, frame.look.sectionIndex, frame.look.colorway) } : null,
       clock: t % 3600,
       media,
+      background,
       // paced (the preview): the grid comes back through the fenced read, waited for off the main thread
       safety: s.on ? { soften: s.soften, gain: s.gain, alpha: limiter ? null : 1, measure: limiter ? { ...this.grid, sync: !pacer } : null, chain } : null,
       type: typeDraw,

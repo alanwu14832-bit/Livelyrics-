@@ -2114,6 +2114,13 @@ isolation (COOP / COEP) would let ONNX Runtime use threads: the obvious next spe
   The verse sentences no longer say 「退到字的另一側」 (a layout may stand at an edge, high up or across the frame).
   Not done: a typographic-pattern form (see above); the concept sentence does not name the verse layout.
 
+### AI 背景圖（選用）
+
+- 設計總覽在伺服器配置 `GEMINI_API_KEY` 或 `OPENAI_API_KEY` 後才顯示張數和生成按鈕。兩者皆有時優先使用 Gemini。只有操作者按下按鈕才呼叫 REST API。離線設計器使用相同的規則，從曲風、歌詞意象分類與已定案的 OKLCH 色票組出英文提示。圖片服務只收到摘要與色票。
+- `/api/projects/[id]/ai-backgrounds` GET 回傳張數與工作狀態，POST 的 `target` 是預計累計生成的張數，最高三張。兩種儲存模式都透過專案的原子更新取得工作鎖。每成功一張立即儲存，重送相同目標會重用結果。刪除圖片不回補生成額度。單次請求最多 37 秒，只有服務明確回應限流且要求短暫等待時才重試一次。路由上限為 270 秒。
+- 回傳的 JPEG／PNG 沿用素材驗證、專案素材路徑及本機／Blob store，來源標籤固定為「AI 生成」。專案文件額外保留選用的 `aiBackgroundGeneration` 計數與工作鎖，舊檔可直接載入。圖片仍可在素材庫瀏覽、重新命名或刪除。
+- 現場與匯出按歌曲進度選圖。共用 WebGL 合成器把色票調過且限亮的圖片放進暗部，使用既有 `wordsMask` 避讓當前歌詞，然後送進既有 LED 亮度及閃爍處理。安全處理不可用、關閉閃爍限制、設定未啟用或圖片尚未可用時，舞台繼續繪製原來的場景。舞台實驗室的 `background=0` 用於前後比較與灰階可讀性探針。
+
 ### Cloud mode (Vercel)
 
 Vercel functions have a read-only, ephemeral filesystem (except `/tmp`), no shared memory between

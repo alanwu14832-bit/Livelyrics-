@@ -14,6 +14,7 @@ import { FilmStripIcon, ImageIcon, ImagesIcon, SparkleIcon, TrashIcon, UploadSim
 import { api, type AssetOwner } from "@/lib/api-client";
 import { ASSET_ACCEPT, ASSET_FORMATS_LABEL, ASSET_KIND_LABELS, MAX_ASSET_BYTES, formatBytes, formatDuration, isVideoAsset, sanitizeTags } from "@/lib/assets";
 import { looksLikeMedia, probeMedia } from "@/lib/media-probe";
+import { AI_BACKGROUND_TAG, isAiBackground } from "@/lib/ai-background";
 import type { Asset, DesignPlan } from "@/lib/types";
 
 interface Upload {
@@ -113,7 +114,7 @@ function AssetCard({ owner, asset, onOpen, compact }: { owner: AssetOwner; asset
           <span className={cx("truncate font-medium text-label", compact ? "text-c-body" : "text-[13px] leading-[18px]")}>{asset.name}</span>
           <span className="flex min-w-0 items-center gap-1 text-[12px] leading-4 text-label-2">
             <KindIcon asset={asset} />
-            <span className="shrink-0">{ASSET_KIND_LABELS[asset.kind]}</span>
+            <span className="shrink-0">{isAiBackground(asset) ? AI_BACKGROUND_TAG : ASSET_KIND_LABELS[asset.kind]}</span>
             <span className="truncate tabular">
               {asset.width} × {asset.height}
             </span>
@@ -152,7 +153,7 @@ function EditSheet({
     setShown(asset);
     setName(asset.name);
     setNote(asset.note ?? "");
-    setTags((asset.tags ?? []).join("、"));
+    setTags((asset.tags ?? []).filter((tag) => tag !== AI_BACKGROUND_TAG).join("、"));
     setKind(asset.kind === "logo" ? "logo" : "image");
     setError(null);
     setSaving(false);
@@ -160,6 +161,7 @@ function EditSheet({
 
   const a = asset ?? shown;
   const video = a ? isVideoAsset(a) : false;
+  const background = a && isAiBackground(a);
 
   const save = async () => {
     if (!a) return;
@@ -170,7 +172,7 @@ function EditSheet({
         name,
         note: note.trim() ? note : null,
         tags: sanitizeTags(tags) ?? null,
-        ...(video ? {} : { kind }),
+        ...(video || background ? {} : { kind }),
       });
       onSaved(res.assets);
       onClose();
@@ -199,14 +201,14 @@ function EditSheet({
             <Thumb owner={owner} asset={a} className="absolute inset-0 size-full" />
           </div>
           <p className="-mt-3 text-[12px] leading-4 text-label-2 tabular">
-            {ASSET_KIND_LABELS[a.kind]}，{a.width} × {a.height}
+            {background ? AI_BACKGROUND_TAG : ASSET_KIND_LABELS[a.kind]}，{a.width} × {a.height}
             {a.duration ? `，${formatDuration(a.duration)}` : ""}，{formatBytes(a.bytes)}
           </p>
           <label className="flex flex-col gap-1.5" htmlFor={nameId}>
             <span className="text-[13px] leading-5 text-label-2">名稱</span>
             <TextField id={nameId} size="lg" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
           </label>
-          {!video && (
+          {!video && !background && (
             <div className="flex flex-col gap-1.5">
               <span className="text-[13px] leading-5 text-label-2">種類</span>
               <SegmentedControl
