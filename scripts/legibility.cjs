@@ -342,6 +342,13 @@ if (require.main === module) {
       await p
         .waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-program") === "ready", null, { timeout: 60000 })
         .catch(() => {});
+      // round 30: a song with AI 背景圖 — wait until a frame has drawn the still (absent: no stills on stage)
+      await p
+        .waitForFunction(() => {
+          const flag = document.querySelector("[data-stage-background]")?.getAttribute("data-stage-background");
+          return flag == null || flag === "on";
+        }, null, { timeout: 8000 })
+        .catch(() => {});
       await p.waitForTimeout(2500);
       const info = await p.evaluate(() => {
         const el = document.querySelector("[data-type-layer]");

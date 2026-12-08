@@ -8,6 +8,10 @@
 //
 // (AI_BACKGROUND_TEST_BASE_URL is accepted only on localhost / 127.0.0.1 / ::1.)
 //
+// IMAGE_STUB_STILL=busy answers a hostile still instead (for scripts/legibility.cjs with a still on
+// stage): a photo-like frame with fine high-frequency detail and bright shapes everywhere, the
+// lyric zone included — what a real generated image may hold despite the prompt.
+//
 // Each request takes the next scripted answer, else an image:
 //   POST /__stub/queue  ["model-404", "invalid-400", "rate-429", "billing-429", "no-image", "safety", "image"]
 //   GET  /__stub/log    the requests seen: { path, model, aspectRatio, imageSize, thinking, key, prompt }
@@ -65,6 +69,10 @@ function stillPng(width, height) {
       raw[i + 2] = Math.min(255, Math.round(base * 1.4 + glow * 170));
     }
   }
+  return png(width, height, raw);
+}
+
+function png(width, height, raw) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
@@ -78,20 +86,73 @@ function stillPng(width, height) {
   ]);
 }
 
+/**
+ * A hostile still: mid-grey ground with per-pixel noise and fine stripes (high-frequency detail),
+ * many near-white discs and bright bars spread over the whole frame, the centre and the lower third
+ * included. Deterministic.
+ */
+function busyPng(width, height) {
+  let seed = 0x9e3779b9;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const discs = [];
+  for (let i = 0; i < 90; i++) {
+    discs.push({ x: rand() * width, y: rand() * height, r: (0.01 + rand() * 0.06) * Math.min(width, height), hue: rand() });
+  }
+  const bars = [];
+  for (let i = 0; i < 14; i++) bars.push({ y: rand() * height, h: 2 + rand() * 10, x0: rand() * width * 0.5, x1: width * (0.5 + rand() * 0.5) });
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * (width * 3 + 1);
+    raw[row] = 0;
+    for (let x = 0; x < width; x++) {
+      const noise = (rand() - 0.5) * 120;
+      const stripes = 45 * Math.sin(x * 1.3) * Math.sin(y * 0.9);
+      let r = 90 + 40 * Math.sin(x / 97 + y / 61) + noise + stripes;
+      let g = 80 + 40 * Math.sin(x / 71 - y / 83) + noise + stripes;
+      let b = 100 + 40 * Math.cos(x / 53 + y / 89) + noise + stripes;
+      for (const d of discs) {
+        const dx = x - d.x;
+        const dy = y - d.y;
+        if (dx * dx + dy * dy < d.r * d.r) {
+          r = 225 + 30 * d.hue;
+          g = 235;
+          b = 255 - 30 * d.hue;
+        }
+      }
+      for (const bar of bars) if (y >= bar.y && y < bar.y + bar.h && x >= bar.x0 && x < bar.x1) r = g = b = 255;
+      const i = row + 1 + x * 3;
+      raw[i] = Math.max(0, Math.min(255, Math.round(r)));
+      raw[i + 1] = Math.max(0, Math.min(255, Math.round(g)));
+      raw[i + 2] = Math.max(0, Math.min(255, Math.round(b)));
+    }
+  }
+  return png(width, height, raw);
+}
+
 const SIZES = { "16:9": [1376, 768], "9:16": [768, 1376], "1:1": [1024, 1024] };
 const OPENAI_SIZES = { "1536x864": "16:9", "864x1536": "9:16", "1024x1024": "1:1" };
+const STILLS = { soft: stillPng, busy: busyPng };
 const cache = new Map();
-function stillFor(aspect) {
+function stillFor(aspect, kind = "soft") {
   const key = SIZES[aspect] ? aspect : "16:9";
-  if (!cache.has(key)) cache.set(key, stillPng(...SIZES[key]));
-  return cache.get(key);
+  const make = STILLS[kind] || stillPng;
+  const id = `${kind}:${key}`;
+  if (!cache.has(id)) cache.set(id, make(...SIZES[key]));
+  return cache.get(id);
 }
 
 // ---------------------------------------------------------------------------
 // the server
 // ---------------------------------------------------------------------------
 
-function createImageStub() {
+/** `still`: "soft" (default, a dark gradient with one disc) or "busy" (busyPng). */
+function createImageStub({ still = "soft" } = {}) {
   const queue = [];
   const log = [];
 
@@ -105,7 +166,7 @@ function createImageStub() {
   }
 
   function answer(res, kind, provider, aspect, model) {
-    const png = stillFor(aspect);
+    const png = stillFor(aspect, still);
     if (provider === "openai") {
       if (kind === "model-404") return send(res, 404, { error: { message: `The model \`${model}\` does not exist`, type: "invalid_request_error", param: null, code: "model_not_found" } });
       if (kind === "invalid-400") return send(res, 400, { error: { message: "Invalid size", type: "invalid_request_error", param: "size", code: "invalid_value" } });
@@ -189,7 +250,7 @@ function createImageStub() {
       queue.length = 0;
       log.length = 0;
     },
-    stillFor,
+    stillFor: (aspect) => stillFor(aspect, still),
     listen: (port) => new Promise((resolve, reject) => {
       server.once("error", reject);
       server.listen(port, "127.0.0.1", () => resolve(server));
@@ -198,11 +259,12 @@ function createImageStub() {
   };
 }
 
-module.exports = { createImageStub, stillPng, stillFor, crc32 };
+module.exports = { createImageStub, stillPng, busyPng, stillFor, crc32 };
 
 if (require.main === module) {
   const port = Number(process.env.IMAGE_STUB_PORT || 3456);
-  createImageStub()
+  const still = process.env.IMAGE_STUB_STILL === "busy" ? "busy" : "soft";
+  createImageStub({ still })
     .listen(port)
-    .then(() => console.log(`image stub on http://127.0.0.1:${port} (Gemini /v1beta/models/<id>:generateContent, OpenAI /v1/images/generations)`));
+    .then(() => console.log(`image stub (${still} still) on http://127.0.0.1:${port} (Gemini /v1beta/models/<id>:generateContent, OpenAI /v1/images/generations)`));
 }
