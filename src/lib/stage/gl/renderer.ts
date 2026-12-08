@@ -129,12 +129,19 @@ export interface MediaDraw {
   lyricAmount: number;
 }
 
+/** AI 背景圖: a generated still under the scene (src/lib/stage/media/background.ts builds it). */
 export interface BackgroundDraw extends Pick<MediaLayerDraw, "key" | "source" | "version" | "width" | "height"> {
+  /** cover-fit: texUV = (screenUV - 0.5) * scale + 0.5 */
   uv: { sx: number; sy: number };
+  /** the tint (the look's primary and accent) */
   primary: RGB;
   accent: RGB;
+  /** the words' clearance in screen uv (x0, y0, x1, y1; y up), already grown by the feather */
   lyricBox: [number, number, number, number];
+  /** 0..1 how much of the still the clearance takes out */
   lyricAmount: number;
+  /** 0..1 the still's opacity (blackout look, master intensity, fades); below 0.01 it is not drawn */
+  amount: number;
 }
 
 /** LED 安全模式 (phase 3): the final safety pass of the frame (see src/lib/stage/scenes/safety.ts). */
@@ -219,6 +226,7 @@ export interface RenderRequest {
   clock: number;
   /** band media over the scene (null / no layers = scene only) */
   media?: MediaDraw | null;
+  /** AI 背景圖 under the scene; drawn only into the measured LED-safety input (safety.measure) */
   background?: BackgroundDraw | null;
   /** LED 安全模式: soften, flash low-pass and brightness cap as a final pass (null = off) */
   safety?: SafetyDraw | null;
@@ -755,6 +763,23 @@ export class StageRenderer {
     }
   }
 
+  /**
+   * AI 背景圖: upload a still's texture (and its mipmaps) before its first draw, so a change of still
+   * does not pay for the upload on the frame it appears. Draws nothing.
+   */
+  preloadMedia(layer: Pick<MediaLayerDraw, "key" | "source" | "version" | "width" | "height">): boolean {
+    if (this.lost || this.disposed || this.gl.isContextLost()) return false;
+    const gl = this.gl;
+    try {
+      const t = this.mediaTexture(layer, 7);
+      return !!t;
+    } finally {
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+  }
+
   /** Upload (or refresh) a media layer's texture; null when it cannot be used this frame. */
   private mediaTexture(layer: Pick<MediaLayerDraw, "key" | "source" | "version" | "width" | "height" | "hold">, unit: number): MediaTexture | null {
     const gl = this.gl;
@@ -1039,7 +1064,7 @@ export class StageRenderer {
   private renderLayers(req: RenderRequest, dest: Target | null): boolean {
     const layers = (req.media?.layers ?? []).filter((l) => l.weight > 0.001 && l.source).slice(0, 2);
     // The image can only reach the safety input framebuffer with an active flash detector.
-    const background = dest && req.safety?.measure && req.background?.source ? req.background : null;
+    const background = dest && req.safety?.measure && req.background?.source && req.background.amount >= 0.01 ? req.background : null;
     const bgTex = background ? this.mediaTexture(background, 7) : null;
     const mediaProg = layers.length || bgTex ? this.mediaProgram() : null;
     const type = req.type && req.type.alpha > 0.001 ? req.type : null;
@@ -1556,6 +1581,7 @@ export class StageRenderer {
       f3("uBackgroundAccent", background.accent);
       f4("uTypeBox", ...background.lyricBox);
       f1("uTypeAmt", background.lyricAmount);
+      f1("uBackgroundAmt", Math.min(1, Math.max(0, background.amount)));
     }
     if (media) {
       f1("uTime", media.time);
