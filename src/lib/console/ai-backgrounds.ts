@@ -4,6 +4,7 @@
 // (src/lib/stage/media/background.ts); this file only describes it to the operator.
 
 import { isAiBackground } from "@/lib/ai-background";
+import { backgroundsCanShow } from "@/lib/stage/media/background";
 import { projectSafety } from "@/lib/stage/safety";
 import type { Asset, Project } from "@/lib/types";
 
@@ -14,13 +15,11 @@ export function aiStills(assets: readonly Asset[] | null | undefined): Asset[] {
 
 /**
  * Whether the stage, the preview and the export can show stills for these safety settings: only
- * through the LED safety pass with its flash limiter. The stage lane exports the same check as
- * `backgroundsCanShow(projectSafety(project))` from src/lib/stage/media/background.ts; swap this
- * one line for it once both are on one branch.
+ * through the LED safety pass with its flash limiter. The stage's own check, so the operator is told
+ * exactly what the projection does.
  */
 export function stillsCanShow(project: Pick<Project, "output"> | null | undefined): boolean {
-  const safety = projectSafety(project);
-  return safety.on && safety.flashLimit;
+  return backgroundsCanShow(projectSafety(project));
 }
 
 /** Why the stills cannot show right now: LED safety off, or only its flash limiter off. */
