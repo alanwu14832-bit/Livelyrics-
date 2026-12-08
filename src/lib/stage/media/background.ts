@@ -17,7 +17,7 @@
 //   fast and shrink slowly — and grown by the shader's feather, so full clearance covers the text
 //   box ± 0.02 (what scripts/legibility.cjs measures) whatever the image holds.
 
-import type { Asset, Project } from "@/lib/types";
+import type { Asset } from "@/lib/types";
 import { isAiBackground, isStageBackground, MAX_AI_BACKGROUNDS } from "@/lib/ai-background";
 import type { BackgroundDraw } from "../gl/renderer";
 import type { RGB } from "../color";
@@ -70,7 +70,7 @@ export function stageBackgrounds(project: { assets?: unknown } | null | undefine
 }
 
 /** Every generated still with its file and on/off state: part of the render caches' keys (key still, style frames). */
-export function backgroundsKey(project: Pick<Project, "assets"> | { assets?: unknown } | null | undefined): string {
+export function backgroundsKey(project: { assets?: unknown } | null | undefined): string {
   const list: unknown[] = project && Array.isArray(project.assets) ? project.assets : [];
   const parts: string[] = [];
   for (const raw of list) {
