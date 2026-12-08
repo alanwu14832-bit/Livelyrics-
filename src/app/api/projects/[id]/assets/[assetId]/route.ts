@@ -1,5 +1,3 @@
-import { isAiBackground } from "@/lib/ai-background";
-import { aiBackgroundEnabled } from "@/lib/server/ai-background-provider";
 import { isAssetId } from "@/lib/assets";
 import { patchAssetInList, readAssetPatch, serveAsset } from "@/lib/server/asset-routes";
 import { handle, HttpError, json, requireProjectId } from "@/lib/server/http";
@@ -25,17 +23,14 @@ async function serve(req: Request, ctx: Ctx, withBody: boolean): Promise<Respons
   // an uploaded asset, else a collected image on stage (研究找到的素材, phase 8: stageAssets serves it from here)
   const asset = project.assets.find((a) => a.id === assetId) ?? (project.collected ?? []).find((c) => c.id === assetId && c.use === "stage");
   if (!asset) throw new HttpError(404, "找不到素材");
-  const background = new URL(req.url).searchParams.has("ai-background");
-  if (background && (!isAiBackground(asset) || !aiBackgroundEnabled())) throw new HttpError(404, "找不到背景圖。");
-  const response = await serveAsset(req, assetFileOf(id, asset), asset, withBody);
-  if (background) response.headers.set("Cache-Control", "no-store");
-  return response;
+  // AI 背景圖 are served like every other asset, with or without an image key on the server
+  return serveAsset(req, assetFileOf(id, asset), asset, withBody);
 }
 
 export const GET = handle((req: Request, ctx: Ctx) => serve(req, ctx, true));
 export const HEAD = handle((req: Request, ctx: Ctx) => serve(req, ctx, false));
 
-/** { name?, note?, tags?, kind? } -> { asset, assets } */
+/** { name?, note?, tags?, kind?, stageOff? } -> { asset, assets } (stageOff: AI 背景圖 only) */
 export const PATCH = handle(async (req: Request, ctx: Ctx) => {
   const { id, assetId } = await ids(ctx);
   const existing = await getProject(id);

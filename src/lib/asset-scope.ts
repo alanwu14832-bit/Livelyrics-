@@ -53,8 +53,10 @@ export function assetFileUrl(project: Pick<Project, "id" | "bandId">, asset: Pic
   return projectAssetUrl(project.id, asset.id);
 }
 
-/** Background textures are only served to the stage when AI background generation is enabled. */
-export function stageAssetFileUrl(project: Pick<Project, "id" | "bandId">, asset: Asset): string {
-  const url = assetFileUrl(project, asset);
-  return isAiBackground(asset) ? `${url}?ai-background=1` : url;
+/**
+ * The URL the stage loads an asset's pixels from. AI 背景圖 use the same URL as every asset: a stored
+ * still keeps working when the server's image key is removed (generation is what the key gates).
+ */
+export function stageAssetFileUrl(project: Pick<Project, "id" | "bandId">, asset: Pick<Asset, "id" | "scope">): string {
+  return assetFileUrl(project, asset);
 }

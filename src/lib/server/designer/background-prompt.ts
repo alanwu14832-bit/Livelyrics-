@@ -1,6 +1,32 @@
-import type { Project } from "@/lib/types";
+// AI 背景圖: the image prompt for one still (English: image models follow it best).
+//
+// What the compositor does with the still decides what to ask for: it keeps only the still's
+// luminance, re-tints it with the section's colorway, caps it far below the lyrics and knocks it out
+// under the words (src/lib/stage/scenes/media.ts). So the prompt asks for clear tonal structure — a
+// near-black ground and a few soft light shapes — not for colour accuracy, and for an empty, dark
+// lyric zone.
+//
+//   motif     the wall's own form (the scene program's composer form) as the motif family, so the
+//             plate belongs to the same world; else the song's strongest imagery category; else a
+//             subject from the genre's palette family
+//   arc       still 1 / 2 / 3 = a calm establishing plate, a building plate, the peak plate, shaped by
+//             the energy of the part of the song it is shown in (the stage shows still k in the k-th
+//             third)
+//   colour    named in words from the section colorways of that part (role-correct: [ground, primary,
+//             accent]), never the lyric ink, never hex or OKLCH numbers
+//   shape     the output canvas: 16:9, 9:16 or square, with the composition written for it
+//
+// Privacy: only controlled imagery categories, genre names, style words and colour words leave the
+// server — never a lyric word, the title or the artist.
+
+import type { AiBackgroundShape } from "@/lib/ai-background";
+import { MAX_AI_BACKGROUNDS } from "@/lib/ai-background";
 import { hexToOklch } from "@/lib/stage/oklch";
+import { FORM_IDS, type FormId } from "@/lib/stage/program/composer";
+import { activeProgram } from "@/lib/stage/program/model";
+import type { Project, SectionDesign } from "@/lib/types";
 import { analyzeFindings } from "./findings";
+import { familyFor, type TargetFamilyId } from "./palette-targets";
 
 // Translate the controlled imagery categories, never the matched words or song title.
 const IMAGERY: Record<string, string> = {
@@ -22,38 +48,207 @@ const IMAGERY: Record<string, string> = {
   lonely: "an isolated silhouette", home: "a single lit window", world: "a layered horizon",
 };
 
-function describeColor(hex: string): string {
+/** The wall's composer form as a motif family (the plate is a softer view of the same world). */
+const FORM_MOTIF: Record<FormId, string> = {
+  horizon: "a low, wide horizon with one soft disc of light resting on it",
+  pillars: "a few tall standing stones, dark and backlit by a faint glow",
+  orbits: "faint tilted orbital arcs around one small point of light",
+  strata: "layered mountain ridges fading into haze, each ridge a shade lighter",
+  bars: "broad diagonal bands of soft light, like a printed poster seen in the dark",
+  brush: "one broad ink brushstroke dissolving into mist",
+  ribbons: "a few soft ribbons of light drifting through the dark",
+  threads: "thin threads of light falling slowly through the dark",
+  beams: "a few searchlight beams crossing through haze",
+  crowd: "hazy stage light rising from below the frame into smoke, no figures",
+  skyline: "a low, distant city skyline with a few lit windows",
+  dust: "a drifting cloud of fine glowing dust",
+  burst: "soft rays of light radiating from one point",
+};
+
+/** A subject from the genre's palette family, when neither a form nor an imagery category gives one. */
+const FAMILY_SUBJECT: Record<TargetFamilyId, string> = {
+  punk: "torn poster shapes caught in one harsh light",
+  citypop: "reflections of night light on a wet road",
+  folk: "a quiet field under a low, warm glow",
+  emo: "a single cold light deep in shadow",
+  pastel: "soft floating clouds of light",
+  steel: "cold haze drifting over distant structures",
+  neon: "neon haze and its blurred reflections",
+  indie: "a grainy window of light in a dark room",
+  forge: "smoke lit from below by embers",
+  velvet: "smoky light falling through velvet darkness",
+};
+
+/** Style words per palette family (controlled vocabulary). */
+const FAMILY_STYLE: Record<TargetFamilyId, string> = {
+  punk: "raw photocopied-poster grain, hard edges",
+  citypop: "1980s night-drive photograph, airbrushed gradients, fine grain",
+  folk: "warm analogue film photograph, soft natural haze",
+  emo: "cold, underexposed film still",
+  pastel: "dreamy soft focus, gentle bloom",
+  steel: "cold industrial haze, muted metal tones",
+  neon: "glossy neon-lit haze",
+  indie: "grainy 35mm film still",
+  forge: "heavy smoke and ember glow, dark metal",
+  velvet: "velvet darkness, warm smoky glow",
+};
+
+// ---------------------------------------------------------------------------
+// colour words (English, from the OKLCH values; the same thresholds as palette-targets colourWord)
+// ---------------------------------------------------------------------------
+
+const HUE_WORDS: Array<[number, string]> = [
+  [15, "rose"],
+  [40, "red"],
+  [65, "orange"],
+  [80, "amber"],
+  [105, "yellow"],
+  [135, "yellow-green"],
+  [170, "green"],
+  [200, "teal"],
+  [230, "cyan"],
+  [255, "sky blue"],
+  [280, "blue"],
+  [310, "violet"],
+  [345, "magenta"],
+  [361, "rose"],
+];
+
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/** "deep violet", "vivid magenta", "pale amber", "greyish blue", "near-black"… */
+export function colourWordEn(hex: string): string {
   const { L, C, H } = hexToOklch(hex);
-  return `${hex} (OKLCH ${L.toFixed(2)} ${C.toFixed(2)} ${Math.round(H)})`;
+  const base = (HUE_WORDS.find(([limit]) => H < limit) ?? HUE_WORDS[0])[1];
+  if (C < 0.012) return L < 0.3 ? "near-black" : L > 0.9 ? "near-white" : "grey";
+  if (C < 0.05) return `greyish ${base}`;
+  if (L < 0.4) return `deep ${base}`;
+  if (C >= 0.17) return `vivid ${base}`;
+  if (L >= 0.78 && C < 0.11) return `pale ${base}`;
+  if (L >= 0.78) return `bright ${base}`;
+  return base;
 }
 
-export function backgroundPrompt(project: Project, index: number): string {
+// ---------------------------------------------------------------------------
+// the part of the song a still is shown in
+// ---------------------------------------------------------------------------
+
+interface Window {
+  sections: Array<{ section: SectionDesign; weight: number }>;
+  energy: number;
+}
+
+function songDuration(project: Project): number {
+  const fromPlan = project.plan?.sections.at(-1)?.end ?? 0;
+  return project.analysis?.duration || project.meta?.duration || fromPlan || 0;
+}
+
+/** The sections overlapping the role's third of the song, weighted by overlap. */
+function windowOf(project: Project, role: number, fallbackEnergy: number): Window {
+  const duration = songDuration(project);
+  const sections = project.plan?.sections ?? [];
+  if (!(duration > 0) || !sections.length) return { sections: [], energy: fallbackEnergy };
+  const from = (role / MAX_AI_BACKGROUNDS) * duration;
+  const to = ((role + 1) / MAX_AI_BACKGROUNDS) * duration;
+  const out: Window["sections"] = [];
+  for (const section of sections) {
+    const weight = Math.min(to, section.end) - Math.max(from, section.start);
+    if (weight > 0) out.push({ section, weight });
+  }
+  const total = out.reduce((s, x) => s + x.weight, 0);
+  const energy = total > 0 ? out.reduce((s, x) => s + (Number.isFinite(x.section.energy) ? x.section.energy : fallbackEnergy) * x.weight, 0) / total : fallbackEnergy;
+  return { sections: out, energy };
+}
+
+const lightness = (hex: string) => hexToOklch(hex).L;
+
+/** Ground, subject and accent colours, by role: the window's dominant colorway, else the palette's roles. */
+function coloursFor(project: Project, window: Window): { ground: string; primary: string; accent: string } {
+  const palette = (project.plan?.keyVisual.palette ?? []).filter((p) => HEX.test(p.hex));
+  const lyricInks = new Set<string>([
+    ...palette.filter((p) => /歌詞|lyric/i.test(p.role)).map((p) => p.hex.toLowerCase()),
+    ...window.sections.map((x) => x.section.lyricColor?.toLowerCase()).filter((h): h is string => !!h),
+  ]);
+  const usable = (hex: string | undefined): hex is string => !!hex && HEX.test(hex) && !lyricInks.has(hex.toLowerCase()) && lightness(hex) <= 0.85;
+  const byRole = (pattern: RegExp) => palette.find((p) => pattern.test(p.role) && usable(p.hex))?.hex;
+  const dominant = [...window.sections].sort((a, b) => b.weight - a.weight)[0]?.section.colorway;
+  const groundPick = [dominant?.[0], palette.find((p) => /背景|background/i.test(p.role))?.hex, palette[0]?.hex].find((h) => h && HEX.test(h) && lightness(h) < 0.4);
+  const primary = [dominant?.[1], byRole(/主色|primary/i), byRole(/點綴|accent/i), byRole(/高光|highlight/i)].find(usable) ?? "#566180";
+  const accent = [dominant?.[2], byRole(/點綴|accent/i), byRole(/高光|highlight/i)].find((h) => usable(h) && h.toLowerCase() !== primary.toLowerCase()) ?? primary;
+  return { ground: groundPick ?? "#141520", primary, accent };
+}
+
+const SHAPE_LEAD: Record<AiBackgroundShape, string> = {
+  landscape: "A 16:9 landscape background plate",
+  portrait: "A 9:16 portrait background plate",
+  square: "A square 1:1 background plate",
+};
+
+const ROLE_MOMENT = [
+  "the opening of the song: a calm establishing plate, sparse and mostly empty, the motif small and far away",
+  "the build: the same world a little closer, the motif larger and a little brighter, gathering",
+  "the peak: the motif at its widest and most open, its light at its strongest, still never white",
+];
+
+function energyWords(energy: number): string {
+  if (energy < 0.35) return "the music here is quiet and restrained";
+  if (energy > 0.65) return "the music here is loud and driving";
+  return "the music here is steady";
+}
+
+/** Where the motif sits and what stays empty for the words. */
+function composition(shape: AiBackgroundShape, role: number, window: Window): string {
+  const placements = window.sections.map((x) => x.section.lyricPlacement);
+  const wordsLeft = placements.some((p) => p === "left" || p === "vertical-left");
+  const wordsRight = placements.some((p) => p === "right" || p === "vertical-right");
+  const wordsTop = placements.includes("upper-third");
+  const side = wordsLeft && !wordsRight ? "right" : wordsRight && !wordsLeft ? "left" : role === 1 ? "right" : "left";
+  if (shape === "portrait") {
+    const where = role === 2 ? "spread across the upper half" : `in the upper part of the frame, toward the ${side}`;
+    return `Keep the motif ${where}. The whole lower half stays dark, flat and empty for the lyrics.`;
+  }
+  const empty = shape === "square" ? "The centre and the lower third stay dark, flat and empty for the lyrics." : "The centre and the whole lower third stay dark, flat and empty for the lyrics.";
+  if (wordsTop) return `Keep the motif at the far ${side} edge, between the top band and the lower third. ${empty} The top band also stays clear.`;
+  const where = role === 2 && !wordsLeft && !wordsRight ? "along the upper band and out to both outer edges" : `in the upper band, toward the ${side} ${shape === "square" ? "corner" : "edge"}`;
+  return `Keep the motif ${where}. ${empty}`;
+}
+
+/** The wall's composer form, when the scene program was built by the offline composer and is on. */
+function wallForm(project: Project): FormId | null {
+  const program = activeProgram(project.plan);
+  const id = program?.recipe?.split("/")[0];
+  return id && (FORM_IDS as readonly string[]).includes(id) ? (id as FormId) : null;
+}
+
+/**
+ * The prompt for still `index` (0, 1, 2: establishing, building, peak) of a song, for a canvas of
+ * `shape`. Deterministic.
+ */
+export function backgroundPrompt(project: Project, index: number, shape: AiBackgroundShape = "landscape"): string {
   const findings = analyzeFindings({
     meta: project.meta,
     analysis: project.analysis,
     lyrics: project.lyrics,
     publicInfo: project.research?.publicInfo,
   });
-  const images = findings.imagery.map(({ family }) => IMAGERY[family.id]).filter(Boolean).slice(0, 3);
-  const palette = project.plan?.keyVisual.palette.map(({ hex }) => /^#[0-9a-f]{6}$/i.test(hex) ? hex : undefined) ?? [];
-  const [ground = "#141520", primary = "#566180", accent = primary] = palette;
-  const composition = [
-    "a wide establishing composition, with the focal subject on the left third",
-    "a closer composition with one silhouette on the right third",
-    "a distant atmospheric composition with one subject at the upper left",
-  ];
-  const feel = {
-    release: "restrained, gathering energy",
-    "cold-drive": "cool, forward-moving",
-    "warm-groove": "warm, gently rhythmic",
-    "dark-slow": "slow, somber",
-    "gentle-float": "airy, delicate",
-  }[findings.audio.quadrant];
+  const role = Math.max(0, Math.min(MAX_AI_BACKGROUNDS - 1, Math.floor(Number.isFinite(index) ? index : 0)));
+  const family = familyFor({ genreId: findings.genre?.id, quadrant: findings.audio.quadrant, emotion: findings.lyrics.emotion?.label });
+  const window = windowOf(project, role, findings.audio.energy);
+  const colours = coloursFor(project, window);
+
+  const form = wallForm(project);
+  const imagery = findings.imagery.filter((m) => m.weight >= 2).map((m) => IMAGERY[m.family.id]).filter(Boolean);
+  const subject = form ? FORM_MOTIF[form] : imagery[0] ?? FAMILY_SUBJECT[family.id];
+  const atmosphere = form ? imagery[0] : imagery[1];
+  const genre = findings.genre ? `, informed by ${findings.genre.id.replaceAll("-", " ")} music` : "";
+
   return [
-    "Create one 16:9 landscape still for the background of a live music projection.",
-    `Visual atmosphere: ${feel}${findings.genre ? `, informed by ${findings.genre.id.replaceAll("-", " ")} music` : ""}. Motifs: ${images.join(", ") || "one abstract silhouette in a soft atmospheric haze"}.`,
-    `Use only the song's pigments: dark ground ${describeColor(ground)}, dominant subject color ${describeColor(primary)}, and restrained accent ${describeColor(accent)}.`,
-    `Use ${composition[index % composition.length]}. Keep the center and entire lower third dark, clean, and free of detail for lyrics added later.`,
-    "Use low contrast, soft texture and a dark background throughout. No pure white, bright glare, text, letters, lettering, signs, logos, or close-up faces.",
+    `${SHAPE_LEAD[shape]} for a live concert projection; animated lyrics will be set over it later.`,
+    `Motif: ${subject}${atmosphere ? `, with a hint of ${atmosphere}` : ""}.`,
+    `Style: ${FAMILY_STYLE[family.id]}${genre}.`,
+    `Moment: ${ROLE_MOMENT[role]}; ${energyWords(window.energy)}.`,
+    composition(shape, role, window),
+    `Tone: a near-black ground with a ${colourWordEn(colours.ground)} cast; the motif is a few soft shapes of ${colourWordEn(colours.primary)} light in clear mid-to-light tones that separate cleanly from the deep shadow, with a touch of ${colourWordEn(colours.accent)}; the lit area stays under a quarter of the frame.`,
+    "No text, letters, numbers, signage, logos, watermarks, borders or colour swatches; no people or faces; no pure white, glare or lens flare.",
   ].join(" ");
 }

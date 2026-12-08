@@ -199,26 +199,47 @@ export function serveAsset(req: Request, file: StoredFile, asset: Asset, withBod
   });
 }
 
+/** `stageOff` of a PATCH body: absent, or a boolean that only an AI 背景圖 accepts (400 otherwise). */
+function stageOffOf(current: Asset, body: Record<string, unknown>): boolean | undefined {
+  if (!("stageOff" in body) || body.stageOff === undefined) return undefined;
+  if (typeof body.stageOff !== "boolean") throw new HttpError(400, "素材資料格式錯誤：舞台顯示的設定無效");
+  if (!isAiBackground(current)) throw new HttpError(400, "只有 AI 背景圖可以切換是否在舞台上顯示");
+  return body.stageOff;
+}
+
 /** Read and validate a PATCH body for an asset; returns the parsed body to apply under the lock. */
 export async function readAssetPatch(req: Request, current: Asset): Promise<unknown> {
   const body = await readJson(req, 64 * 1024);
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "請求內容必須是物件 { name?, note?, tags? }");
+  stageOffOf(current, body as Record<string, unknown>);
   applyAssetPatch(current, body); // validate before taking the lock
   return body;
 }
 
-/** Apply a validated patch to the asset with `assetId` in `list` (in place); returns the updated asset. */
+/**
+ * Apply a validated patch to the asset with `assetId` in `list` (in place); returns the updated asset.
+ * `origin` is never taken from the body (an upload or an edit cannot make an AI 背景圖); the 「AI 生成」
+ * tag is a display label the server keeps on generated stills and strips from everything else.
+ */
 export function patchAssetInList(list: Asset[], assetId: string, body: unknown): Asset {
   const i = list.findIndex((a) => a.id === assetId);
   if (i < 0) throw new HttpError(404, "找不到素材");
   const current = list[i];
+  const stageOff = body && typeof body === "object" && !Array.isArray(body) ? stageOffOf(current, body as Record<string, unknown>) : undefined;
   const updated = applyAssetPatch(current, body);
   const tags = updated.tags?.filter((tag) => tag.toLowerCase() !== AI_BACKGROUND_TAG.toLowerCase()) ?? [];
   if (isAiBackground(current)) {
+    updated.origin = AI_BACKGROUND_ORIGIN;
     updated.kind = "image";
     updated.tags = [AI_BACKGROUND_TAG, ...tags.slice(0, MAX_TAGS - 1)];
-  } else if (tags.length) updated.tags = tags;
-  else delete updated.tags;
+    if (stageOff === true) updated.stageOff = true;
+    else if (stageOff === false) delete updated.stageOff;
+  } else {
+    delete updated.origin;
+    delete updated.stageOff;
+    if (tags.length) updated.tags = tags;
+    else delete updated.tags;
+  }
   list[i] = updated;
   return updated;
 }

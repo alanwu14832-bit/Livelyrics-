@@ -265,6 +265,14 @@ export const api = {
       body: JSON.stringify(patch),
     }).then((r) => json<{ asset: Asset; assets: Asset[] }>(r)),
 
+  /** AI 背景圖 only: put a generated still on the stage, or take it off (kept in the library) */
+  setAiBackgroundStage: (projectId: string, assetId: string, onStage: boolean) =>
+    fetch(`/api/projects/${projectId}/assets/${assetId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ stageOff: !onStage }),
+    }).then((r) => json<{ asset: Asset; assets: Asset[] }>(r)),
+
   /** also clears the asset from every plan section: the response carries the updated plan */
   deleteAsset: (id: string, assetId: string) =>
     fetch(`/api/projects/${id}/assets/${assetId}`, { method: "DELETE" }).then((r) => json<{ ok: true; assets: Asset[]; plan: DesignPlan | null }>(r)),
