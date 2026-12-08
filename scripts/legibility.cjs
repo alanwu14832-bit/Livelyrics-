@@ -348,7 +348,7 @@ if (require.main === module) {
           const flag = document.querySelector("[data-stage-background]")?.getAttribute("data-stage-background");
           return flag == null || flag === "on";
         }, null, { timeout: 8000 })
-        .catch(() => {});
+        .catch(() => console.warn(`  ! ${id} t=${t}: the AI 背景圖 never reached the stage within 8 s; this frame is measured without it`));
       await p.waitForTimeout(2500);
       const info = await p.evaluate(() => {
         const el = document.querySelector("[data-type-layer]");

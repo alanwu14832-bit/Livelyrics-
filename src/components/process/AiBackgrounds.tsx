@@ -458,7 +458,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
         message={
           <>
             刪除後會空出一個保留位置，但已用掉的生成次數不會退回
-            {status ? `（這首歌已生成 ${status.calls}／${status.maxCalls} 次）` : ""}。只想暫時不用，可以關閉「用在舞台」。
+            {status ? `（這首歌已用 ${status.calls}／${status.maxCalls} 次）` : ""}。只想暫時不用，可以關閉「用在舞台」。
             {deleteError && <span className="mt-1 block text-red-text">{deleteError}</span>}
           </>
         }

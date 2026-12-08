@@ -2129,8 +2129,15 @@ drawn only through the LED safety pass. Without a key nothing changes, and store
   `x-forwarded-host` / `Host`).
 - **Provider** (`src/lib/server/ai-background-provider.ts`): plain `fetch`, no SDK. Model order:
   `GEMINI_IMAGE_MODEL` / `OPENAI_IMAGE_MODEL` (validated id) first, then `DEFAULT_IMAGE_MODELS`; the next id
-  is tried only on model-not-found. Errors map to 繁中 sentences (invalid key, permission, no image quota,
+  is tried only on model-not-found. Each provider's defaults are two models of one price (Gemini about
+  $0.034 per 1K still, OpenAI about $0.004 at low quality), so a fallback hop never costs more; a pricier model
+  answers only when the owner names it in the env override (an OpenAI override that takes `complexity` is
+  sent "low", and the field is dropped, unbilled, if refused). Errors map to 繁中 sentences (invalid key, permission, no image quota,
   content refused 422, rate limit 429, overloaded 503, timeout 504) that say whether the call was counted.
+  A refused description (Gemini `promptFeedback.blockReason`, OpenAI `moderation_blocked` at stage "input") is
+  422, not counted, and says that pressing again sends the same description (「重新設計」 changes it); an OpenAI
+  refusal of the output, or one with no stage, is 422, not counted, and invites a retry; a Gemini 2xx whose
+  image was refused (`IMAGE_SAFETY` …) stays counted, with retry advice.
   A 429 that is a real rate limit, or a 503, is retried once when the stated wait (Retry-After or Gemini's
   RetryInfo) is ≤ 3 s, after 1 s when none is stated. Timeouts: Gemini
   60 s, OpenAI 100 s, all attempts for one still within `PROVIDER_BUDGET_MS` (125 s). The returned image must
@@ -2143,7 +2150,9 @@ drawn only through the LED safety pass. Without a key nothing changes, and store
   `aiBackgroundGeneration { calls, lease }` on the project (old files load; an older `used` count migrates
   as max(used, calls, kept)). The call is counted in the same atomic write that takes the lease, before the
   request, and given back only when nothing was billed (a non-2xx answer, a fallback hop, a connection that
-  never left); a timeout, a 2xx without a usable image or a failed save keep it.
+  never left, a description Gemini blocked before generating anything, which may still bill its input tokens);
+  a timeout, a 2xx without a usable image or a failed save keep it. Every failed save answers a 繁中 sentence
+  that says the call was counted (an unexpected storage error is 502, its name logged).
 - **Job and routes** (`src/lib/server/ai-background-job.ts`, `src/app/api/projects/[id]/ai-backgrounds/route.ts`,
   `maxDuration` 150, lease `LEASE_MS` 165 s): GET always answers `AiBackgroundResponse` for an existing project
   (also with the feature off): `{ enabled, disabledReason?, provider?, kept, maxKept, calls, maxCalls, running,
@@ -2168,17 +2177,22 @@ drawn only through the LED safety pass. Without a key nothing changes, and store
   even loaded and the export warns. `stageBackgrounds` = `isStageBackground` (origin set, not `stageOff`,
   image), at most 3. Choice by section: `floor(sectionIndex × n / sectionCount)`. Opacity `uBackgroundAmt`:
   0 for a blackout look (tweened across transitions), × min(1, 畫面強度) live, 1 s fade-in, 0.5 s dip on a
-  change, nothing drawn under 0.01. Colour: the still's luminance re-tinted with the colorway, capped at luma
+  change, nothing drawn under 0.01. On the live stage a still that leaves (switched off, deleted, the last
+  one gone, the gate closing with the limiter still there) dips out over `SWITCH_SECONDS` (0.25 s) through
+  `stepLiveBackground` / `heldBackgrounds`, its pixels kept until it is out; with LED safe mode off it goes in
+  the same frame, because the renderer refuses any still without the measured pass. Colour: the still's luminance re-tinted with the colorway, capped at luma
   `BACKGROUND_LUMA_CAP` (0.16, under the wall's lit threshold 0.2), added by luma headroom so a lit scene
   pixel is untouched. Clearance: the words' box (type layer readable ∪ display words, or the legacy DOM box
   read at most every 200 ms) eased with 0.05 s attack / 0.25 s release and grown by `BACKGROUND_FEATHER`, so the
   still is fully cleared over the text box ± 0.02. Render caches (`key-still.ts`, `style-frames.ts`) key on
-  `backgroundsKey`. The stage root carries `data-stage-background="on" | "off"` (`legibility.cjs` waits for
-  "on"). `/stage-lab?background=0` hides the stills for comparison. The shader's `WORDS_MASK` moved to
+  `backgroundsKey`. The stage root carries `data-stage-background="on" | "off"` ("on" while a leaving still
+  is drawn; `legibility.cjs` waits for "on" and warns when it measures without it). The flag reports the
+  request: while the safety shaders compile or if the safety pass fails, it can say "on" with no still drawn. `/stage-lab?background=0` hides the stills for comparison. The shader's `WORDS_MASK` moved to
   `stage/scenes/words-mask.ts`, imported by `stage/program/contract.ts` (GLSL unchanged).
 - **Operator UI**: `src/components/process/AiBackgrounds.tsx` (+ `ai-backgrounds-model.ts`) on 設計總覽, offered
   when the server has a key and the song a design, or when the song keeps stills. It names the paid service,
-  shows 保留 k／3 and 已生成 c／9 and the server's `blocked`, buys one still per POST with `expectCalls` = the last
+  shows 保留 k／3 and 已用 c／9 and the server's `blocked`, says before the press that every press is paid
+  (a timeout or an unusable image included), buys one still per POST with `expectCalls` = the last
   answer's `calls` (停止 stops after the current one; plain `fetch` read by `readBackgroundResponse`, so
   `api-client.ts` gains only `setAiBackgroundStage`), polls GET every 3 s while anything runs, treats a dropped
   or non-JSON answer as uncertain and re-reads the status before offering the button again, and has a
@@ -2190,11 +2204,14 @@ drawn only through the LED safety pass. Without a key nothing changes, and store
 - **Tests**: `src/lib/server/ai-background-provider.test.ts`, `src/lib/server/ai-background.test.ts`,
   `src/lib/stage/media/background.test.ts`, `src/lib/stage/scenes/background-words.test.ts`,
   `src/components/process/ai-backgrounds-model.test.ts`, `src/lib/console/ai-backgrounds.test.ts`.
-  `node scripts/stage-background-check.cjs` checks the real renderer in headless Chromium (no server).
+  `node scripts/stage-background-check.cjs` checks the real renderer in headless Chromium (no server);
+  `node scripts/stage-background-live-check.cjs` bundles the real `StageEngine` (esbuild, `*.module.css` as
+  class-name proxies) and checks that a leaving still ramps out instead of dropping in one frame.
   `scripts/e2e-ai-background.cjs` runs the routes against a production server and the in-process image stub
   (phase 1 with `GEMINI_API_KEY=test`, then `PHASE=nokey` after a restart without the key); its header has the
   commands. `IMAGE_STUB_STILL=busy node scripts/image-stub.cjs` answers a hostile still (fine detail and bright
-  shapes over the whole frame) for `scripts/legibility.cjs` runs with a still on stage.
+  shapes over the whole frame) for `scripts/legibility.cjs` runs with a still on stage; its queue also has
+  "prompt-blocked" (a refused description).
 - **What the integration run saw**: with three busy stills on each of emo, demo, folk and city pop,
   `legibility.cjs` gave the same lines passing as with the stills switched off (46 / 47; the one failure,
   the demo's grid-poem line over the skyline program, fails the same way without stills and on the
@@ -2202,8 +2219,11 @@ drawn only through the LED safety pass. Without a key nothing changes, and store
   still reads as a dim texture over every dark pixel, dark silhouettes included, with a soft dark box
   around the words; a still made as the prompt asks (near-black ground) shows far less.
 - **Not done**: no live call against the real APIs here (request and response shapes rest on the docs and
-  the stub); the operator cannot choose which still covers which part of the song (stored order, by section);
-  a job that fails after the page was left shows only as fewer stills and a counted call.
+  the stub); the operator cannot choose which still covers which part of the song (stored order, by section),
+  and after a delete the new still is prompted as the 「peak」 plate but appended last, so the arc can come out
+  of order; a job that fails after the page was left shows only as fewer stills and a counted call; the export
+  page has no standing banner when the gate is closed (only the message when a preview or export is prepared);
+  the server does not reject an over-bright still (the shader's luma cap is the guard).
 
 ### Cloud mode (Vercel)
 

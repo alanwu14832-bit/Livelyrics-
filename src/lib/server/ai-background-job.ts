@@ -94,7 +94,8 @@ function saveError(err: unknown): unknown {
   if (err instanceof Error && /素材數量已達上限/.test(err.message)) {
     return new HttpError(409, `素材已達上限（${MAX_ASSETS_PER_PROJECT} 個），生成的圖片沒有存下來。這次已計入生成次數。`);
   }
-  return err;
+  console.error(`[livelyrics] ai-background job save failed error=${err instanceof Error ? err.name : typeof err}`);
+  return new HttpError(502, "圖片已生成，但儲存失敗沒有存下來。這次已計入生成次數，請稍後再試。");
 }
 
 const NO_CHANGE = Symbol("no change");

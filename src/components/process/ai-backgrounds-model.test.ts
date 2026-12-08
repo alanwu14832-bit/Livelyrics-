@@ -64,10 +64,10 @@ describe("AI 背景圖 panel: limits and copy", () => {
   });
 
   it("names the paid service and the counts", () => {
-    expect(consentLine("gemini")).toBe("每生成一張會向 Google Gemini 付費一次。");
-    expect(consentLine("openai")).toBe("每生成一張會向 OpenAI 付費一次。");
-    expect(consentLine(undefined)).toBe("每生成一張會向生圖服務付費一次。");
-    expect(countsLine({ maxKept: 3, calls: 4, maxCalls: 9 }, 1)).toBe("目前保留 1／3 張・這首歌已生成 4／9 次");
+    expect(consentLine("gemini")).toBe("每按一次生成會向 Google Gemini 付費一次；逾時或圖片不能用也算一次。");
+    expect(consentLine("openai")).toBe("每按一次生成會向 OpenAI 付費一次；逾時或圖片不能用也算一次。");
+    expect(consentLine(undefined)).toBe("每按一次生成會向生圖服務付費一次；逾時或圖片不能用也算一次。");
+    expect(countsLine({ maxKept: 3, calls: 4, maxCalls: 9 }, 1)).toBe("目前保留 1／3 張・這首歌已用 4／9 次");
     expect(progressLine(2, 3)).toBe("正在生成第 2／3 張…");
     expect(progressLine(1, 1)).toBe("正在生成背景圖…");
   });

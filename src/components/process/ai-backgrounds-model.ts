@@ -64,11 +64,12 @@ export function pickable(status: Pick<AiBackgroundStatus, "maxKept" | "calls" | 
 }
 
 export function countsLine(status: Pick<AiBackgroundStatus, "maxKept" | "calls" | "maxCalls">, kept: number): string {
-  return `目前保留 ${kept}／${status.maxKept} 張・這首歌已生成 ${status.calls}／${status.maxCalls} 次`;
+  return `目前保留 ${kept}／${status.maxKept} 張・這首歌已用 ${status.calls}／${status.maxCalls} 次`;
 }
 
 export function consentLine(provider: AiBackgroundProvider | undefined): string {
-  return provider ? `每生成一張會向 ${AI_BACKGROUND_PROVIDER_LABEL[provider]} 付費一次。` : "每生成一張會向生圖服務付費一次。";
+  const who = provider ? ` ${AI_BACKGROUND_PROVIDER_LABEL[provider]} ` : "生圖服務";
+  return `每按一次生成會向${who}付費一次；逾時或圖片不能用也算一次。`;
 }
 
 /** 「正在生成第 2／3 張…」 */
