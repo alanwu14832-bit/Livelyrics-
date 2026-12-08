@@ -2,8 +2,9 @@
 //
 // Models: an override from GEMINI_IMAGE_MODEL / OPENAI_IMAGE_MODEL first (validated), then the
 // defaults below. The next id is tried ONLY when the provider says the model does not exist (HTTP
-// 404, Gemini NOT_FOUND, OpenAI model_not_found or a 400 about `model`); never on any other answer,
-// and the defaults never step up to a pro / more expensive tier.
+// 404, Gemini NOT_FOUND, OpenAI model_not_found or a 400 about `model`); never on any other answer.
+// Each provider's defaults cost the same per still, so a fallback hop never costs the owner more
+// than the first id would have (a pricier model only ever answers when the owner names it).
 //
 // Billing: a non-2xx answer is never billed. Everything after a 2xx (no image in it, an unusable
 // image) and anything uncertain (a timeout, a connection dropped after the request went out) may be
@@ -31,10 +32,19 @@ import { decodeSample, imageSize } from "./research/image-decode";
 type Environment = Readonly<Record<string, string | undefined>>;
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
-/** Default model order per provider (cheapest suitable first: the compositor keeps only the still's tones). */
+/**
+ * Default model order per provider, all in the cheapest price tier (the compositor keeps only the
+ * still's tones, so the cheapest model is enough):
+ * - Gemini: 3.1 Flash Lite Image and Nano Banana 2.1, each $0.0336 per 1K still (Gemini price list).
+ *   3.1 Flash Image ($0.067, deprecated) and 3 Pro Image ($0.134) are left out.
+ * - OpenAI: 2.5 Flare and gpt-image-2 at quality low, each about $0.0036 per 1536×864 still (OpenAI's
+ *   own cost calculator; gpt-image-2 is deprecated and stops answering after 2027-02-10, then the
+ *   list simply ends). 2.6 Flare (about 4×, complexity high by default) and the Sunburst models are
+ *   left out.
+ */
 export const DEFAULT_IMAGE_MODELS: Readonly<Record<AiBackgroundProvider, readonly string[]>> = {
-  gemini: ["gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1", "gemini-3.1-flash-image"],
-  openai: ["gpt-image-2.5-flare", "gpt-image-2.6-flare", "gpt-image-2"],
+  gemini: ["gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1"],
+  openai: ["gpt-image-2.5-flare", "gpt-image-2"],
 };
 const MODEL_ENV: Record<AiBackgroundProvider, string> = { gemini: "GEMINI_IMAGE_MODEL", openai: "OPENAI_IMAGE_MODEL" };
 const MODEL_ID = /^[a-z0-9][a-z0-9.-]{2,63}$/;
@@ -44,6 +54,8 @@ const GEMINI_MINIMAL_THINKING = new Set(["gemini-3.1-flash-lite-image", "gemini-
 const GEMINI_SINGLE_SIZE = new Set(["gemini-3.1-flash-lite-image"]);
 /** OpenAI ids not sent `background: "opaque"`. */
 const OPENAI_NO_BACKGROUND = new Set(["gpt-image-2"]);
+/** OpenAI ids (an override only) that take `complexity`, default high: sent "low", like `quality`, to keep the price down. */
+const OPENAI_COMPLEXITY = /^gpt-image-2\.6-/;
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com";
 const OPENAI_BASE = "https://api.openai.com";
@@ -53,7 +65,7 @@ export const PROVIDER_TIMEOUT_MS: Readonly<Record<AiBackgroundProvider, number>>
 export const PROVIDER_BUDGET_MS = 125_000;
 /** No new attempt starts with less time than this left. */
 const MIN_ATTEMPT_MS = 5_000;
-/** Hard cap on HTTP requests for one still (3 models × an optional-field retry, plus one rate-limit retry). */
+/** Hard cap on HTTP requests for one still (an override and 2 defaults × an optional-field retry, plus one rate-limit retry). */
 const MAX_REQUESTS = 8;
 /** A 429 / 503 is retried once, only when the provider asks for at most this wait (seconds). */
 const MAX_RETRY_WAIT_S = 3;
@@ -297,7 +309,7 @@ function classify(provider: AiBackgroundProvider, f: ProviderFailure, hasOptiona
   if (f.status === 403) return "permission";
   if (f.status === 400 && hasOptional) {
     if (gemini && (!f.code || f.code === "INVALID_ARGUMENT") && /thinking|image_?size/i.test(f.raw)) return "optional-field";
-    if (!gemini && f.param === "background") return "optional-field";
+    if (!gemini && (f.param === "background" || f.param === "complexity")) return "optional-field";
   }
   if (f.code === "moderation_blocked" || f.code === "content_policy_violation" || (f.status === 400 && /moderation|content[_ ]policy|safety/i.test(f.message))) return "refused";
   if (f.status === 429) return "rate-limited";
@@ -419,7 +431,8 @@ export function backgroundProvider(env: Environment = process.env, request: Fetc
   const now = options.now ?? Date.now;
 
   const urlFor = (model: string) => (gemini ? `${base}/v1beta/models/${model}:generateContent` : `${base}/v1/images/generations`);
-  const optionalFields = (model: string) => (gemini ? !GEMINI_SINGLE_SIZE.has(model) || GEMINI_MINIMAL_THINKING.has(model) : !OPENAI_NO_BACKGROUND.has(model));
+  const optionalFields = (model: string) =>
+    gemini ? !GEMINI_SINGLE_SIZE.has(model) || GEMINI_MINIMAL_THINKING.has(model) : !OPENAI_NO_BACKGROUND.has(model) || OPENAI_COMPLEXITY.test(model);
 
   function bodyFor(model: string, prompt: string, shape: AiBackgroundShape, optional: boolean): string {
     const spec = AI_BACKGROUND_SHAPES[shape];
@@ -438,6 +451,7 @@ export function backgroundProvider(env: Environment = process.env, request: Fetc
       quality: "low",
       output_format: "jpeg",
       ...(optional && !OPENAI_NO_BACKGROUND.has(model) ? { background: "opaque" } : {}),
+      ...(optional && OPENAI_COMPLEXITY.test(model) ? { complexity: "low" } : {}),
     });
   }
 

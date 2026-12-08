@@ -139,8 +139,33 @@ describe("AI background provider: requests", () => {
     expect(imageModels("openai", { OPENAI_IMAGE_MODEL: "../../evil?x=1" })).toEqual([...DEFAULT_IMAGE_MODELS.openai]);
     expect(logs.some((l) => /OPENAI_IMAGE_MODEL ignored/.test(l))).toBe(true);
     expect(logs.join("\n")).not.toContain("evil");
-    // defaults never step up to a pro tier
-    expect([...DEFAULT_IMAGE_MODELS.gemini, ...DEFAULT_IMAGE_MODELS.openai].some((m) => /pro|sunburst/.test(m))).toBe(false);
+  });
+
+  it("keeps each provider's defaults in one price tier, so a fallback hop never costs more", () => {
+    // Gemini: $0.0336 per 1K still each; OpenAI at quality low: about $0.0036 per 1536x864 still each
+    expect(DEFAULT_IMAGE_MODELS).toEqual({
+      gemini: ["gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1"],
+      openai: ["gpt-image-2.5-flare", "gpt-image-2"],
+    });
+    // never the 2x / 4x models (3.1 Flash Image, 2.6 Flare), a pro tier or Sunburst
+    expect([...DEFAULT_IMAGE_MODELS.gemini, ...DEFAULT_IMAGE_MODELS.openai].some((m) => /pro|sunburst|^gemini-3\.1-flash-image$|^gpt-image-2\.6-/.test(m))).toBe(false);
+  });
+
+  it("asks a 2.6 model named by the owner for complexity low, and drops it if the model refuses the field (unbilled)", async () => {
+    const ok = openai([Response.json({ data: [{ b64_json: b64(STILL_JPG) }] })], { OPENAI_IMAGE_MODEL: "gpt-image-2.6-flare" });
+    await expect(generate(ok.provider)).resolves.toMatchObject({ model: "gpt-image-2.6-flare" });
+    expect(ok.body(0)).toMatchObject({ model: "gpt-image-2.6-flare", quality: "low", complexity: "low", background: "opaque" });
+    const refused = openai([
+      openAiError(400, { param: "complexity", code: "unknown_parameter", message: "Unknown parameter: 'complexity'." }),
+      Response.json({ data: [{ b64_json: b64(STILL_JPG) }] }),
+    ], { OPENAI_IMAGE_MODEL: "gpt-image-2.6-flare" });
+    await expect(generate(refused.provider)).resolves.toMatchObject({ model: "gpt-image-2.6-flare" });
+    expect(refused.body(1).complexity).toBeUndefined();
+    expect(refused.body(1).model).toBe("gpt-image-2.6-flare");
+    // the defaults are never sent the field
+    const plain = openai([Response.json({ data: [{ b64_json: b64(STILL_JPG) }] })]);
+    await generate(plain.provider);
+    expect(plain.body(0).complexity).toBeUndefined();
   });
 
   it("accepts the e2e stub base URL only on loopback", async () => {
@@ -159,35 +184,47 @@ describe("AI background provider: model not found", () => {
   it("moves to the next model only on model-not-found, and every hop is unbilled", async () => {
     const { provider, url } = gemini([
       geminiError(404, "NOT_FOUND", "models/gemini-3.1-flash-lite-image is not found for API version v1beta"),
-      geminiError(404, "NOT_FOUND", "models/gemini-nano-banana-2.1 is not found"),
       geminiImage(),
     ]);
-    await expect(generate(provider)).resolves.toMatchObject({ model: "gemini-3.1-flash-image" });
-    expect([url(0), url(1), url(2)].map((u) => u.split("/models/")[1])).toEqual([
+    await expect(generate(provider)).resolves.toMatchObject({ model: "gemini-nano-banana-2.1" });
+    expect([url(0), url(1)].map((u) => u.split("/models/")[1])).toEqual([
       "gemini-3.1-flash-lite-image:generateContent",
       "gemini-nano-banana-2.1:generateContent",
-      "gemini-3.1-flash-image:generateContent",
     ]);
-    expect(logs.filter((l) => /provider-error .*status=404 code=NOT_FOUND .*kind=model-not-found/.test(l))).toHaveLength(2);
+    expect(logs.filter((l) => /provider-error .*status=404 code=NOT_FOUND .*kind=model-not-found/.test(l))).toHaveLength(1);
   });
 
-  it("recognises OpenAI's model_not_found and a 400 about the model", async () => {
+  it("an owner's override that does not exist falls back to the cheap defaults, never to a pricier model", async () => {
+    const { provider, url } = gemini([geminiError(404, "NOT_FOUND", "models/gemini-9-image is not found"), geminiImage()], { GEMINI_IMAGE_MODEL: "gemini-9-image" });
+    await expect(generate(provider)).resolves.toMatchObject({ model: "gemini-3.1-flash-lite-image" });
+    expect(url(1)).toContain("/models/gemini-3.1-flash-lite-image:");
+  });
+
+  it("recognises OpenAI's model_not_found and a 400 about the model (\"no access\" included)", async () => {
     const { provider, body } = openai([
-      openAiError(404, { code: "model_not_found", message: "The model `gpt-image-2.5-flare` does not exist" }),
-      openAiError(400, { param: "model", code: "invalid_value", type: "image_generation_user_error", message: "The model 'gpt-image-2.6-flare' does not exist." }),
+      openAiError(404, { code: "model_not_found", message: "The model `gpt-image-2.5-flare` does not exist or you do not have access to it." }),
       Response.json({ data: [{ b64_json: b64(STILL_JPG) }] }),
     ]);
     await expect(generate(provider)).resolves.toMatchObject({ model: "gpt-image-2" });
-    expect(body(2).background).toBeUndefined();
+    expect(body(1)).toEqual({ model: "gpt-image-2", prompt: PROMPT, n: 1, size: "1536x864", quality: "low", output_format: "jpeg" });
+    const four = openai([
+      openAiError(400, { param: "model", code: "invalid_value", type: "image_generation_user_error", message: "The model 'gpt-image-2.5-flare' does not exist." }),
+      openAiError(400, { param: "model", code: "invalid_value", type: "image_generation_user_error", message: "The model 'gpt-image-2' does not exist." }),
+    ]);
+    const err = await failure(generate(four.provider));
+    expect(err).toMatchObject({ status: 502, billed: false });
+    // the hop never reaches 2.6 Flare (about 4x the price at quality low)
+    expect(four.request).toHaveBeenCalledTimes(2);
+    expect([four.body(0).model, four.body(1).model]).toEqual(["gpt-image-2.5-flare", "gpt-image-2"]);
   });
 
   it("names every model id it tried when none exists", async () => {
-    const { provider, request } = gemini([0, 1, 2].map(() => geminiError(404, "NOT_FOUND", "not found")));
+    const { provider, request } = gemini([0, 1].map(() => geminiError(404, "NOT_FOUND", "not found")));
     const err = await failure(generate(provider));
     expect(err).toMatchObject({ status: 502, billed: false });
     for (const id of DEFAULT_IMAGE_MODELS.gemini) expect(err.message).toContain(id);
     expect(err.message).toContain("不計入");
-    expect(request).toHaveBeenCalledTimes(3);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 });
 
