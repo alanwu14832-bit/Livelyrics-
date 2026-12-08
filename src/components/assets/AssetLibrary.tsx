@@ -6,15 +6,18 @@
 // file is measured in the browser (size, video length), uploaded with progress, and shown as a
 // thumbnail card. A card opens a sheet to rename it, mark an image as the logo, write a note for
 // the designer and add tags; delete asks first (Alert). After new material arrives the owner can
-// offer 「用素材重新設計」.
+// offer 「用素材重新設計」. AI 背景圖 (generated stills, src/lib/ai-background.ts) are not designer
+// material: their card says 「AI 生成」 (and 「未上舞台」 when switched off), their sheet has the
+// 「用在舞台」 switch instead of the designer note, and they never offer a redesign.
 
 import { useEffect, useId, useRef, useState, type DragEvent } from "react";
-import { Alert, Button, ProgressBar, SegmentedControl, Sheet, TextArea, TextField, cx } from "@/components/ui";
+import { Alert, Button, ProgressBar, SegmentedControl, Sheet, Switch, TextArea, TextField, cx } from "@/components/ui";
 import { FilmStripIcon, ImageIcon, ImagesIcon, SparkleIcon, TrashIcon, UploadSimpleIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { api, type AssetOwner } from "@/lib/api-client";
 import { ASSET_ACCEPT, ASSET_FORMATS_LABEL, ASSET_KIND_LABELS, MAX_ASSET_BYTES, formatBytes, formatDuration, isVideoAsset, sanitizeTags } from "@/lib/assets";
 import { looksLikeMedia, probeMedia } from "@/lib/media-probe";
 import { AI_BACKGROUND_TAG, isAiBackground } from "@/lib/ai-background";
+import { errorText } from "@/lib/console/ai-backgrounds";
 import type { Asset, DesignPlan } from "@/lib/types";
 
 interface Upload {
@@ -94,16 +97,23 @@ function KindIcon({ asset }: { asset: Asset }) {
 
 /** Card: thumbnail (16:9, black), name, kind + size / length. The whole card opens the editor. */
 function AssetCard({ owner, asset, onOpen, compact }: { owner: AssetOwner; asset: Asset; onOpen: () => void; compact: boolean }) {
+  const background = isAiBackground(asset);
+  const off = background && asset.stageOff === true;
+  const kindLabel = background ? AI_BACKGROUND_TAG : ASSET_KIND_LABELS[asset.kind];
   return (
     <li className="min-w-0">
       <button
         type="button"
         onClick={onOpen}
         className="press-tile group flex w-full min-w-0 flex-col overflow-hidden rounded-md bg-surface-2 text-left in-data-[theme=console]:bg-fill-4"
-        aria-label={`${asset.name}（${ASSET_KIND_LABELS[asset.kind]}），編輯`}
+        aria-label={`${asset.name}（${kindLabel}${off ? "，未上舞台" : ""}），編輯`}
+        data-ai-asset={background ? (off ? "off" : "on") : undefined}
       >
         <span className="relative block aspect-video w-full overflow-hidden">
-          <Thumb owner={owner} asset={asset} className="absolute inset-0 size-full" />
+          <Thumb owner={owner} asset={asset} className={cx("absolute inset-0 size-full", off && "opacity-50")} />
+          {off && (
+            <span className="absolute top-1.5 right-1.5 rounded-xs bg-black/70 px-1.5 py-0.5 text-[11px] leading-none font-semibold text-white">未上舞台</span>
+          )}
           {asset.duration ? (
             <span className="absolute right-1.5 bottom-1.5 rounded-xs bg-black/70 px-1.5 py-0.5 text-[11px] leading-none font-semibold text-white tabular">
               {formatDuration(asset.duration)}
@@ -114,7 +124,7 @@ function AssetCard({ owner, asset, onOpen, compact }: { owner: AssetOwner; asset
           <span className={cx("truncate font-medium text-label", compact ? "text-c-body" : "text-[13px] leading-[18px]")}>{asset.name}</span>
           <span className="flex min-w-0 items-center gap-1 text-[12px] leading-4 text-label-2">
             <KindIcon asset={asset} />
-            <span className="shrink-0">{isAiBackground(asset) ? AI_BACKGROUND_TAG : ASSET_KIND_LABELS[asset.kind]}</span>
+            <span className="shrink-0">{kindLabel}</span>
             <span className="truncate tabular">
               {asset.width} × {asset.height}
             </span>
@@ -142,11 +152,13 @@ function EditSheet({
   const [note, setNote] = useState("");
   const [tags, setTags] = useState("");
   const [kind, setKind] = useState<"image" | "logo">("image");
+  const [onStage, setOnStage] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameId = useId();
   const noteId = useId();
   const tagsId = useId();
+  const stageId = useId();
   const [shown, setShown] = useState<Asset | null>(null);
   // a newly opened asset resets the form (derived during render; the old one stays shown while closing)
   if (asset && asset !== shown) {
@@ -155,6 +167,7 @@ function EditSheet({
     setNote(asset.note ?? "");
     setTags((asset.tags ?? []).filter((tag) => tag !== AI_BACKGROUND_TAG).join("、"));
     setKind(asset.kind === "logo" ? "logo" : "image");
+    setOnStage(asset.stageOff !== true);
     setError(null);
     setSaving(false);
   }
@@ -168,16 +181,21 @@ function EditSheet({
     setSaving(true);
     setError(null);
     try {
-      const res = await api.updateOwnedAsset(owner, a.id, {
+      let res = await api.updateOwnedAsset(owner, a.id, {
         name,
-        note: note.trim() ? note : null,
+        // AI 背景圖 never reach the designer: no note to write
+        ...(background ? {} : { note: note.trim() ? note : null }),
         tags: sanitizeTags(tags) ?? null,
         ...(video || background ? {} : { kind }),
       });
+      if (background && owner.kind === "project" && onStage !== (a.stageOff !== true)) {
+        onSaved(res.assets);
+        res = await api.setAiBackgroundStage(owner.id, a.id, onStage);
+      }
       onSaved(res.assets);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(errorText(err, "儲存失敗，請稍後再試。"));
       setSaving(false);
     }
   };
@@ -222,17 +240,29 @@ function EditSheet({
               />
             </div>
           )}
-          <label className="flex flex-col gap-1.5" htmlFor={noteId}>
-            <span className="text-[13px] leading-5 text-label-2">給設計師的說明</span>
-            <TextArea
-              id={noteId}
-              rows={3}
-              maxLength={500}
-              value={note}
-              placeholder="例如：第二張專輯封面，副歌想用；或：主唱特寫，只用在橋段。"
-              onChange={(e) => setNote(e.target.value)}
-            />
-          </label>
+          {background ? (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex min-h-11 items-center justify-between gap-3">
+                <label htmlFor={stageId} className="flex min-w-0 flex-col">
+                  <span className="text-[15px] leading-5 text-label">用在舞台</span>
+                  <span className="text-[12px] leading-4 text-label-2">關閉後舞台、預覽與匯出影片都不使用這張，之後可以再開啟。</span>
+                </label>
+                <Switch id={stageId} checked={onStage} onChange={setOnStage} disabled={saving} />
+              </div>
+            </div>
+          ) : (
+            <label className="flex flex-col gap-1.5" htmlFor={noteId}>
+              <span className="text-[13px] leading-5 text-label-2">給設計師的說明</span>
+              <TextArea
+                id={noteId}
+                rows={3}
+                maxLength={500}
+                value={note}
+                placeholder="例如：第二張專輯封面，副歌想用；或：主唱特寫，只用在橋段。"
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </label>
+          )}
           <label className="flex flex-col gap-1.5" htmlFor={tagsId}>
             <span className="text-[13px] leading-5 text-label-2">標籤</span>
             <TextField id={tagsId} size="lg" value={tags} placeholder="專輯封面、夜景、現場" onChange={(e) => setTags(e.target.value)} />
@@ -340,7 +370,7 @@ export function AssetLibrary({
       setConfirm(null);
       setEditing(null);
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "刪除失敗");
+      setDeleteError(errorText(err, "刪除失敗，請稍後再試。"));
     } finally {
       setDeleting(false);
     }
@@ -354,7 +384,10 @@ export function AssetLibrary({
     };
   }, [pickerRef]);
 
-  const offerRedesign = onRedesign && assets.length > 0 && (added > 0 || alwaysOfferRedesign);
+  // AI 背景圖 never reach the designer: only the band's own material is worth a redesign
+  const designable = assets.filter((a) => !isAiBackground(a)).length;
+  const stillCount = assets.length - designable;
+  const offerRedesign = onRedesign && designable > 0 && (added > 0 || alwaysOfferRedesign);
   const hasDrag = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
 
   return (
@@ -472,7 +505,10 @@ export function AssetLibrary({
       )}
 
       {!compact && assets.length > 0 && (
-        <p className="mt-1.5 px-4 text-[12px] leading-4 text-label-2">點素材可以改名、標成 logo，或寫一句說明給設計師（例如哪張是專輯封面）。</p>
+        <p className="mt-1.5 px-4 text-[12px] leading-4 text-label-2">
+          {designable > 0 ? "點素材可以改名、標成 logo，或寫一句說明給設計師（例如哪張是專輯封面）。" : ""}
+          {stillCount > 0 ? "點 AI 背景圖可以改名，或決定要不要用在舞台。" : ""}
+        </p>
       )}
 
       <EditSheet owner={owner} asset={editing} onClose={() => setEditing(null)} onSaved={(list) => onChange(list)} onDelete={(a) => setConfirm(a)} />
@@ -482,7 +518,11 @@ export function AssetLibrary({
         title={`刪除「${confirm?.name ?? ""}」？`}
         message={
           <>
-            {band ? "檔案會從樂團素材庫移除，所有歌曲與演出畫面中用到它的地方改回只顯示場景。" : "檔案會從這個作品移除，用到它的段落改回只顯示場景。"}
+            {band
+              ? "檔案會從樂團素材庫移除，所有歌曲與演出畫面中用到它的地方改回只顯示場景。"
+              : confirm && isAiBackground(confirm)
+                ? "舞台會改回沒有這張背景圖的畫面。刪除後會空出一個保留位置，但已用掉的生成次數不會退回；只想暫時不用，可以關閉「用在舞台」。"
+                : "檔案會從這個作品移除，用到它的段落改回只顯示場景。"}
             {deleteError && <span className="mt-1 block text-red-text">{deleteError}</span>}
           </>
         }

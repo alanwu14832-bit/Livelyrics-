@@ -10,7 +10,8 @@ import { AppHeader, Banner, Button, Disclosure, EmptyState, Skeleton, SkeletonGr
 import { ExportIcon, FileTextIcon, MonitorPlayIcon, PencilSimpleIcon, SparkleIcon, SwatchesIcon, TextAaIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { api, type ProcessRequest } from "@/lib/api-client";
 import { retryFrom } from "@/lib/process-runner";
-import type { Asset, PipelineEvent, Project } from "@/lib/types";
+import type { Asset, DesignPlan, PipelineEvent, Project } from "@/lib/types";
+import { aiStills, stillsCanShow } from "@/lib/console/ai-backgrounds";
 import { validPalette } from "@/components/home/ProjectArt";
 import { ProjectHeading } from "@/components/home/ProjectHeading";
 import { NOT_FOUND_HEADER_TITLE, ProjectNotFound } from "@/components/home/ProjectNotFound";
@@ -89,8 +90,14 @@ export function ProcessClient({
   aiBackgroundsEnabled?: boolean;
 }) {
   const [project, setProject] = useState<Project | null>(null);
-  const refreshBackgroundAssets = useCallback((assets: Asset[]) => {
-    setProject((p) => p && JSON.stringify(p.assets) !== JSON.stringify(assets) ? { ...p, assets } : p);
+  // 素材 and AI 背景圖 share the page's asset list: a new list from either (and a delete's plan) lands here
+  const applyAssets = useCallback((assets: Asset[], nextPlan?: DesignPlan | null) => {
+    setProject((p) => {
+      if (!p) return p;
+      const sameAssets = JSON.stringify(p.assets) === JSON.stringify(assets);
+      if (sameAssets && nextPlan === undefined) return p;
+      return { ...p, ...(sameAssets ? {} : { assets }), ...(nextPlan !== undefined ? { plan: nextPlan } : {}) };
+    });
   }, []);
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [runState, setRunState] = useState<RunState>(initialRunState);
@@ -372,6 +379,7 @@ export function ProcessClient({
   const silentFile = isNearlySilent(project.analysis);
   // 設計方向 (phase 4): the comparison spans the page once directions exist; before that a compact block in the main column
   const hasDirections = !!project.directions?.directions.length;
+  const hasAiStills = aiStills(project.assets).length > 0;
   const directions = !running ? (
     <DirectionsSection project={project} onProject={setProject} disabled={running} offline={offline} wide={hasDirections} />
   ) : null;
@@ -576,8 +584,9 @@ export function ProcessClient({
             />
           )}
 
-          {aiBackgroundsEnabled && !running && project.plan && (
-            <AiBackgrounds id={project.id} onAssets={refreshBackgroundAssets} />
+          {/* AI 背景圖: offered with a key once there is a design; without a key only to manage stills already kept */}
+          {!running && ((aiBackgroundsEnabled && plan) || hasAiStills) && (
+            <AiBackgrounds projectId={project.id} assets={project.assets} canShow={stillsCanShow(project)} onAssets={applyAssets} />
           )}
 
           {!hasDirections && showSummary && directions}
@@ -594,7 +603,7 @@ export function ProcessClient({
             <AssetLibrary
               projectId={project.id}
               assets={project.assets ?? []}
-              onChange={(assets, nextPlan) => setProject((p) => (p ? { ...p, assets, ...(nextPlan !== undefined ? { plan: nextPlan } : {}) } : p))}
+              onChange={applyAssets}
               onRedesign={plan ? () => redesign("", false) : undefined}
               redesignDisabled={running}
               alwaysOfferRedesign={!!plan && !plan.sections.some((s) => s.media)}

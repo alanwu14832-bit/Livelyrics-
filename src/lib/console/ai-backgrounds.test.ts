@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { defaultOutput } from "@/lib/output";
+import type { Asset, ProjectOutput } from "@/lib/types";
+import { aiStills, anyStillOn, errorText, stillsCanShow, stillsGate, stillsTileSub, withStillsOnStage } from "./ai-backgrounds";
+
+function asset(id: string, extra: Partial<Asset> = {}): Asset {
+  return { id, kind: "image", name: id, mimeType: "image/jpeg", file: `${id}.jpg`, width: 1536, height: 864, bytes: 1000, createdAt: "2026-01-01T00:00:00.000Z", ...extra };
+}
+
+const still = (id: string, extra: Partial<Asset> = {}) => asset(id, { origin: "ai-background", tags: ["AI 生成"], ...extra });
+
+function output(safety: Partial<NonNullable<ProjectOutput["safety"]>>): ProjectOutput {
+  const base = defaultOutput();
+  return { ...base, safety: { ...base.safety!, ...safety } };
+}
+
+describe("AI 背景圖 on the operator's side", () => {
+  it("takes stills by origin, never by the tag", () => {
+    const list = [asset("up1", { tags: ["AI 生成"] }), still("ai1"), asset("logo", { kind: "logo" }), still("ai2", { stageOff: true })];
+    expect(aiStills(list).map((a) => a.id)).toEqual(["ai1", "ai2"]);
+    expect(aiStills(undefined)).toEqual([]);
+  });
+
+  it("stills show only with LED safety and its flash limiter on (old files default to on)", () => {
+    expect(stillsCanShow({ output: defaultOutput() })).toBe(true);
+    expect(stillsCanShow({ output: undefined as unknown as ProjectOutput })).toBe(true);
+    expect(stillsCanShow({ output: output({ enabled: false }) })).toBe(false);
+    expect(stillsCanShow({ output: output({ flashLimit: false }) })).toBe(false);
+    expect(stillsGate({ output: output({ enabled: false }) })).toBe("safety-off");
+    expect(stillsGate({ output: output({ flashLimit: false }) })).toBe("flash-off");
+    expect(stillsGate({ output: defaultOutput() })).toBe("open");
+  });
+
+  it("the tile's sub-line counts the stills on stage, or says why none show", () => {
+    const assets = [still("a"), still("b", { stageOff: true }), still("c"), asset("x")];
+    expect(stillsTileSub({ output: defaultOutput(), assets })).toBe("已開啟・2 張");
+    expect(stillsTileSub({ output: defaultOutput(), assets: withStillsOnStage(assets, false) })).toBe("已關閉");
+    expect(stillsTileSub({ output: output({ flashLimit: false }), assets })).toBe("閃爍限制關閉時不顯示");
+    expect(stillsTileSub({ output: output({ enabled: false }), assets })).toBe("LED 安全關閉時不顯示");
+  });
+
+  it("switches every still on or off and leaves other assets alone", () => {
+    const up = asset("x");
+    const assets = [still("a"), up, still("b", { stageOff: true })];
+    expect(anyStillOn(assets)).toBe(true);
+    const off = withStillsOnStage(assets, false);
+    expect(off.map((a) => a.stageOff)).toEqual([true, undefined, true]);
+    expect(off[1]).toBe(up);
+    expect(off[2]).toBe(assets[2]); // already off: same object
+    expect(anyStillOn(off)).toBe(false);
+    const on = withStillsOnStage(off, true);
+    expect(on.every((a) => !("stageOff" in a))).toBe(true);
+  });
+
+  it("error text is Traditional Chinese: the server's sentence, a connection line, or the fallback", () => {
+    expect(errorText(new Error("這首歌正在生成一張背景圖，請等它完成。"), "x")).toBe("這首歌正在生成一張背景圖，請等它完成。");
+    expect(errorText(new Error("502 Bad Gateway"), "儲存失敗")).toBe("儲存失敗");
+    expect(errorText(new SyntaxError("Unexpected token '<', \"<!DOCTYPE \"... is not valid JSON"), "儲存失敗")).toBe("儲存失敗");
+    expect(errorText(new TypeError("Failed to fetch"), "x")).toBe("無法連線到伺服器，請確認網路後再試。");
+    expect(errorText(null, "儲存失敗")).toBe("儲存失敗");
+  });
+});
