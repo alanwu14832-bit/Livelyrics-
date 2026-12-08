@@ -342,6 +342,13 @@ if (require.main === module) {
       await p
         .waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-program") === "ready", null, { timeout: 60000 })
         .catch(() => {});
+      // round 30: a song with AI 背景圖 — wait until a frame has drawn the still (absent: no stills on stage)
+      await p
+        .waitForFunction(() => {
+          const flag = document.querySelector("[data-stage-background]")?.getAttribute("data-stage-background");
+          return flag == null || flag === "on";
+        }, null, { timeout: 8000 })
+        .catch(() => console.warn(`  ! ${id} t=${t}: the AI 背景圖 never reached the stage within 8 s; this frame is measured without it`));
       await p.waitForTimeout(2500);
       const info = await p.evaluate(() => {
         const el = document.querySelector("[data-type-layer]");
@@ -379,7 +386,7 @@ if (require.main === module) {
         swapped = { id, plan };
         if (program) await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { ...program, source: PROBE_PROGRAM, title: "灰階探針" } } });
         else await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { version: 1, engine: "manual", title: "灰階探針", concept: "", source: PROBE_PROGRAM, sections: [], enabled: true } } });
-        for (const l of lines) probes.set(l.index, await grab(id, momentOf(l)));
+        for (const l of lines) probes.set(l.index, await grab(id, momentOf(l), "&background=0"));
       } finally {
         await restore();
       }

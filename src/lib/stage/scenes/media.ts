@@ -5,9 +5,22 @@
 //   7 beat-cut (framing / seeking happen on the CPU; the shader adds the beat punch)
 // Blend: 0 normal · 1 screen · 2 multiply · 3 overlay. Common GLSL ES 1.00 / 3.00 subset.
 
+import { WORDS_MASK } from "./words-mask";
+import { BACKGROUND_FEATHER, BACKGROUND_LUMA_CAP } from "../media/background";
+
+const glslFloat = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
+
 export const MEDIA_UNIFORMS = [
   "uRes",
   "uScene",
+  "uBackground",
+  "uBackgroundOn",
+  "uBackgroundScale",
+  "uBackgroundPrimary",
+  "uBackgroundAccent",
+  "uBackgroundAmt",
+  "uTypeBox",
+  "uTypeAmt",
   "uTime",
   "uLyricBox",
   "uLyricAmt",
@@ -36,6 +49,14 @@ export const MEDIA_UNIFORMS = [
 export const MEDIA_FRAGMENT = /* glsl */ `
 uniform vec2 uRes;
 uniform sampler2D uScene;
+uniform sampler2D uBackground;
+uniform float uBackgroundOn;
+uniform vec2 uBackgroundScale;
+uniform vec3 uBackgroundPrimary;
+uniform vec3 uBackgroundAccent;
+uniform float uBackgroundAmt;  // AI 背景圖 opacity 0..1 (blackout look, master intensity, fades)
+uniform vec4 uTypeBox;         // the words' clearance (uv, y up), grown on the CPU by the feather
+uniform float uTypeAmt;
 uniform float uTime;        // song time (deterministic grain / weave)
 uniform vec4 uLyricBox;     // lyric area in screen uv: x0, y0, x1, y1
 uniform float uLyricAmt;    // 0..1 a lyric line is on screen
@@ -212,9 +233,29 @@ vec3 layer(vec3 s, vec2 suv, sampler2D tex, vec4 mode, vec4 xf, vec2 size, vec3 
   return blendWith(s, max(c, 0.0), mode.y);
 }
 
+${WORDS_MASK}
+
+// AI 背景圖: the still re-inked in the look's own colours, dim, under the scene and out of the words
+vec3 behindScene(vec3 scene, vec2 uv) {
+  vec2 photoUv = (uv - 0.5) * uBackgroundScale + 0.5;
+  vec4 photo = TEX(uBackground, photoUv);
+  float tone = smoothstep(0.03, 0.75, luma(photo.rgb));
+  vec3 pigment = mix(uBackgroundPrimary, uBackgroundAccent, 0.28 * tone);
+  vec3 ink = pigment / max(0.18, max(pigment.r, max(pigment.g, pigment.b))) * (0.25 * tone);
+  // never "lit" on its own: at most the knockout's level (scene programs), under the wall's lit threshold
+  ink *= min(1.0, ${glslFloat(BACKGROUND_LUMA_CAP)} / max(luma(ink), 1e-4));
+  // added by luma headroom: a scene pixel as bright as the ink keeps its colour, a darker one is
+  // lifted toward the ink's luma and never past it (monotonic, the scene's hue is kept)
+  float room = clamp(1.0 - luma(scene) / max(luma(ink), 1e-3), 0.0, 1.0);
+  float clearance = 1.0 - wordsMask(uv, ${glslFloat(BACKGROUND_FEATHER)});
+  return scene + ink * (room * clearance * photo.a * clamp(uBackgroundAmt, 0.0, 1.0));
+}
+
 void main() {
   vec2 suv = gl_FragCoord.xy / uRes;
-  vec3 s = TEX(uScene, suv).rgb;
+  vec3 s0 = TEX(uScene, suv).rgb;
+  vec3 s = s0;
+  if (uBackgroundOn > 0.5) s = behindScene(s0, suv);
   vec3 col = s;
   if (uWA > 0.001) {
     float a;
@@ -227,7 +268,10 @@ void main() {
     col += (mix(s, m, a) - s) * uWB;
   }
   float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  col += (ign - 0.5) * (1.5 / 255.0);
+  // dithered wherever this pass changed the picture (the still's slow gradients band otherwise);
+  // scene pixels the still left alone stay exactly as the scene drew them
+  float lift = step(1e-4, luma(s - s0));
+  if (uWA > 0.001 || uWB > 0.001 || uBackgroundOn < 0.5 || lift > 0.5) col += (ign - 0.5) * (1.5 / 255.0);
   // the scene program's foreground mask (alpha) passes through (the type pass reads it)
   FRAG = vec4(clamp(col, 0.0, 1.0), TEX(uScene, suv).a);
 }

@@ -385,6 +385,59 @@ describe("ConsoleController", () => {
     c.detach();
   });
 
+  it("AI 背景圖 on / off reaches the projection at once, then saves each still; a failed save puts back the server's list", async () => {
+    const still = (id: string) => ({ id, kind: "image" as const, name: id, mimeType: "image/jpeg", file: `${id}.jpg`, width: 1536, height: 864, bytes: 10, createdAt: "2026-01-01T00:00:00.000Z", origin: "ai-background" as const, tags: ["AI 生成"] });
+    const upload = { id: "up1", kind: "image" as const, name: "封面", mimeType: "image/png", file: "up1.png", width: 10, height: 10, bytes: 10, createdAt: "2026-01-01T00:00:00.000Z" };
+    serve = () => ({ ...makeProject(), assets: [still("ai1"), upload, still("ai2")] });
+    const c = await ready();
+    received = [];
+    // the server answers each PATCH with the list as it now stands
+    let stored = c.getSnapshot().project!.assets.map((a) => ({ ...a }));
+    let failOn: string | null = null;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const m = /\/api\/projects\/ctrltest\/assets\/([a-z0-9]+)$/.exec(String(url));
+      if (m && init?.method === "PATCH") {
+        if (m[1] === failOn) return new Response("<html>502</html>", { status: 502, statusText: "Bad Gateway" });
+        const body = JSON.parse(String(init.body)) as { stageOff: boolean };
+        stored = stored.map((a) => {
+          if (a.id !== m[1]) return a;
+          const next = { ...a } as typeof a & { stageOff?: boolean };
+          if (body.stageOff) next.stageOff = true;
+          else delete next.stageOff;
+          return next;
+        });
+        return new Response(JSON.stringify({ asset: stored.find((a) => a.id === m[1]), assets: stored }), { status: 200 });
+      }
+      return new Response(JSON.stringify(serve()), { status: 200 });
+    });
+
+    const off = c.setAiBackgrounds(false);
+    // the projection hears it before any save answers
+    await flush(5);
+    const broadcast = received.filter((m): m is Extract<StageMessage, { type: "project" }> => m.type === "project").at(-1);
+    expect(broadcast?.project.assets.filter((a) => a.origin === "ai-background").every((a) => a.stageOff === true)).toBe(true);
+    expect(broadcast?.project.assets.find((a) => a.id === "up1")?.stageOff).toBeUndefined();
+    expect(await off).toBe(true);
+    const patches = fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PATCH");
+    expect(patches.map(([u]) => String(u))).toEqual(["/api/projects/ctrltest/assets/ai1", "/api/projects/ctrltest/assets/ai2"]);
+    expect(patches.every(([, init]) => JSON.parse(String((init as RequestInit).body)).stageOff === true)).toBe(true);
+    expect(c.getSnapshot().project!.assets.filter((a) => a.stageOff).map((a) => a.id)).toEqual(["ai1", "ai2"]);
+
+    // already off: nothing to save
+    fetchMock.mockClear();
+    expect(await c.setAiBackgrounds(false)).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // turning on fails on the second still: the first one is on (the server's list), the second stays off
+    failOn = "ai2";
+    expect(await c.setAiBackgrounds(true)).toBe(false);
+    expect(c.getSnapshot().project!.assets.map((a) => [a.id, a.stageOff === true])).toEqual([["ai1", false], ["up1", false], ["ai2", true]]);
+    expect(c.getSnapshot().notices.at(-1)).toMatchObject({ tone: "error" });
+    expect(c.getSnapshot().notices.at(-1)!.message).toMatch(/^AI 背景圖的舞台設定沒有存成功/);
+    expect(c.getSnapshot().notices.at(-1)!.message).not.toMatch(/Bad Gateway|502/);
+    c.detach();
+  });
+
   it("reports a missing project", async () => {
     const c = new ConsoleController("missing");
     c.attach();

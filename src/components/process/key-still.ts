@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { OfflineStage } from "@/components/stage/export/OfflineStage";
 import { enqueueRender, frameSize } from "@/components/directions/style-frames";
 import { keyMomentOf } from "@/lib/stage/program/model";
+import { backgroundsKey } from "@/lib/stage/media/background";
 import { api } from "@/lib/api-client";
 import { planHash } from "@/lib/plan-hash";
 import { THUMB_MAX_CHARS, type Project } from "@/lib/types";
@@ -37,7 +38,8 @@ function fnv(text: string): string {
 export function keyStillKey(project: Project): string {
   const { width, height } = frameSize(project);
   const lyrics = project.lyrics.lines.map((l) => `${l.id}:${l.start}:${l.text}`).join("|");
-  return `${project.id}|${width}x${height}|${fnv(JSON.stringify(project.plan))}|${fnv(lyrics)}|${fnv(JSON.stringify(project.output?.safety ?? null))}`;
+  // AI 背景圖 are drawn into the still: generating, deleting or switching one off renders it again
+  return `${project.id}|${width}x${height}|${fnv(JSON.stringify(project.plan))}|${fnv(lyrics)}|${fnv(JSON.stringify(project.output?.safety ?? null))}|${fnv(backgroundsKey(project))}`;
 }
 
 async function render(project: Project): Promise<KeyStill> {

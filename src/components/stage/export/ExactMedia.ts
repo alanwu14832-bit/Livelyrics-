@@ -3,7 +3,7 @@
 // seeked to the wanted time and the frame is only used after 'seeked' fired, so an export never
 // shows a stale or half-decoded clip frame, however slowly the machine seeks.
 
-import { assetFileUrl } from "@/lib/asset-scope";
+import { stageAssetFileUrl } from "@/lib/asset-scope";
 import type { MediaPixels } from "@/lib/stage/media/draw";
 import type { Asset, Project } from "@/lib/types";
 
@@ -61,7 +61,7 @@ export class ExactMedia {
       assets
         .filter((a) => used.has(a.id))
         .map(async (a) => {
-          const url = assetFileUrl(owner, a);
+          const url = stageAssetFileUrl(owner, a);
           const ok = a.kind === "video" || a.mimeType.startsWith("video/") ? await this.loadVideo(a, url) : await this.loadImage(a, url);
           if (!ok) failed.push(a.name || a.id);
         }),
@@ -115,6 +115,12 @@ export class ExactMedia {
     entry.height = el.videoHeight;
     if (Number.isFinite(el.duration) && el.duration > 0) entry.duration = el.duration;
     return true;
+  }
+
+  /** A still that load() decoded (AI 背景圖: the export knows up front which stills it has). */
+  ready(asset: Pick<Asset, "id">): boolean {
+    const e = this.entries.get(asset.id);
+    return !!e && e.kind === "image" && !!e.source;
   }
 
   /** The asset's pixels at `wanted` seconds into the clip (stills ignore it). */

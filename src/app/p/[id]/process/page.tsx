@@ -3,6 +3,7 @@ import { ViewTransition, cache } from "react";
 import { PAGE_TRANSITION } from "@/components/home/transitions";
 import { ProcessClient, type ProcessHeaderInfo } from "@/components/process/ProcessClient";
 import { firstParam, parseRunParam, parseStepsParam } from "@/components/process/steps";
+import { aiBackgroundEnabled } from "@/lib/server/ai-background-provider";
 import { getProject, isValidProjectId } from "@/lib/server/storage";
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -49,6 +50,7 @@ export default async function ProcessPage({
         steps={parseStepsParam(query.steps)}
         instruction={firstParam(query.instruction)?.slice(0, 4000)}
         initial={initial}
+        aiBackgroundsEnabled={aiBackgroundEnabled()}
       />
     </ViewTransition>
   );

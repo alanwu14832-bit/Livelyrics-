@@ -11,10 +11,11 @@ import { parseHex, rgba, type RGB } from "@/lib/stage/color";
 import { SceneDirector, TRANSITION_SECONDS, type SceneSlot, type SceneTarget } from "@/lib/stage/director";
 import { TRANSITION_CODE } from "@/lib/stage/scenes/composite";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
-import { StageRenderer, type GridReadback, type MediaDraw, type MediaLayerDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
+import { StageRenderer, type BackgroundDraw, type GridReadback, type MediaDraw, type MediaLayerDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { placementBox, writingModeFor } from "@/lib/stage/lyrics/layout";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo, type MediaLayerState } from "@/lib/stage/media/model";
+import { backgroundDraw, backgroundsCanShow, heldBackgrounds, initialLiveBackground, shouldMeasure, stageBackgrounds, stepLiveBackground, type Box, type LiveBackground } from "@/lib/stage/media/background";
 import { isVideoAsset, mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
 import { DEFAULT_OUTPUT, outputAspect, renderSize } from "@/lib/output";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
@@ -158,6 +159,17 @@ export class StageEngine {
   private assetsRef: unknown = undefined;
   private bandAssetsRef: unknown = undefined;
   private assets: Asset[] = [];
+  /** AI 背景圖: the stage's generated stills, loaded only while the LED safety gate lets them show */
+  private backgrounds: Asset[] = [];
+  private backgroundsOpen = false;
+  /** the still's fade and clearance, and the still on screen (kept, and loaded, while it fades out after leaving the list) */
+  private bg: LiveBackground = initialLiveBackground();
+  /** stills whose texture is on the GPU ahead of their first draw */
+  private bgUploaded = new Set<string>();
+  /** the DOM lyric box for the still's clearance (legacy styles), re-measured LEGACY_BOX_MS / per line */
+  private bgLegacyBox: Box | null = null;
+  private bgLegacyAt: { at: number; line: number | null } | null = null;
+  private bgFlag = "";
   private mediaKey = "";
   private lyricAmt = 0;
   private frozenAt: number | null = null;
@@ -223,6 +235,7 @@ export class StageEngine {
       onContextChange: (lost) => {
         this.sizeDirty = true;
         if (!lost) this.prewarmKey = "";
+        this.bgUploaded.clear();
       },
     });
     if (!this.renderer) {
@@ -287,6 +300,9 @@ export class StageEngine {
     this.lyricAmt = 0;
     this.textBox = null;
     this.audio = null;
+    this.bg = initialLiveBackground();
+    this.bgLegacyBox = null;
+    this.bgLegacyAt = null;
     this.resetLimiter();
     this.slowFor = 0;
   }
@@ -310,16 +326,92 @@ export class StageEngine {
     if (raw !== this.assetsRef || project.bandAssets !== this.bandAssetsRef) {
       this.assetsRef = raw;
       this.bandAssetsRef = project.bandAssets;
+      this.backgrounds = stageBackgrounds(project);
       this.assets = stageAssets(project);
       this.assetMap = new Map(this.assets.map((a) => [a.id, a]));
     }
-    const assets = this.assets;
-    const key = `${project.id}|${project.bandId ?? ""}|${assets.map((a) => `${a.id}:${a.file}:${a.scope ?? ""}`).join(",")}|${[...used].sort().join(",")}`;
+    // AI 背景圖: only loaded while LED safe mode and its flash limiter are on (they never show otherwise);
+    // all of them up front, so a section's still is there before its section starts. The still on
+    // screen stays loaded while it fades out after leaving the list (deleted, switched off, gate closed).
+    const open = backgroundsCanShow(projectSafety(project));
+    this.backgroundsOpen = open;
+    const stills = heldBackgrounds(open ? this.backgrounds : [], this.bg);
+    for (const background of stills) used.add(background.id);
+    const assets = [...this.assets, ...stills];
+    const key = `${project.id}|${project.bandId ?? ""}|${open ? "bg" : "nobg"}|${assets.map((a) => `${a.id}:${a.file}:${a.scope ?? ""}`).join(",")}|${[...used].sort().join(",")}`;
     if (key === this.mediaKey) return;
     this.mediaKey = key;
     this.media.setAssets(project, assets, used);
-    this.renderer?.pruneMedia(new Set(assets.map((a) => a.id)));
+    const keep = new Set(assets.map((a) => a.id));
+    this.renderer?.pruneMedia(keep);
+    for (const id of [...this.bgUploaded]) if (!keep.has(id)) this.bgUploaded.delete(id);
     if (used.size) this.renderer?.prewarmMedia();
+  }
+
+  /**
+   * AI 背景圖 for this frame: steps the still's fade and the words' clearance (the same steps as the
+   * export), uploads the stills' textures ahead of use, and returns the draw (null = nothing to add).
+   * A still that leaves (deleted, switched off, the gate closed, the last one gone) dips out over
+   * SWITCH_SECONDS; once it is out its pixels are unloaded.
+   */
+  private backgroundFrame(project: Project, look: StageLook, df: { current: SceneSlot; previous: SceneSlot | null; transition: { progress: number } | null }, dt: number, now: number): BackgroundDraw | null {
+    const r = this.renderer;
+    const held = this.bg.shown;
+    if (!r || r.lost) {
+      // nothing can be drawn: start over once the renderer is back
+      if (held || this.bg.clearance.box) this.bg = initialLiveBackground();
+      if (held) this.syncMedia(project);
+      return null;
+    }
+    const open = this.backgroundsOpen && backgroundsCanShow(this.safety);
+    if (!(open && this.backgrounds.length > 0) && !this.bg.fade.id) {
+      // nothing on screen and nothing to show
+      if (this.bg.clearance.box) this.bg = initialLiveBackground();
+      return null;
+    }
+    if (open) {
+      for (const a of this.backgrounds) {
+        if (this.bgUploaded.has(a.id)) continue;
+        const px = this.media.frame(a, now);
+        if (px.source && r.preloadMedia({ key: a.id, ...px })) this.bgUploaded.add(a.id);
+      }
+    }
+    this.bg = stepLiveBackground(this.bg, {
+      assets: this.backgrounds,
+      open,
+      sectionIndex: look.sectionIndex,
+      sectionCount: project.plan?.sections?.length ?? 0,
+      ready: (a) => !!this.media.frame(a, now).source,
+      // type mode: the type layer's words (no layout read); legacy: the DOM box measured after the last update
+      textBox: this.typeMode ? this.type.clearBounds(this.output) : this.bgLegacyBox,
+      showing: this.presence.showing,
+      dt,
+    });
+    const shown = this.bg.shown;
+    // the still on screen changed: one that only stayed loaded for its fade-out is unloaded now
+    if (held && held.id !== shown?.id) this.syncMedia(project);
+    if (!shown) return null;
+    return backgroundDraw(shown, this.media.frame(shown, now), outputAspect(this.output), this.bg, {
+      current: df.current.target,
+      previous: df.transition && df.previous ? df.previous.target : null,
+      progress: df.transition ? df.transition.progress : null,
+      master: this.masterIntensity,
+      color: (hex) => this.color(hex),
+    });
+  }
+
+  /** Legacy lyric styles: the DOM box for the still's clearance (reads layout, so throttled; at once on a new line). */
+  private measureBackgroundBox(now: number, line: number | null) {
+    // also while a still fades out after leaving the list: the words stay cleared until it is gone
+    const stills = (this.backgroundsOpen && this.backgrounds.length > 0) || this.bg.fade.id != null;
+    if (!stills || this.typeMode) {
+      this.bgLegacyBox = null;
+      this.bgLegacyAt = null;
+      return;
+    }
+    if (!shouldMeasure(this.bgLegacyAt, now, line)) return;
+    this.bgLegacyAt = { at: now, line };
+    this.bgLegacyBox = this.lyrics.textBounds();
   }
 
   setStore(store: StageStore) {
@@ -796,6 +888,16 @@ export class StageEngine {
       });
     }
 
+    // AI 背景圖: stepped every frame (also under the 黑場 overlay), drawn with the scene
+    let background: BackgroundDraw | null = null;
+    try {
+      background = this.backgroundFrame(project, look, df, dt, now);
+    } catch (e) {
+      // a background problem never takes the scene down
+      this.errors++;
+      if (this.errors <= 3) console.error("[Livelyrics] 背景圖層錯誤：", e);
+    }
+
     // scene + band media
     let backend: StageStats["backend"] = "fallback";
     if (r && !r.lost) {
@@ -818,6 +920,8 @@ export class StageEngine {
           transition: df.transition ? { ...df.transition, look: transitionLook(project.plan, look.sectionIndex, look.colorway) } : null,
           clock: this.clock,
           media,
+          // the renderer draws it only into the measured safety input (never without the flash limiter)
+          background: limiter ? background : null,
           safety: safety.on ? { soften: safety.soften, gain: safety.gain, alpha, measure: limiter ? { ...grid, sync: false } : null } : null,
           type: typeDraw ? { ...typeDraw, relation: pd ? pd.relation : 0 } : null,
         });
@@ -848,6 +952,7 @@ export class StageEngine {
         safe: this.output.lyricSafe,
         safety,
       });
+    this.measureBackgroundBox(now, typeof state.lineIndex === "number" ? state.lineIndex : null);
 
     // overlays
     const test = !!ov?.testPattern;
@@ -862,6 +967,15 @@ export class StageEngine {
       this.guides.setPlacement(
         style === "hidden" ? null : placementBox(lyricLook.placement, writingModeFor(style, lyricLook.placement), this.output.lyricSafe, outputAspect(this.output)),
       );
+    }
+
+    // AI 背景圖 (e2e, legibility runs): "on" = this frame drew a still (a leaving one fading out included),
+    // "off" = the song has stills but none drew
+    const bgFlag = this.backgrounds.length || background ? (background && limiter && this.blackAmt < 1 && backend !== "fallback" && backend !== "lost" ? "on" : "off") : "";
+    if (bgFlag !== this.bgFlag) {
+      this.bgFlag = bgFlag;
+      if (bgFlag) this.root.dataset.stageBackground = bgFlag;
+      else delete this.root.dataset.stageBackground;
     }
 
     // stats

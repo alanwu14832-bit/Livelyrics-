@@ -2,10 +2,13 @@
 // unicode-range slices of the CJK fonts that its text needs, loaded through the FontFaceSet with
 // next/font's generated family names) and its band media (decoded images and buffered videos
 // through a MediaSources of its own, with the same crossOrigin="anonymous" handling as the stage,
-// so cloud Blob redirects stay CORS-clean and the stage's own loads hit the cache). Nothing here
-// renders anything, and nothing throws.
+// so cloud Blob redirects stay CORS-clean and the stage's own loads hit the cache), AI 背景圖 stills
+// included (the same URLs as the stage, so a cacheable response is there before the item starts).
+// Nothing here renders anything, and nothing throws.
 
 import { stageAssets } from "@/lib/asset-scope";
+import { backgroundsCanShow, stageBackgrounds } from "@/lib/stage/media/background";
+import { projectSafety } from "@/lib/stage/safety";
 import { resolveTypography } from "@/lib/stage/typography";
 import type { Project } from "@/lib/types";
 import { MediaSources } from "./MediaSources";
@@ -56,10 +59,13 @@ export class ProjectWarmer {
 
   warm(project: Project): void {
     void warmFonts(project, 20000);
-    const assets = stageAssets(project);
+    // AI 背景圖: every still the stage will draw (only while the LED safety gate lets them show)
+    const stills = backgroundsCanShow(projectSafety(project)) ? stageBackgrounds(project) : [];
+    const assets = [...stageAssets(project), ...stills];
     const used = new Set<string>();
     for (const s of project.plan?.sections ?? []) if (s?.media?.assetId) used.add(s.media.assetId);
-    const key = `${project.id}|${project.bandId ?? ""}|${[...used].sort().join(",")}`;
+    for (const a of stills) used.add(a.id);
+    const key = `${project.id}|${project.bandId ?? ""}|${[...used].sort().join(",")}|${stills.map((a) => a.file).join(",")}`;
     if (key === this.key) return;
     this.key = key;
     this.media.setAssets(project, assets, used);
