@@ -240,7 +240,9 @@ describe("AI background provider: error mapping (status and body)", () => {
     { name: "Gemini 400 FAILED_PRECONDITION (free tier unavailable)", provider: "gemini", responses: [geminiError(400, "FAILED_PRECONDITION", "Free tier is not available in your country. Please enable billing.")], status: 502, text: /沒有生圖額度/, requests: 1 },
     { name: "OpenAI 429 insufficient_quota", provider: "openai", responses: [openAiError(429, { code: "insufficient_quota", type: "insufficient_quota" })], status: 502, text: /沒有生圖額度/, requests: 1 },
     { name: "OpenAI 429 billing_hard_limit_reached", provider: "openai", responses: [openAiError(429, { code: "billing_hard_limit_reached" })], status: 502, text: /沒有生圖額度/, requests: 1 },
-    { name: "OpenAI 400 moderation_blocked", provider: "openai", responses: [openAiError(400, { code: "moderation_blocked", message: "Your request was rejected by the safety system." })], status: 422, text: /內容安全拒絕/, requests: 1 },
+    { name: "OpenAI 400 moderation_blocked, stage not said", provider: "openai", responses: [openAiError(400, { code: "moderation_blocked", message: "Your request was rejected by the safety system." })], status: 422, text: /內容安全拒絕.*可以再試一次；如果還是被拒絕.*再按也不會成功/, requests: 1 },
+    { name: "OpenAI 400 moderation_blocked at the input stage (the description): pressing again will not help", provider: "openai", responses: [openAiError(400, { code: "moderation_blocked", type: "image_generation_user_error", message: "Your request was rejected by the safety system.", moderation_details: { moderation_stage: "input", categories: ["violence"] } })], status: 422, text: /擋下了這首歌的文字描述.*再按一次會送出同樣的描述，結果也會一樣/, requests: 1 },
+    { name: "OpenAI 400 moderation_blocked at the output stage (the image): another try may work", provider: "openai", responses: [openAiError(400, { code: "moderation_blocked", type: "image_generation_user_error", message: "Your request was rejected by the safety system.", moderation_details: { moderation_stage: "output", categories: ["sexual"] } })], status: 422, text: /擋下了生成的圖片.*每次生成的圖片都不一樣，可以再試一次/, requests: 1 },
     { name: "Gemini 400 other INVALID_ARGUMENT", provider: "gemini", responses: [geminiError(400, "INVALID_ARGUMENT", "Invalid value at 'generation_config.image_config.aspect_ratio'")], status: 502, text: /不接受這個請求格式/, requests: 1 },
     { name: "Gemini 429 rate limit, retried once after Retry-After 0", provider: "gemini", responses: [geminiError(429, "RESOURCE_EXHAUSTED", "Resource has been exhausted"), geminiError(429, "RESOURCE_EXHAUSTED", "Resource has been exhausted")], status: 429, text: /請求太多/, requests: 2 },
     { name: "Gemini 429 asking for 30 s: not retried", provider: "gemini", responses: [new Response(JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "slow down" } }), { status: 429, headers: { "retry-after": "30" } })], status: 429, text: /請求太多/, requests: 1 },
@@ -344,9 +346,8 @@ describe("AI background provider: billed outcomes", () => {
   });
 
   it.each([
-    ["a blocked prompt", { promptFeedback: { blockReason: "PROHIBITED_CONTENT" } }, /內容安全/, "PROHIBITED_CONTENT"],
-    ["IMAGE_SAFETY", { candidates: [{ finishReason: "IMAGE_SAFETY" }] }, /內容安全/, "IMAGE_SAFETY"],
-    ["IMAGE_PROHIBITED_CONTENT", { candidates: [{ finishReason: "IMAGE_PROHIBITED_CONTENT", content: { parts: [] } }] }, /內容安全/, "IMAGE_PROHIBITED_CONTENT"],
+    ["IMAGE_SAFETY", { candidates: [{ finishReason: "IMAGE_SAFETY" }] }, /擋下了生成的圖片.*每次生成的圖片都不一樣，可以再試一次/, "IMAGE_SAFETY"],
+    ["IMAGE_PROHIBITED_CONTENT", { candidates: [{ finishReason: "IMAGE_PROHIBITED_CONTENT", content: { parts: [] } }] }, /擋下了生成的圖片/, "IMAGE_PROHIBITED_CONTENT"],
     ["NO_IMAGE", { candidates: [{ finishReason: "NO_IMAGE", content: { parts: [] } }] }, /沒有回傳圖片/, "NO_IMAGE"],
     ["text only", { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "I can't draw that" }] } }] }, /沒有回傳圖片/, "TEXT_ONLY"],
     ["no candidates", {}, /沒有回傳圖片/, "NO_CANDIDATES"],
@@ -358,6 +359,22 @@ describe("AI background provider: billed outcomes", () => {
     expect(err.message).toContain("已計入生成次數");
     expect(request).toHaveBeenCalledTimes(1);
     expect(logs.some((l) => l.includes(`reason=${reason}`) && l.includes("status=200"))).toBe(true);
+  });
+
+  it.each([
+    ["SAFETY", /內容安全審查擋下了這首歌的文字描述/],
+    ["PROHIBITED_CONTENT", /內容安全審查擋下了這首歌的文字描述/],
+    ["OTHER", /拒絕處理這首歌的文字描述/],
+  ])("a prompt Gemini blocked (%s) generated nothing: not counted, and pressing again will not help", async (blockReason, text) => {
+    const { provider, request } = gemini([Response.json({ promptFeedback: { blockReason } })]);
+    const err = await failure(generate(provider));
+    expect(err).toMatchObject({ billed: false, status: 422 });
+    expect(err.message).toMatch(text);
+    expect(err.message).toContain("再按一次會送出同樣的描述，結果也會一樣");
+    expect(err.message).toContain("這次不計入生成次數");
+    expect(err.message).not.toMatch(/可以再試|可以再按/);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(logs.some((l) => l.includes("result=prompt-blocked") && l.includes(`reason=${blockReason}`) && l.includes("counted=false"))).toBe(true);
   });
 
   it("an unreadable 2xx body is billed", async () => {

@@ -17,7 +17,8 @@
 // Phase 1 checks: GET answers the state; one POST buys exactly one still (stub saw the cheap model,
 // the output's 16:9, the key in a header only, no song words in the prompt); a stale expectCalls is
 // 409 with no provider request; model-not-found falls back to the next id and counts once; a 429
-// gives the call back; a 200 without an image keeps it; the kept cap (3) refuses without a request;
+// gives the call back; a 200 without an image keeps it; a blocked description gives it back and says
+// pressing again will not help; the kept cap (3) refuses without a request;
 // stageOff PATCH; deleting a still frees its place while calls never go back; the still is served
 // like any asset; a cross-site POST is refused; the call ceiling is reported.
 const fs = require("node:fs");
@@ -131,6 +132,17 @@ async function phaseGenerate() {
     r = await call("POST", base, { expectCalls: 2 });
     s = await call("GET", base);
     check("a 200 without an image is reported and keeps the call", r.status === 502 && /沒有回傳圖片/.test(r.json?.error ?? "") && s.json.calls === 3 && s.json.kept === 2, `${r.json?.error} calls=${s.json.calls}`);
+
+    // 6b. the song's description blocked before anything was generated: not counted, no retry advice
+    stub.queue("prompt-blocked");
+    const beforeBlock = stub.log().length;
+    r = await call("POST", base, { expectCalls: 3 });
+    s = await call("GET", base);
+    check(
+      "a blocked description is not counted and says pressing again will not help",
+      r.status === 422 && /結果也會一樣/.test(r.json?.error ?? "") && !/可以再試|可以再按/.test(r.json?.error ?? "") && stub.log().length === beforeBlock + 1 && s.json.calls === 3 && s.json.kept === 2,
+      `${r.status} ${r.json?.error} calls=${s.json.calls}`,
+    );
 
     // 7. the third still, then the kept cap
     r = await call("POST", base, { expectCalls: 3 });

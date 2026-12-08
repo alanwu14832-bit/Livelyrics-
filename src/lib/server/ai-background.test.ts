@@ -286,18 +286,32 @@ describe("AI background routes: one still per POST", () => {
   it("counts a fallback that ends in a still once", async () => {
     const project = await makeSong();
     vi.stubEnv("GEMINI_API_KEY", KEY);
-    const network = stubNetwork(geminiError(404, "NOT_FOUND", "a"), geminiError(404, "NOT_FOUND", "b"), geminiImage());
+    const network = stubNetwork(geminiError(404, "NOT_FOUND", "a"), geminiImage());
     expect((await post(project.id, { expectCalls: 0 })).body).toMatchObject({ calls: 1, kept: 1 });
-    expect(network).toHaveBeenCalledTimes(3);
+    expect(network).toHaveBeenCalledTimes(2);
   });
 
   it("gives the call back when no model exists", async () => {
     const project = await makeSong();
     vi.stubEnv("GEMINI_API_KEY", KEY);
-    stubNetwork(geminiError(404, "NOT_FOUND", "a"), geminiError(404, "NOT_FOUND", "b"), geminiError(404, "NOT_FOUND", "c"));
+    const network = stubNetwork(geminiError(404, "NOT_FOUND", "a"), geminiError(404, "NOT_FOUND", "b"));
     const res = await post(project.id, { expectCalls: 0 });
     expect(res.body.error).toContain("gemini-3.1-flash-lite-image");
+    expect(network).toHaveBeenCalledTimes(2);
     expect((await get(project.id)).body.calls).toBe(0);
+  });
+
+  it("gives the call back when Gemini blocked the song's description, and says pressing again will not help", async () => {
+    const project = await makeSong();
+    vi.stubEnv("GEMINI_API_KEY", KEY);
+    const network = stubNetwork(Response.json({ promptFeedback: { blockReason: "SAFETY" } }));
+    const res = await post(project.id, { expectCalls: 0 });
+    expect(res.status).toBe(422);
+    expect(res.body.error).toContain("結果也會一樣");
+    expect(res.body.error).toContain("不計入");
+    expect(network).toHaveBeenCalledTimes(1);
+    expect((await get(project.id)).body).toMatchObject({ calls: 0, running: false, kept: 0 });
+    expect(logs.some((l) => /outcome=refunded calls=0/.test(l))).toBe(true);
   });
 });
 
@@ -312,7 +326,8 @@ describe("AI background job: billed outcomes keep the call", () => {
 
   it.each([
     ["a timeout", () => network((init) => new Promise<Response>((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true }))), 504],
-    ["a 200 without an image", () => network(Response.json({ promptFeedback: { blockReason: "SAFETY" } })), 502],
+    ["a 200 whose image was refused", () => network(Response.json({ candidates: [{ finishReason: "IMAGE_SAFETY" }] })), 502],
+    ["a 200 without an image", () => network(Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "no" }] } }] })), 502],
     ["a rejected image", () => network(geminiImage(png(1024, 1024))), 502],
   ])("%s", async (_name, request, status) => {
     const project = await makeSong();

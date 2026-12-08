@@ -8,7 +8,14 @@
 //
 // Billing: a non-2xx answer is never billed. Everything after a 2xx (no image in it, an unusable
 // image) and anything uncertain (a timeout, a connection dropped after the request went out) may be
-// billed, and the error says so (`billed`), so the job keeps the song's call counted.
+// billed, and the error says so (`billed`), so the job keeps the song's call counted. One 2xx is not
+// counted: a prompt Gemini blocked before generating anything (promptFeedback.blockReason, no
+// candidates, so no image or thinking tokens; at most the prompt's own input tokens).
+//
+// Refusals: a refused description (Gemini's prompt block, OpenAI's input-stage moderation) gets the
+// same answer every time, because the prompt is built from the song's design and is the same on the
+// next press; the owner is told that pressing again will not help. A refused image (the output
+// stage) differs from run to run, so only that one invites another try.
 //
 // Errors: every failure becomes a Traditional Chinese message that tells the owner what to do
 // (key, billing, permission, refused, model, rate limit, overload, timeout), and one log line with
@@ -94,7 +101,10 @@ export interface BackgroundProvider {
   generate(request: GenerateRequest): Promise<GeneratedImage>;
 }
 
-/** A provider failure. `billed: false` only when the provider answered non-2xx (or the request provably never left). */
+/**
+ * A provider failure. `billed: false` only when the provider answered non-2xx, the request provably
+ * never left, or Gemini blocked the prompt before generating anything.
+ */
 export class AiBackgroundError extends HttpError {
   readonly billed: boolean;
   readonly model?: string;
@@ -221,6 +231,8 @@ interface ProviderFailure {
   param?: string;
   /** Gemini error.details[].reason */
   reasons: string[];
+  /** OpenAI error.moderation_details.moderation_stage: "input" (the prompt), "output" (the image) or "unknown" */
+  stage?: string;
   message: string;
   /** the bounded body as text (for matching when the JSON was cut off) */
   raw: string;
@@ -236,6 +248,7 @@ const errorBodySchema = z.object({
     type: z.string().nullable().optional(),
     param: z.string().nullable().optional(),
     details: z.array(z.object({ "@type": z.string().optional(), reason: z.string().optional(), retryDelay: z.string().optional() }).passthrough()).optional(),
+    moderation_details: z.object({ moderation_stage: z.string().optional() }).passthrough().nullable().optional(),
   }).passthrough(),
 }).passthrough();
 
@@ -267,6 +280,7 @@ async function readFailure(response: Response): Promise<ProviderFailure> {
   if (code) failure.code = code;
   if (e.type) failure.type = e.type;
   if (e.param) failure.param = e.param;
+  if (e.moderation_details?.moderation_stage) failure.stage = e.moderation_details.moderation_stage;
   for (const d of e.details ?? []) {
     if (d.reason) failure.reasons.push(d.reason);
     const delay = d.retryDelay?.match(/^(\d+(?:\.\d+)?)s$/);
@@ -279,7 +293,21 @@ async function readFailure(response: Response): Promise<ProviderFailure> {
 // what a failure means, and what the owner reads
 // ---------------------------------------------------------------------------
 
-type FailureKind = "model-not-found" | "key-invalid" | "billing" | "permission" | "optional-field" | "refused" | "rate-limited" | "overloaded" | "bad-request";
+type FailureKind =
+  | "model-not-found"
+  | "key-invalid"
+  | "billing"
+  | "permission"
+  | "optional-field"
+  /** the description itself was refused: the next press sends the same one */
+  | "prompt-refused"
+  /** the generated image was refused: another run differs */
+  | "image-refused"
+  /** refused, stage not said */
+  | "refused"
+  | "rate-limited"
+  | "overloaded"
+  | "bad-request";
 
 const OPENAI_BILLING = new Set([
   "insufficient_quota",
@@ -311,7 +339,9 @@ function classify(provider: AiBackgroundProvider, f: ProviderFailure, hasOptiona
     if (gemini && (!f.code || f.code === "INVALID_ARGUMENT") && /thinking|image_?size/i.test(f.raw)) return "optional-field";
     if (!gemini && (f.param === "background" || f.param === "complexity")) return "optional-field";
   }
-  if (f.code === "moderation_blocked" || f.code === "content_policy_violation" || (f.status === 400 && /moderation|content[_ ]policy|safety/i.test(f.message))) return "refused";
+  if (f.code === "moderation_blocked" || f.code === "content_policy_violation" || (f.status === 400 && /moderation|content[_ ]policy|safety/i.test(f.message))) {
+    return f.stage === "input" ? "prompt-refused" : f.stage === "output" ? "image-refused" : "refused";
+  }
   if (f.status === 429) return "rate-limited";
   if (f.status >= 500 || f.status === 408) return "overloaded";
   return "bad-request";
@@ -319,6 +349,16 @@ function classify(provider: AiBackgroundProvider, f: ProviderFailure, hasOptiona
 
 const NOT_COUNTED = "這次不計入生成次數。";
 const COUNTED = "這次已計入生成次數。";
+
+/** The song's description was refused: pressing again sends the same one (the prompt only changes with the design). */
+function promptRefusedMessage(label: string, safety: boolean): string {
+  return `${label} ${safety ? "的內容安全審查擋下了" : "拒絕處理"}這首歌的文字描述（曲風、意象與配色），沒有產生圖片。再按一次會送出同樣的描述，結果也會一樣；要換描述，得先用「重新設計」換一個設計方向。${NOT_COUNTED}`;
+}
+
+/** The generated image was refused: each run gives a different image, so another try may work. */
+function imageRefusedMessage(label: string, counted: boolean): string {
+  return `${label} 的內容安全審查擋下了生成的圖片，沒有可用的圖片。每次生成的圖片都不一樣，可以再試一次。${counted ? COUNTED : NOT_COUNTED}`;
+}
 
 function failureMessage(kind: FailureKind, provider: AiBackgroundProvider, tried: readonly string[]): { status: number; message: string } {
   const label = AI_BACKGROUND_PROVIDER_LABEL[provider];
@@ -333,8 +373,12 @@ function failureMessage(kind: FailureKind, provider: AiBackgroundProvider, tried
       return provider === "openai"
         ? { status: 502, message: `OpenAI 不讓這把金鑰使用生圖模型：可能要先完成組織驗證，或帳戶至少要儲值一次。請到 OpenAI 的帳戶設定確認。${NOT_COUNTED}` }
         : { status: 502, message: `這把 Google Gemini 金鑰沒有使用生圖模型的權限（專案可能沒有啟用這項服務，或金鑰設了限制），請檢查金鑰設定。${NOT_COUNTED}` };
+    case "prompt-refused":
+      return { status: 422, message: promptRefusedMessage(label, true) };
+    case "image-refused":
+      return { status: 422, message: imageRefusedMessage(label, false) };
     case "refused":
-      return { status: 422, message: `${label} 基於內容安全拒絕了這次請求，沒有產生圖片，可以再按一次。${NOT_COUNTED}` };
+      return { status: 422, message: `${label} 基於內容安全拒絕了這次請求，沒有產生圖片。可以再試一次；如果還是被拒絕，就是這首歌的文字描述被擋下，再按也不會成功。${NOT_COUNTED}` };
     case "rate-limited":
       return { status: 429, message: `${label} 目前的請求太多（用量限制），請過一分鐘再試。${NOT_COUNTED}` };
     case "overloaded":
@@ -477,12 +521,14 @@ export function backgroundProvider(env: Environment = process.env, request: Fetc
     }
     let data: string | undefined;
     let reason: string | undefined;
+    let promptBlock: string | undefined;
     if (gemini) {
       const parsed = geminiSchema.safeParse(body);
       if (!parsed.success) throw billedError(502, `${label} 回傳的資料無法解讀，沒有可用的圖片。${COUNTED}`, "unreadable");
       const parts = (parsed.data.candidates ?? []).flatMap((c) => c.content?.parts ?? []).filter((p) => !p.thought && p.inlineData?.data);
       data = parts.at(-1)?.inlineData?.data;
-      reason = parsed.data.promptFeedback?.blockReason ?? parsed.data.candidates?.map((c) => c.finishReason).find((r) => r && r !== "STOP") ?? (parsed.data.candidates?.length ? "TEXT_ONLY" : "NO_CANDIDATES");
+      promptBlock = parsed.data.promptFeedback?.blockReason || undefined;
+      reason = promptBlock ?? parsed.data.candidates?.map((c) => c.finishReason).find((r) => r && r !== "STOP") ?? (parsed.data.candidates?.length ? "TEXT_ONLY" : "NO_CANDIDATES");
     } else {
       const parsed = openAiSchema.safeParse(body);
       if (!parsed.success) throw billedError(502, `${label} 回傳的資料無法解讀，沒有可用的圖片。${COUNTED}`, "unreadable");
@@ -490,9 +536,12 @@ export function backgroundProvider(env: Environment = process.env, request: Fetc
       reason = "NO_IMAGE";
     }
     if (!data) {
-      if (reason && SAFETY_REASONS.has(reason)) {
-        throw billedError(502, `${label} 基於內容安全沒有產生圖片。${COUNTED}可以再試一次。`, "refused", { reason });
+      if (promptBlock) {
+        // the prompt was blocked before anything was generated (no candidates): not a call the ceiling counts
+        logLine("warn", "call", { provider: name, model, status: response.status, result: "prompt-blocked", reason: promptBlock, counted: false });
+        throw new AiBackgroundError(422, promptRefusedMessage(label, SAFETY_REASONS.has(promptBlock)), false, model);
       }
+      if (reason && SAFETY_REASONS.has(reason)) throw billedError(502, imageRefusedMessage(label, true), "refused", { reason });
       throw billedError(502, `${label} 這次沒有回傳圖片。${COUNTED}可以再試一次。`, "no-image", { reason });
     }
     const decoded = decodeImage(data, shape);
@@ -564,6 +613,7 @@ export function backgroundProvider(env: Environment = process.env, request: Fetc
             status: failure.status,
             code: failure.code ?? failure.type,
             reason: failure.reasons[0] ?? failure.param ?? undefined,
+            stage: failure.stage,
             kind,
             message: redactProviderText(failure.message, key),
           });

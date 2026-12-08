@@ -13,7 +13,9 @@
 // lyric zone included — what a real generated image may hold despite the prompt.
 //
 // Each request takes the next scripted answer, else an image:
-//   POST /__stub/queue  ["model-404", "invalid-400", "rate-429", "billing-429", "no-image", "safety", "image"]
+//   POST /__stub/queue  ["model-404", "invalid-400", "rate-429", "billing-429", "no-image", "safety", "prompt-blocked", "image"]
+//   ("safety": the image was refused; "prompt-blocked": the description was refused, Gemini's
+//   promptFeedback.blockReason / OpenAI's input-stage moderation_blocked)
 //   GET  /__stub/log    the requests seen: { path, model, aspectRatio, imageSize, thinking, key, prompt }
 //   POST /__stub/reset  clears the queue and the log
 // The same functions are exported for scripts/e2e-ai-background.cjs, which runs the stub in-process.
@@ -173,6 +175,9 @@ function createImageStub({ still = "soft" } = {}) {
       if (kind === "rate-429") return send(res, 429, { error: { message: "Rate limit reached", type: "requests", param: null, code: "rate_limit_exceeded" } }, { "retry-after": "0" });
       if (kind === "billing-429") return send(res, 429, { error: { message: "You exceeded your current quota", type: "insufficient_quota", param: null, code: "insufficient_quota" } });
       if (kind === "no-image" || kind === "safety") return send(res, 200, { created: 1, data: [] });
+      if (kind === "prompt-blocked") {
+        return send(res, 400, { error: { message: "Your request was rejected by the safety system.", type: "image_generation_user_error", param: null, code: "moderation_blocked", moderation_details: { moderation_stage: "input", categories: ["violence"] } } });
+      }
       return send(res, 200, { created: 1, data: [{ b64_json: png.toString("base64") }] });
     }
     if (kind === "model-404") return geminiError(res, 404, "NOT_FOUND", `models/${model} is not found for API version v1beta, or is not supported for generateContent.`);
@@ -188,6 +193,7 @@ function createImageStub({ still = "soft" } = {}) {
     }
     if (kind === "no-image") return send(res, 200, { candidates: [{ content: { role: "model", parts: [{ text: "I could not make that image." }] }, finishReason: "STOP" }] });
     if (kind === "safety") return send(res, 200, { candidates: [{ finishReason: "IMAGE_SAFETY" }] });
+    if (kind === "prompt-blocked") return send(res, 200, { promptFeedback: { blockReason: "SAFETY" }, usageMetadata: { promptTokenCount: 200 } });
     return send(res, 200, {
       candidates: [{ content: { role: "model", parts: [{ inlineData: { mimeType: "image/png", data: png.toString("base64") } }] }, finishReason: "STOP" }],
       usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 1120 },

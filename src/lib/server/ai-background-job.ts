@@ -7,8 +7,9 @@
 //   3. Local: the bytes go to a temp file that addAsset moves into place under the project's lock (a
 //      deleted song's folder is never recreated). Cloud: the blob is written first and removed again
 //      when the record fails. The same write releases the lease.
-//   4. On failure the lease is released; the call is given back only when the provider answered
-//      non-2xx (AiBackgroundError.billed === false). A timeout, a 2xx without a usable image and a
+//   4. On failure the lease is released; the call is given back only when nothing was billed
+//      (AiBackgroundError.billed === false: a non-2xx answer, a request that never left, a prompt
+//      Gemini blocked before generating anything). A timeout, a 2xx without a usable image and a
 //      failed save keep it.
 
 import { randomUUID } from "node:crypto";
