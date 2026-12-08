@@ -36,6 +36,9 @@ ANTHROPIC_API_KEY=sk-ant-...
 # LIVELYRICS_BACKUP_MODEL=claude-opus-5-5
 # 選用：資料存放位置（預設 ./data）
 # LIVELYRICS_DATA_DIR=/path/to/livelyrics-data
+# 選用：AI 背景圖的生圖金鑰（見「AI 背景圖」；兩把都設時用 Gemini）
+# GEMINI_API_KEY=...
+# OPENAI_API_KEY=...
 ```
 
 存檔後在終端機按 `Ctrl+C`，再重新執行 `npm run dev`。首頁右上角會從「基本模式」變成「Claude 已連線」。
@@ -74,6 +77,10 @@ node scripts/seed-demo.mjs
    | `LIVELYRICS_STORAGE` | 選用：`cloud` 或 `local` 強制指定模式；一般不需要 |
    | `LIVELYRICS_FREE_SOURCES` | 選用：設成 `off` 時免費研究不查 MusicBrainz 與維基百科（也不查 Cover Art Archive 的封面），只分析歌詞與音訊 |
    | `LIVELYRICS_VISUALS` | 選用：設成 `off` 時研究不下載樂團的封面、MV 截圖與主視覺（見「研究找到的素材」） |
+   | `GEMINI_API_KEY` | 選用：Google Gemini 生圖金鑰，啟用設計總覽的「AI 背景圖」（見「AI 背景圖」）。兩把金鑰都設時用 Gemini。每張都要操作員按下才會生成並付費一次；每首歌同時最多保留 3 張，最多生成 9 次，刪掉圖片不會退回次數。**雲端部署請同時設定 `LIVELYRICS_PASSWORD`**，否則這個功能保持關閉 |
+   | `OPENAI_API_KEY` | 選用：OpenAI 生圖金鑰，同上；只有沒設 `GEMINI_API_KEY` 時才使用。雲端部署請同時設定 `LIVELYRICS_PASSWORD` |
+   | `GEMINI_IMAGE_MODEL`／`OPENAI_IMAGE_MODEL` | 選用：先試這個生圖模型，找不到時再依序試內建的模型；格式不正確會被忽略，伺服器紀錄會留一行 |
+   | `AI_BACKGROUND_TEST_BASE_URL` | 只供測試：把生圖請求送到本機的替身（`scripts/image-stub.cjs`），只接受 localhost／127.0.0.1／::1。正式部署不要設定 |
 
 4. 每次新增或修改環境變數後都要重新部署（**Deployments › ⋯ › Redeploy**）才會生效。
 
@@ -252,6 +259,16 @@ node scripts/seed-demo.mjs
 - 開啟「直接存到資料夾」時邊算邊寫入（長片、4K 也不會吃光記憶體）；另外會輸出時間表 CSV（段落、歌詞行、操作提示）與說明文字檔。
 - 匯出時讓分頁留在前景（螢幕會保持開啟）。
 
+## AI 背景圖（選用，會付費）
+
+伺服器設定了 `GEMINI_API_KEY` 或 `OPENAI_API_KEY` 時，設計總覽多一個「AI 背景圖」區塊，可以為這首歌生成背景靜態圖。舞台仍然是這首歌的生成畫面，背景圖只填進畫面的暗部：
+
+- **付費與次數**：區塊會先寫明向哪個服務付費、目前保留幾張、已經生成幾次。一次只生成一張，可以中途按「停止」（目前這張會做完）。每首歌同時最多保留 3 張、最多生成 9 次；逾時或圖片不能用也算一次，刪掉圖片會空出位置，但不會退回次數。服務那邊沒有收費的失敗（例如金鑰錯誤、額度不足、限流）不計入。
+- **送出的內容**：只有曲風、意象分類與配色的英文描述，不含歌詞、歌名與團名。
+- **在舞台上**：背景圖會依這首歌的配色重新上色、壓得比歌詞暗很多，歌詞周圍會讓開；全黑的段落、「全黑」場景與「畫面強度」都會把它一起壓暗。每一張都可以關掉「用在舞台」（設計總覽、素材或控制台的「AI 背景圖」）而不必刪除。
+- **LED 安全**：只有 LED 安全模式與閃爍限制都開啟時，背景圖才會出現在舞台、預覽與匯出影片；關閉時控制台與匯出頁會說明。
+- **沒有金鑰時**：已經存下的背景圖照常使用，區塊只在有背景圖的歌出現，可以關閉或刪除。雲端部署沒有設定 `LIVELYRICS_PASSWORD` 時這個功能保持關閉。
+
 ## LED 安全模式
 
 音樂祭的 LED 牆非常亮。大面積的閃白、光暈、跟著拍點的快速閃爍與整片明暗翻轉，會讓前排觀眾短暫看不見，也可能引發光敏性癲癇。Livelyrics 預設開啟 **LED 安全模式**（新作品與舊作品都是開啟、「LED 牆 70%」）：
@@ -301,7 +318,10 @@ BASE=http://localhost:3100 SHOTS=/tmp/shots node scripts/e2e-scene.cjs       # �
 BASE=http://localhost:3100 SHOTS=/tmp/shots node scripts/e2e-onboarding.cjs  # 設定的金鑰（假金鑰，存入、遮罩、移除）、估的歌詞時間與對拍、投影的等待提示（伺服器不可有 ANTHROPIC_API_KEY）
 BASE=http://localhost:3100 SHOTS=/tmp/shots node scripts/e2e-asr.cjs         # AI 自動對時：第一次的說明、進度、結果與「估」、確認全部時間（假的辨識引擎，不下載模型）
 BASE=http://localhost:3100 node scripts/legibility.cjs [作品 id…]           # 可讀性：每一句 ≥ 4.5:1、主字 ≥ 7:1（沒給 id 就檢查伺服器上所有作品）
+node scripts/stage-background-check.cjs                                      # AI 背景圖在真正的渲染器上：全黑、畫面強度、歌詞周圍、亮度上限、LED 安全（不需要伺服器）
 ```
+
+AI 背景圖的端對端測試不連真正的生圖服務：`scripts/e2e-ai-background.cjs` 在自己的行程裡啟動生圖替身（`scripts/image-stub.cjs`），伺服器要用假的金鑰與替身的位址啟動（完整指令寫在腳本開頭；第二階段 `PHASE=nokey` 在拿掉金鑰重新啟動後檢查已存的圖片照常使用）。`IMAGE_STUB_STILL=busy node scripts/image-stub.cjs` 會回一張細節多、到處都有亮塊的圖，用來跑有背景圖時的 `legibility.cjs`。
 
 `e2e-sync.cjs` 不需要實體裝置：它在頁面裡裝一個假的 Web MIDI 輸入，並把自己產生的 LTC 音檔（25 fps，從 01:00:10:00 開始）當成 Chromium 的假麥克風。改了 `src/lib/sync/ltc.ts` 或 `ltc-worklet.ts` 後，執行 `node scripts/build-worklets.mjs` 重新產生 `public/worklets/ltc-decoder.js`（`--check` 只檢查是否過期；單元測試也會檢查）。
 

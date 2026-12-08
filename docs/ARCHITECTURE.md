@@ -96,7 +96,8 @@ Cross-module stubs (owner replaces the implementation, **keeps the exported sign
 | `/api/projects/[id]` GET/PATCH/DELETE | SERVER | project JSON / patch `{meta?, lyrics?, plan?}` / delete |
 | `/api/projects/[id]/audio` GET | SERVER | stored audio with **HTTP Range** support (seeking); cloud: 307 to the blob |
 | `/api/projects/[id]/assets` GET/POST | SERVER | band media list / upload (multipart `file` + `meta` JSON `{width,height,duration?,name?,kind?,note?,tags?}` measured in the browser; magic-byte sniffed PNG/JPG/WebP/GIF/MP4/MOV/WebM, SVG rejected, 500 MB) → `{asset, assets}` |
-| `/api/projects/[id]/assets/[assetId]` GET/HEAD/PATCH/DELETE | SERVER | file with HTTP Range / edit `{name?,note?,tags?,kind?}` / delete (also clears plan sections that showed it) |
+| `/api/projects/[id]/assets/[assetId]` GET/HEAD/PATCH/DELETE | SERVER | file with HTTP Range / edit `{name?,note?,tags?,kind?,stageOff?}` (`stageOff` only for AI 背景圖; `origin` is never read from a body) → `{asset, assets}` / delete (also clears plan sections that showed it) |
+| `/api/projects/[id]/ai-backgrounds` GET/POST | SERVER | AI 背景圖 (round 30): `AiBackgroundResponse` (200 for every existing project, also with the feature off) / `{ expectCalls }` → one still, the same shape plus `created`; 409 for a stale count, a running request or a limit, 403 off or cross-site, provider failures 502 / 422 / 429 / 503 / 504 (`maxDuration` 150) |
 | `/api/projects/[id]/process` POST | SERVER | SSE stream of `PipelineEvent`, body `ProcessRequest` (steps lyrics / research / design / scene; cloud: one step per request with `run`, `maxDuration` 300) |
 | `/api/projects/[id]/moodboard` GET/POST, `/api/projects/[id]/moodboard/[imageId]` GET/HEAD/PATCH/DELETE | SERVER | 參考圖 (phase 4): `{ images }` / upload (the media-library contract, images only, ≤ 12, 8 MB, `meta.stats` = the colours measured in the browser) → `{ image, images }` / file / `{ note?, name? }` / delete |
 | `/api/projects/[id]/collected` GET/POST, `/api/projects/[id]/collected/[itemId]` GET/HEAD/PATCH/DELETE | SERVER | 研究找到的素材 (phase 8): `{ items, authorization }` / `{ action: "authorize", note? }` (the band's one-time acknowledgement) → `{ items, authorization, project }` / file with Range / `{ use?: "stage" \| "reference", stats? }` → `{ item, items, plan }` / 移除 → `{ ok, items, plan }`. An item with `use: "stage"` is also served by the project's asset route |
@@ -2114,12 +2115,88 @@ isolation (COOP / COEP) would let ONNX Runtime use threads: the obvious next spe
   The verse sentences no longer say 「退到字的另一側」 (a layout may stand at an edge, high up or across the frame).
   Not done: a typographic-pattern form (see above); the concept sentence does not name the verse layout.
 
-### AI 背景圖（選用）
+### Round 30: AI 背景圖 (optional generated background stills)
 
-- 設計總覽在伺服器配置 `GEMINI_API_KEY` 或 `OPENAI_API_KEY` 後才顯示張數和生成按鈕。兩者皆有時優先使用 Gemini。只有操作者按下按鈕才呼叫 REST API。離線設計器使用相同的規則，從曲風、歌詞意象分類與已定案的 OKLCH 色票組出英文提示。圖片服務只收到摘要與色票。
-- `/api/projects/[id]/ai-backgrounds` GET 回傳張數與工作狀態，POST 的 `target` 是預計累計生成的張數，最高三張。兩種儲存模式都透過專案的原子更新取得工作鎖。每成功一張立即儲存，重送相同目標會重用結果。刪除圖片不回補生成額度。單次請求最多 37 秒，只有服務明確回應限流且要求短暫等待時才重試一次。路由上限為 270 秒。
-- 回傳的 JPEG／PNG 沿用素材驗證、專案素材路徑及本機／Blob store，來源標籤固定為「AI 生成」。專案文件額外保留選用的 `aiBackgroundGeneration` 計數與工作鎖，舊檔可直接載入。圖片仍可在素材庫瀏覽、重新命名或刪除。
-- 現場與匯出按歌曲進度選圖。共用 WebGL 合成器把色票調過且限亮的圖片放進暗部，使用既有 `wordsMask` 避讓當前歌詞，然後送進既有 LED 亮度及閃爍處理。安全處理不可用、關閉閃爍限制、設定未啟用或圖片尚未可用時，舞台繼續繪製原來的場景。舞台實驗室的 `background=0` 用於前後比較與灰階可讀性探針。
+The operator can buy up to three background stills per song from an image API. The wall stays the
+WebGL scene; a still only fills its dark ground, tinted to the song, dimmed, cleared under the words and
+drawn only through the LED safety pass. Without a key nothing changes, and stored stills keep working.
+
+- **Keys and enablement** (`src/lib/server/ai-background-access.ts`): `GEMINI_API_KEY` (preferred) or
+  `OPENAI_API_KEY`. Off (`disabledReason`) with no key (`no-key`), and on any public deployment (cloud
+  storage, or `VERCEL` set) without `LIVELYRICS_PASSWORD` (`needs-password`). A key with a character a
+  header cannot carry keeps the feature on but every press is refused (503, nothing sent).
+  `assertSameSite` refuses cross-site POSTs (`sec-fetch-site`, else the Origin host against the first
+  `x-forwarded-host` / `Host`).
+- **Provider** (`src/lib/server/ai-background-provider.ts`): plain `fetch`, no SDK. Model order:
+  `GEMINI_IMAGE_MODEL` / `OPENAI_IMAGE_MODEL` (validated id) first, then `DEFAULT_IMAGE_MODELS`; the next id
+  is tried only on model-not-found. Errors map to 繁中 sentences (invalid key, permission, no image quota,
+  content refused 422, rate limit 429, overloaded 503, timeout 504) that say whether the call was counted.
+  A 429 that is a real rate limit, or a 503, is retried once when the stated wait is ≤ 3 s. Timeouts: Gemini
+  60 s, OpenAI 100 s, all attempts for one still within `PROVIDER_BUDGET_MS` (125 s). The returned image must
+  be PNG / JPEG / WebP, 256–2816 px a side, within 12 % of the requested ratio. One log line per failure and
+  per billable answer (provider, model, status, code, redacted message); never the key or the prompt.
+  `AI_BACKGROUND_TEST_BASE_URL` (loopback only) points both providers at `scripts/image-stub.cjs`.
+- **Quota** (`src/lib/ai-background.ts`, `src/lib/server/ai-background-state.ts`): `MAX_AI_BACKGROUNDS` (3)
+  stills kept at once, counted from assets with `origin: "ai-background"` (deleting one frees its place);
+  `MAX_AI_BACKGROUND_CALLS` (9) billable provider calls per song for its lifetime, stored as the private
+  `aiBackgroundGeneration { calls, lease }` on the project (old files load; an older `used` count migrates
+  as max(used, calls, kept)). The call is counted in the same atomic write that takes the lease, before the
+  request, and given back only when nothing was billed (a non-2xx answer, a fallback hop, a connection that
+  never left); a timeout, a 2xx without a usable image or a failed save keep it.
+- **Job and routes** (`src/lib/server/ai-background-job.ts`, `src/app/api/projects/[id]/ai-backgrounds/route.ts`,
+  `maxDuration` 150, lease `LEASE_MS` 165 s): GET always answers `AiBackgroundResponse` for an existing project
+  (also with the feature off): `{ enabled, disabledReason?, provider?, kept, maxKept, calls, maxCalls, running,
+  blocked?, assets }`. POST `{ expectCalls }` generates exactly one still; a different stored `calls` (stale
+  tab, double click, replay), a running lease, no plan, a live pipeline run, 3 kept or 9 calls used answers
+  409 and writes nothing. Local mode moves the bytes in under the project lock (a song deleted meanwhile
+  stays deleted); cloud mode writes the blob first and removes it if recording fails. The asset is built by
+  `buildGeneratedImageAsset` (the only place that sets `origin`; uploads and PATCH bodies never can) and named
+  「AI 背景圖 n」 with the display tag 「AI 生成」. Stills are served by the normal asset route, key or not.
+  `PATCH /api/projects/[id]/assets/[assetId]` also takes `stageOff: boolean`, for generated stills only
+  (`api.setAiBackgroundStage`).
+- **Prompt** (`src/lib/server/designer/background-prompt.ts`): English, built offline from the plan, no LLM
+  call. Still k (k = stills kept when it is made) is an establishing / building / peak plate shaped by the
+  energy of the k-th third of the song; the motif is the wall's composer form (else the strongest imagery
+  category, else the genre's palette family); colours are words for that third's colorway by role (ground,
+  primary, accent; never the lyric ink, nothing with OKLCH L > 0.85); a near-black ground with a few soft
+  shapes and an empty lyric zone; the shape follows the output canvas (`aiBackgroundShape`: 16:9, 9:16 or
+  1:1). Only imagery categories, genre, style and colour words leave the server, never lyrics, title or artist.
+- **Stage and export** (`src/lib/stage/media/background.ts`, `src/lib/stage/scenes/media.ts` `behindScene`):
+  `StageEngine` and `OfflineStage` call the same pure per-frame steps, so live and export match frame for
+  frame. Gate: `backgroundsCanShow(safety)` = LED safety on with its flash limiter; closed, the stills are not
+  even loaded and the export warns. `stageBackgrounds` = `isStageBackground` (origin set, not `stageOff`,
+  image), at most 3. Choice by section: `floor(sectionIndex × n / sectionCount)`. Opacity `uBackgroundAmt`:
+  0 for a blackout look (tweened across transitions), × min(1, 畫面強度) live, 1 s fade-in, 0.5 s dip on a
+  change, nothing drawn under 0.01. Colour: the still's luminance re-tinted with the colorway, capped at luma
+  `BACKGROUND_LUMA_CAP` (0.16, under the wall's lit threshold 0.2), added by luma headroom so a lit scene
+  pixel is untouched. Clearance: the words' box (type layer readable ∪ display words, or the legacy DOM box
+  read at most every 200 ms) eased with 0.05 s attack / 0.25 s release and grown by `BACKGROUND_FEATHER`, so the
+  still is fully cleared over the text box ± 0.02. Render caches (`key-still.ts`, `style-frames.ts`) key on
+  `backgroundsKey`. The stage root carries `data-stage-background="on" | "off"` (`legibility.cjs` waits for
+  "on"). `/stage-lab?background=0` hides the stills for comparison. The shader's `WORDS_MASK` moved to
+  `stage/scenes/words-mask.ts`, imported by `stage/program/contract.ts` (GLSL unchanged).
+- **Operator UI**: `src/components/process/AiBackgrounds.tsx` (+ `ai-backgrounds-model.ts`) on 設計總覽, offered
+  when the server has a key and the song a design, or when the song keeps stills. It names the paid service,
+  shows 保留 k／3 and 已生成 c／9 and the server's `blocked`, buys one still per POST with `expectCalls` = the last
+  answer's `calls` (停止 stops after the current one; plain `fetch` read by `readBackgroundResponse`, so
+  `api-client.ts` gains only `setAiBackgroundStage`), polls GET every 3 s while anything runs, treats a dropped
+  or non-JSON answer as uncertain and re-reads the status before offering the button again, and has a
+  「用在舞台」 switch and delete per still. `src/lib/console/ai-backgrounds.ts` holds the shared copy and
+  `stillsCanShow` (= `backgroundsCanShow(projectSafety(project))`); the console's 安全控制 tile, the phone
+  console row (`ConsoleController.setAiBackgrounds`: broadcast at once, then one PATCH per still), the LED
+  settings note under 閃爍限制, and 素材 (「AI 生成」, 「未上舞台」, 「用在舞台」, AI stills not counted for
+  「用素材重新設計」).
+- **Tests**: `src/lib/server/ai-background-provider.test.ts`, `src/lib/server/ai-background.test.ts`,
+  `src/lib/stage/media/background.test.ts`, `src/lib/stage/scenes/background-words.test.ts`,
+  `src/components/process/ai-backgrounds-model.test.ts`, `src/lib/console/ai-backgrounds.test.ts`.
+  `node scripts/stage-background-check.cjs` checks the real renderer in headless Chromium (no server).
+  `scripts/e2e-ai-background.cjs` runs the routes against a production server and the in-process image stub
+  (phase 1 with `GEMINI_API_KEY=test`, then `PHASE=nokey` after a restart without the key); its header has the
+  commands. `IMAGE_STUB_STILL=busy node scripts/image-stub.cjs` answers a hostile still (fine detail and bright
+  shapes over the whole frame) for `scripts/legibility.cjs` runs with a still on stage.
+- **Not done**: no live call against the real APIs here (request and response shapes rest on the docs and
+  the stub); the operator cannot choose which still covers which part of the song (stored order, by section);
+  a job that fails after the page was left shows only as fewer stills and a counted call.
 
 ### Cloud mode (Vercel)
 
