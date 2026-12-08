@@ -2131,7 +2131,8 @@ drawn only through the LED safety pass. Without a key nothing changes, and store
   `GEMINI_IMAGE_MODEL` / `OPENAI_IMAGE_MODEL` (validated id) first, then `DEFAULT_IMAGE_MODELS`; the next id
   is tried only on model-not-found. Errors map to 繁中 sentences (invalid key, permission, no image quota,
   content refused 422, rate limit 429, overloaded 503, timeout 504) that say whether the call was counted.
-  A 429 that is a real rate limit, or a 503, is retried once when the stated wait is ≤ 3 s. Timeouts: Gemini
+  A 429 that is a real rate limit, or a 503, is retried once when the stated wait (Retry-After or Gemini's
+  RetryInfo) is ≤ 3 s, after 1 s when none is stated. Timeouts: Gemini
   60 s, OpenAI 100 s, all attempts for one still within `PROVIDER_BUDGET_MS` (125 s). The returned image must
   be PNG / JPEG / WebP, 256–2816 px a side, within 12 % of the requested ratio. One log line per failure and
   per billable answer (provider, model, status, code, redacted message); never the key or the prompt.
@@ -2194,6 +2195,12 @@ drawn only through the LED safety pass. Without a key nothing changes, and store
   (phase 1 with `GEMINI_API_KEY=test`, then `PHASE=nokey` after a restart without the key); its header has the
   commands. `IMAGE_STUB_STILL=busy node scripts/image-stub.cjs` answers a hostile still (fine detail and bright
   shapes over the whole frame) for `scripts/legibility.cjs` runs with a still on stage.
+- **What the integration run saw**: with three busy stills on each of emo, demo, folk and city pop,
+  `legibility.cjs` gave the same lines passing as with the stills switched off (46 / 47; the one failure,
+  the demo's grid-poem line over the skyline program, fails the same way without stills and on the
+  pre-round build); the largest contrast drop was 0.2 : 1, nothing behind the words became lit. A busy
+  still reads as a dim texture over every dark pixel, dark silhouettes included, with a soft dark box
+  around the words; a still made as the prompt asks (near-black ground) shows far less.
 - **Not done**: no live call against the real APIs here (request and response shapes rest on the docs and
   the stub); the operator cannot choose which still covers which part of the song (stored order, by section);
   a job that fails after the page was left shows only as fewer stills and a counted call.
