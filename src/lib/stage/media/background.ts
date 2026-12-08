@@ -10,8 +10,10 @@
 //   boundary and holds while the operator holds, loops, freezes or scrubs a section.
 // - Opacity (the shader's uBackgroundAmt): the look's own darkness (a blackout look is 0, tweened
 //   across a director transition), the console's 畫面強度 (live), a 1 s fade-in when a still first
-//   becomes available and a 0.5 s dip through 0 when the still changes. The 黑場 (B) overlay covers
-//   the canvas, still included, like the scene.
+//   becomes available and a 0.5 s dip through 0 when the still changes. On the live stage the still
+//   on screen also dips out (0.25 s) when it is deleted or switched off, when the gate closes and
+//   when the last still goes (stepLiveBackground). The 黑場 (B) overlay covers the canvas, still
+//   included, like the scene.
 // - Clearance: the words' box (the type layer's readable and display words, or the measured DOM
 //   lyric box) eased like the scene programs' knockout — fast attack, slow release, edges that grow
 //   fast and shrink slowly — and grown by the shader's feather, so full clearance covers the text
@@ -243,6 +245,45 @@ export function stepBackground(prev: BackgroundState, s: BackgroundStep): Backgr
 export function shownBackground(state: BackgroundState, assets: readonly Asset[]): Asset | null {
   const id = state.fade.id;
   return id ? (assets.find((a) => a.id === id) ?? null) : null;
+}
+
+// ---------------------------------------------------------------------------
+// the live stage: a still that leaves fades out
+//
+// The live list changes under the stage (a still deleted or switched off, 閃爍限制 turned off, the
+// last still gone). The still on screen then dips out over SWITCH_SECONDS like any other change,
+// instead of vanishing in one frame: its Asset is kept until the dip ends, and the stage keeps its
+// pixels loaded for as long (heldBackgrounds). The renderer still draws it only through the measured
+// safety pass, so a still can only fade where it could show. The export's list never changes while
+// it renders; it steps with stepBackground / shownBackground.
+
+/** The live stage's state: the fade, the clearance, and the still on screen. */
+export interface LiveBackground extends BackgroundState {
+  /** the still on screen; kept after it leaves the list until its fade-out ends */
+  shown: Asset | null;
+}
+
+export function initialLiveBackground(): LiveBackground {
+  return { ...initialBackground(), shown: null };
+}
+
+/**
+ * One live frame: stepBackground, and the still on screen found in the list or, while it fades out
+ * after leaving the list, kept from the frame before. A closed gate (`open: false`) and an empty list
+ * both ask for no still, so the one on screen dips out like any change.
+ */
+export function stepLiveBackground(prev: LiveBackground, s: BackgroundStep): LiveBackground {
+  const next = stepBackground(prev, s);
+  const id = next.fade.id;
+  const shown = id ? (s.assets.find((a) => a.id === id) ?? (prev.shown?.id === id ? prev.shown : null)) : null;
+  // an id with no Asset behind it (not reachable through these steps) shows nothing, never a stale still
+  return { fade: id && !shown ? NO_FADE : next.fade, clearance: next.clearance, shown };
+}
+
+/** The stills the live stage keeps loaded: its list, plus the still fading out after it left the list. */
+export function heldBackgrounds(list: readonly Asset[], live: Pick<LiveBackground, "shown">): Asset[] {
+  const leaving = live.shown;
+  return leaving && !list.some((a) => a.id === leaving.id) ? [...list, leaving] : [...list];
 }
 
 /** A look as the director holds it: scene and [background, primary, accent]. */

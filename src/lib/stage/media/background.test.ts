@@ -20,7 +20,9 @@ import {
   backgroundsCanShow,
   backgroundsKey,
   clearanceUv,
+  heldBackgrounds,
   initialBackground,
+  initialLiveBackground,
   sceneLight,
   shouldMeasure,
   shownBackground,
@@ -28,11 +30,13 @@ import {
   stepBackground,
   stepClearance,
   stepFade,
+  stepLiveBackground,
   type BackgroundFrame,
   type BackgroundState,
   type BackgroundStep,
   type Box,
   type Clearance,
+  type LiveBackground,
 } from "./background";
 
 const still = (id: string, extra: Partial<Asset> = {}): Asset => ({
@@ -356,5 +360,100 @@ describe("AI 背景圖: the stage and the export step the same way", () => {
     // every still shows, changes only around section changes, and the opacity never jumps
     expect(new Set(live.map((f) => f.id))).toEqual(new Set([A.id, B.id, C.id]));
     for (let i = 1; i < live.length; i++) expect(Math.abs(live[i].amount - live[i - 1].amount)).toBeLessThan(0.25);
+  });
+});
+
+describe("AI 背景圖 live: a still that leaves the stage fades out (never a one-frame drop)", () => {
+  const dt = 1 / 60;
+  // the engine's calls, frame by frame: two stills over two sections, the first section on screen
+  const step = (live: LiveBackground, assets: Asset[], open = true): LiveBackground =>
+    stepLiveBackground(live, { assets, open, sectionIndex: 0, sectionCount: 2, ready: () => true, textBox: null, showing: false, dt });
+  const amount = (live: LiveBackground) => (live.shown ? (backgroundDraw(live.shown, PIXELS, 16 / 9, live, frame())?.amount ?? 0) : 0);
+  const settled = () => run(initialLiveBackground(), 1.2, dt, (s) => step(s, [A, B]));
+  /** opacity per frame after the list changes, with the still on screen and what stays loaded */
+  function after(start: LiveBackground, assets: Asset[], open = true, frames = 45) {
+    const out: Array<{ id: string | null; amount: number; held: string[] }> = [];
+    let live = start;
+    for (let f = 0; f < frames; f++) {
+      live = step(live, assets, open);
+      out.push({ id: live.shown?.id ?? null, amount: amount(live), held: heldBackgrounds(open ? assets : [], live).map((a) => a.id) });
+    }
+    return out;
+  }
+  const maxStep = (xs: number[], from = 1) => Math.max(...xs.map((x, i) => Math.abs(x - (i ? xs[i - 1] : from))));
+
+  it("starts from the still on screen at full opacity", () => {
+    const live = settled();
+    expect(live.shown?.id).toBe(A.id);
+    expect(amount(live)).toBe(1);
+  });
+
+  it("the still on screen switched off or deleted while another remains: it dips out, then the other comes up", () => {
+    const start = settled();
+    // the plain lookup loses it at once: what the live step exists for
+    expect(shownBackground(step(start, [B]), [B])).toBeNull();
+    const frames = after(start, [B]);
+    expect(frames[0]).toMatchObject({ id: A.id });
+    expect(frames[0].amount).toBeGreaterThan(0.9);
+    const out = frames.findIndex((f) => f.id !== A.id);
+    expect(out * dt).toBeCloseTo(SWITCH_SECONDS, 1);
+    // A stays loaded exactly while it is on screen
+    expect(frames.slice(0, out).every((f) => f.held.includes(A.id))).toBe(true);
+    expect(frames.slice(out).every((f) => f.id === B.id && !f.held.includes(A.id))).toBe(true);
+    // down to nothing and back up, at most 0.1 of full opacity a frame (eased, 0.25 s each way)
+    expect(Math.min(...frames.map((f) => f.amount))).toBe(0);
+    expect(frames.at(-1)!.amount).toBe(1);
+    expect(maxStep(frames.map((f) => f.amount))).toBeLessThanOrEqual(1.5 * (dt / SWITCH_SECONDS) + 1e-9);
+  });
+
+  it("the last still switched off or deleted: it dips out to nothing, then nothing is held", () => {
+    const frames = after(settled(), []);
+    expect(frames[0].id).toBe(A.id);
+    expect(frames[0].amount).toBeGreaterThan(0.9);
+    const out = frames.findIndex((f) => f.id === null);
+    expect(out * dt).toBeCloseTo(SWITCH_SECONDS, 1);
+    expect(frames.slice(out).every((f) => f.amount === 0 && f.held.length === 0)).toBe(true);
+    expect(maxStep(frames.map((f) => f.amount))).toBeLessThanOrEqual(1.5 * (dt / SWITCH_SECONDS) + 1e-9);
+  });
+
+  it("the gate closes (閃爍限制 off): the still on screen dips out the same way, and is then unloaded", () => {
+    const frames = after(settled(), [A, B], false);
+    expect(frames[0]).toMatchObject({ id: A.id, held: [A.id] });
+    expect(frames[0].amount).toBeGreaterThan(0.9);
+    const out = frames.findIndex((f) => f.id === null);
+    expect(out * dt).toBeCloseTo(SWITCH_SECONDS, 1);
+    expect(frames.slice(out).every((f) => f.amount === 0 && f.held.length === 0)).toBe(true);
+    expect(maxStep(frames.map((f) => f.amount))).toBeLessThanOrEqual(1.5 * (dt / SWITCH_SECONDS) + 1e-9);
+  });
+
+  it("switched back on mid-dip, it comes back up from where it was", () => {
+    let live = settled();
+    for (let f = 0; f < 6; f++) live = step(live, [B]);
+    const low = amount(live);
+    expect(live.shown?.id).toBe(A.id);
+    expect(low).toBeGreaterThan(0);
+    expect(low).toBeLessThan(1);
+    const back = after(live, [{ ...A }, B]);
+    expect(back.every((f) => f.id === A.id)).toBe(true);
+    expect(maxStep(back.map((f) => f.amount), low)).toBeLessThanOrEqual(1.5 * (dt / SWITCH_SECONDS) + 1e-9);
+    expect(back.at(-1)!.amount).toBe(1);
+  });
+
+  it("holds only a still that left the list, never a second copy of one still in it", () => {
+    expect(heldBackgrounds([A, B], { shown: A }).map((a) => a.id)).toEqual([A.id, B.id]);
+    expect(heldBackgrounds([B], { shown: A }).map((a) => a.id)).toEqual([B.id, A.id]);
+    expect(heldBackgrounds([B], { shown: null }).map((a) => a.id)).toEqual([B.id]);
+  });
+
+  it("steps exactly like the export while the list does not change", () => {
+    let live = initialLiveBackground();
+    let plain = initialBackground();
+    for (let f = 0; f < 240; f++) {
+      const s: BackgroundStep = { assets: [A, B, C], open: true, sectionIndex: Math.floor(f / 40) % 3, sectionCount: 3, ready: () => true, textBox: f % 90 < 45 ? [0.3, 0.4, 0.7, 0.5] : null, showing: f % 90 < 45, dt: f ? dt : 0 };
+      live = stepLiveBackground(live, s);
+      plain = stepBackground(plain, s);
+      expect({ fade: live.fade, clearance: live.clearance }).toEqual(plain);
+      expect(live.shown).toBe(shownBackground(plain, [A, B, C]));
+    }
   });
 });
