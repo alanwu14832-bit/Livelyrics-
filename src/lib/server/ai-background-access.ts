@@ -16,8 +16,8 @@ import { resolveStorageConfig, storageMode } from "./store";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
-/** What an HTTP header value may carry: printable ASCII without spaces. */
-const KEY_SHAPE = /^[\x21-\x7e]{8,512}$/;
+/** What an HTTP header value may carry: printable ASCII without spaces (a wrong but clean key is the provider's to refuse). */
+const KEY_SHAPE = /^[\x21-\x7e]{1,512}$/;
 
 export interface ImageKey {
   name: AiBackgroundProvider;

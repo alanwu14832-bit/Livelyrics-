@@ -140,8 +140,15 @@ export async function generateOneBackground(id: string, expectCalls: unknown, pr
   let model: string | undefined;
   try {
     let image: GeneratedImage;
+    let prompt: string;
     try {
-      image = await provider.generate({ prompt: backgroundPrompt(project, index, shape), shape });
+      prompt = backgroundPrompt(project, index, shape);
+    } catch (err) {
+      refund = true; // nothing was sent
+      throw err;
+    }
+    try {
+      image = await provider.generate({ prompt, shape });
     } catch (err) {
       refund = err instanceof AiBackgroundError && !err.billed;
       model = err instanceof AiBackgroundError ? err.model : undefined;
