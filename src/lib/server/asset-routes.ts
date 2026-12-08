@@ -6,7 +6,7 @@
 
 import { promises as fs } from "node:fs";
 import { MAX_ASSET_BYTES, MAX_TAGS, coerceBlobRef, isAssetKind, sanitizeAssetName, sanitizeNote, sanitizeTags, validateDimensions } from "@/lib/assets";
-import { AI_BACKGROUND_TAG, isAiBackground, MAX_AI_BACKGROUND_BYTES } from "@/lib/ai-background";
+import { AI_BACKGROUND_ORIGIN, AI_BACKGROUND_TAG, isAiBackground, MAX_AI_BACKGROUND_BYTES } from "@/lib/ai-background";
 import type { Asset, AssetKind } from "@/lib/types";
 import { mimeForAssetFile, resolveAssetType } from "./asset-files";
 import { sanitizeFileName } from "./audio-files";
@@ -90,6 +90,7 @@ export function buildGeneratedImageAsset(
   checkImageOnly(type, bytes.length, "AI 背景圖", { maxBytes: MAX_AI_BACKGROUND_BYTES });
   const asset = buildAsset(meta, fileName, type, bytes.length, taken, true);
   asset.tags = [AI_BACKGROUND_TAG];
+  asset.origin = AI_BACKGROUND_ORIGIN;
   return asset;
 }
 
