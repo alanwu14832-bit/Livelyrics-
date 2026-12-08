@@ -117,6 +117,12 @@ export class ExactMedia {
     return true;
   }
 
+  /** A still that load() decoded (AI 背景圖: the export knows up front which stills it has). */
+  ready(asset: Pick<Asset, "id">): boolean {
+    const e = this.entries.get(asset.id);
+    return !!e && e.kind === "image" && !!e.source;
+  }
+
   /** The asset's pixels at `wanted` seconds into the clip (stills ignore it). */
   async frame(asset: Asset, wanted: number): Promise<MediaPixels> {
     const e = this.entries.get(asset.id);

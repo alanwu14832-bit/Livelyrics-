@@ -29,7 +29,7 @@ import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
 import { StageRenderer, type MediaDraw, type MediaLayerDraw, type ProgramDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
-import { backgroundAt, backgroundDraw, stageBackgrounds } from "@/lib/stage/media/background";
+import { NO_CLEARANCE, backgroundDraw, backgroundsCanShow, initialBackground, shouldMeasure, shownBackground, stageBackgrounds, stepBackground, type BackgroundState, type Box } from "@/lib/stage/media/background";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo } from "@/lib/stage/media/model";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
 import { beatIndexAt, buildSceneClock, offlineSceneFrame, type OfflineSceneFrame, type SceneClock } from "@/lib/stage/offline";
@@ -181,7 +181,13 @@ export class OfflineStage {
   private clock: SceneClock;
   private typography: StageTypography;
   private assetMap: Map<string, Asset>;
+  /** AI 背景圖: the generated stills, and whether this export's LED safety settings let them show */
   private backgrounds: Asset[];
+  private readonly backgroundsOpen: boolean;
+  /** the still's fade and the words' clearance (the same steps as the live stage) */
+  private bg: BackgroundState = initialBackground();
+  private bgLegacyBox: Box | null = null;
+  private bgLegacyAt: { at: number; line: number | null } | null = null;
   private colorCache = new Map<string, RGB>();
   private seed: number;
   private lastT: number | null = null;
@@ -256,6 +262,7 @@ export class OfflineStage {
     }
     this.media = new ExactMedia(maxTex);
     this.safety = projectSafety(project);
+    this.backgroundsOpen = backgroundsCanShow(this.safety);
     this.grid = gridSize(outputAspect(out));
     this.gridBuf = new Float32Array(this.grid.cols * this.grid.rows * 3);
     this.resetLimiter();
@@ -345,7 +352,9 @@ export class OfflineStage {
     // media
     const used = new Set<string>();
     for (const s of project.plan?.sections ?? []) if (s?.media?.assetId && this.assetMap.has(s.media.assetId)) used.add(s.media.assetId);
-    const backgrounds = this.limiter && this.safety.flashLimit ? this.backgrounds : [];
+    // AI 背景圖 only go through the LED safety pass with its flash limiter: closed, they are not loaded
+    const backgrounds = this.backgroundsOpen ? this.backgrounds : [];
+    if (this.backgrounds.length && !this.backgroundsOpen) warnings.push("LED 安全模式或閃爍限制已關閉：影片不會包含 AI 背景圖。");
     for (const background of backgrounds) used.add(background.id);
     const failed = await this.media.load(project, [...this.assetMap.values(), ...backgrounds], used);
     if (failed.length) warnings.push(`素材無法解碼，將不會出現在影片中：${failed.join("、")}`);
@@ -386,6 +395,8 @@ export class OfflineStage {
     const style = line ? resolveLineDesign(project.plan, line.id, lyricLook.lyricStyle, null).style : "hidden";
     const showing = !!line && !!line.text?.trim() && style !== "hidden";
     this.lyricAmt += ((showing ? 1 : 0) - this.lyricAmt) * (dt > 0 ? 1 - Math.exp(-dt / 0.25) : 1);
+    // legacy lyrics: the still steps with the DOM box measured after the previous update (as live)
+    if (!this.typeMode) this.stepBackground(frame, showing, dt, this.bgLegacyBox);
     if (this.typeMode) {
       // the type layer runs on the same clock (now = song time)
       const sec = frame.look.section;
@@ -403,6 +414,8 @@ export class OfflineStage {
         output: this.output,
         transition: frame.transition && sec ? { kind: TRANSITION_CODE[frame.transition.kind], progress: frame.transition.progress, sectionStart: sec.start, seconds: TRANSITION_SECONDS[frame.transition.kind] } : null,
       });
+      // type mode: the type layer's words of this frame (as live)
+      this.stepBackground(frame, showing, dt, this.type.clearBounds(this.output));
       this.lastT = t;
       return { frame, audio };
     }
@@ -421,8 +434,32 @@ export class OfflineStage {
       safe: this.output.lyricSafe,
       safety: this.safety,
     });
+    this.measureBackgroundBox(t * 1000, typeof state.lineIndex === "number" ? state.lineIndex : null);
     this.lastT = t;
     return { frame, audio };
+  }
+
+  /** AI 背景圖: one frame of the still's fade and the words' clearance (src/lib/stage/media/background.ts). */
+  private stepBackground(frame: OfflineSceneFrame, showing: boolean, dt: number, textBox: Box | null) {
+    if (!this.backgroundsOpen || !this.backgrounds.length) return;
+    this.bg = stepBackground(this.bg, {
+      assets: this.backgrounds,
+      open: true,
+      sectionIndex: frame.look.sectionIndex,
+      sectionCount: this.project.plan?.sections?.length ?? 0,
+      ready: (a) => this.media.ready(a),
+      textBox,
+      showing,
+      dt,
+    });
+  }
+
+  /** Legacy lyric styles: the DOM box for the still's clearance, measured on the live stage's schedule (now = song time). */
+  private measureBackgroundBox(now: number, line: number | null) {
+    if (!this.backgroundsOpen || !this.backgrounds.length) return;
+    if (!shouldMeasure(this.bgLegacyAt, now, line)) return;
+    this.bgLegacyAt = { at: now, line };
+    this.bgLegacyBox = this.lyrics.textBounds();
   }
 
   /** Reset the stateful parts and replay the PREROLL_SECONDS before t at the frame rate. */
@@ -434,6 +471,9 @@ export class OfflineStage {
     this.painter = new LyricPainter(this.lyrics.root, this.cjkFamily);
     this.type.clear();
     this.lyricAmt = 0;
+    this.bg = initialBackground();
+    this.bgLegacyBox = null;
+    this.bgLegacyAt = null;
     this.lastT = null;
     this.resetLimiter();
     const dt = 1 / fps;
@@ -480,14 +520,17 @@ export class OfflineStage {
     const typeDraw = this.typeMode && chain === 0 && this.typeDraw ? { ...this.typeDraw, relation: pd ? pd.relation : 0 } : null;
     // the background variant (chain 1) has no lyric: the program sees no type mask either
     const noType = (d: ProgramDraw | null) => (d && chain === 1 ? { ...d, typeAmt: 0 } : d);
-    const backdrop = limiter && s.flashLimit ? backgroundAt(this.backgrounds, t, this.project.meta.duration || this.project.analysis?.duration || 0) : null;
-    const box = backdrop && chain === 0 ? (this.typeMode ? this.type.textBounds(this.output) : this.lyrics.textBounds()) : null;
-    const lyricsOn = chain === 0 && this.lyricAmt > 0.001;
-    const bgBox = backdrop ? mediaLyricBox(box, lyricsOn, frame.lyricLook.lyricStyle, frame.lyricLook, this.output.lyricSafe, outputAspect(this.output)) : null;
-    const background = backdrop && bgBox ? backgroundDraw(
-      backdrop, await this.media.frame(backdrop, 0), outputAspect(this.output), this.color(frame.look.colorway[1]), this.color(frame.look.colorway[2]),
-      bgBox, lyricsOn ? 1 : 0,
-    ) : null;
+    // AI 背景圖: the state step() advanced; the background variant (chain 1) has no words to clear
+    const shown = limiter && this.backgroundsOpen ? shownBackground(this.bg, this.backgrounds) : null;
+    const background = shown
+      ? backgroundDraw(shown, await this.media.frame(shown, 0), outputAspect(this.output), chain === 1 ? { ...this.bg, clearance: NO_CLEARANCE } : this.bg, {
+          current: frame.current.target,
+          previous: frame.transition && frame.previous ? frame.previous.target : null,
+          progress: frame.transition ? frame.transition.progress : null,
+          master: 1,
+          color: (hex) => this.color(hex),
+        })
+      : null;
     const pacer = this.pacer;
     const ok = r.render({
       current: { ...this.slotDraw(frame.current, audio, t, beatIndex), program: noType(pd) },
