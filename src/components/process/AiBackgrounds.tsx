@@ -76,6 +76,8 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
   const [status, setStatus] = useState<AiBackgroundStatus | null>(null);
   // re-reading the status before the button may be offered: the first load, after a dropped request or an error
   const [checking, setChecking] = useState(true);
+  // bumped to re-read the status at once (after a failed or dropped press)
+  const [recheck, setRecheck] = useState(0);
   const [statusError, setStatusError] = useState("");
   const [run, setRun] = useState<Run | null>(null);
   const [count, setCount] = useState(1);
@@ -173,7 +175,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
     };
     // `checking` / `generating` only pick the first delay
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [polling, url, apply]);
+  }, [polling, recheck, url, apply]);
 
   // the stills changed elsewhere on the page (deleted in 素材): the counts and the reason follow them
   const localKey = stillKey(assets);
@@ -256,6 +258,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
         setNotice(made);
       }
       setChecking(true);
+      setRecheck((n) => n + 1);
       return;
     }
     if (outcome.blocked) setNotice(`${made}${outcome.blocked}`);
@@ -309,6 +312,12 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
   const othersRunning = status?.running === true && !generating;
   const showGateNote = !canShow && (kept > 0 || enabled);
 
+  const statusRegion = (
+    <div role="status" aria-live="polite" data-ai-status="">
+      {notice && <p className="mt-3 text-[13px] leading-5 text-label">{notice}</p>}
+    </div>
+  );
+
   return (
     <section aria-labelledby={headingId} className="min-w-0" data-testid="ai-backgrounds">
       <h2 id={headingId} className="mb-1.5 px-4 text-[13px] leading-5 text-label-2">
@@ -323,9 +332,12 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
             讀取中…
           </p>
         ) : disabledReason ? (
-          <p className="mt-3 text-[13px] leading-5 text-label-2" data-ai-disabled={status.disabledReason ?? "no-key"}>
-            {disabledReason}
-          </p>
+          <>
+            <p className="mt-3 text-[13px] leading-5 text-label-2" data-ai-disabled={status.disabledReason ?? "no-key"}>
+              {disabledReason}
+            </p>
+            {statusRegion}
+          </>
         ) : (
           <>
             <p className="mt-3 text-[13px] leading-5 text-label">
@@ -376,8 +388,11 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
               )}
             </div>
 
+            {/* the live regions stay mounted; only their text changes */}
+            {statusRegion}
+
             {generating && (
-              <div className="mt-3">
+              <div className="mt-2">
                 {run.total > 1 && <ProgressBar value={run.done / run.total} aria-label={`已完成 ${run.done}／${run.total} 張`} />}
                 <p className="mt-1.5 text-[12px] leading-4 text-label-2">
                   每張約需半分鐘到兩分鐘。可以離開這個頁面：正在生成的這張會照常完成並存進素材，後面的不會再生成。
@@ -394,10 +409,6 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
           </p>
         )}
 
-        {/* live regions stay mounted; only their text changes */}
-        <div role="status" aria-live="polite" data-ai-status="">
-          {notice && <p className="mt-3 text-[13px] leading-5 text-label">{notice}</p>}
-        </div>
         <div role="alert" data-ai-error="">
           {(error || statusError) && (
             <p className="mt-3 flex items-start gap-2 text-[13px] leading-5 text-red-text">

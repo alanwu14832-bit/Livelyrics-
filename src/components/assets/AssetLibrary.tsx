@@ -109,7 +109,7 @@ function AssetCard({ owner, asset, onOpen, compact }: { owner: AssetOwner; asset
         aria-label={`${asset.name}（${kindLabel}${off ? "，未上舞台" : ""}），編輯`}
         data-ai-asset={background ? (off ? "off" : "on") : undefined}
       >
-        <span className="relative block aspect-video w-full overflow-hidden">
+        <span className={cx("relative block aspect-video w-full overflow-hidden", off && "bg-black")}>
           <Thumb owner={owner} asset={asset} className={cx("absolute inset-0 size-full", off && "opacity-50")} />
           {off && (
             <span className="absolute top-1.5 right-1.5 rounded-xs bg-black/70 px-1.5 py-0.5 text-[11px] leading-none font-semibold text-white">未上舞台</span>
