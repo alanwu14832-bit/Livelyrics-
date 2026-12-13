@@ -7,7 +7,8 @@
 
 import { memo, useMemo } from "react";
 import { Button, Kbd, Slider, Tooltip, cx } from "@/components/ui";
-import { CheckIcon, EyeSlashIcon, MoonIcon, SnowflakeIcon, SquareHalfIcon } from "@/components/ui/Icon";
+import { CheckIcon, EyeSlashIcon, ImagesIcon, MoonIcon, SnowflakeIcon, SquareHalfIcon } from "@/components/ui/Icon";
+import { aiStills, anyStillOn, stillsTileSub } from "@/lib/console/ai-backgrounds";
 import { ConsoleController, type OutputStatus } from "@/lib/console/controller";
 import { selectOverrides, selectSectionIndex, useStageValue } from "@/lib/console/hooks";
 import { LYRIC_STYLE_HINTS, LYRIC_STYLE_LABELS, SCENE_HINTS, SCENE_LABELS } from "@/lib/console/labels";
@@ -34,6 +35,8 @@ export interface OverrideControls {
   setOverrides(patch: Partial<StageOverrides>): void;
   /** LED 安全模式 (the song's output settings, or the show's for a look) */
   updateSafety(patch: SafetyPatch): void;
+  /** AI 背景圖 on / off for the stage, all of the song's stills (a song's console only) */
+  setAiBackgrounds?(on: boolean): Promise<boolean>;
 }
 
 /** 「目前段落」 (a song) / 「畫面設計」 (a show look) marker for the plan's own choice. */
@@ -76,6 +79,9 @@ function ControlTabImpl({
   const safety = safetyOf(project);
   const limiter = limiterView(useLimiterStats(project.id), output);
   const { request: toggleSafety, alert: safetyAlert } = useSafetyToggle((patch) => controller.updateSafety(patch));
+  // AI 背景圖: only for a song that keeps stills
+  const stillsOn = anyStillOn(project.assets);
+  const showStills = !!controller.setAiBackgrounds && aiStills(project.assets).length > 0;
 
   return (
     <div className="flex flex-col gap-5 px-3 pb-4">
@@ -97,6 +103,11 @@ function ControlTabImpl({
           <ToggleTile label={ov.lyricsVisible ? `${noun}顯示中` : `${noun}已隱藏`} sub={`只切換${noun}層`} hotkey="L" icon={EyeSlashIcon} active={!ov.lyricsVisible} onClick={() => controller.toggleLyrics()} />
           <ToggleTile label="凍結畫面" sub={ov.freeze ? `動畫停格，${noun}照常` : "停住背景動畫"} hotkey="F" icon={SnowflakeIcon} active={ov.freeze} onClick={() => controller.toggleFreeze()} />
           <ToggleTile label="測試圖" sub="安全區與對位檢查" icon={SquareHalfIcon} active={ov.testPattern} onClick={() => controller.toggleTestPattern()} />
+          {showStills && (
+            <div className="col-span-2 grid" data-ai-tile={stillsOn ? "on" : "off"}>
+              <ToggleTile label="AI 背景圖" sub={stillsTileSub(project)} icon={ImagesIcon} active={stillsOn} onClick={() => void controller.setAiBackgrounds?.(!stillsOn)} />
+            </div>
+          )}
           <SafetyTile safety={safety} damping={limiter.damping} onToggle={toggleSafety} />
         </div>
       </section>

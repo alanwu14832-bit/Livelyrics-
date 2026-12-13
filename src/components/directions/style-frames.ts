@@ -7,8 +7,8 @@
 // lyrics, bridge, final chorus).
 //
 // Caching: rendered frames are kept client-side as object URLs (JPEG), keyed by the direction's
-// plan, the lyrics, the canvas and the safety settings, in a small in-memory LRU that survives
-// client-side navigation (design overview ↔ 一頁提案). A reload renders them again on demand (a
+// plan, the lyrics, the canvas, the safety settings and the AI 背景圖 stills, in a small in-memory
+// LRU that survives client-side navigation (design overview ↔ 一頁提案). A reload renders them again on demand (a
 // few seconds per direction). Nothing is uploaded, so local and cloud mode behave the same and no
 // storage is used; renders run one at a time (one WebGL context).
 
@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import { OfflineStage } from "@/components/stage/export/OfflineStage";
 import { styleFrameMoments, type StyleFrameMoment } from "@/lib/directions";
 import { DEFAULT_OUTPUT } from "@/lib/output";
+import { backgroundsKey } from "@/lib/stage/media/background";
 import type { DesignDirection, Project } from "@/lib/types";
 
 export const STYLE_FRAME_EDGE = 960;
@@ -59,7 +60,8 @@ function stableJson(value: unknown): string {
 export function frameKey(project: Project, direction: DesignDirection): string {
   const { width, height } = frameSize(project);
   const lyrics = project.lyrics.lines.map((l) => `${l.id}:${l.start}:${l.text}`).join("|");
-  return `${project.id}|${direction.id}|${width}x${height}|${fnv(stableJson(direction.plan))}|${fnv(lyrics)}|${fnv(JSON.stringify(project.output?.safety ?? null))}`;
+  // AI 背景圖 are drawn into the frames: a generated, deleted or switched-off still renders them again
+  return `${project.id}|${direction.id}|${width}x${height}|${fnv(stableJson(direction.plan))}|${fnv(lyrics)}|${fnv(JSON.stringify(project.output?.safety ?? null))}|${fnv(backgroundsKey(project))}`;
 }
 
 const cache = new Map<string, StyleFrame[]>();

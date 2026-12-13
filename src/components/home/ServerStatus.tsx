@@ -456,7 +456,7 @@ export function StorageSetupNotice({
         <li className="flex gap-3 px-4 py-3">
           <StepNumber n={3} />
           <p className="min-w-0 flex-1 text-[15px] leading-[22px] text-label">
-            選用：在 <span className="font-semibold">Settings › Environment Variables</span> 加入 <EnvName>LIVELYRICS_PASSWORD</EnvName>（登入密碼）與 <EnvName>ANTHROPIC_API_KEY</EnvName>。
+            選用：在 <span className="font-semibold">Settings › Environment Variables</span> 加入 <EnvName>LIVELYRICS_PASSWORD</EnvName>（登入密碼）與 <EnvName>ANTHROPIC_API_KEY</EnvName>。要用 AI 背景圖時再加 <EnvName>GEMINI_API_KEY</EnvName> 或 <EnvName>OPENAI_API_KEY</EnvName>（生圖會付費；沒有登入密碼時這個功能保持關閉）。
           </p>
         </li>
         <li className="flex gap-3 px-4 py-3">

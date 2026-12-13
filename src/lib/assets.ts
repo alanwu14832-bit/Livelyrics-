@@ -134,6 +134,10 @@ export function coerceAssets(raw: unknown): Asset[] {
     if (tags) asset.tags = tags;
     const blob = coerceBlobRef(a.blob);
     if (blob) asset.blob = blob;
+    if (a.origin === "ai-background") {
+      asset.origin = "ai-background";
+      if (a.stageOff === true) asset.stageOff = true;
+    }
     seen.add(a.id);
     out.push(asset);
   }

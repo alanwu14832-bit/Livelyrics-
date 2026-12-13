@@ -42,6 +42,7 @@ import { beatPhaseAt, lineIndexAt, sectionIndexAt } from "@/lib/timeline";
 import { timingEstimated } from "@/lib/lyrics/lrc";
 import { patchOutput, type OutputPatch } from "@/lib/output";
 import { MANUAL_KEY } from "./hotkeys";
+import { aiStills, errorText, withStillsOnStage } from "./ai-backgrounds";
 import type { SafetyPatch } from "@/lib/stage/safety";
 import type { CollectedVisual, Asset, DesignPlan, LyricLine, PipelineEvent, PipelineStepId, Project, ProjectOutput, SceneId } from "@/lib/types";
 import { DISCONNECTED, HEARTBEAT_MS, openProjectionWindow, ProjectionLink, randomId, type OutputStatus, type OutputTarget } from "./link";
@@ -308,6 +309,8 @@ export class ConsoleController {
   // projection link
   private outputWindow: Window | null = null;
   private projectBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
+  /** the latest AI 背景圖 on / off press (an older press's answers are not applied) */
+  private aiStageOp = 0;
   private lastProjectBroadcast = 0;
 
   // persistence
@@ -2089,6 +2092,34 @@ export class ConsoleController {
     this.set({ project: { ...project, assets, plan: nextPlan } });
     this.broadcastProject(true);
     this.publish();
+  }
+
+  /**
+   * AI 背景圖 on / off for the stage: every still of the song at once. The projection gets the change
+   * at once (applyAssets broadcasts the project); each still is then saved (three at most). A newer
+   * press wins over the answers of an older one; a failed save puts back what the server holds.
+   * Resolves true when every still was saved.
+   */
+  async setAiBackgrounds(on: boolean): Promise<boolean> {
+    const project = this.snapshot.project;
+    if (!project) return false;
+    const stills = aiStills(project.assets).filter((a) => (a.stageOff !== true) !== on);
+    if (stills.length === 0) return true;
+    const op = ++this.aiStageOp;
+    const before = project.assets;
+    this.applyAssets(withStillsOnStage(project.assets, on));
+    let saved: Asset[] | null = null;
+    try {
+      for (const still of stills) saved = (await api.setAiBackgroundStage(this.id, still.id, on)).assets;
+      if (op === this.aiStageOp && saved) this.applyAssets(saved);
+      return true;
+    } catch (err) {
+      if (op === this.aiStageOp) {
+        this.applyAssets(saved ?? before);
+        this.notify(`AI 背景圖的舞台設定沒有存成功：${errorText(err, "請稍後再試。")}`, "error");
+      }
+      return false;
+    }
   }
 
   /** Change the output canvas (size preset, custom size, lyric safe area); saved after a short pause. */

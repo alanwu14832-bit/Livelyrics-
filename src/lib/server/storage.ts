@@ -39,6 +39,7 @@ import { docs, files, type DocWrite, type StoredDoc, type StoredFile } from "./s
 import { StorageError } from "./store/errors";
 import { DOC_ID_RE, isValidDocId, newDocId } from "./store/ids";
 import { dataDir } from "./store/local-fs";
+import { restoreBackgroundState } from "./ai-background-state";
 import { planHash } from "@/lib/plan-hash";
 
 export { StorageError, type StorageErrorCode } from "./store/errors";
@@ -215,6 +216,7 @@ export function coerceProject(raw: unknown, id: string, fallbackTime: string): P
     assets: coerceAssets(raw.assets),
     output: normalizeOutput(raw.output),
   };
+  restoreBackgroundState(project, raw.aiBackgroundGeneration);
   if (typeof raw.error === "string" && raw.error) project.error = raw.error;
   // projects created before bands existed have no bandId; bandAssets is never stored
   if (typeof raw.bandId === "string" && PROJECT_ID_RE.test(raw.bandId)) project.bandId = raw.bandId;
@@ -549,13 +551,14 @@ export function newAssetId(): string {
  * `tempPath: null`). Throws StorageError("not_found") when the project is gone (the upload is left
  * for the caller to remove).
  */
-export async function addAsset(id: string, asset: Asset, tempPath: string | null, maxAssets: number): Promise<Project> {
+export async function addAsset(id: string, asset: Asset, tempPath: string | null, maxAssets: number, beforeAdd?: (project: Project) => void): Promise<Project> {
   assertId(id);
   let placed: string | null = null;
   try {
     return await modifyProject(id, async (current) => {
       if (current.assets.length >= maxAssets) throw new Error(`素材數量已達上限（${maxAssets} 個）`);
       if (asset.blob && current.assets.some((a) => a.blob?.url === asset.blob!.url)) throw new StorageError("conflict", "這個檔案已經加入過了");
+      beforeAdd?.(current);
       if (tempPath) {
         const file = assetPath(id, asset);
         await files().place(tempPath, file);

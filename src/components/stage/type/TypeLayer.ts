@@ -144,6 +144,25 @@ export function displayBox(comps: readonly Composition[]): Box | null {
   return b.w > 0 && b.h > 0 ? b : null;
 }
 
+/**
+ * AI 背景圖: the box of every word these compositions draw — the readable glyphs and the display words
+ * (giant, bled, window) — as fractions of a W × H canvas (x0, y0, x1, y1; y down), or null.
+ */
+export function wordsBox(comps: readonly Composition[], W: number, H: number): [number, number, number, number] | null {
+  let b: Box = { ...EMPTY_BOX };
+  for (const c of comps) {
+    if (c.readBounds.w > 0 && c.readBounds.h > 0) b = unionBox(b, c.readBounds);
+    const d = displayBox([c]);
+    if (d) b = unionBox(b, d);
+  }
+  if (!(b.w > 0 && b.h > 0) || !(W > 0) || !(H > 0)) return null;
+  const x0 = Math.max(0, b.x / W);
+  const y0 = Math.max(0, b.y / H);
+  const x1 = Math.min(1, (b.x + b.w) / W);
+  const y1 = Math.min(1, (b.y + b.h) / H);
+  return x1 > x0 && y1 > y0 ? [x0, y0, x1, y1] : null;
+}
+
 export class TypeLayer {
   private painter: TypePainter;
   private current: Active | null = null;
@@ -273,6 +292,16 @@ export class TypeLayer {
     const H = output.height || 1080;
     const b = c.readBounds;
     return [Math.max(0, b.x / W), Math.max(0, b.y / H), Math.min(1, (b.x + b.w) / W), Math.min(1, (b.y + b.h) / H)];
+  }
+
+  /**
+   * AI 背景圖: everything the still must clear for the words on screen — the readable glyphs and the
+   * display words (giant, bled, window) of the line entering or holding and of lines still leaving —
+   * as fractions of the canvas (x0, y0, x1, y1; y down), or null when no words are on screen.
+   * Computed from the compositions (no layout read).
+   */
+  clearBounds(output: ProjectOutput): [number, number, number, number] | null {
+    return wordsBox([...this.leaving.map((a) => a.comp), ...(this.current ? [this.current.comp] : [])], output.width || 1920, output.height || 1080);
   }
 
   /** The composition currently entering or holding (diagnostics, the editor). */

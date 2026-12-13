@@ -380,6 +380,14 @@ export interface Asset {
   scope?: "project" | "band";
   /** cloud mode: where the file lives in Vercel Blob (`file` still names its type) */
   blob?: BlobRef;
+  /**
+   * AI 背景圖: set only by the server when it stores a generated stage background
+   * (src/lib/ai-background.ts). Never accepted from an upload or a PATCH body, so a user tag
+   * cannot turn an ordinary upload into a background.
+   */
+  origin?: "ai-background";
+  /** AI 背景圖 only: the operator took this still off the stage (kept, not drawn). */
+  stageOff?: boolean;
 }
 
 // ---------------------------------------------------------------------------
