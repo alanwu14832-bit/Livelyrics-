@@ -185,6 +185,34 @@ async function phaseGenerate() {
     check("nothing left running", s.json.running === false && s.json.calls === 6, `calls=${s.json.calls}`);
     fs.writeFileSync(STATE_FILE, JSON.stringify({ id: song.id, kept: s.json.kept, calls: s.json.calls, still: stills[0].id }));
     console.log(`state saved to ${STATE_FILE}`);
+
+    // 12. round 32: the band's own pictures as style references (a second song, its counts are its own)
+    const refSong = await makeSong();
+    const refBase = `/api/projects/${refSong.id}/ai-backgrounds`;
+    const picture = fs.readFileSync(path.join(REPO, "fixtures/visuals/cover.jpg"));
+    const moodForm = new FormData();
+    moodForm.set("file", new Blob([picture], { type: "image/jpeg" }), "cover.jpg");
+    moodForm.set("meta", JSON.stringify({ width: 600, height: 600 }));
+    const mood = await fetch(`${BASE}/api/projects/${refSong.id}/moodboard`, { method: "POST", body: moodForm });
+    const moodId = mood.ok ? (await mood.json()).image?.id : null;
+    s = await call("GET", refBase);
+    check("the server says Gemini can take reference pictures", !!moodId && s.status === 200 && s.json.references === true, `mood=${mood.status} references=${s.json?.references}`);
+    let mark = stub.log().length;
+    r = await call("POST", refBase, { expectCalls: 0 });
+    let sent = stub.log()[mark] ?? {};
+    check("without names the request is the text alone, on the cheapest model", r.status === 200 && r.json.referencesSent === 0 && sent.model === "gemini-3.1-flash-lite-image" && sent.references.length === 0 && !/References:/.test(sent.prompt), `${r.status} model=${sent.model} references=${sent.references?.length}`);
+    mark = stub.log().length;
+    r = await call("POST", refBase, { expectCalls: 1, references: [moodId, "not-a-picture"] });
+    sent = stub.log()[mark] ?? {};
+    check("a named picture goes along as inline data, to the model that handles references", r.status === 200 && r.json.referencesSent === 1 && sent.model === "gemini-nano-banana-2.1" && sent.references.length === 1 && sent.references[0].type === "image/jpeg" && sent.references[0].bytes === picture.length, `${r.status} model=${sent.model} references=${JSON.stringify(sent.references)}`);
+    check("the prompt says what the picture is for and what may not be taken from it", /References: the attached image is this band's own artwork/.test(sent.prompt) && /image 1 is a mood-board picture/.test(sent.prompt) && /Do not copy or redraw/.test(sent.prompt), sent.prompt?.slice(-260));
+    const withRef = r.json?.assets?.find((a) => a.id === r.json?.created);
+    check("the still made with it is labelled in the library", withRef?.tags?.join(",") === "AI 生成,參考樂團素材" && withRef?.origin === "ai-background", withRef?.tags?.join(","));
+    mark = stub.log().length;
+    stub.queue("model-404");
+    r = await call("POST", refBase, { expectCalls: 2, references: [moodId] });
+    const refHops = stub.log().slice(mark).map((l) => `${l.model}:${l.references.length}`);
+    check("a missing reference model falls back in the same price tier, the picture still attached", r.status === 200 && r.json.referencesSent === 1 && refHops.join(",") === "gemini-nano-banana-2.1:1,gemini-3.1-flash-lite-image:1" && r.json.calls === 3, refHops.join(","));
   } finally {
     await stub.close();
   }

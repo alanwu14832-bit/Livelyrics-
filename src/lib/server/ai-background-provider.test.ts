@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aiBackgroundShape, type AiBackgroundShape } from "@/lib/ai-background";
 import { aiBackgroundAccess, assertSameSite, imageKey } from "./ai-background-access";
-import { AiBackgroundError, backgroundProvider, DEFAULT_IMAGE_MODELS, imageModels, redactProviderText, testBaseUrl, type ProviderOptions } from "./ai-background-provider";
+import { AiBackgroundError, backgroundProvider, DEFAULT_IMAGE_MODELS, imageModels, redactProviderText, REFERENCE_IMAGE_MODELS, testBaseUrl, type ProviderOptions } from "./ai-background-provider";
 import { setStoresForTesting } from "./store";
 import { createLocalDocumentStore } from "./store/local-docs";
 import { createLocalFileStore } from "./store/local-files";
@@ -177,6 +177,67 @@ describe("AI background provider: requests", () => {
     const { provider, url } = gemini([geminiImage()], { AI_BACKGROUND_TEST_BASE_URL: "http://127.0.0.1:3456" });
     await generate(provider);
     expect(url(0)).toBe("http://127.0.0.1:3456/v1beta/models/gemini-3.1-flash-lite-image:generateContent");
+  });
+});
+
+describe("AI background provider: reference pictures (round 32)", () => {
+  const REFS = [
+    { mediaType: "image/jpeg", data: "REFERENCE-ONE-BASE64" },
+    { mediaType: "image/webp", data: "REFERENCE-TWO-BASE64" },
+  ];
+
+  it("sends the text, then each picture as inline data, to the model that handles references", async () => {
+    const { provider, body, url } = gemini([geminiImage()]);
+    expect(provider.references).toBe(true);
+    const image = await provider.generate({ prompt: PROMPT, shape: "landscape", references: REFS });
+    expect(image.model).toBe("gemini-nano-banana-2.1");
+    expect(url(0)).toContain("/v1beta/models/gemini-nano-banana-2.1:generateContent");
+    expect(body(0).contents).toEqual([
+      {
+        parts: [
+          { text: PROMPT },
+          { inline_data: { mime_type: "image/jpeg", data: "REFERENCE-ONE-BASE64" } },
+          { inline_data: { mime_type: "image/webp", data: "REFERENCE-TWO-BASE64" } },
+        ],
+      },
+    ]);
+    // the output is still one still in the output's shape, at the same price tier's size
+    expect(body(0).generationConfig).toMatchObject({ responseModalities: ["IMAGE"], imageConfig: { aspectRatio: "16:9", imageSize: "1K" } });
+    // the log counts the pictures and never carries them
+    expect(logs.some((l) => l.includes("result=image") && l.includes("references=2"))).toBe(true);
+    for (const line of logs) expect(line).not.toContain("REFERENCE-");
+  });
+
+  it("keeps the reference models in the text-only models' price tier, and the Lite model as the fallback", async () => {
+    expect(REFERENCE_IMAGE_MODELS).toEqual(["gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image"]);
+    expect([...REFERENCE_IMAGE_MODELS].sort()).toEqual([...DEFAULT_IMAGE_MODELS.gemini].sort());
+    expect(imageModels("gemini", {}, { references: true })).toEqual([...REFERENCE_IMAGE_MODELS]);
+    expect(imageModels("gemini", { GEMINI_IMAGE_MODEL: "gemini-nano-banana-3" }, { references: true })).toEqual(["gemini-nano-banana-3", ...REFERENCE_IMAGE_MODELS]);
+    expect(imageModels("openai", {}, { references: true })).toEqual([...DEFAULT_IMAGE_MODELS.openai]);
+    // a missing model: the next id still gets the pictures, and the hop is unbilled
+    const { provider, body, url } = gemini([geminiError(404, "NOT_FOUND", "models/gemini-nano-banana-2.1 is not found"), geminiImage()]);
+    const image = await provider.generate({ prompt: PROMPT, shape: "landscape", references: REFS });
+    expect(image.model).toBe("gemini-3.1-flash-lite-image");
+    expect(url(1)).toContain("gemini-3.1-flash-lite-image");
+    expect(body(1).contents[0].parts).toHaveLength(3);
+  });
+
+  it("without pictures nothing changes: the cheapest model, a text part only", async () => {
+    const { provider, body, url } = gemini([geminiImage(), geminiImage()]);
+    await provider.generate({ prompt: PROMPT, shape: "landscape" });
+    await provider.generate({ prompt: PROMPT, shape: "landscape", references: [] });
+    for (const i of [0, 1]) {
+      expect(url(i)).toContain("gemini-3.1-flash-lite-image");
+      expect(body(i).contents).toEqual([{ parts: [{ text: PROMPT }] }]);
+    }
+  });
+
+  it("OpenAI's request never carries pictures", async () => {
+    const { provider, body } = openai([Response.json({ data: [{ b64_json: b64(STILL_JPG) }] })]);
+    expect(provider.references).toBe(false);
+    await provider.generate({ prompt: PROMPT, shape: "landscape", references: REFS }).catch(() => {});
+    expect(JSON.stringify(body(0))).not.toContain("REFERENCE-");
+    expect(body(0).model).toBe("gpt-image-2.5-flare");
   });
 });
 

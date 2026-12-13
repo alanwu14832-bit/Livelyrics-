@@ -1,7 +1,7 @@
 # Livelyrics — collaboration guide for any coding agent
 
 This file is for an AI coding agent (Gemini, Jules, Claude, …) that joins this repository. Read it, then
-`CLAUDE.md`, `AGENTS.md` and `docs/ARCHITECTURE.md` (the Round 22–31 sections are the newest) before changing
+`CLAUDE.md`, `AGENTS.md` and `docs/ARCHITECTURE.md` (the Round 22–32 sections are the newest) before changing
 anything. User-facing text is **Traditional Chinese**.
 
 ## What the product is
@@ -23,7 +23,7 @@ Stack: Next.js 16 (webpack), React 19, TypeScript, zod v4, WebGL (GLSL), vitest,
   and the `/p/[id]/export` route. See ARCHITECTURE.md "Pre-rendered video export".
 - Media and mood-board images (user uploads) show on stage through `src/lib/stage/media/`.
 - Paid, optional additions (each switches itself off without its key): AI 背景圖 (round 30, generated
-  background stills, `src/lib/server/ai-background-*.ts`) and 看成品 (round 31, Claude looks at real frames the
+  background stills, `src/lib/server/ai-background-*.ts`; round 32, the band's pictures as style references) and 看成品 (round 31, Claude looks at real frames the
   browser rendered and may correct its program once, `src/lib/server/visual-review.ts`).
 
 ## Hard rules (do not break)

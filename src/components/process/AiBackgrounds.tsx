@@ -9,6 +9,10 @@
 // status is re-read before the button is offered again. Stored stills can be switched off the stage
 // or deleted, also when the server has no image key.
 //
+// Round 32: with Google Gemini and pictures to offer (the album cover, the mood board, a key visual:
+// `referenceCandidates`), a switch sends exactly the pictures shown under it along as style references.
+// Off until the operator turns it on once; the choice is remembered on this computer.
+//
 // The stills shown here are the page's own asset list (`assets`), so this panel and 素材 below agree.
 // Server contract: src/lib/ai-background.ts; copy and the loop: ./ai-backgrounds-model.ts.
 
@@ -16,7 +20,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Alert, Button, ProgressBar, Select, Spinner, Switch, cx } from "@/components/ui";
 import { SparkleIcon, TrashIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { api } from "@/lib/api-client";
-import type { AiBackgroundResponse, AiBackgroundStatus } from "@/lib/ai-background";
+import { AI_REFERENCE_KIND_LABEL, type AiBackgroundResponse, type AiBackgroundStatus } from "@/lib/ai-background";
 import { aiStills, errorText, STILLS_GATE_NOTE } from "@/lib/console/ai-backgrounds";
 import type { Asset, DesignPlan } from "@/lib/types";
 import {
@@ -28,7 +32,13 @@ import {
   pickable,
   progressLine,
   readBackgroundResponse,
+  readReferencesPref,
+  referenceNote,
+  referenceOutcome,
+  sentLine,
   verifiedLine,
+  writeReferencesPref,
+  type ReferenceThumb,
 } from "./ai-backgrounds-model";
 
 const POLL_MS = 3000;
@@ -66,13 +76,18 @@ export interface AiBackgroundsProps {
   canShow: boolean;
   /** a new asset list from the server (a still generated, switched or deleted; `plan` after a delete) */
   onAssets: (assets: Asset[], plan?: DesignPlan | null) => void;
+  /** round 32: the pictures a generation may send along (referenceCandidates(project), with their addresses) */
+  references?: ReferenceThumb[];
 }
 
-export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgroundsProps) {
+export function AiBackgrounds({ projectId, assets, canShow, onAssets, references = [] }: AiBackgroundsProps) {
   const url = `/api/projects/${encodeURIComponent(projectId)}/ai-backgrounds`;
   const headingId = useId();
   const countId = useId();
+  const refsId = useId();
   const stills = aiStills(assets);
+  // the switch is not in the first paint (the status loads first), so reading the saved choice here is safe
+  const [useRefs, setUseRefs] = useState(readReferencesPref);
   const [status, setStatus] = useState<AiBackgroundStatus | null>(null);
   // re-reading the status before the button may be offered: the first load, after a dropped request or an error
   const [checking, setChecking] = useState(true);
@@ -211,6 +226,9 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
   const n = Math.min(Math.max(1, count), Math.max(1, pick));
   const busy = generating || checking || status?.running === true;
   const canPress = !!status?.enabled && !status.blocked && pick > 0 && !busy;
+  // pictures go along only with a provider that takes them, pictures to send, and the switch on
+  const canRefer = status?.references === true && references.length > 0;
+  const sendRefs = canRefer && useRefs;
 
   const start = async () => {
     if (!status || !canPress) return;
@@ -220,13 +238,15 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
     setNotice(progressLine(1, total));
     setRun({ index: 1, total, done: 0, stopping: false });
     let last = { calls: status.calls, kept: status.kept };
+    const referenceIds = sendRefs ? references.map((r) => r.id) : null;
+    let withPictures = 0;
     const outcome = await generateStills({
       total,
       expectCalls: status.calls,
       post: async (expectCalls) => {
         epoch.current++;
         try {
-          return await request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectCalls }) });
+          return await request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectCalls, ...(referenceIds ? { references: referenceIds } : {}) }) });
         } finally {
           epoch.current++;
         }
@@ -238,6 +258,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
       },
       onImage: (answer, index) => {
         last = { calls: answer.calls, kept: answer.kept };
+        if ((answer.referencesSent ?? 0) > 0) withPictures++;
         apply(answer);
         if (mounted.current) setRun((r) => (r ? { ...r, done: index } : r));
       },
@@ -246,7 +267,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
     if (!mounted.current) return;
     setRun(null);
     const { done } = outcome;
-    const made = done > 0 ? `這次生成了 ${done} 張。` : "";
+    const made = done > 0 ? `這次生成了 ${done} 張。${referenceIds ? referenceOutcome(done, withPictures) : ""}` : "";
     if (outcome.error !== undefined) {
       const err = outcome.error;
       if (err instanceof BackgroundRequestError && err.uncertain) {
@@ -263,7 +284,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
     }
     if (outcome.blocked) setNotice(`${made}${outcome.blocked}`);
     else if (outcome.stopped) setNotice(done > 0 ? `已停止。${made}` : "已停止，沒有生成新的圖片。");
-    else setNotice(`已生成 ${done} 張，顯示在下方。`);
+    else setNotice(`已生成 ${done} 張，顯示在下方。${referenceIds ? referenceOutcome(done, withPictures) : ""}`);
   };
 
   const press = () => {
@@ -342,7 +363,9 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
           <>
             <p className="mt-3 text-[13px] leading-5 text-label">
               {consentLine(status.provider)}
-              <span className="text-label-2">只送出曲風、意象與配色的文字描述，不含歌詞、歌名與團名。</span>
+              <span className="text-label-2" data-ai-sent="">
+                {sentLine(sendRefs ? references.length : 0)}
+              </span>
             </p>
             <p className="mt-1 text-[13px] leading-5 text-label-2 tabular" data-ai-counts="">
               {countsLine(status, kept)}
@@ -354,6 +377,38 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets }: AiBackgr
               </p>
             ) : (
               status.blocked && !generating && !checking && <p className="mt-1 text-[13px] leading-5 text-label">{status.blocked}</p>
+            )}
+
+            {canRefer && (
+              <div className="mt-3 rounded-md bg-fill-4 px-3 py-2.5" data-ai-references={useRefs ? "on" : "off"}>
+                <div className="flex items-center gap-3">
+                  <span id={refsId} className="min-w-0 flex-1 text-[13px] leading-5 text-label">
+                    參考樂團的圖片（{references.length} 張）
+                  </span>
+                  <Switch
+                    checked={useRefs}
+                    disabled={busy}
+                    onChange={(on) => {
+                      setUseRefs(on);
+                      writeReferencesPref(on);
+                    }}
+                    aria-labelledby={refsId}
+                    data-ai-references-toggle=""
+                  />
+                </div>
+                <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-2" aria-label="會送出的參考圖">
+                  {references.map((r) => (
+                    <li key={r.id} className={cx("flex min-w-0 items-center gap-2", !useRefs && "opacity-60")}>
+                      {/* eslint-disable-next-line @next/next/no-img-element -- a stored picture served by this app */}
+                      <img src={r.url} alt={r.name} loading="lazy" decoding="async" className="size-10 shrink-0 rounded-sm bg-fill-3 object-cover" />
+                      <span className="text-[12px] leading-4 text-label-2">{AI_REFERENCE_KIND_LABEL[r.kind]}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-[12px] leading-4 text-label-2" data-ai-references-note="">
+                  {referenceNote(useRefs, references.length, status.provider)}
+                </p>
+              </div>
             )}
 
             <div className="mt-3 flex flex-wrap items-end gap-2">

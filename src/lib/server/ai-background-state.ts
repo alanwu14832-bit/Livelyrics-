@@ -87,5 +87,7 @@ export function backgroundStatus(project: Project, access: AiBackgroundAccess, p
     maxCalls: MAX_AI_BACKGROUND_CALLS,
     running: leaseActive(state, now),
     ...(blocked ? { blocked } : {}),
+    // round 32: only Gemini's request carries reference pictures
+    ...(access.enabled && access.provider === "gemini" ? { references: true } : {}),
   };
 }

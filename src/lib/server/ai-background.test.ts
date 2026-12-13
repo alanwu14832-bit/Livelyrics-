@@ -2,22 +2,34 @@
 // POST { expectCalls }), the asset route (stored stills served without a key, stageOff PATCH), and
 // the image prompt.
 
-import { promises as fs } from "node:fs";
+import { promises as fs, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "@/app/api/projects/[id]/ai-backgrounds/route";
 import { GET as getAsset, HEAD as headAsset, PATCH as patchAsset } from "@/app/api/projects/[id]/assets/[assetId]/route";
 import { POST as uploadAsset } from "@/app/api/projects/[id]/assets/route";
-import { AI_BACKGROUND_TAG, isStageBackground, MAX_AI_BACKGROUND_CALLS, MAX_AI_BACKGROUNDS, type AiBackgroundResponse } from "@/lib/ai-background";
+import { POST as uploadMood } from "@/app/api/projects/[id]/moodboard/route";
+import {
+  AI_BACKGROUND_TAG,
+  AI_REFERENCE_TAG,
+  isStageBackground,
+  MAX_AI_BACKGROUND_CALLS,
+  MAX_AI_BACKGROUNDS,
+  MAX_AI_REFERENCE_BYTES,
+  MAX_AI_REFERENCES,
+  referenceCandidates,
+  type AiBackgroundResponse,
+} from "@/lib/ai-background";
 import { api } from "@/lib/api-client";
 import { stageAssetFileUrl, stageAssets } from "@/lib/asset-scope";
 import { parseLyricsText } from "@/lib/lyrics/lrc";
 import type { Asset, DesignPlan, Project } from "@/lib/types";
-import { generateOneBackground, LEASE_MS, STALE_MESSAGE } from "./ai-background-job";
+import { generateOneBackground, LEASE_MS, loadReferences, requestedReferences, STALE_MESSAGE } from "./ai-background-job";
+import { storeCollected, type IncomingVisual } from "./collected-storage";
 import { AiBackgroundError, backgroundProvider, type BackgroundProvider, type GeneratedImage } from "./ai-background-provider";
 import { readBackgroundState, restoreBackgroundState, writeBackgroundState } from "./ai-background-state";
-import { backgroundPrompt } from "./designer/background-prompt";
+import { backgroundPrompt, referenceBrief } from "./designer/background-prompt";
 import { offlineDesign } from "./designer/offline";
 import { AUDIT_SONGS, auditInput, auditPublicInfo, auditSong, EMO_LRC } from "./designer/testing/audit-songs";
 import { demoMeta } from "./designer/testing/fixtures";
@@ -580,5 +592,190 @@ describe("AI background prompt", () => {
     expect(prompt).toContain("soft shapes of vivid magenta light");
     expect(prompt).not.toMatch(/near-white light/);
     expect(prompt).toContain("near-black ground with a deep violet cast");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// round 32: the band's own pictures as style references
+// ---------------------------------------------------------------------------
+
+const COVER_JPG = new Uint8Array(readFileSync(path.join(process.cwd(), "fixtures/visuals/cover.jpg")));
+const STILL_JPG = new Uint8Array(readFileSync(path.join(process.cwd(), "fixtures/visuals/still.jpg")));
+
+function found(kind: "cover" | "mv" | "keyvisual" | "logo" | "live", bytes: Uint8Array, hash: string): IncomingVisual {
+  return {
+    ext: "jpg",
+    bytes,
+    item: {
+      kind: "image",
+      name: `研究找到的 ${kind}`,
+      mimeType: "image/jpeg",
+      width: 600,
+      height: 600,
+      bytes: bytes.length,
+      createdAt: "2026-09-30T00:00:00Z",
+      provenance: { kind, imageUrl: `https://example.org/${hash}.jpg`, foundBy: "claude", fetchedAt: "2026-09-30T00:00:00Z", authorization: "尚未確認樂團授權：只當設計參考，不上台" },
+      use: "reference",
+      useSetBy: "auto",
+      hash,
+    },
+  };
+}
+
+async function addMood(id: string, bytes: Uint8Array, name: string, type = "image/jpeg"): Promise<string> {
+  const form = new FormData();
+  form.set("file", new Blob([new Uint8Array(bytes)], { type }), name);
+  form.set("meta", JSON.stringify({ width: 600, height: 600 }));
+  const res = await uploadMood(new Request(`http://localhost/api/projects/${id}/moodboard`, { method: "POST", body: form }), ctx(id));
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { image: Asset }).image.id;
+}
+
+describe("AI background references: which pictures", () => {
+  const image = (id: string, over: Record<string, unknown> = {}) => ({ id, name: id, kind: "image", file: `${id}.jpg`, mimeType: "image/jpeg", bytes: 1000, createdAt: "", ...over }) as never;
+  const collected = (id: string, kind: string, over: Record<string, unknown> = {}) => ({ ...(image(id, over) as object), provenance: { kind }, use: "reference", useSetBy: "auto", hash: id }) as never;
+
+  it("offers the album cover first, then the mood board (the band's, then the song's), then a key visual: three at most", () => {
+    const project = {
+      collected: [collected("kv", "keyvisual"), collected("cover1", "cover"), collected("cover2", "cover")],
+      bandMoodboard: [image("band1")],
+      moodboard: [image("own1"), image("own2")],
+    };
+    expect(referenceCandidates(project).map((r) => `${r.kind}:${r.id}${r.scope ? `:${r.scope}` : ""}`)).toEqual(["cover:cover1", "moodboard:band1:band", "moodboard:own1"]);
+    expect(referenceCandidates({ collected: [collected("kv", "keyvisual"), collected("cover1", "cover"), collected("cover2", "cover")] }).map((r) => r.id)).toEqual(["cover1", "kv", "cover2"]);
+    expect(referenceCandidates(project)).toHaveLength(MAX_AI_REFERENCES);
+    expect(referenceCandidates(null)).toEqual([]);
+    expect(referenceCandidates({})).toEqual([]);
+  });
+
+  it("never offers people, lettering, animations or files the server would have to shrink", () => {
+    const project = {
+      collected: [collected("mv", "mv"), collected("logo", "logo"), collected("live", "live"), collected("huge", "cover", { bytes: MAX_AI_REFERENCE_BYTES + 1 })],
+      moodboard: [image("gif", { mimeType: "image/gif" }), image("empty", { bytes: 0 }), image("ok", { mimeType: "image/webp" })],
+    };
+    expect(referenceCandidates(project).map((r) => r.id)).toEqual(["ok"]);
+  });
+
+  it("reads a request's ids as a short list of short strings", () => {
+    expect(requestedReferences(["a", "a", "b", 3, "", "x".repeat(65), "c", "d"])).toEqual(["a", "b", "c"]);
+    expect(requestedReferences("a")).toEqual([]);
+    expect(requestedReferences(undefined)).toEqual([]);
+  });
+
+  it("says what the pictures are for, and what may not be taken from them", () => {
+    const one = referenceBrief(["cover"]);
+    expect(one).toContain("image 1 is an album cover");
+    expect(one).toContain("a style reference");
+    const three = referenceBrief(["cover", "moodboard", "keyvisual"]);
+    expect(three).toContain("image 1 is an album cover, image 2 is a mood-board picture, image 3 is a key visual");
+    for (const brief of [one, three]) {
+      expect(brief).toMatch(/Do not copy or redraw/);
+      expect(brief).toMatch(/lettering, logo, person or face/);
+      expect(brief).toMatch(/brightness or colours/);
+    }
+    // the plate's own rules stay last, and the text still names nothing of the song
+    const project = { ...({ id: "x", assets: [] } as unknown as Project), meta: input.meta, analysis: input.analysis, lyrics: input.lyrics, research: null, plan } as Project;
+    const prompt = backgroundPrompt(project, 0, "landscape", { references: ["cover", "moodboard"] });
+    expect(prompt).toContain("References: the attached images are this band's own artwork");
+    expect(prompt.trim().endsWith("no pure white, glare or lens flare.")).toBe(true);
+    expect(backgroundPrompt(project, 0, "landscape")).not.toContain("References:");
+    expect(prompt).not.toContain(input.meta.title);
+    expect(prompt).not.toContain(input.meta.artist);
+  });
+});
+
+describe("AI background references: the job and the route", () => {
+  async function songWithPictures() {
+    const project = await makeSong();
+    const { added } = await storeCollected(project.id, [found("cover", COVER_JPG, "aaaaaaaaaaaaaaaa"), found("mv", STILL_JPG, "bbbbbbbbbbbbbbbb")]);
+    const moodId = await addMood(project.id, STILL_JPG, "mood.jpg");
+    const coverId = added.find((c) => c.provenance.kind === "cover")!.id;
+    const mvId = added.find((c) => c.provenance.kind === "mv")!.id;
+    return { id: project.id, coverId, moodId, mvId };
+  }
+  const recorder = () => {
+    const calls: Array<{ prompt: string; references?: readonly { mediaType: string; data: string }[] }> = [];
+    const provider: BackgroundProvider = {
+      name: "gemini",
+      references: true,
+      generate: async (request) => {
+        calls.push(request);
+        return still();
+      },
+    };
+    return { calls, provider };
+  };
+
+  it("sends the pictures the page named, in the candidates' order, and says so in the prompt, the answer and the library", async () => {
+    const song = await songWithPictures();
+    const { calls, provider } = recorder();
+    const result = await generateOneBackground(song.id, 0, provider, { references: [song.moodId, song.coverId] });
+    expect(result.referencesSent).toBe(2);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].references).toEqual([
+      { mediaType: "image/jpeg", data: Buffer.from(COVER_JPG).toString("base64") },
+      { mediaType: "image/jpeg", data: Buffer.from(STILL_JPG).toString("base64") },
+    ]);
+    expect(calls[0].prompt).toContain("image 1 is an album cover, image 2 is a mood-board picture");
+    const asset = result.project.assets.find((a) => a.id === result.created)!;
+    expect(asset.tags).toEqual([AI_BACKGROUND_TAG, AI_REFERENCE_TAG]);
+    expect(asset.origin).toBe("ai-background");
+    expect(isStageBackground(asset)).toBe(true);
+    // no picture's bytes in a log line
+    for (const line of logs) expect(line).not.toContain(Buffer.from(COVER_JPG).toString("base64").slice(0, 60));
+  });
+
+  it("sends nothing the operator was not shown: an MV still, an unknown id, a picture removed since", async () => {
+    const song = await songWithPictures();
+    const { calls, provider } = recorder();
+    const result = await generateOneBackground(song.id, 0, provider, { references: [song.mvId, "nope", song.coverId] });
+    expect(result.referencesSent).toBe(1);
+    expect(calls[0].references).toHaveLength(1);
+    expect(calls[0].prompt).toContain("image 1 is an album cover");
+    // the cover's file is gone: left out, the still is made from the description alone
+    const project = await stored(song.id);
+    await fs.rm(assetPath(song.id, project.collected!.find((c) => c.id === song.coverId)!));
+    expect(await loadReferences(project, [song.coverId])).toEqual([]);
+    const second = await generateOneBackground(song.id, 1, provider, { references: [song.coverId] });
+    expect(second.referencesSent).toBe(0);
+    expect(calls[1].references).toBeUndefined();
+    expect(calls[1].prompt).not.toContain("References:");
+    expect(second.project.assets.find((a) => a.id === second.created)!.tags).toEqual([AI_BACKGROUND_TAG]);
+  });
+
+  it("without names, or with a provider that takes no pictures, the request is the text description alone", async () => {
+    const song = await songWithPictures();
+    const { calls, provider } = recorder();
+    expect((await generateOneBackground(song.id, 0, provider)).referencesSent).toBe(0);
+    expect((await generateOneBackground(song.id, 1, provider, { references: [] })).referencesSent).toBe(0);
+    const openai: BackgroundProvider = { name: "openai", references: false, generate: provider.generate };
+    expect((await generateOneBackground(song.id, 2, openai, { references: [song.coverId, song.moodId] })).referencesSent).toBe(0);
+    for (const call of calls) {
+      expect(call.references).toBeUndefined();
+      expect(call.prompt).not.toContain("References:");
+    }
+  });
+
+  it("the route says whether pictures can be sent, takes their ids, and answers how many went", async () => {
+    const song = await songWithPictures();
+    vi.stubEnv("GEMINI_API_KEY", KEY);
+    expect((await get(song.id)).body.references).toBe(true);
+    const network = stubNetwork(geminiImage());
+    const answer = await post(song.id, { expectCalls: 0, references: [song.coverId, song.moodId] });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ referencesSent: 2, kept: 1, calls: 1, references: true });
+    const [url, init] = network.mock.calls[0];
+    expect(String(url)).toContain("/v1beta/models/gemini-nano-banana-2.1:generateContent");
+    const parts = (JSON.parse(String(init!.body)) as { contents: Array<{ parts: Array<Record<string, unknown>> }> }).contents[0].parts;
+    expect(parts).toHaveLength(3);
+    expect(typeof parts[0].text).toBe("string");
+    expect(parts[1]).toEqual({ inline_data: { mime_type: "image/jpeg", data: Buffer.from(COVER_JPG).toString("base64") } });
+    // OpenAI: the page is told pictures cannot be sent
+    vi.stubEnv("GEMINI_API_KEY", "");
+    vi.stubEnv("OPENAI_API_KEY", "sk-test-0000000000000000");
+    expect((await get(song.id)).body.references).toBeUndefined();
+    // no key: no flag either
+    vi.stubEnv("OPENAI_API_KEY", "");
+    expect((await get(song.id)).body.references).toBeUndefined();
   });
 });

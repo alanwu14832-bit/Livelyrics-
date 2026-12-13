@@ -3,7 +3,10 @@
 //   1. One atomic write takes the song's lease and counts the call, after checking that no other
 //      request is generating, that the page's `expectCalls` is the stored count (a stale tab, a double
 //      click or a replay answers 409 without a write), and the song's limits.
-//   2. The provider is asked for one still in the output's shape.
+//   2. The provider is asked for one still in the output's shape. Round 32: with a provider that takes
+//      pictures (Gemini), the reference images the page named (ids from `referenceCandidates`, the
+//      same list the operator was shown) are read from storage and sent along; an id that is no
+//      longer a candidate, or a file that cannot be read, is left out (the answer says how many went).
 //   3. Local: the bytes go to a temp file that addAsset moves into place under the project's lock (a
 //      deleted song's folder is never recreated). Cloud: the blob is written first and removed again
 //      when the record fails. The same write releases the lease.
@@ -14,18 +17,18 @@
 
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
-import { aiBackgroundShape, MAX_AI_BACKGROUNDS } from "@/lib/ai-background";
+import { AI_REFERENCE_TAG, aiBackgroundShape, MAX_AI_BACKGROUNDS, MAX_AI_REFERENCE_BYTES, MAX_AI_REFERENCES, referenceCandidates, type AiReferenceItem } from "@/lib/ai-background";
 import { MAX_ASSETS_PER_PROJECT } from "@/lib/assets";
 import { outputAspect } from "@/lib/output";
 import type { Project } from "@/lib/types";
-import { AiBackgroundError, type BackgroundProvider, type GeneratedImage } from "./ai-background-provider";
+import { AiBackgroundError, type BackgroundProvider, type GeneratedImage, type ReferenceImage } from "./ai-background-provider";
 import { keptBackgrounds, leaseActive, readBackgroundState, stateRefusal, writeBackgroundState } from "./ai-background-state";
 import { buildGeneratedImageAsset } from "./asset-routes";
-import { takenAssetIds } from "./band-storage";
+import { bandAssetFileOf, takenAssetIds, withBandAssets } from "./band-storage";
 import { backgroundPrompt } from "./designer/background-prompt";
 import { HttpError } from "./http";
 import { withLiveStatus } from "./pipeline";
-import { addAsset, assetPath, createUploadTempPath, StorageError, updateProject } from "./storage";
+import { addAsset, assetFileOf, assetPath, createUploadTempPath, StorageError, updateProject } from "./storage";
 import { files } from "./store";
 
 /**
@@ -40,6 +43,8 @@ export interface GenerationResult {
   project: Project;
   /** the new still's asset id */
   created: string;
+  /** round 32: how many reference pictures went with the request (0 = the text description only) */
+  referencesSent: number;
 }
 
 /** The pipeline is really running for this song (a stale stored "processing" does not block). */
@@ -57,10 +62,43 @@ function stillName(project: Project): string {
   for (let n = 1; ; n++) if (!names.has(`AI 背景圖 ${n}`)) return `AI 背景圖 ${n}`;
 }
 
-async function saveImage(project: Project, leaseId: string, image: GeneratedImage): Promise<GenerationResult> {
+/** The ids a request may name: a short list of short strings, anything else is ignored. */
+export function requestedReferences(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((v): v is string => typeof v === "string" && v.length > 0 && v.length <= 64))].slice(0, MAX_AI_REFERENCES);
+}
+
+/**
+ * The reference pictures of a request, read from storage: only ids that are candidates right now
+ * (referenceCandidates, the band's mood board attached), in the candidates' order. A file that is
+ * missing, too large or unreadable is left out, never a failed generation.
+ */
+export async function loadReferences(project: Project, ids: readonly string[]): Promise<Array<{ item: AiReferenceItem; image: ReferenceImage }>> {
+  if (!ids.length) return [];
+  const withBand = await withBandAssets(project);
+  const out: Array<{ item: AiReferenceItem; image: ReferenceImage }> = [];
+  for (const item of referenceCandidates(withBand)) {
+    if (!ids.includes(item.id)) continue;
+    const stored = [...(withBand.bandMoodboard ?? []), ...(withBand.moodboard ?? []), ...(withBand.collected ?? [])].find((m) => m.id === item.id);
+    if (!stored) continue;
+    const file = item.scope === "band" && withBand.bandId ? bandAssetFileOf(withBand.bandId, stored) : assetFileOf(project.id, stored);
+    try {
+      const bytes = await files().read(file, { maxBytes: MAX_AI_REFERENCE_BYTES });
+      if (!bytes.length) continue;
+      out.push({ item, image: { mediaType: item.mimeType, data: Buffer.from(bytes).toString("base64") } });
+    } catch {
+      console.warn(`[livelyrics] ai-background job project=${project.id} reference skipped kind=${item.kind}`);
+    }
+  }
+  return out;
+}
+
+async function saveImage(project: Project, leaseId: string, image: GeneratedImage, referencesSent = 0): Promise<GenerationResult> {
   const taken = await takenAssetIds(project.bandId);
   for (const a of [...project.assets, ...(project.moodboard ?? []), ...(project.collected ?? [])]) taken.add(a.id);
   const asset = buildGeneratedImageAsset(image.bytes, image.fileName, { name: stillName(project), width: image.width, height: image.height }, taken);
+  // a still made with the band's pictures says so in the library
+  if (referencesSent > 0) asset.tags = [...(asset.tags ?? []), AI_REFERENCE_TAG];
   const beforeAdd = (current: Project) => {
     const state = readBackgroundState(current);
     if (keptBackgrounds(current) >= MAX_AI_BACKGROUNDS) throw new HttpError(409, `這首歌已保留 ${MAX_AI_BACKGROUNDS} 張 AI 背景圖，這張沒有存下來。`);
@@ -72,7 +110,7 @@ async function saveImage(project: Project, leaseId: string, image: GeneratedImag
     const temp = await createUploadTempPath();
     try {
       await fs.writeFile(temp, image.bytes);
-      return { project: await addAsset(project.id, asset, temp, MAX_ASSETS_PER_PROJECT, beforeAdd), created: asset.id };
+      return { project: await addAsset(project.id, asset, temp, MAX_ASSETS_PER_PROJECT, beforeAdd), created: asset.id, referencesSent };
     } finally {
       await fs.rm(temp, { force: true }).catch(() => {});
     }
@@ -80,7 +118,7 @@ async function saveImage(project: Project, leaseId: string, image: GeneratedImag
   const stored = await store.write({ diskPath: assetPath(project.id, asset), blobPathname: `projects/${project.id}/${asset.file}` }, image.bytes, asset.mimeType);
   if (stored.kind === "blob") asset.blob = stored.blob;
   try {
-    return { project: await addAsset(project.id, asset, null, MAX_ASSETS_PER_PROJECT, beforeAdd), created: asset.id };
+    return { project: await addAsset(project.id, asset, null, MAX_ASSETS_PER_PROJECT, beforeAdd), created: asset.id, referencesSent };
   } catch (err) {
     await store.remove([stored]).catch(() => {});
     throw err;
@@ -121,7 +159,7 @@ async function release(id: string, leaseId: string, refund: boolean): Promise<nu
 }
 
 /** POST /api/projects/[id]/ai-backgrounds: generate exactly one still. */
-export async function generateOneBackground(id: string, expectCalls: unknown, provider: BackgroundProvider): Promise<GenerationResult> {
+export async function generateOneBackground(id: string, expectCalls: unknown, provider: BackgroundProvider, opts: { references?: unknown } = {}): Promise<GenerationResult> {
   if (typeof expectCalls !== "number" || !Number.isSafeInteger(expectCalls) || expectCalls < 0) {
     throw new HttpError(400, "請求內容要附上這首歌目前的生成次數。");
   }
@@ -143,14 +181,16 @@ export async function generateOneBackground(id: string, expectCalls: unknown, pr
   try {
     let image: GeneratedImage;
     let prompt: string;
+    let references: Array<{ item: AiReferenceItem; image: ReferenceImage }> = [];
     try {
-      prompt = backgroundPrompt(project, index, shape);
+      if (provider.references) references = await loadReferences(project, requestedReferences(opts.references));
+      prompt = backgroundPrompt(project, index, shape, { references: references.map((r) => r.item.kind) });
     } catch (err) {
       refund = true; // nothing was sent
       throw err;
     }
     try {
-      image = await provider.generate({ prompt, shape });
+      image = await provider.generate({ prompt, shape, ...(references.length ? { references: references.map((r) => r.image) } : {}) });
     } catch (err) {
       refund = err instanceof AiBackgroundError && !err.billed;
       model = err instanceof AiBackgroundError ? err.model : undefined;
@@ -158,7 +198,7 @@ export async function generateOneBackground(id: string, expectCalls: unknown, pr
     }
     model = image.model;
     try {
-      const result = await saveImage(project, leaseId, image);
+      const result = await saveImage(project, leaseId, image, references.length);
       logOutcome(id, provider.name, model, "saved", counted);
       return result;
     } catch (err) {
