@@ -14,8 +14,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { formatTimeShort } from "@/lib/timeline";
 import { coerceBible, sanitizeFonts } from "@/lib/band";
-import type { BandBible, DesignPlan, DirectionSet, Research, SceneProgram, SceneProgramCheck, ShowArc } from "@/lib/types";
-import { checkLine, critiqueBlock, critiqueProgram } from "@/lib/stage/program/critique";
+import type { BandBible, DesignPlan, DirectionSet, Research, SceneProgram, SceneProgramCheck, SceneProgramReview, ShowArc } from "@/lib/types";
+import { checkLine, critiqueBlock, critiqueProgram, reviewRegression } from "@/lib/stage/program/critique";
 import { applyArc, ARC_SYSTEM, ArcDraftSchema, buildArcPrompt, normalizeArc, offlineArc, type ArcInput } from "./arc";
 import { BIBLE_SYSTEM, BibleDraftSchema, buildBiblePrompt, offlineBible, type BibleInput } from "./bible";
 import { bibleBlock } from "./prompts";
@@ -37,7 +37,8 @@ import { offlineDesign } from "./offline";
 import { freeResearch, type FreeResearchOptions } from "./free-research";
 import type { FetchLike } from "@/lib/server/research/http";
 import { safeCallbacks, type DesignerCallbacks, type DesignerInput, type DesignRequest } from "./types";
-import { buildScenePrompt, ensureSceneProgram, offlineSceneProgram, programFromDraft, SCENE_SYSTEM, SceneProgramDraftSchema } from "./scene-program";
+import { buildScenePrompt, ensureSceneProgram, offlineSceneProgram, programFromDraft, SCENE_SYSTEM, SceneProgramDraftSchema, SceneReviewDraftSchema, type SceneReviewDraft } from "./scene-program";
+import { reviewBlock, reviewContent, type SceneReviewFrame } from "./scene-review";
 
 export type { DesignerCallbacks, DesignerInput, DesignRequest } from "./types";
 export { normalizePlan } from "./normalize";
@@ -50,6 +51,7 @@ export { offlineBible, type BibleInput, type BibleSong } from "./bible";
 export { offlineArc, applyArc, type ArcInput, type ArcSong } from "./arc";
 export { offlineDirectionSpecs, expandDirection, buildDirections, normalizeDirectionDrafts, type DirectionSpec } from "./directions";
 export type { VisionImage } from "./moodboard";
+export type { SceneReviewFrame } from "./scene-review";
 
 /** true when an Anthropic credential is configured (otherwise the offline designer is used) */
 export function isClaudeConfigured(): boolean {
@@ -550,5 +552,106 @@ export async function designSceneProgram(req: DesignRequest, plan: DesignPlan, c
   } catch (err) {
     if (isCancellation(err, cb.signal)) throw cb.signal?.aborted ? abortReason(cb.signal) : err;
     return offline(`Claude 無法寫專屬畫面：${describeError(err)}。改用`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 看成品 (round 31)
+// ---------------------------------------------------------------------------
+
+/** A review's sentence for the operator: one line, bounded. */
+function reviewNotes(text: unknown, fallback: string): string {
+  const t = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : "";
+  return (t || fallback).slice(0, 200);
+}
+
+/**
+ * 看成品: Claude looks at real frames of the plan's scene program (rendered by the browser, the words on
+ * screen) and keeps it or writes ONE corrected version. The correction replaces the program only when
+ * it passes the validator and the probe, loses no guard check (nothing white, healthy, the words dark
+ * and calm) and passes no fewer of the measured checks. The returned program carries `review` — also
+ * when the turn failed (verdict "failed", so an automatic review is not repeated). Never throws for
+ * Claude problems; only cancellation propagates.
+ */
+export async function reviewSceneProgram(
+  req: DesignRequest,
+  plan: DesignPlan,
+  frames: readonly SceneReviewFrame[],
+  cb: DesignerCallbacks = {},
+  deps: DesignerDeps = {},
+  opts: { backgrounds?: boolean } = {},
+): Promise<SceneProgram> {
+  const cbs = safeCallbacks(cb);
+  throwIfAborted(cb.signal);
+  const current = plan.sceneProgram;
+  if (!current) throw new Error("這個方案沒有專屬畫面");
+  const d = resolveDeps(deps);
+  const now = d.now?.() ?? new Date();
+  const stamp = (verdict: SceneProgramReview["verdict"], notes: string, model?: string): SceneProgramReview => ({
+    verdict,
+    notes,
+    frames: frames.length,
+    ...(model ? { model } : {}),
+    at: now.toISOString(),
+  });
+  if (!d.configured) return { ...current, review: stamp("failed", "沒有連接 Claude，無法看成品。") };
+  const measure = (p: SceneProgram) => {
+    try {
+      return critiqueProgram(p, plan);
+    } catch {
+      return null;
+    }
+  };
+  const before = measure(current);
+  try {
+    cbs.onLog(`Claude（${d.model}）正在看 ${frames.length} 張成品畫面…`);
+    const { raw, model } = await claudeStructured(
+      {
+        system: SCENE_SYSTEM,
+        prompt: buildScenePrompt({ ...req, instruction: undefined }, plan, { previous: current, review: reviewBlock(frames, plan, before, opts) }),
+        schema: SceneReviewDraftSchema,
+        label: "看成品",
+        effort: "high",
+        maxTokens: 32_000,
+        before: reviewContent(frames, plan),
+      },
+      cbs,
+      { transport: d.transport(cbs.onLog), model: d.model, now: d.now },
+    );
+    const draft: Partial<SceneReviewDraft> = raw && typeof raw === "object" ? (raw as Partial<SceneReviewDraft>) : {};
+    if (draft.verdict !== "revise" || !draft.program) {
+      const notes = reviewNotes(draft.notes || draft.seen, "看過成品，畫面成立，不需要修改。");
+      cbs.onLog(`看成品：保留目前的畫面。${notes}`);
+      return { ...current, review: stamp("keep", notes, model) };
+    }
+    const notes = reviewNotes(draft.notes, "依成品修正了畫面。");
+    const fixed = programFromDraft(draft.program, plan, { model, instruction: current.instruction, now });
+    if (!fixed.program) {
+      cbs.onLog(`看成品：修正版沒有通過程式檢查（${fixed.errors.slice(0, 2).join("；")}），保留原本的畫面。`);
+      return { ...current, review: stamp("rejected", `設計師想修改（${notes}），但修正版沒有通過程式檢查，保留原本的畫面。`, model) };
+    }
+    const after = measure(fixed.program);
+    const worse = reviewRegression(before, after);
+    if (worse) {
+      cbs.onLog(`看成品：修正版${worse}，保留原本的畫面。`);
+      return { ...current, review: stamp("rejected", `設計師想修改（${notes}），但修正版${worse}，保留原本的畫面。`, model) };
+    }
+    let check: SceneProgramCheck | undefined;
+    if (after) {
+      check = { ...after.check, fixTurn: false, kept: "first", summary: "" };
+      check.summary = checkLine(check) ?? "";
+    }
+    cbs.onLog(`看成品：採用修正版${after ? `（通過 ${after.check.passed}／${after.check.total} 項）` : ""}。${notes}`);
+    return {
+      ...fixed.program,
+      enabled: current.enabled,
+      ...(check ? { check } : {}),
+      review: stamp("revised", notes, model),
+    };
+  } catch (err) {
+    if (isCancellation(err, cb.signal)) throw cb.signal?.aborted ? abortReason(cb.signal) : err;
+    const why = describeError(err);
+    cbs.onLog(`看成品沒有完成：${why}`);
+    return { ...current, review: stamp("failed", `看成品沒有完成：${why}`.slice(0, 200)) };
   }
 }

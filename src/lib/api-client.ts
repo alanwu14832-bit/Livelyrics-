@@ -9,6 +9,7 @@ import { bandAssetUrl, projectAssetUrl } from "./asset-scope";
 import type { BiblePatch } from "./band";
 import type { OutputPatch } from "./output";
 import { abortableSleep, ProcessBusyError, runStepwise } from "./process-runner";
+import type { VisualReviewRequest, VisualReviewResponse, VisualReviewStatus } from "./visual-review";
 import type {
   Asset,
   AssetKind,
@@ -272,6 +273,17 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ stageOff: !onStage }),
     }).then((r) => json<{ asset: Asset; assets: Asset[] }>(r)),
+
+  /** 看成品 (round 31): whether the designer's look at this song's real frames is due, and which moments to render */
+  visualReviewStatus: (id: string) => fetch(`/api/projects/${id}/visual-review`).then((r) => json<VisualReviewStatus>(r)),
+
+  /** …and the rendered frames: answers the saved project, or `running` while another request is reviewing the song */
+  visualReview: (id: string, body: VisualReviewRequest) =>
+    fetch(`/api/projects/${id}/visual-review`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<VisualReviewResponse>(r)),
 
   /** also clears the asset from every plan section: the response carries the updated plan */
   deleteAsset: (id: string, assetId: string) =>

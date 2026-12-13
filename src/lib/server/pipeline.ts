@@ -688,6 +688,48 @@ async function runStep(run: RunInternal, step: PipelineStep, project: Project, s
 }
 
 /**
+ * The designer's request for a song's scene program: what the scene step sends, and what the
+ * 看成品 review (visual-review.ts) sends again with the rendered frames. `vision`: load the mood
+ * board and the collected material as images for Claude.
+ */
+export async function sceneDesignRequest(
+  project: Project,
+  plan: NonNullable<Project["plan"]>,
+  opts: { instruction?: string; arc?: ProcessRequest["arc"] | null; vision: boolean; signal?: AbortSignal },
+): Promise<designer.DesignRequest> {
+  const band = await bandContext(project);
+  const moodboard = mergedMoodboard({ moodboard: project.moodboard, bandMoodboard: band.bandMoodboard });
+  // phase 8: Claude sees the band's real material (and the mood board) while it writes the program
+  const collected = project.collected ?? [];
+  let moodboardImages: designer.VisionImage[] | undefined;
+  let collectedImages: designer.VisionImage[] | undefined;
+  if (opts.vision) {
+    if (moodboard.length) moodboardImages = (await loadVisionImages(project, moodboard, { signal: opts.signal })).images;
+    if (collected.length) collectedImages = (await loadVisionImages(project, collected, { signal: opts.signal, budgetUsed: moodboardImages })).images;
+  }
+  return {
+    meta: project.meta,
+    lyrics: project.lyrics,
+    analysis: project.analysis,
+    bible: band.bible,
+    bandName: band.bandName,
+    moodboard,
+    moodboardImages,
+    collected,
+    collectedImages,
+    research: project.research,
+    publicInfo: project.research?.publicInfo ?? null,
+    instruction: opts.instruction,
+    previous: plan,
+    arc: opts.arc ?? null,
+    songId: project.id,
+    bandSongs: await listBandSongs(project.bandId, project.id).catch(() => []),
+    recentForms: await listRecentForms(project.id).catch(() => []),
+    recentLooks: await listRecentLooks(project.id).catch(() => []),
+  };
+}
+
+/**
  * 專屬畫面: the song's own scene program for the current plan. Claude writes it when configured (its
  * own step and budget); without Claude the design step already composed one offline, so a run that
  * designed skips this step, and a run of only this step (「重新產生畫面」) draws another composition.
@@ -708,36 +750,7 @@ async function sceneStep(run: RunInternal, project: Project, signal: AbortSignal
   if (written && keepsWorld({ research: steps.includes("research"), design: designed, instruction, hasPlan: true })) {
     return { skipped: true, message: `保留目前的專屬畫面「${plan.sceneProgram!.title}」（沒有指示，不換世界觀）` };
   }
-  const band = await bandContext(project);
-  const moodboard = mergedMoodboard({ moodboard: project.moodboard, bandMoodboard: band.bandMoodboard });
-  // phase 8: Claude sees the band's real material (and the mood board) while it writes the program
-  const collected = project.collected ?? [];
-  let moodboardImages: designer.VisionImage[] | undefined;
-  let collectedImages: designer.VisionImage[] | undefined;
-  if (claude) {
-    if (moodboard.length) moodboardImages = (await loadVisionImages(project, moodboard, { signal })).images;
-    if (collected.length) collectedImages = (await loadVisionImages(project, collected, { signal, budgetUsed: moodboardImages })).images;
-  }
-  const req = {
-    meta: project.meta,
-    lyrics: project.lyrics,
-    analysis: project.analysis,
-    bible: band.bible,
-    bandName: band.bandName,
-    moodboard,
-    moodboardImages,
-    collected,
-    collectedImages,
-    research: project.research,
-    publicInfo: project.research?.publicInfo ?? null,
-    instruction,
-    previous: plan,
-    arc: (run.cloud ? run.cloud.arc : run.request.arc) ?? null,
-    songId: project.id,
-    bandSongs: await listBandSongs(project.bandId, project.id).catch(() => []),
-    recentForms: await listRecentForms(project.id).catch(() => []),
-    recentLooks: await listRecentLooks(project.id).catch(() => []),
-  };
+  const req = await sceneDesignRequest(project, plan, { instruction, arc: (run.cloud ? run.cloud.arc : run.request.arc) ?? null, vision: claude, signal });
   const cb = designerCallbacks(run, "scene", signal);
   const deps = designerDeps(run) ?? {};
   // without Claude: another draw of the composer (a regenerate), or the first one for an older plan

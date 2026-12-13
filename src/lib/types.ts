@@ -37,6 +37,7 @@ export type {
   SceneProgram,
   SceneProgramSection,
   SceneProgramCheck,
+  SceneProgramReview,
 } from "./schema";
 
 // ---------------------------------------------------------------------------

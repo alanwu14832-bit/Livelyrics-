@@ -5,6 +5,7 @@
 // the scale slider). Edits apply to the projection at once and save automatically.
 
 import { sectionWall, type SectionWall } from "@/lib/stage/program/wall";
+import { reviewLine } from "@/lib/visual-review";
 import { memo, useMemo } from "react";
 import { AssetLibrary } from "@/components/assets/AssetLibrary";
 import { stageAssets } from "@/lib/asset-scope";
@@ -433,6 +434,12 @@ function DesignTabImpl({ controller, project, redesigning, onRedesign }: { contr
       {plan.sceneProgram?.check?.summary && (
         <div className="-mt-3 px-1" data-testid="design-scene-check">
           <Footnote className="mt-0">{plan.sceneProgram.check.summary}</Footnote>
+        </div>
+      )}
+      {/* round 31: the designer looked at the real frames (the design overview sends them) */}
+      {plan.sceneProgram?.review && (
+        <div className="-mt-3 px-1" data-testid="design-scene-review">
+          <Footnote className="mt-0">{reviewLine(plan.sceneProgram.review)}</Footnote>
         </div>
       )}
       <TypeCard controller={controller} plan={plan} />

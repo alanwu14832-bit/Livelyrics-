@@ -85,18 +85,18 @@ function hostnameOf(value: string | null | undefined): string | null {
  * with the forwarded (first entry) or Host hostname. A request without either header (a script on
  * the operator's machine) passes; the password gate still applies to it.
  */
-export function assertSameSite(req: Request): void {
+export function assertSameSite(req: Request, message = "只能從本網站的頁面生成背景圖。"): void {
   const site = req.headers.get("sec-fetch-site")?.trim().toLowerCase();
   if (site === "same-origin" || site === "none") return;
-  if (site === "cross-site") throw new HttpError(403, "只能從本網站的頁面生成背景圖。");
+  if (site === "cross-site") throw new HttpError(403, message);
   const origin = req.headers.get("origin");
   if (!origin) return;
   let originHost: string;
   try {
     originHost = new URL(origin).hostname.toLowerCase();
   } catch {
-    throw new HttpError(403, "只能從本網站的頁面生成背景圖。");
+    throw new HttpError(403, message);
   }
   const own = hostnameOf(req.headers.get("x-forwarded-host")) ?? hostnameOf(req.headers.get("host")) ?? new URL(req.url).hostname.toLowerCase();
-  if (originHost !== own) throw new HttpError(403, "只能從本網站的頁面生成背景圖。");
+  if (originHost !== own) throw new HttpError(403, message);
 }

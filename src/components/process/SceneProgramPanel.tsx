@@ -6,6 +6,9 @@
 // (an optional instruction in 繁中; Claude rewrites it, or the offline composer draws another
 // composition) and 「使用專屬畫面」 (off = the built-in scenes of each section; the program is kept).
 // A program this computer cannot compile says so, with 「請 Claude 修正」.
+// Round 31 (看成品): once the key still shows Claude's program compiles here, the page renders a few real
+// frames and Claude looks at them once (visual-review.ts); the line under the still says what came of
+// it, and 「請設計師看成品」 asks again.
 
 import { useEffect, useId, useState } from "react";
 import { Banner, Button, InsetGroup, ListRow, Sheet, Switch, Tag, TextArea } from "@/components/ui";
@@ -13,7 +16,9 @@ import { SparkleIcon } from "@/components/ui/Icon";
 import { api } from "@/lib/api-client";
 import { formatTimeShort } from "@/lib/timeline";
 import type { Project, SceneProgram, TypeRelation } from "@/lib/types";
+import { reviewLine } from "@/lib/visual-review";
 import { saveThumb, useKeyStill } from "./key-still";
+import { reviewPhaseLine, useVisualReview } from "./visual-review";
 
 const ENGINE_LABEL: Record<SceneProgram["engine"], string> = { claude: "Claude 撰寫", offline: "離線作曲器", example: "範例程式", manual: "手動貼上" };
 
@@ -46,6 +51,13 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
   useEffect(() => {
     if (readyStill) void saveThumb(project, readyStill);
   }, [project, readyStill]);
+  // 看成品: only where the page can act on it (the design overview, Claude connected, no run in progress)
+  const review = useVisualReview(project, {
+    active: !!actions && !actions.offline && !actions.disabled && !!program && program.enabled !== false && (program.engine === "claude" || program.engine === "manual"),
+    ready: readyStill != null && readyStill.program.state === "ready",
+    onProject: actions?.onProject,
+  });
+  const reviewText = reviewPhaseLine(review.phase) ?? reviewLine(program?.review);
   const [sheet, setSheet] = useState(false);
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -109,6 +121,11 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
                 {program.check.summary}
               </p>
             )}
+            {reviewText && (
+              <p className="mt-1 px-1 text-[13px] leading-5 text-label-2" data-testid="scene-review" data-review-phase={review.phase.phase} data-review-verdict={program.review?.verdict ?? ""} aria-live="polite">
+                {reviewText}
+              </p>
+            )}
           </figure>
           {failed && (
             <Banner
@@ -157,6 +174,17 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
             <SparkleIcon size={16} />
             {program ? "重新產生畫面…" : "產生專屬畫面…"}
           </Button>
+          {review.status?.eligible && (
+            <Button
+              variant="gray"
+              disabled={actions.disabled || review.busy}
+              onClick={review.ask}
+              data-testid="scene-review-ask"
+              title="把這首歌的幾格實際畫面交給 Claude 看，需要時修正一次（會用一次 Claude API）"
+            >
+              {program?.review ? "請設計師再看一次成品" : "請設計師看成品"}
+            </Button>
+          )}
         </div>
       )}
       <Sheet

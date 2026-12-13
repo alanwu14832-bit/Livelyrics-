@@ -441,6 +441,28 @@ export const SceneProgramCheckSchema = z.object({
 });
 export type SceneProgramCheck = z.infer<typeof SceneProgramCheckSchema>;
 
+/**
+ * Round 31 (看成品): the designer looked at this program's real frames — rendered by the browser with
+ * the words on screen — and kept or corrected it. One automatic review per program; the operator can
+ * ask for another. Travels with the program it judged.
+ */
+export const SCENE_REVIEW_VERDICTS = ["keep", "revised", "rejected", "failed"] as const;
+export const SceneProgramReviewSchema = z.object({
+  /**
+   * keep: seen and kept; revised: this program is the corrected one; rejected: a correction was
+   * written but refused (invalid, or worse on the measured checks) and the seen program stays;
+   * failed: the review did not finish.
+   */
+  verdict: z.enum(SCENE_REVIEW_VERDICTS),
+  /** what the designer saw or changed (繁中, a sentence or two), or why the review did not finish */
+  notes: z.string(),
+  /** how many frames were looked at */
+  frames: z.number(),
+  model: z.string().optional(),
+  at: z.string(),
+});
+export type SceneProgramReview = z.infer<typeof SceneProgramReviewSchema>;
+
 export const SceneProgramSchema = z.object({
   version: z.literal(1),
   engine: z.enum(SCENE_PROGRAM_ENGINES),
@@ -460,6 +482,8 @@ export const SceneProgramSchema = z.object({
   recipe: z.string().optional(),
   /** round 25: the render self-check (Claude's programs) */
   check: SceneProgramCheckSchema.optional(),
+  /** round 31: the designer's look at the rendered frames (Claude's programs) */
+  review: SceneProgramReviewSchema.optional(),
 });
 export type SceneProgram = z.infer<typeof SceneProgramSchema>;
 
