@@ -97,6 +97,7 @@ Cross-module stubs (owner replaces the implementation, **keeps the exported sign
 | `/api/projects/[id]/audio` GET | SERVER | stored audio with **HTTP Range** support (seeking); cloud: 307 to the blob |
 | `/api/projects/[id]/assets` GET/POST | SERVER | band media list / upload (multipart `file` + `meta` JSON `{width,height,duration?,name?,kind?,note?,tags?}` measured in the browser; magic-byte sniffed PNG/JPG/WebP/GIF/MP4/MOV/WebM, SVG rejected, 500 MB) → `{asset, assets}` |
 | `/api/projects/[id]/assets/[assetId]` GET/HEAD/PATCH/DELETE | SERVER | file with HTTP Range / edit `{name?,note?,tags?,kind?,stageOff?}` (`stageOff` only for AI 背景圖; `origin` is never read from a body) → `{asset, assets}` / delete (also clears plan sections that showed it) |
+| `/api/projects/[id]/visual-review` GET/POST | SERVER | 看成品 (round 31): `VisualReviewStatus` (whether a look at the real frames is due, and the moments to render) / `{ stamp, manual?, frames }` → the saved project once Claude kept or corrected the program; 202 `{ running: true }` while another request reviews the song, 409 not eligible / already looked at / the program changed, 403 cross-site (`maxDuration` 300) |
 | `/api/projects/[id]/ai-backgrounds` GET/POST | SERVER | AI 背景圖 (round 30): `AiBackgroundResponse` (200 for every existing project, also with the feature off) / `{ expectCalls }` → one still, the same shape plus `created`; 409 for a stale count, a running request or a limit, 403 off or cross-site, provider failures 502 / 422 / 429 / 503 / 504 (`maxDuration` 150) |
 | `/api/projects/[id]/process` POST | SERVER | SSE stream of `PipelineEvent`, body `ProcessRequest` (steps lyrics / research / design / scene; cloud: one step per request with `run`, `maxDuration` 300) |
 | `/api/projects/[id]/moodboard` GET/POST, `/api/projects/[id]/moodboard/[imageId]` GET/HEAD/PATCH/DELETE | SERVER | 參考圖 (phase 4): `{ images }` / upload (the media-library contract, images only, ≤ 12, 8 MB, `meta.stats` = the colours measured in the browser) → `{ image, images }` / file / `{ note?, name? }` / delete |
@@ -2224,6 +2225,74 @@ drawn only through the LED safety pass. Without a key nothing changes, and store
   of order; a job that fails after the page was left shows only as fewer stills and a counted call; the export
   page has no standing banner when the gate is closed (only the message when a preview or export is prepared);
   the server does not reject an over-bright still (the shader's luma cap is the guard).
+
+### Round 31: 看成品 (the designer looks at its own frames)
+
+Since round 25 Claude's scene program is rendered on the server's CPU and measured (areas, brightness, how
+many lit shapes). Numbers cannot say whether the picture reads. The server has no GL, the browser does: the
+design overview renders a few real frames (WebGL, the lyric of each moment composed in) and sends them back,
+and Claude looks at them once.
+
+- **Flow**: the scene panel (`src/components/process/SceneProgramPanel.tsx`, hook `visual-review.ts`
+  `useVisualReview`) asks `GET /api/projects/[id]/visual-review` once the key still shows the program compiles
+  on this computer. `VisualReviewStatus` (`src/lib/visual-review.ts`): `enabled`, `eligible`, `auto`, `running`,
+  `stamp`, `frames`, `blocked`. When `auto`, the page renders the listed moments with one `OfflineStage`
+  (`REVIEW_FRAME_LONG_EDGE` 1280 px in the output's aspect, JPEG 0.82, queued with the key still through
+  `enqueueRender`) and POSTs `{ stamp, manual?, frames: [{ state, sectionId, t, image }] }`. The answer is the
+  saved project, or 202 `{ running: true }` while another request holds the review (the page then polls the
+  status and takes the saved project). One automatic try per program per visit (`attempted`).
+- **What is rendered** (`src/lib/server/visual-review.ts reviewFrames`): one frame per arc state the song has
+  (`critiqueStates`: a verse, the build, the first chorus, the last chorus; at most `REVIEW_MAX_FRAMES` 4), at
+  a moment a lyric has settled in that section (the line nearest 55 % in, past the section's own transition);
+  the chorus frame is the key still's moment (`keyMomentOf`) when it falls in that section. The labels Claude
+  reads (state, section, time) are the server's: a submitted frame that is not in its plan is refused.
+- **Who may ask** (`reviewRefusal`, `visualReviewStatus`): Claude connected, `LIVELYRICS_VISUAL_REVIEW` not
+  `off`, a program with engine `claude` or `manual`, switched on, no pipeline run. `auto` (`autoRefusal`) only
+  for engine `claude` (a free run's composer program is never sent; a pasted program only when the operator
+  presses the button), only for a program written within `REVIEW_AUTO_WINDOW_MS` (24 h: opening an older song,
+  or a library designed before this round, never starts a paid turn) and only once: every outcome is recorded on the program (`SceneProgram.review`, schema
+  `SceneProgramReviewSchema`: `verdict` keep / revised / rejected / failed, `notes`, `frames`, `model`, `at`)
+  and the project remembers the looked-at programs (`visualReview.seen`, private like `aiBackgroundGeneration`,
+  `visual-review-state.ts`), so a stale tab that writes an older plan back does not buy a second look.
+  「請設計師看成品」 (`manual`) may ask again; each press is one Claude turn.
+- **One at a time**: every check and the lease (`visualReview.lease`, `REVIEW_LEASE_MS` 330 s in the cloud)
+  are one atomic `updateProject`; a second tab or a replay is refused before Claude is called. The route keeps
+  the turn alive after a reload (`after`), and `maxDuration` is 300 with Claude's budget inside it
+  (`CLOUD_REVIEW_BUDGET_MS` 240 s). The result is saved only while the project still holds the program that
+  was looked at (`reviewStamp` = code + `createdAt`); otherwise 409 and nothing is applied.
+- **The turn** (`designer/index.ts reviewSceneProgram`, `designer/scene-review.ts`): the same `SCENE_SYSTEM`
+  (so the scene step's cached system prompt is reused), the frames as image blocks each under its label before
+  the prompt, and `buildScenePrompt(…, { previous: program, review })`: what the frames are, the server's
+  numbers for the same program (`critiqueBlock`), five things to look at (protagonist, composition, the words,
+  the arc, texture) and the terms. The answer is `SceneReviewDraftSchema`: `seen`, `verdict` keep / revise,
+  `notes`, `program` (null for keep). The scene request is shared with the scene step
+  (`pipeline.ts sceneDesignRequest`); the mood board and collected images are not sent again.
+- **What is kept**: a corrected program replaces the seen one only when it passes the validator and the probe
+  (`programFromDraft`) and `reviewRegression` (critique.ts) finds nothing: no guard check lost
+  (`REVIEW_GUARD_CHECKS`: no-white, healthy, words-dark, words-calm) and no fewer checks passed. Otherwise the
+  verdict is `rejected` and the seen program stays. A failed or refused turn is `failed` (never thrown; only a
+  cancellation propagates). A corrected program gets a fresh `check`; the operator's 「使用專屬畫面」 switch
+  is kept as it is at save time. The library card follows the plan's hash: a program that was only looked at
+  keeps its picture (`thumb.plan` moves with the hash), a corrected one gets the server's CPU frame
+  (`frameThumb`, round 25 m2) until the overview saves its key still again.
+- **Shown**: one line under the key still and in the console's design tab (`reviewLine`), e.g.
+  「看成品：設計師看過 3 張實際畫面後修正了一次。主歌的主角往外移了一點。」; while it works, the phase
+  (`reviewPhaseLine`). `keyStillKey` ignores `review`, so a kept program's still is not rendered again.
+- **Privacy and cost**: the frames show the lyric of their moment, which the design prompt already carries;
+  nothing new leaves the server. About 1,200 input tokens per frame plus the scene prompt, and the answer
+  (a short verdict, or a whole program). No frame, prompt or key is logged (one line per review: verdict,
+  frames, saved).
+- **Tests**: `src/lib/server/visual-review.test.ts` (the turn, the no-regression rule, the frames, the request,
+  who may ask and how often, the lease, a program regenerated meanwhile, the route).
+  `scripts/e2e-visual-review.cjs` runs it in a real browser against a production server and
+  `scripts/claude-stub.cjs` (a stand-in for `POST /v1/messages`, set with `ANTHROPIC_BASE_URL`; it records the
+  image blocks it received): the composer's program is never sent, Claude's is looked at once on its own, a
+  reload does not pay again, the button asks again and a corrected program replaces the seen one, a refused
+  turn is recorded.
+- **Not done**: no live call against the real API here (the request rests on the SDK types and the stub); the
+  manual claude.ai flow (no API key) has no way to show frames; a stale tab can still write an older program
+  over a corrected one (last write wins, as for 「重新產生畫面」) — it is then not looked at again on its own;
+  the review looks at stills, so motion (flicker, speed) is still judged only by the LED safety pass.
 
 ### Cloud mode (Vercel)
 

@@ -80,6 +80,7 @@ node scripts/seed-demo.mjs
    | `GEMINI_API_KEY` | 選用：Google Gemini 生圖金鑰，啟用設計總覽的「AI 背景圖」（見「AI 背景圖」）。兩把金鑰都設時用 Gemini。每張都要操作員按下才會生成並付費一次；每首歌同時最多保留 3 張，最多生成 9 次，刪掉圖片不會退回次數。**雲端部署請同時設定 `LIVELYRICS_PASSWORD`**，否則這個功能保持關閉 |
    | `OPENAI_API_KEY` | 選用：OpenAI 生圖金鑰，同上；只有沒設 `GEMINI_API_KEY` 時才使用。雲端部署請同時設定 `LIVELYRICS_PASSWORD` |
    | `GEMINI_IMAGE_MODEL`／`OPENAI_IMAGE_MODEL` | 選用：先試這個生圖模型，找不到時再依序試內建的模型；格式不正確會被忽略，伺服器紀錄會留一行。內建的模型都在同一價位，找不到模型時改用的那個不會比較貴 |
+   | `LIVELYRICS_VISUAL_REVIEW` | 選用：設成 `off` 時關閉「看成品」（Claude 寫完專屬畫面後，再看一次實際畫面並在需要時修正；見「看成品」）。沒有 Anthropic 金鑰時本來就不會執行 |
    | `AI_BACKGROUND_TEST_BASE_URL` | 只供測試：把生圖請求送到本機的替身（`scripts/image-stub.cjs`），只接受 localhost／127.0.0.1／::1。正式部署不要設定 |
 
 4. 每次新增或修改環境變數後都要重新部署（**Deployments › ⋯ › Redeploy**）才會生效。
@@ -269,6 +270,16 @@ node scripts/seed-demo.mjs
 - **LED 安全**：只有 LED 安全模式與閃爍限制都開啟時，背景圖才會出現在舞台、預覽與匯出影片；關閉時控制台與匯出頁會說明。
 - **沒有金鑰時**：已經存下的背景圖照常使用，區塊只在有背景圖的歌出現，可以關閉或刪除。雲端部署沒有設定 `LIVELYRICS_PASSWORD` 時這個功能保持關閉。
 
+## 看成品（有 Anthropic 金鑰時自動執行）
+
+Claude 寫完一首歌的專屬畫面後，伺服器只能用數字檢查它（亮的面積、亮度、形狀數量）。數字看不出畫面好不好看，所以設計總覽會再做一步：
+
+- **怎麼運作**：瀏覽器算出這首歌的幾格實際畫面（主歌、漸強、第一次與最後一次副歌，含當下的歌詞），交給 Claude 看。它覺得成立就保留；看出具體問題就交一個修正版。修正版要再通過程式檢查與量測，原本通過的項目不能變少、歌詞後面不能變亮，否則保留原本的畫面。
+- **什麼時候執行**：Claude 剛寫好的畫面（24 小時內）會自動看一次，結果寫在主視覺下方（例如「看成品：設計師看過 3 張實際畫面後修正了一次。…」）。重新整理頁面不會再看一次，打開以前做好的歌也不會自動執行；按「請設計師看成品」可以再看，每按一次用一次 Claude API。
+- **不會執行的情況**：沒有金鑰、選了免費研究（離線作曲器的畫面）、專屬畫面關閉、這首歌正在處理中，或 `LIVELYRICS_VISUAL_REVIEW=off`。
+- **費用**：每次大約是一輪「專屬畫面」的費用以內：幾張圖加上原本的設計說明，回答是一句結論或一支修正後的程式。
+- **送出的內容**：畫面裡有當下那一句歌詞。設計時本來就會把歌詞交給 Claude，沒有多送別的資料。
+
 ## LED 安全模式
 
 音樂祭的 LED 牆非常亮。大面積的閃白、光暈、跟著拍點的快速閃爍與整片明暗翻轉，會讓前排觀眾短暫看不見，也可能引發光敏性癲癇。Livelyrics 預設開啟 **LED 安全模式**（新作品與舊作品都是開啟、「LED 牆 70%」）：
@@ -321,6 +332,8 @@ BASE=http://localhost:3100 node scripts/legibility.cjs [作品 id…]           
 node scripts/stage-background-check.cjs                                      # AI 背景圖在真正的渲染器上：全黑、畫面強度、歌詞周圍、亮度上限、LED 安全（不需要伺服器）
 node scripts/stage-background-live-check.cjs                                 # AI 背景圖在真正的 StageEngine 上：關掉、刪除或安全閘門關上時淡出，不會一格消失（不需要伺服器）
 ```
+
+「看成品」的端對端測試不連真正的 Claude：`scripts/e2e-visual-review.cjs` 在自己的行程裡啟動 Claude 替身（`scripts/claude-stub.cjs`），伺服器用假的金鑰與 `ANTHROPIC_BASE_URL` 指向替身啟動（完整指令寫在腳本開頭），在真的瀏覽器裡檢查畫面有送出、修正版有套用、重新整理不會再付一次。
 
 AI 背景圖的端對端測試不連真正的生圖服務：`scripts/e2e-ai-background.cjs` 在自己的行程裡啟動生圖替身（`scripts/image-stub.cjs`），伺服器要用假的金鑰與替身的位址啟動（完整指令寫在腳本開頭；第二階段 `PHASE=nokey` 在拿掉金鑰重新啟動後檢查已存的圖片照常使用）。`IMAGE_STUB_STILL=busy node scripts/image-stub.cjs` 會回一張細節多、到處都有亮塊的圖，用來跑有背景圖時的 `legibility.cjs`。
 

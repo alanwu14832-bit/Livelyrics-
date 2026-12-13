@@ -37,9 +37,12 @@ function fnv(text: string): string {
 
 export function keyStillKey(project: Project): string {
   const { width, height } = frameSize(project);
+  // round 31: the designer's note on the program (`review`) does not change the picture
+  const program = project.plan?.sceneProgram;
+  const plan = project.plan && program?.review ? { ...project.plan, sceneProgram: { ...program, review: undefined } } : project.plan;
   const lyrics = project.lyrics.lines.map((l) => `${l.id}:${l.start}:${l.text}`).join("|");
   // AI 背景圖 are drawn into the still: generating, deleting or switching one off renders it again
-  return `${project.id}|${width}x${height}|${fnv(JSON.stringify(project.plan))}|${fnv(lyrics)}|${fnv(JSON.stringify(project.output?.safety ?? null))}|${fnv(backgroundsKey(project))}`;
+  return `${project.id}|${width}x${height}|${fnv(JSON.stringify(plan))}|${fnv(lyrics)}|${fnv(JSON.stringify(project.output?.safety ?? null))}|${fnv(backgroundsKey(project))}`;
 }
 
 async function render(project: Project): Promise<KeyStill> {

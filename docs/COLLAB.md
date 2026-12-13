@@ -1,7 +1,7 @@
 # Livelyrics — collaboration guide for any coding agent
 
 This file is for an AI coding agent (Gemini, Jules, Claude, …) that joins this repository. Read it, then
-`CLAUDE.md`, `AGENTS.md` and `docs/ARCHITECTURE.md` (the Round 22–29 sections are the newest) before changing
+`CLAUDE.md`, `AGENTS.md` and `docs/ARCHITECTURE.md` (the Round 22–31 sections are the newest) before changing
 anything. User-facing text is **Traditional Chinese**.
 
 ## What the product is
@@ -22,6 +22,9 @@ Stack: Next.js 16 (webpack), React 19, TypeScript, zod v4, WebGL (GLSL), vitest,
 - Video export (pre-rendered, for media servers): `src/lib/export/` (`frames.ts`, `encode.ts` using mediabunny)
   and the `/p/[id]/export` route. See ARCHITECTURE.md "Pre-rendered video export".
 - Media and mood-board images (user uploads) show on stage through `src/lib/stage/media/`.
+- Paid, optional additions (each switches itself off without its key): AI 背景圖 (round 30, generated
+  background stills, `src/lib/server/ai-background-*.ts`) and 看成品 (round 31, Claude looks at real frames the
+  browser rendered and may correct its program once, `src/lib/server/visual-review.ts`).
 
 ## Hard rules (do not break)
 
@@ -52,6 +55,7 @@ NODE_USE_ENV_PROXY=1 NEXT_DIST_DIR=.next-<name> npm run build
 node scripts/e2e*.cjs                   # against a production server, see ARCHITECTURE.md "Development notes"
 node scripts/legibility.cjs             # lyric legibility on real frames
 node scripts/set-variety.cjs            # prints the 12-song form / palette matrix
+node scripts/e2e-visual-review.cjs      # 看成品 in a real browser against scripts/claude-stub.cjs (never the real API)
 ```
 
 Known failures that also happen on unmodified main: `e2e-led` (navigation timeout), `e2e-sync` (timecode

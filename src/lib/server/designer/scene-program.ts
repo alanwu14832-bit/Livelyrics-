@@ -629,6 +629,15 @@ export const SceneProgramDraftSchema = z.object({
 });
 export type SceneProgramDraft = z.infer<typeof SceneProgramDraftSchema>;
 
+/** Round 31 (看成品): the answer after looking at the rendered frames — keep the program, or one corrected version. */
+export const SceneReviewDraftSchema = z.object({
+  seen: z.string().describe("你在附上的成品畫面裡實際看到什麼（繁體中文，一到兩句：主角形狀、構圖、歌詞讀不讀得清楚）"),
+  verdict: z.enum(["keep", "revise"]).describe("keep = 成品已經成立，不修改；revise = 看得出具體問題，交一個修正版"),
+  notes: z.string().describe("給操作員看的一句話（繁體中文，60 字以內）：keep 時說這個畫面為什麼成立；revise 時說改了什麼"),
+  program: SceneProgramDraftSchema.nullable().describe("verdict 是 revise 時：完整的修正版（同一個世界、同一個主角）；verdict 是 keep 時填 null"),
+});
+export type SceneReviewDraft = z.infer<typeof SceneReviewDraftSchema>;
+
 export const SCENE_SYSTEM = `你是這個樂團的專職舞台視覺總監，也是會寫 GLSL 的動態設計師。這一次你要為一首歌寫它自己的「專屬畫面」：一支片段著色器程式，在音樂祭／演唱會的 LED 大螢幕上跑整首歌，歌詞由字體引擎排在你指定的留白裡，和畫面構成一張完整的海報。
 
 你要設計的是一張「被設計過的畫面」，不是特效展示：
@@ -758,7 +767,7 @@ function genreLookBlock(findings: Findings, lyrics: boolean): string {
 }
 const TRANSITION_WORDS: Record<TransitionCharacter, string> = { swell: "慢慢漲起", cut: "硬切", scan: "掃描", tide: "像潮水推進", sweep: "掃過" };
 
-export function buildScenePrompt(req: DesignRequest, plan: DesignPlan, opts: { errors?: string[]; previous?: SceneProgram | null; critique?: string } = {}): string {
+export function buildScenePrompt(req: DesignRequest, plan: DesignPlan, opts: { errors?: string[]; previous?: SceneProgram | null; critique?: string; review?: string } = {}): string {
   const st = analyzeStructure(req);
   const duration = st.duration;
   const kv = plan.keyVisual;
@@ -812,7 +821,11 @@ export function buildScenePrompt(req: DesignRequest, plan: DesignPlan, opts: { e
   if (opts.errors?.length) parts.push("", "# 上一次的程式沒有通過檢查，請修正這些問題後整個重寫", ...opts.errors.map((e) => `- ${e}`));
   // round 25: the render self-check of the program above — one corrected version, same world
   if (opts.critique) parts.push("", "# 渲染檢查（修正上面這支程式：保留它的世界與主角，依數字調整形狀大小、層數與亮度，輸出完整的 source 與 sections）", opts.critique);
-  parts.push("", "請輸出 JSON：title、concept、rationale、source、keyMoment、sections（每個段落一筆）。");
+  // round 31: the designer looks at the real frames of the program above (attached before this text)
+  if (opts.review) {
+    parts.push("", "# 看成品（附在最前面的圖是上面這支程式實際算出來的畫面）", opts.review);
+    parts.push("", "請輸出 JSON：seen、verdict、notes、program（keep 時是 null；revise 時是完整的 title、concept、rationale、source、keyMoment、sections，每個段落一筆）。");
+  } else parts.push("", "請輸出 JSON：title、concept、rationale、source、keyMoment、sections（每個段落一筆）。");
   return parts.filter((p) => p !== "").join("\n");
 }
 

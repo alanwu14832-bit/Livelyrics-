@@ -35,7 +35,7 @@ export const CRITIQUE_TARGETS = {
   boxEdgeMax: 0.06,
 } as const;
 
-const STATE_LABEL: Record<CheckState, string> = { verse: "主歌", build: "漸強", chorus: "副歌", "last-chorus": "最後副歌" };
+export const STATE_LABEL: Record<CheckState, string> = { verse: "主歌", build: "漸強", chorus: "副歌", "last-chorus": "最後副歌" };
 
 export interface SceneCritique {
   check: Omit<SceneProgramCheck, "fixTurn" | "kept" | "summary">;
@@ -154,4 +154,23 @@ export function checkLine(check: SceneProgramCheck | null | undefined): string |
   if (!check.fixTurn) return `畫面自我檢查：${tally}${check.passed === check.total ? "，不需修正" : ""}`;
   if (check.kept === "fixed") return `畫面自我檢查：第一版只通過 ${check.firstPassed ?? "?"}／${check.total} 項，Claude 修正一次 → ${tally}`;
   return `畫面自我檢查：${check.fixFailed ? "修正失敗" : "修正版沒有比較好"}，保留第一版，${tally}`;
+}
+
+/** The checks a corrected program may never lose (round 31): the wall's safety and the words' legibility. */
+export const REVIEW_GUARD_CHECKS: readonly string[] = ["no-white", "healthy", "words-dark", "words-calm"];
+
+/**
+ * Round 31 (看成品): why a program corrected after looking at its frames is refused, or null when it may
+ * replace the one that was seen. `before` null = the seen program could not be measured (validation
+ * alone decides). A correction never loses a guard check and never passes fewer checks than before.
+ */
+export function reviewRegression(before: SceneCritique | null, after: SceneCritique | null): string | null {
+  if (!before) return null;
+  if (!after) return "無法在伺服器上量測";
+  const passedBefore = new Set(before.check.checks.filter((c) => c.ok).map((c) => c.id));
+  const lost = after.check.checks.filter((c) => !c.ok && passedBefore.has(c.id));
+  const guard = lost.find((c) => REVIEW_GUARD_CHECKS.includes(c.id));
+  if (guard) return `讓原本通過的檢查失敗了（${guard.label.split("（")[0]}）`;
+  if (after.check.passed < before.check.passed) return `通過的檢查變少了（${after.check.passed}／${after.check.total} 項，原本 ${before.check.passed}／${before.check.total} 項）`;
+  return null;
 }

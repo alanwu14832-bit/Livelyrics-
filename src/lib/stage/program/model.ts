@@ -4,7 +4,7 @@
 // re-designed after the program was written keeps working), and the key still's moment.
 // Pure, shared by the server (normalizePlan, the designers) and the browser (renderer, type engine).
 
-import { SCENE_PROGRAM_ENGINES, SceneProgramCheckSchema, TYPE_RELATIONS } from "../../schema";
+import { SCENE_PROGRAM_ENGINES, SceneProgramCheckSchema, SceneProgramReviewSchema, TYPE_RELATIONS } from "../../schema";
 import type { DesignPlan, LyricLine, SceneProgram, SceneProgramSection, SectionDesign, SectionKind, TypeRelation, Zone } from "../../types";
 import { hasDarkWord } from "../../type/sensitive";
 import { programKey, validateProgram } from "./validate";
@@ -120,6 +120,9 @@ export function normalizeSceneProgram(raw: unknown, opts: NormalizeProgramOption
   // round 25: the render self-check travels with the program it measured
   const check = SceneProgramCheckSchema.safeParse(r.check);
   if (check.success) out.check = check.data;
+  // round 31: so does the designer's look at its rendered frames
+  const review = SceneProgramReviewSchema.safeParse(r.review);
+  if (review.success) out.review = { ...review.data, notes: review.data.notes.slice(0, 400) };
   return out;
 }
 

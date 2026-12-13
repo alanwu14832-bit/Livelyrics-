@@ -40,6 +40,7 @@ import { StorageError } from "./store/errors";
 import { DOC_ID_RE, isValidDocId, newDocId } from "./store/ids";
 import { dataDir } from "./store/local-fs";
 import { restoreBackgroundState } from "./ai-background-state";
+import { restoreReviewState } from "./visual-review-state";
 import { planHash } from "@/lib/plan-hash";
 
 export { StorageError, type StorageErrorCode } from "./store/errors";
@@ -217,6 +218,7 @@ export function coerceProject(raw: unknown, id: string, fallbackTime: string): P
     output: normalizeOutput(raw.output),
   };
   restoreBackgroundState(project, raw.aiBackgroundGeneration);
+  restoreReviewState(project, raw.visualReview);
   if (typeof raw.error === "string" && raw.error) project.error = raw.error;
   // projects created before bands existed have no bandId; bandAssets is never stored
   if (typeof raw.bandId === "string" && PROJECT_ID_RE.test(raw.bandId)) project.bandId = raw.bandId;
