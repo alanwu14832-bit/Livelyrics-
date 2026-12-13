@@ -2,7 +2,7 @@
 // (robust to the platform's HTML / text error pages), how many stills a press may ask for, the
 // copy, and the one-still-per-request loop with its stop. Contract: src/lib/ai-background.ts.
 
-import { AI_BACKGROUND_PROVIDER_LABEL, type AiBackgroundProvider, type AiBackgroundResponse, type AiBackgroundStatus } from "@/lib/ai-background";
+import { AI_BACKGROUND_PROVIDER_LABEL, type AiBackgroundProvider, type AiBackgroundResponse, type AiBackgroundStatus, type AiReferenceItem } from "@/lib/ai-background";
 
 /**
  * A request that did not give a usable answer. `uncertain`: the server may still be generating
@@ -70,6 +70,51 @@ export function countsLine(status: Pick<AiBackgroundStatus, "maxKept" | "calls" 
 export function consentLine(provider: AiBackgroundProvider | undefined): string {
   const who = provider ? ` ${AI_BACKGROUND_PROVIDER_LABEL[provider]} ` : "生圖服務";
   return `每按一次生成會向${who}付費一次；逾時或圖片不能用也算一次。`;
+}
+
+/** A reference picture with the address the page shows it from (round 32). */
+export interface ReferenceThumb extends AiReferenceItem {
+  url: string;
+}
+
+/** What leaves the server with a press: the text description, and the pictures when the switch is on. */
+export function sentLine(references: number): string {
+  return references > 0
+    ? `送出曲風、意象與配色的文字描述，以及下面 ${references} 張參考圖；文字不含歌詞、歌名與團名。`
+    : "只送出曲風、意象與配色的文字描述，不含歌詞、歌名與團名。";
+}
+
+/** Under the reference switch: what turning it on means, in plain words. */
+export function referenceNote(on: boolean, count: number, provider: AiBackgroundProvider | undefined): string {
+  const who = provider ? AI_BACKGROUND_PROVIDER_LABEL[provider] : "生圖服務";
+  return on
+    ? `開啟中：這 ${count} 張圖會連同文字描述送到 ${who}，只當風格參考（質感、光線、氛圍），不照抄構圖，也不把圖上的字或人畫進去。圖上如果印有團名或專輯名，也會一起送出。`
+    : `關閉中：只送文字描述。開啟後會把這 ${count} 張圖送到 ${who} 當風格參考，背景圖會更貼近樂團自己的視覺。`;
+}
+
+/** After a press with the switch on: how many of the new stills really had the pictures. */
+export function referenceOutcome(done: number, withPictures: number): string {
+  if (done <= 0) return "";
+  if (withPictures >= done) return "已參考樂團的圖片。";
+  if (withPictures <= 0) return "參考圖讀不到，這次只用了文字描述。";
+  return `其中 ${withPictures} 張參考了樂團的圖片，其餘只用了文字描述。`;
+}
+
+/** The operator's choice is remembered on this computer (off until they turn it on once). */
+const REFERENCES_PREF = "livelyrics.ai-background.references";
+export function readReferencesPref(): boolean {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(REFERENCES_PREF) === "1";
+  } catch {
+    return false;
+  }
+}
+export function writeReferencesPref(on: boolean): void {
+  try {
+    window.localStorage.setItem(REFERENCES_PREF, on ? "1" : "0");
+  } catch {
+    /* private mode: the choice lasts for this visit */
+  }
 }
 
 /** 「正在生成第 2／3 張…」 */

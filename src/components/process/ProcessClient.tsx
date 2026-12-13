@@ -11,6 +11,7 @@ import { ExportIcon, FileTextIcon, MonitorPlayIcon, PencilSimpleIcon, SparkleIco
 import { api, type ProcessRequest } from "@/lib/api-client";
 import { retryFrom } from "@/lib/process-runner";
 import type { Asset, DesignPlan, PipelineEvent, Project } from "@/lib/types";
+import { referenceCandidates } from "@/lib/ai-background";
 import { aiStills, stillsCanShow } from "@/lib/console/ai-backgrounds";
 import { validPalette } from "@/components/home/ProjectArt";
 import { ProjectHeading } from "@/components/home/ProjectHeading";
@@ -24,6 +25,7 @@ import { AssetLibrary } from "@/components/assets/AssetLibrary";
 import { DirectionsSection } from "@/components/directions/DirectionsPanel";
 import { ManualClaudeSheet } from "@/components/manual/ManualClaudeSheet";
 import { AiBackgrounds } from "./AiBackgrounds";
+import type { ReferenceThumb } from "./ai-backgrounds-model";
 import { KeyVisualSummary } from "./KeyVisualSummary";
 import {
   applyEvents,
@@ -72,6 +74,17 @@ function cleanRequest(req: ProcessRequest): ProcessRequest {
   if (req.instruction?.trim()) out.instruction = req.instruction.trim();
   if (req.free) out.free = true;
   return out;
+}
+
+/** Round 32: the pictures a generation may send along, with the address each is shown from. */
+function referenceThumbs(project: Project): ReferenceThumb[] {
+  return referenceCandidates(project).map((r) => ({
+    ...r,
+    url:
+      r.kind !== "moodboard"
+        ? api.collectedUrl(project.id, r.id)
+        : api.moodImageUrl(r.scope === "band" && project.bandId ? { kind: "band", id: project.bandId } : { kind: "project", id: project.id }, r.id),
+  }));
 }
 
 export function ProcessClient({
@@ -586,7 +599,7 @@ export function ProcessClient({
 
           {/* AI 背景圖: offered with a key once there is a design; without a key only to manage stills already kept */}
           {!running && ((aiBackgroundsEnabled && plan) || hasAiStills) && (
-            <AiBackgrounds projectId={project.id} assets={project.assets} canShow={stillsCanShow(project)} onAssets={applyAssets} />
+            <AiBackgrounds projectId={project.id} assets={project.assets} canShow={stillsCanShow(project)} onAssets={applyAssets} references={referenceThumbs(project)} />
           )}
 
           {!hasDirections && showSummary && directions}

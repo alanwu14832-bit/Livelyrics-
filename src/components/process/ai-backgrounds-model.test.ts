@@ -9,6 +9,9 @@ import {
   progressLine,
   readBackgroundResponse,
   verifiedLine,
+  referenceNote,
+  referenceOutcome,
+  sentLine,
 } from "./ai-backgrounds-model";
 
 function answer(extra: Partial<AiBackgroundResponse> = {}): AiBackgroundResponse {
@@ -127,5 +130,28 @@ describe("AI 背景圖 panel: one still per request", () => {
     // the last still of a press may leave the song blocked without that being a stop
     const last = await generateStills({ total: 1, expectCalls: 2, post, onImage: () => {}, stopped: () => false });
     expect(last).toEqual({ done: 1, stopped: false, calls: 3 });
+  });
+});
+
+describe("reference pictures (round 32): what the panel says", () => {
+  it("names what leaves the server: text only, or text and the pictures shown", () => {
+    expect(sentLine(0)).toBe("只送出曲風、意象與配色的文字描述，不含歌詞、歌名與團名。");
+    expect(sentLine(2)).toBe("送出曲風、意象與配色的文字描述，以及下面 2 張參考圖；文字不含歌詞、歌名與團名。");
+  });
+  it("explains the switch in both positions, naming the service and the printed-name caveat", () => {
+    const on = referenceNote(true, 3, "gemini");
+    expect(on).toContain("這 3 張圖會連同文字描述送到 Google Gemini");
+    expect(on).toContain("只當風格參考");
+    expect(on).toContain("圖上如果印有團名或專輯名，也會一起送出");
+    const off = referenceNote(false, 1, "gemini");
+    expect(off).toMatch(/^關閉中：只送文字描述。/);
+    expect(off).toContain("Google Gemini");
+    expect(referenceNote(true, 1, undefined)).toContain("生圖服務");
+  });
+  it("says afterwards whether the new stills really had the pictures", () => {
+    expect(referenceOutcome(0, 0)).toBe("");
+    expect(referenceOutcome(2, 2)).toBe("已參考樂團的圖片。");
+    expect(referenceOutcome(2, 0)).toBe("參考圖讀不到，這次只用了文字描述。");
+    expect(referenceOutcome(3, 1)).toBe("其中 1 張參考了樂團的圖片，其餘只用了文字描述。");
   });
 });

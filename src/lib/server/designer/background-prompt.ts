@@ -19,7 +19,7 @@
 // Privacy: only controlled imagery categories, genre names, style words and colour words leave the
 // server — never a lyric word, the title or the artist.
 
-import type { AiBackgroundShape } from "@/lib/ai-background";
+import type { AiBackgroundShape, AiReferenceKind } from "@/lib/ai-background";
 import { MAX_AI_BACKGROUNDS } from "@/lib/ai-background";
 import { hexToOklch } from "@/lib/stage/oklch";
 import { FORM_IDS, type FormId } from "@/lib/stage/program/composer";
@@ -224,7 +224,7 @@ function wallForm(project: Project): FormId | null {
  * The prompt for still `index` (0, 1, 2: establishing, building, peak) of a song, for a canvas of
  * `shape`. Deterministic.
  */
-export function backgroundPrompt(project: Project, index: number, shape: AiBackgroundShape = "landscape"): string {
+export function backgroundPrompt(project: Project, index: number, shape: AiBackgroundShape = "landscape", opts: { references?: readonly AiReferenceKind[] } = {}): string {
   const findings = analyzeFindings({
     meta: project.meta,
     analysis: project.analysis,
@@ -249,6 +249,24 @@ export function backgroundPrompt(project: Project, index: number, shape: AiBackg
     `Moment: ${ROLE_MOMENT[role]}; ${energyWords(window.energy)}.`,
     composition(shape, role, window),
     `Tone: a near-black ground with a ${colourWordEn(colours.ground)} cast; the motif is a few soft shapes of ${colourWordEn(colours.primary)} light in clear mid-to-light tones that separate cleanly from the deep shadow, with a touch of ${colourWordEn(colours.accent)}; the lit area stays under a quarter of the frame.`,
+    ...(opts.references?.length ? [referenceBrief(opts.references)] : []),
     "No text, letters, numbers, signage, logos, watermarks, borders or colour swatches; no people or faces; no pure white, glare or lens flare.",
+  ].join(" ");
+}
+
+const REFERENCE_WORD: Record<AiReferenceKind, string> = { cover: "an album cover", keyvisual: "a key visual", moodboard: "a mood-board picture" };
+
+/**
+ * Round 32: what the attached pictures are for. They lend the plate the band's visual language and
+ * nothing else: not their layout, not their lettering or people, not their brightness or colours
+ * (the compositor keeps only the still's tones, and the words must stay readable over it).
+ */
+export function referenceBrief(kinds: readonly AiReferenceKind[]): string {
+  const list = kinds.map((k, i) => `image ${i + 1} is ${REFERENCE_WORD[k]}`).join(", ");
+  const many = kinds.length > 1;
+  return [
+    `References: the attached ${many ? "images are" : "image is"} this band's own artwork, given only as ${many ? "style references" : "a style reference"} (${list}).`,
+    `Take ${many ? "their" : "its"} visual language, meaning the kind of shapes, the texture and grain, the quality of light and the overall mood, so this plate belongs to the same world.`,
+    `Do not copy or redraw ${many ? "their" : "its"} composition or subject, do not reproduce any lettering, logo, person or face from ${many ? "them" : "it"}, and do not take ${many ? "their" : "its"} brightness or colours: the tone and composition rules here decide those.`,
   ].join(" ");
 }

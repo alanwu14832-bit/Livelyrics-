@@ -1,4 +1,4 @@
-// AI 背景圖 (設計總覽): GET the song's state, POST `{ expectCalls }` to generate exactly one still.
+// AI 背景圖 (設計總覽): GET the song's state, POST `{ expectCalls, references? }` to generate exactly one still.
 // GET answers 200 for every existing project, also when the feature is off (no key, or a cloud
 // deployment without LIVELYRICS_PASSWORD), so stored stills can be managed without a key.
 // Both answer AiBackgroundResponse (src/lib/ai-background.ts).
@@ -19,11 +19,11 @@ export const maxDuration = 150;
 
 type Ctx = { params: Promise<{ id: string }> };
 
-function respond(project: Project, access: AiBackgroundAccess, created?: string): Response {
+function respond(project: Project, access: AiBackgroundAccess, made?: { created: string; referencesSent: number }): Response {
   const body: AiBackgroundResponse = {
     ...backgroundStatus(project, access, liveProcessing(project)),
     assets: project.assets,
-    ...(created ? { created } : {}),
+    ...(made ? { created: made.created, referencesSent: made.referencesSent } : {}),
   };
   return json(body);
 }
@@ -43,8 +43,9 @@ export const POST = handle(async (req: Request, ctx: Ctx) => {
   const provider = backgroundProvider();
   if (!provider) throw new HttpError(403, disabledMessage({ enabled: false, disabledReason: "no-key" }));
   if (!isJsonRequest(req)) throw new HttpError(415, "請以 JSON 格式送出生成請求。");
-  const raw = await readJson(req, 256);
-  const expectCalls = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { expectCalls?: unknown }).expectCalls : undefined;
-  const { project, created } = await generateOneBackground(id, expectCalls, provider);
-  return respond(project, access, created);
+  const raw = await readJson(req, 1024);
+  const body = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { expectCalls?: unknown; references?: unknown }) : {};
+  // round 32: `references` names the pictures the page showed the operator; the job sends only those that are still candidates
+  const { project, created, referencesSent } = await generateOneBackground(id, body.expectCalls, provider, { references: body.references });
+  return respond(project, access, { created, referencesSent });
 });

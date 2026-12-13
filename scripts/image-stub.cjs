@@ -242,7 +242,14 @@ function createImageStub({ still = "soft" } = {}) {
         // whether a key came in a header (never its value)
         key: typeof key === "string" && key.length > 0,
         keyInUrl: /key=/i.test(url.search),
-        prompt: gemini ? body.contents?.[0]?.parts?.[0]?.text ?? "" : body.prompt ?? "",
+        prompt: gemini ? (body.contents?.[0]?.parts ?? []).find((p) => typeof p?.text === "string")?.text ?? "" : body.prompt ?? "",
+        // round 32: the reference pictures a Gemini request carried (media types and sizes, never the bytes)
+        references: gemini
+          ? (body.contents?.[0]?.parts ?? [])
+              .map((p) => p?.inline_data ?? p?.inlineData)
+              .filter(Boolean)
+              .map((d) => ({ type: d.mime_type ?? d.mimeType ?? null, bytes: Buffer.from(String(d.data ?? ""), "base64").length }))
+          : [],
       });
       answer(res, queue.shift() || "image", provider, aspect, model);
     });

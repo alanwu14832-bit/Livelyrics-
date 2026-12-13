@@ -98,7 +98,7 @@ Cross-module stubs (owner replaces the implementation, **keeps the exported sign
 | `/api/projects/[id]/assets` GET/POST | SERVER | band media list / upload (multipart `file` + `meta` JSON `{width,height,duration?,name?,kind?,note?,tags?}` measured in the browser; magic-byte sniffed PNG/JPG/WebP/GIF/MP4/MOV/WebM, SVG rejected, 500 MB) → `{asset, assets}` |
 | `/api/projects/[id]/assets/[assetId]` GET/HEAD/PATCH/DELETE | SERVER | file with HTTP Range / edit `{name?,note?,tags?,kind?,stageOff?}` (`stageOff` only for AI 背景圖; `origin` is never read from a body) → `{asset, assets}` / delete (also clears plan sections that showed it) |
 | `/api/projects/[id]/visual-review` GET/POST | SERVER | 看成品 (round 31): `VisualReviewStatus` (whether a look at the real frames is due, and the moments to render) / `{ stamp, manual?, frames }` → the saved project once Claude kept or corrected the program; 202 `{ running: true }` while another request reviews the song, 409 not eligible / already looked at / the program changed, 403 cross-site (`maxDuration` 300) |
-| `/api/projects/[id]/ai-backgrounds` GET/POST | SERVER | AI 背景圖 (round 30): `AiBackgroundResponse` (200 for every existing project, also with the feature off) / `{ expectCalls }` → one still, the same shape plus `created`; 409 for a stale count, a running request or a limit, 403 off or cross-site, provider failures 502 / 422 / 429 / 503 / 504 (`maxDuration` 150) |
+| `/api/projects/[id]/ai-backgrounds` GET/POST | SERVER | AI 背景圖 (round 30): `AiBackgroundResponse` (200 for every existing project, also with the feature off) / `{ expectCalls, references? }` → one still (round 32: `references` = ids of the pictures to send along, Gemini only), the same shape plus `created` and `referencesSent`; 409 for a stale count, a running request or a limit, 403 off or cross-site, provider failures 502 / 422 / 429 / 503 / 504 (`maxDuration` 150) |
 | `/api/projects/[id]/process` POST | SERVER | SSE stream of `PipelineEvent`, body `ProcessRequest` (steps lyrics / research / design / scene; cloud: one step per request with `run`, `maxDuration` 300) |
 | `/api/projects/[id]/moodboard` GET/POST, `/api/projects/[id]/moodboard/[imageId]` GET/HEAD/PATCH/DELETE | SERVER | 參考圖 (phase 4): `{ images }` / upload (the media-library contract, images only, ≤ 12, 8 MB, `meta.stats` = the colours measured in the browser) → `{ image, images }` / file / `{ note?, name? }` / delete |
 | `/api/projects/[id]/collected` GET/POST, `/api/projects/[id]/collected/[itemId]` GET/HEAD/PATCH/DELETE | SERVER | 研究找到的素材 (phase 8): `{ items, authorization }` / `{ action: "authorize", note? }` (the band's one-time acknowledgement) → `{ items, authorization, project }` / file with Range / `{ use?: "stage" \| "reference", stats? }` → `{ item, items, plan }` / 移除 → `{ ok, items, plan }`. An item with `use: "stage"` is also served by the project's asset route |
@@ -2293,6 +2293,48 @@ and Claude looks at them once.
   manual claude.ai flow (no API key) has no way to show frames; a stale tab can still write an older program
   over a corrected one (last write wins, as for 「重新產生畫面」) — it is then not looked at again on its own;
   the review looks at stills, so motion (flicker, speed) is still judged only by the LED safety pass.
+
+### Round 32: reference pictures for AI 背景圖
+
+A generated still was made from words alone (genre, imagery, colour words). With Google Gemini the operator
+can now send the band's own pictures along as style references, so the plate belongs to the band's world.
+
+- **Which pictures** (`src/lib/ai-background.ts referenceCandidates`, used by the page and the server alike, so
+  what the operator is shown is what can be sent): the first album cover (`collected`, `provenance.kind`
+  "cover"), the mood board (`mergedMoodboard`: the band's, then the song's), a key visual, further covers; at
+  most `MAX_AI_REFERENCES` (3). Left out on purpose: MV stills and live photos (people), logos (lettering),
+  GIFs, and files over `MAX_AI_REFERENCE_BYTES` (2.5 MB: the server does not rescale images).
+- **Consent**: a switch in the panel (`AiBackgrounds.tsx`, copy in `ai-backgrounds-model.ts`: `sentLine`,
+  `referenceNote`, `referenceOutcome`), shown only when the status says `references: true` (the provider is
+  Gemini) and there is a picture to offer. Off until the operator turns it on once; the choice is remembered on
+  that computer (`localStorage`, `readReferencesPref`). The pictures that would go are shown under it, and the
+  line above changes from 「只送出…文字描述」 to 「…以及下面 N 張參考圖」, with the caveat that a name printed
+  on a picture goes with it.
+- **Request**: POST `{ expectCalls, references?: string[] }` — the ids the page showed. The job
+  (`ai-background-job.ts requestedReferences`, `loadReferences`) keeps only ids that are candidates right now,
+  in the candidates' order, reads the files from storage (the band's mood board through `withBandAssets`), and
+  leaves out any that is missing or unreadable (never a failed generation). The answer carries
+  `referencesSent`; a still made with pictures gets the display tag 「參考樂團素材」 (`AI_REFERENCE_TAG`).
+- **Provider** (`ai-background-provider.ts`): `GenerateRequest.references` (base64). Gemini's body is the text
+  part, then one `inline_data { mime_type, data }` part per picture (the spelling of Google's generateContent
+  REST example). With pictures the model order is `REFERENCE_IMAGE_MODELS`: Nano Banana 2.1 first — Google's
+  guide calls the Lite model 「not optimized for multiple reference inputs」 — then Lite as the fallback; both
+  are in the text-only models' price tier per still, the pictures add input tokens (a fraction of a cent).
+  The output config is unchanged (one still, the output's aspect, 1K, thinking MINIMAL). OpenAI's request never
+  carries pictures (`BackgroundProvider.references` false; its edit endpoint is not used). Logs count the
+  pictures (`references=n`), never their bytes.
+- **Prompt** (`designer/background-prompt.ts referenceBrief`): what each attached picture is (an album cover,
+  a mood-board picture, a key visual), that only its visual language is taken (shapes, texture and grain,
+  light, mood), and what may not be: its composition or subject, any lettering, logo, person or face, its
+  brightness or colours — the plate's own tone rules decide those, since the compositor keeps only the still's
+  tones and the words must stay readable. The text still names no title, artist or lyric.
+- **Tests**: `ai-background-provider.test.ts` (the body, the model order and fallback, OpenAI untouched, logs),
+  `ai-background.test.ts` (the candidates, the job, the route), `ai-backgrounds-model.test.ts` (the copy).
+  `scripts/e2e-ai-background.cjs` gained the API-level checks (the stub records each request's pictures) and
+  `scripts/e2e-ai-references.cjs` runs the panel in a real browser against the image stub.
+- **Not done**: no live call against the real API here (the request rests on Google's documented example and
+  the stub), so how much the pictures change a still is unmeasured; the operator cannot pick single pictures
+  (all shown, or none); OpenAI gets no references; a cover larger than 2.5 MB is not offered.
 
 ### Cloud mode (Vercel)
 
