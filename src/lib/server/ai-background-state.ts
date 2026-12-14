@@ -10,7 +10,7 @@
 // The number of stills kept at once (MAX_AI_BACKGROUNDS) is counted from the assets themselves, so
 // deleting a still frees its place.
 
-import { isAiBackground, MAX_AI_BACKGROUND_CALLS, MAX_AI_BACKGROUNDS, type AiBackgroundStatus } from "@/lib/ai-background";
+import { isAiStill, MAX_AI_BACKGROUND_CALLS, MAX_AI_BACKGROUNDS, type AiBackgroundStatus } from "@/lib/ai-background";
 import { MAX_ASSETS_PER_PROJECT } from "@/lib/assets";
 import type { Project } from "@/lib/types";
 import { disabledMessage, type AiBackgroundAccess } from "./ai-background-access";
@@ -45,7 +45,7 @@ export function restoreBackgroundState(project: Project, raw: unknown): void {
 }
 
 export function keptBackgrounds(project: Pick<Project, "assets">): number {
-  return (project.assets ?? []).filter(isAiBackground).length;
+  return (project.assets ?? []).filter(isAiStill).length;
 }
 
 /** The state with its migration applied: a song never has fewer calls than stills kept. */

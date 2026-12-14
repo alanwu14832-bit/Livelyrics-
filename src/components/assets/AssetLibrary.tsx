@@ -16,7 +16,7 @@ import { FilmStripIcon, ImageIcon, ImagesIcon, SparkleIcon, TrashIcon, UploadSim
 import { api, type AssetOwner } from "@/lib/api-client";
 import { ASSET_ACCEPT, ASSET_FORMATS_LABEL, ASSET_KIND_LABELS, MAX_ASSET_BYTES, formatBytes, formatDuration, isVideoAsset, sanitizeTags } from "@/lib/assets";
 import { looksLikeMedia, probeMedia } from "@/lib/media-probe";
-import { AI_BACKGROUND_TAG, isAiBackground } from "@/lib/ai-background";
+import { AI_BACKGROUND_TAG, AI_MOTION_TAG, isAiBackground, isAiMotion } from "@/lib/ai-background";
 import { errorText } from "@/lib/console/ai-backgrounds";
 import type { Asset, DesignPlan } from "@/lib/types";
 
@@ -99,7 +99,8 @@ function KindIcon({ asset }: { asset: Asset }) {
 function AssetCard({ owner, asset, onOpen, compact }: { owner: AssetOwner; asset: Asset; onOpen: () => void; compact: boolean }) {
   const background = isAiBackground(asset);
   const off = background && asset.stageOff === true;
-  const kindLabel = background ? AI_BACKGROUND_TAG : ASSET_KIND_LABELS[asset.kind];
+  // round 33: a generated still's motion clip is listed as what it is
+  const kindLabel = isAiMotion(asset) ? AI_MOTION_TAG : background ? AI_BACKGROUND_TAG : ASSET_KIND_LABELS[asset.kind];
   return (
     <li className="min-w-0">
       <button
@@ -175,6 +176,7 @@ function EditSheet({
   const a = asset ?? shown;
   const video = a ? isVideoAsset(a) : false;
   const background = a && isAiBackground(a);
+  const motion = !!a && isAiMotion(a);
 
   const save = async () => {
     if (!a) return;
@@ -219,7 +221,7 @@ function EditSheet({
             <Thumb owner={owner} asset={a} className="absolute inset-0 size-full" />
           </div>
           <p className="-mt-3 text-[12px] leading-4 text-label-2 tabular">
-            {background ? AI_BACKGROUND_TAG : ASSET_KIND_LABELS[a.kind]}，{a.width} × {a.height}
+            {motion ? AI_MOTION_TAG : background ? AI_BACKGROUND_TAG : ASSET_KIND_LABELS[a.kind]}，{a.width} × {a.height}
             {a.duration ? `，${formatDuration(a.duration)}` : ""}，{formatBytes(a.bytes)}
           </p>
           <label className="flex flex-col gap-1.5" htmlFor={nameId}>
@@ -244,8 +246,10 @@ function EditSheet({
             <div className="flex flex-col gap-1.5">
               <div className="flex min-h-11 items-center justify-between gap-3">
                 <label htmlFor={stageId} className="flex min-w-0 flex-col">
-                  <span className="text-[15px] leading-5 text-label">用在舞台</span>
-                  <span className="text-[12px] leading-4 text-label-2">關閉後舞台、預覽與匯出影片都不使用這張，之後可以再開啟。</span>
+                  <span className="text-[15px] leading-5 text-label">{motion ? "動態" : "用在舞台"}</span>
+                  <span className="text-[12px] leading-4 text-label-2">
+                    {motion ? "關閉後舞台、預覽與匯出影片改用它的靜態背景圖，之後可以再開啟。" : "關閉後舞台、預覽與匯出影片都不使用這張，之後可以再開啟。"}
+                  </span>
                 </label>
                 <Switch id={stageId} checked={onStage} onChange={setOnStage} disabled={saving} />
               </div>
@@ -520,8 +524,10 @@ export function AssetLibrary({
           <>
             {band
               ? "檔案會從樂團素材庫移除，所有歌曲與演出畫面中用到它的地方改回只顯示場景。"
-              : confirm && isAiBackground(confirm)
-                ? "舞台會改回沒有這張背景圖的畫面。刪除後會空出一個保留位置，但已用掉的生成次數不會退回；只想暫時不用，可以關閉「用在舞台」。"
+              : confirm && isAiMotion(confirm)
+                ? "舞台會改回這張背景圖的靜態畫面。已用掉的動態背景生成次數不會退回；只想暫時不用，可以關閉「動態」。"
+                : confirm && isAiBackground(confirm)
+                ? "舞台會改回沒有這張背景圖的畫面。這張圖的動態背景也會一起刪除。刪除後會空出一個保留位置，但已用掉的生成次數不會退回；只想暫時不用，可以關閉「用在舞台」。"
                 : "檔案會從這個作品移除，用到它的段落改回只顯示場景。"}
             {deleteError && <span className="mt-1 block text-red-text">{deleteError}</span>}
           </>

@@ -11,6 +11,7 @@ import { OfflineStage } from "@/components/stage/export/OfflineStage";
 import { enqueueRender, frameSize } from "@/components/directions/style-frames";
 import { keyMomentOf } from "@/lib/stage/program/model";
 import { backgroundsKey } from "@/lib/stage/media/background";
+import { withoutMotion } from "@/lib/ai-background";
 import { api } from "@/lib/api-client";
 import { planHash } from "@/lib/plan-hash";
 import { THUMB_MAX_CHARS, type Project } from "@/lib/types";
@@ -50,7 +51,8 @@ async function render(project: Project): Promise<KeyStill> {
   if (!plan) throw new Error("沒有設計方案");
   const { width, height } = frameSize(project);
   const out = project.output;
-  const staged: Project = { ...project, output: { ...out, width, height } };
+  // one frame: the still itself, never its motion clip (nothing to decode, and the same picture every time)
+  const staged: Project = { ...withoutMotion(project), output: { ...out, width, height } };
   const t = keyMomentOf(plan, project.meta.duration || project.analysis?.duration || 0, project.lyrics?.lines ?? []);
   const stage = new OfflineStage(staged);
   try {
@@ -157,7 +159,7 @@ export async function saveThumb(project: Project, still: KeyStill): Promise<stri
 const backdrops = new Map<string, string>();
 
 async function renderBackdrop(project: Project, t: number, width: number, height: number): Promise<string> {
-  const staged: Project = { ...project, output: { ...project.output, width, height } };
+  const staged: Project = { ...withoutMotion(project), output: { ...project.output, width, height } };
   const stage = new OfflineStage(staged);
   try {
     await stage.prepare();

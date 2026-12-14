@@ -17,6 +17,7 @@ import { OfflineStage } from "@/components/stage/export/OfflineStage";
 import { styleFrameMoments, type StyleFrameMoment } from "@/lib/directions";
 import { DEFAULT_OUTPUT } from "@/lib/output";
 import { backgroundsKey } from "@/lib/stage/media/background";
+import { withoutMotion } from "@/lib/ai-background";
 import type { DesignDirection, Project } from "@/lib/types";
 
 export const STYLE_FRAME_EDGE = 960;
@@ -87,7 +88,7 @@ async function render(project: Project, direction: DesignDirection): Promise<Sty
   const moments = styleFrameMoments(direction.plan, project.lyrics);
   const out = project.output && project.output.width > 0 ? project.output : DEFAULT_OUTPUT;
   // the same project (ids, media, lyrics, safety) with the direction's plan on a preview-size canvas
-  const staged: Project = { ...project, plan: direction.plan, output: { ...out, width, height } };
+  const staged: Project = { ...withoutMotion(project), plan: direction.plan, output: { ...out, width, height } };
   const stage = new OfflineStage(staged);
   try {
     await stage.prepare();

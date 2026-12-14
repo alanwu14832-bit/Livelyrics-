@@ -39,7 +39,9 @@ import { docs, files, type DocWrite, type StoredDoc, type StoredFile } from "./s
 import { StorageError } from "./store/errors";
 import { DOC_ID_RE, isValidDocId, newDocId } from "./store/ids";
 import { dataDir } from "./store/local-fs";
+import { isAiMotion, isAiStill } from "@/lib/ai-background";
 import { restoreBackgroundState } from "./ai-background-state";
+import { readMotionState, restoreMotionState, writeMotionState } from "./ai-motion-state";
 import { restoreReviewState } from "./visual-review-state";
 import { planHash } from "@/lib/plan-hash";
 
@@ -219,6 +221,7 @@ export function coerceProject(raw: unknown, id: string, fallbackTime: string): P
   };
   restoreBackgroundState(project, raw.aiBackgroundGeneration);
   restoreReviewState(project, raw.visualReview);
+  restoreMotionState(project, raw.aiMotion);
   if (typeof raw.error === "string" && raw.error) project.error = raw.error;
   // projects created before bands existed have no bandId; bandAssets is never stored
   if (typeof raw.bandId === "string" && PROJECT_ID_RE.test(raw.bandId)) project.bandId = raw.bandId;
@@ -574,26 +577,35 @@ export async function addAsset(id: string, asset: Asset, tempPath: string | null
   }
 }
 
-/** Remove an asset: its file, its entry, and every plan section that showed it. Null when unknown. */
+/**
+ * Remove an asset: its file, its entry, and every plan section that showed it. Null when unknown.
+ * Round 33: a generated still takes its motion clip with it, and a clip still being made for it is
+ * abandoned (the clip would have nothing to dissolve back into).
+ */
 export async function removeAsset(id: string, assetId: string): Promise<Project | null> {
   assertId(id);
-  let removed: Asset | null = null;
+  let removed: Asset[] = [];
   const saved = await modifyProject(id, (current) => {
     const asset = current.assets.find((a) => a.id === assetId);
-    removed = asset ?? null;
+    removed = [];
     if (!asset) return null;
-    const next: Project = { ...current, assets: current.assets.filter((a) => a.id !== assetId) };
+    const gone = (a: Asset) => a.id === assetId || (isAiStill(asset) && isAiMotion(a) && a.motionOf === assetId);
+    removed = current.assets.filter(gone);
+    const next: Project = { ...current, assets: current.assets.filter((a) => !gone(a)) };
     if (current.plan) {
       next.plan = {
         ...current.plan,
         sections: current.plan.sections.map((s) => (s.media?.assetId === assetId ? { ...s, media: null } : s)),
       };
     }
+    const motion = readMotionState(next);
+    if (motion.pending?.still === assetId || motion.failed?.still === assetId) {
+      writeMotionState(next, { calls: motion.calls, ...(motion.pending && motion.pending.still !== assetId ? { pending: motion.pending } : {}) });
+    }
     return next;
   });
-  const asset = removed as Asset | null;
-  if (!asset) return null;
-  await files().remove([assetFileOf(id, asset)]).catch(() => {});
+  if (!removed.length) return null;
+  await files().remove(removed.map((a) => assetFileOf(id, a))).catch(() => {});
   return saved;
 }
 

@@ -6,7 +6,7 @@
 
 import { promises as fs } from "node:fs";
 import { MAX_ASSET_BYTES, MAX_TAGS, coerceBlobRef, isAssetKind, sanitizeAssetName, sanitizeNote, sanitizeTags, validateDimensions } from "@/lib/assets";
-import { AI_BACKGROUND_ORIGIN, AI_BACKGROUND_TAG, isAiBackground, MAX_AI_BACKGROUND_BYTES } from "@/lib/ai-background";
+import { AI_BACKGROUND_ORIGIN, AI_BACKGROUND_TAG, AI_MOTION_TAG, isAiBackground, isAiMotion, MAX_AI_BACKGROUND_BYTES, MAX_AI_MOTION_BYTES } from "@/lib/ai-background";
 import type { Asset, AssetKind } from "@/lib/types";
 import { mimeForAssetFile, resolveAssetType } from "./asset-files";
 import { sanitizeFileName } from "./audio-files";
@@ -91,6 +91,28 @@ export function buildGeneratedImageAsset(
   const asset = buildAsset(meta, fileName, type, bytes.length, taken, true);
   asset.tags = [AI_BACKGROUND_TAG];
   asset.origin = AI_BACKGROUND_ORIGIN;
+  return asset;
+}
+
+/**
+ * Round 33: the motion clip of a generated still. A server-made video asset that names its still
+ * (`motionOf`); never offered to the designer or the section picker (isAiBackground).
+ */
+export function buildGeneratedMotionAsset(
+  bytes: Uint8Array,
+  fileName: string,
+  meta: { width: number; height: number; duration: number; name: string },
+  taken: ReadonlySet<string>,
+  stillId: string,
+): Asset {
+  const type = resolveAssetType(fileName, bytes);
+  if (!type.ok) throw new HttpError(415, type.error);
+  if (!type.video) throw new HttpError(415, "動態背景只接受影片");
+  if (bytes.length > MAX_AI_MOTION_BYTES) throw new HttpError(413, `動態背景太大（上限 ${Math.round(MAX_AI_MOTION_BYTES / 1024 / 1024)} MB）`);
+  const asset = buildAsset(meta, fileName, type, bytes.length, taken, true);
+  asset.tags = [AI_BACKGROUND_TAG, AI_MOTION_TAG];
+  asset.origin = AI_BACKGROUND_ORIGIN;
+  asset.motionOf = stillId;
   return asset;
 }
 
@@ -227,16 +249,23 @@ export function patchAssetInList(list: Asset[], assetId: string, body: unknown):
   const current = list[i];
   const stageOff = body && typeof body === "object" && !Array.isArray(body) ? stageOffOf(current, body as Record<string, unknown>) : undefined;
   const updated = applyAssetPatch(current, body);
-  const tags = updated.tags?.filter((tag) => tag.toLowerCase() !== AI_BACKGROUND_TAG.toLowerCase()) ?? [];
+  const reserved = new Set([AI_BACKGROUND_TAG.toLowerCase(), AI_MOTION_TAG.toLowerCase()]);
+  const tags = updated.tags?.filter((tag) => !reserved.has(tag.toLowerCase())) ?? [];
   if (isAiBackground(current)) {
     updated.origin = AI_BACKGROUND_ORIGIN;
-    updated.kind = "image";
-    updated.tags = [AI_BACKGROUND_TAG, ...tags.slice(0, MAX_TAGS - 1)];
+    // round 33: a motion clip stays the video of its still, whatever the body says
+    const motion = isAiMotion(current);
+    updated.kind = motion ? "video" : "image";
+    if (motion) updated.motionOf = current.motionOf;
+    else delete updated.motionOf;
+    const labels = motion ? [AI_BACKGROUND_TAG, AI_MOTION_TAG] : [AI_BACKGROUND_TAG];
+    updated.tags = [...labels, ...tags.slice(0, MAX_TAGS - labels.length)];
     if (stageOff === true) updated.stageOff = true;
     else if (stageOff === false) delete updated.stageOff;
   } else {
     delete updated.origin;
     delete updated.stageOff;
+    delete updated.motionOf;
     if (tags.length) updated.tags = tags;
     else delete updated.tags;
   }

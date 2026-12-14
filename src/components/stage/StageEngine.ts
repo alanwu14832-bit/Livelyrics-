@@ -15,7 +15,10 @@ import { StageRenderer, type BackgroundDraw, type GridReadback, type MediaDraw, 
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { placementBox, writingModeFor } from "@/lib/stage/lyrics/layout";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo, type MediaLayerState } from "@/lib/stage/media/model";
-import { backgroundDraw, backgroundsCanShow, heldBackgrounds, initialLiveBackground, shouldMeasure, stageBackgrounds, stepLiveBackground, type Box, type LiveBackground } from "@/lib/stage/media/background";
+import { backgroundDraw, backgroundsCanShow, heldBackgrounds, initialLiveBackground, motionDuration, motionSeam, motionTime, shouldMeasure, stageBackgrounds, stepLiveBackground, type Box, type LiveBackground } from "@/lib/stage/media/background";
+import { stageMotionOf } from "@/lib/ai-background";
+import type { MediaPixels } from "@/lib/stage/media/draw";
+import { MotionBlend } from "./MotionBlend";
 import { isVideoAsset, mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
 import { DEFAULT_OUTPUT, outputAspect, renderSize } from "@/lib/output";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
@@ -164,6 +167,14 @@ export class StageEngine {
   private backgroundsOpen = false;
   /** the still's fade and clearance, and the still on screen (kept, and loaded, while it fades out after leaving the list) */
   private bg: LiveBackground = initialLiveBackground();
+  /** round 33: each still's motion clip (still id → clip), loaded with the stills while the gate is open */
+  private motions = new Map<string, Asset>();
+  private motionBlend = new MotionBlend();
+  /** what the still on screen drew this frame: "clip" (its motion clip), "still" (the still standing in for it), "" (it has no clip) */
+  private motionDrew: "" | "clip" | "still" = "";
+  /** 凍結 is on this frame: the clip holds with the scene */
+  private sceneFrozen = false;
+  private motionFlag = "";
   /** stills whose texture is on the GPU ahead of their first draw */
   private bgUploaded = new Set<string>();
   /** the DOM lyric box for the still's clearance (legacy styles), re-measured LEGACY_BOX_MS / per line */
@@ -337,7 +348,16 @@ export class StageEngine {
     this.backgroundsOpen = open;
     const stills = heldBackgrounds(open ? this.backgrounds : [], this.bg);
     for (const background of stills) used.add(background.id);
-    const assets = [...this.assets, ...stills];
+    // round 33: a still's motion clip plays in its place (only the one on screen is decoded)
+    this.motions.clear();
+    for (const still of stills) {
+      const clip = stageMotionOf(raw, still.id);
+      if (clip) {
+        this.motions.set(still.id, clip);
+        used.add(clip.id);
+      }
+    }
+    const assets = [...this.assets, ...stills, ...this.motions.values()];
     const key = `${project.id}|${project.bandId ?? ""}|${open ? "bg" : "nobg"}|${assets.map((a) => `${a.id}:${a.file}:${a.scope ?? ""}`).join(",")}|${[...used].sort().join(",")}`;
     if (key === this.mediaKey) return;
     this.mediaKey = key;
@@ -391,13 +411,33 @@ export class StageEngine {
     // the still on screen changed: one that only stayed loaded for its fade-out is unloaded now
     if (held && held.id !== shown?.id) this.syncMedia(project);
     if (!shown) return null;
-    return backgroundDraw(shown, this.media.frame(shown, now), outputAspect(this.output), this.bg, {
+    return backgroundDraw(shown, this.backgroundPixels(shown, now), outputAspect(this.output), this.bg, {
       current: df.current.target,
       previous: df.transition && df.previous ? df.previous.target : null,
       progress: df.transition ? df.transition.progress : null,
       master: this.masterIntensity,
       color: (hex) => this.color(hex),
     });
+  }
+
+  /**
+   * The pixels of the still on screen: its motion clip where it has one (looping on the scene clock,
+   * so 凍結 holds it with the scene; dissolved to the still around the loop point), else the still. A
+   * clip that is not ready is the still.
+   */
+  private backgroundPixels(still: Asset, now: number): MediaPixels {
+    const stillPixels = this.media.frame(still, now);
+    const clip = this.motions.get(still.id);
+    if (!clip) {
+      this.motionDrew = "";
+      return stillPixels;
+    }
+    const duration = motionDuration(clip, this.media.duration(clip));
+    const at = motionTime(this.clock, duration);
+    const clipPixels = this.media.frame(clip, now, { wanted: at, playing: !this.sceneFrozen });
+    const pixels = this.motionBlend.compose(clipPixels, stillPixels, motionSeam(at, duration));
+    this.motionDrew = pixels === stillPixels ? "still" : "clip";
+    return pixels;
   }
 
   /** Legacy lyric styles: the DOM box for the still's clearance (reads layout, so throttled; at once on a new line). */
@@ -781,6 +821,7 @@ export class StageEngine {
     const look = resolveLook(project, state, t);
     const ov = state.overrides;
     const frozen = !!ov?.freeze;
+    this.sceneFrozen = frozen;
     if (!frozen) this.clock = (this.clock + dt) % 3600;
 
     // LED 安全模式: settings come with the project (project.output.safety; missing = on)
@@ -976,6 +1017,13 @@ export class StageEngine {
       this.bgFlag = bgFlag;
       if (bgFlag) this.root.dataset.stageBackground = bgFlag;
       else delete this.root.dataset.stageBackground;
+    }
+    // round 33: "clip" = the still on screen showed its motion clip this frame, "still" = the still stood in for it
+    const motionFlag = bgFlag === "on" ? this.motionDrew : "";
+    if (motionFlag !== this.motionFlag) {
+      this.motionFlag = motionFlag;
+      if (motionFlag) this.root.dataset.stageMotion = motionFlag;
+      else delete this.root.dataset.stageMotion;
     }
 
     // stats

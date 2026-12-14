@@ -199,6 +199,13 @@ export class MediaSources {
     return { source: ready ? el : null, width: e.width, height: e.height, version: e.version };
   }
 
+  /** A loaded clip's own length in seconds (null for a still, or before its metadata is in). */
+  duration(asset: Pick<Asset, "id">): number | null {
+    const e = this.entries.get(asset.id);
+    if (!e || e.kind !== "video" || e.failed) return null;
+    return Number.isFinite(e.el.duration) && e.el.duration > 0 ? e.el.duration : null;
+  }
+
   /** Pause videos that no layer used for a while (they keep their buffered data). */
   idle(now: number) {
     for (const e of this.entries.values()) {
