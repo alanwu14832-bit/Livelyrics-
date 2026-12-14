@@ -123,6 +123,12 @@ export class ExactMedia {
     return !!e && e.kind === "image" && !!e.source;
   }
 
+  /** A loaded clip's own length in seconds (null for a still, or a clip that did not load). */
+  duration(asset: Pick<Asset, "id">): number | null {
+    const e = this.entries.get(asset.id);
+    return e && e.kind === "video" && !e.failed && e.duration > 0 ? e.duration : null;
+  }
+
   /** The asset's pixels at `wanted` seconds into the clip (stills ignore it). */
   async frame(asset: Asset, wanted: number): Promise<MediaPixels> {
     const e = this.entries.get(asset.id);

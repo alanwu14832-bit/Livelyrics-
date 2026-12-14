@@ -23,7 +23,8 @@ Stack: Next.js 16 (webpack), React 19, TypeScript, zod v4, WebGL (GLSL), vitest,
   and the `/p/[id]/export` route. See ARCHITECTURE.md "Pre-rendered video export".
 - Media and mood-board images (user uploads) show on stage through `src/lib/stage/media/`.
 - Paid, optional additions (each switches itself off without its key): AI 背景圖 (round 30, generated
-  background stills, `src/lib/server/ai-background-*.ts`; round 32, the band's pictures as style references) and 看成品 (round 31, Claude looks at real frames the
+  background stills, `src/lib/server/ai-background-*.ts`; round 32, the band's pictures as style references; round 33, a still becomes a looping clip through Gemini's
+  video model, `src/lib/server/ai-motion-*.ts`) and 看成品 (round 31, Claude looks at real frames the
   browser rendered and may correct its program once, `src/lib/server/visual-review.ts`).
 
 ## Hard rules (do not break)

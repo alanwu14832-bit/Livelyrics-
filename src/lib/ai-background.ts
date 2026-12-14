@@ -9,6 +9,14 @@ export const MAX_AI_BACKGROUND_BYTES = 8 * 1024 * 1024;
 /** Display label only. Whether an asset is a generated background is decided by `Asset.origin`. */
 export const AI_BACKGROUND_TAG = "AI 生成";
 export const AI_BACKGROUND_ORIGIN = "ai-background" as const;
+/** Lifetime ceiling of billable motion (image-to-video) calls per song (round 33): a clip costs about as much as a dozen stills. */
+export const MAX_AI_MOTION_CALLS = 4;
+/** A motion clip as stored (an 8 s 720p clip is a few megabytes). */
+export const MAX_AI_MOTION_BYTES = 40 * 1024 * 1024;
+/** How long a generated clip is, seconds. */
+export const AI_MOTION_SECONDS = 8;
+/** Display label of a motion clip in the library. */
+export const AI_MOTION_TAG = "動態背景";
 /** Display label of a still generated with the band's pictures as style references (round 32). */
 export const AI_REFERENCE_TAG = "參考樂團素材";
 
@@ -18,9 +26,36 @@ export const AI_BACKGROUND_PROVIDER_LABEL: Record<AiBackgroundProvider, string> 
   openai: "OpenAI",
 };
 
-/** A still the server generated and stored (never decided by a user-editable tag). */
+/** Something the server generated and stored for the stage's background: a still, or a still's motion clip (never decided by a user-editable tag). */
 export function isAiBackground(asset: Pick<Asset, "origin">): boolean {
   return asset.origin === AI_BACKGROUND_ORIGIN;
+}
+
+/** Round 33: the motion clip of a generated still (a video that names its still). */
+export function isAiMotion(asset: Pick<Asset, "origin" | "motionOf">): boolean {
+  return asset.origin === AI_BACKGROUND_ORIGIN && typeof asset.motionOf === "string" && asset.motionOf.length > 0;
+}
+
+/** A generated still (what the song keeps at most MAX_AI_BACKGROUNDS of): not a motion clip. */
+export function isAiStill(asset: Pick<Asset, "origin" | "motionOf">): boolean {
+  return isAiBackground(asset) && !isAiMotion(asset);
+}
+
+/** The project without its motion clips: a single rendered frame (a key still, a thumbnail) shows the still. */
+export function withoutMotion<T extends { assets?: Asset[] }>(project: T): T {
+  const assets = project.assets;
+  return Array.isArray(assets) && assets.some(isAiMotion) ? { ...project, assets: assets.filter((a) => !isAiMotion(a)) } : project;
+}
+
+/** The motion clip of the still `stillId`, switched on or not (a still has at most one). */
+export function motionClipOf(assets: readonly Asset[] | null | undefined, stillId: string): Asset | null {
+  return (assets ?? []).find((a) => a && isAiMotion(a) && a.motionOf === stillId) ?? null;
+}
+
+/** The clip the stage plays for a still: its motion clip, unless the operator switched the motion off. */
+export function stageMotionOf(assets: readonly Asset[] | null | undefined, stillId: string): Asset | null {
+  const clip = motionClipOf(assets, stillId);
+  return clip && clip.stageOff !== true && typeof clip.mimeType === "string" && clip.mimeType.startsWith("video/") ? clip : null;
 }
 
 /** A generated still the stage may draw: an image the operator has not taken off the stage. */
@@ -157,4 +192,48 @@ export interface AiBackgroundRequest {
    * showed them). The server sends only ids that are still candidates; absent or empty = text only.
    */
   references?: string[];
+}
+
+// ---------------------------------------------------------------------------
+// GET / POST /api/projects/[id]/ai-motion (round 33): a generated still's motion clip
+// ---------------------------------------------------------------------------
+
+/**
+ * The song's motion state. A clip is made from one generated still and takes a few minutes: POST
+ * starts it, POST …/check asks whether it has arrived (the page does that while `pending`), and the
+ * clip is stored as an asset that names its still (`Asset.motionOf`).
+ */
+export interface AiMotionStatus {
+  /** an image key is configured and the deployment is not an open cloud one (the same rule as AI 背景圖) */
+  enabled: boolean;
+  disabledReason?: AiBackgroundDisabledReason;
+  provider?: AiBackgroundProvider;
+  /** the configured provider can make motion clips (Google Gemini) and the output canvas is 16:9 or 9:16 */
+  supported: boolean;
+  /** what one press buys: the clip's length in seconds and its size ("360p" / "720p", the server's setting) */
+  seconds: number;
+  resolution: string;
+  /** billable motion calls this song has used */
+  calls: number;
+  /** MAX_AI_MOTION_CALLS */
+  maxCalls: number;
+  /** a clip is being made now: which still, and since when (ISO) */
+  pending?: { still: string; startedAt: string };
+  /** why the last clip did not arrive (kept until the next press) */
+  failed?: { still: string; message: string; at: string };
+  /** 繁中: why a press would be refused right now (absent when a press can start one) */
+  blocked?: string;
+}
+
+export interface AiMotionResponse extends AiMotionStatus {
+  /** the project's asset list (the clips included) */
+  assets: Asset[];
+  /** the id of the clip this request stored */
+  created?: string;
+}
+
+/** POST body: the still to animate, and the `calls` the page last read (a stale value answers 409, nothing is bought). */
+export interface AiMotionRequest {
+  still: string;
+  expectCalls: number;
 }

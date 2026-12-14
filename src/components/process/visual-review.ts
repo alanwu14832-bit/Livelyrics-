@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { OfflineStage } from "@/components/stage/export/OfflineStage";
 import { enqueueRender } from "@/components/directions/style-frames";
+import { withoutMotion } from "@/lib/ai-background";
 import { api } from "@/lib/api-client";
 import type { Project } from "@/lib/types";
 import { REVIEW_MAX_FRAME_CHARS, reviewFrameSize, reviewKey, type ReviewFrameSpec, type ReviewPhase, type VisualReviewRequest, type VisualReviewStatus } from "@/lib/visual-review";
@@ -21,7 +22,7 @@ export { reviewPhaseLine, type ReviewPhase } from "@/lib/visual-review";
 /** Render the frames a review asks for: one export renderer, the moments in song order, JPEG as a data URL. */
 async function renderFrames(project: Project, specs: readonly ReviewFrameSpec[], onProgress: (done: number) => void, signal: AbortSignal): Promise<VisualReviewRequest["frames"]> {
   const { width, height } = reviewFrameSize(project.output);
-  const staged: Project = { ...project, output: { ...project.output, width, height } };
+  const staged: Project = { ...withoutMotion(project), output: { ...project.output, width, height } };
   const stage = new OfflineStage(staged);
   try {
     await stage.prepare();

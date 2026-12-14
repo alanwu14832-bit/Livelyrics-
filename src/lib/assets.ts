@@ -137,6 +137,8 @@ export function coerceAssets(raw: unknown): Asset[] {
     if (a.origin === "ai-background") {
       asset.origin = "ai-background";
       if (a.stageOff === true) asset.stageOff = true;
+      // round 33: a generated motion clip names the still it animates
+      if (typeof a.motionOf === "string" && a.motionOf && a.motionOf.length <= 64 && kind === "video") asset.motionOf = a.motionOf;
     }
     seen.add(a.id);
     out.push(asset);

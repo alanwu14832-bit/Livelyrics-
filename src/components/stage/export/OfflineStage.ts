@@ -29,7 +29,9 @@ import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
 import { StageRenderer, type MediaDraw, type MediaLayerDraw, type ProgramDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
-import { NO_CLEARANCE, backgroundDraw, backgroundsCanShow, initialBackground, shouldMeasure, shownBackground, stageBackgrounds, stepBackground, type BackgroundState, type Box } from "@/lib/stage/media/background";
+import { NO_CLEARANCE, backgroundDraw, backgroundsCanShow, initialBackground, motionDuration, motionSeam, motionTime, shouldMeasure, shownBackground, stageBackgrounds, stepBackground, type BackgroundState, type Box } from "@/lib/stage/media/background";
+import { stageMotionOf } from "@/lib/ai-background";
+import { MotionBlend } from "../MotionBlend";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo } from "@/lib/stage/media/model";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
 import { beatIndexAt, buildSceneClock, offlineSceneFrame, type OfflineSceneFrame, type SceneClock } from "@/lib/stage/offline";
@@ -186,6 +188,9 @@ export class OfflineStage {
   private readonly backgroundsOpen: boolean;
   /** the still's fade and the words' clearance (the same steps as the live stage) */
   private bg: BackgroundState = initialBackground();
+  /** round 33: each still's motion clip (still id → clip) */
+  private motions = new Map<string, Asset>();
+  private motionBlend = new MotionBlend();
   private bgLegacyBox: Box | null = null;
   private bgLegacyAt: { at: number; line: number | null } | null = null;
   private colorCache = new Map<string, RGB>();
@@ -356,7 +361,16 @@ export class OfflineStage {
     const backgrounds = this.backgroundsOpen ? this.backgrounds : [];
     if (this.backgrounds.length && !this.backgroundsOpen) warnings.push("LED 安全模式或閃爍限制已關閉：影片不會包含 AI 背景圖。");
     for (const background of backgrounds) used.add(background.id);
-    const failed = await this.media.load(project, [...this.assetMap.values(), ...backgrounds], used);
+    // round 33: a still's motion clip plays in its place (a clip that cannot be decoded is the still)
+    this.motions.clear();
+    for (const still of backgrounds) {
+      const clip = stageMotionOf(project.assets, still.id);
+      if (clip) {
+        this.motions.set(still.id, clip);
+        used.add(clip.id);
+      }
+    }
+    const failed = await this.media.load(project, [...this.assetMap.values(), ...backgrounds, ...this.motions.values()], used);
     if (failed.length) warnings.push(`素材無法解碼，將不會出現在影片中：${failed.join("、")}`);
 
     // shaders: compile everything the plan needs now (the live stage compiles lazily)
@@ -437,6 +451,20 @@ export class OfflineStage {
     this.measureBackgroundBox(t * 1000, typeof state.lineIndex === "number" ? state.lineIndex : null);
     this.lastT = t;
     return { frame, audio };
+  }
+
+  /**
+   * The pixels of the still on screen at song time t: its motion clip where it has one (the exact
+   * frame, dissolved to the still around the loop point), else the still.
+   */
+  private async backgroundPixels(still: Asset, t: number) {
+    const stillPixels = await this.media.frame(still, 0);
+    const clip = this.motions.get(still.id);
+    if (!clip) return stillPixels;
+    const duration = motionDuration(clip, this.media.duration(clip));
+    if (!(duration > 0)) return stillPixels;
+    const at = motionTime(t, duration);
+    return this.motionBlend.compose(await this.media.frame(clip, at), stillPixels, motionSeam(at, duration));
   }
 
   /** AI 背景圖: one frame of the still's fade and the words' clearance (src/lib/stage/media/background.ts). */
@@ -523,7 +551,7 @@ export class OfflineStage {
     // AI 背景圖: the state step() advanced; the background variant (chain 1) has no words to clear
     const shown = limiter && this.backgroundsOpen ? shownBackground(this.bg, this.backgrounds) : null;
     const background = shown
-      ? backgroundDraw(shown, await this.media.frame(shown, 0), outputAspect(this.output), chain === 1 ? { ...this.bg, clearance: NO_CLEARANCE } : this.bg, {
+      ? backgroundDraw(shown, await this.backgroundPixels(shown, t), outputAspect(this.output), chain === 1 ? { ...this.bg, clearance: NO_CLEARANCE } : this.bg, {
           current: frame.current.target,
           previous: frame.transition && frame.previous ? frame.previous.target : null,
           progress: frame.transition ? frame.transition.progress : null,

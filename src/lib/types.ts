@@ -389,6 +389,11 @@ export interface Asset {
   origin?: "ai-background";
   /** AI 背景圖 only: the operator took this still off the stage (kept, not drawn). */
   stageOff?: boolean;
+  /**
+   * AI 背景圖 (round 33): this asset is the motion clip of a generated still (the still's asset id).
+   * Set only by the server, like `origin`; the stage plays it behind the scene in place of its still.
+   */
+  motionOf?: string;
 }
 
 // ---------------------------------------------------------------------------

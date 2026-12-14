@@ -18,8 +18,22 @@
 //   promptFeedback.blockReason / OpenAI's input-stage moderation_blocked)
 //   GET  /__stub/log    the requests seen: { path, model, aspectRatio, imageSize, thinking, key, prompt }
 //   POST /__stub/reset  clears the queue and the log
+//
+// Round 33, the motion clip (Gemini's Interactions API):
+//   POST /v1beta/interactions        with `background: true` answers { id, status: "in_progress" };
+//                                    without it, the finished interaction
+//   GET  /v1beta/interactions/<id>   "in_progress" for the first IMAGE_STUB_VIDEO_POLLS reads (default
+//                                    1), then "completed" with the clip inline
+//   GET  /v1beta/files/<id>:download the clip of a "video-uri" answer (needs the key header)
+// The clip is fixtures/visuals/motion.webm (VP9: the test browser has no H.264 decoder), or
+// motion.mp4 with IMAGE_STUB_VIDEO=mp4. Scripted answers for a video request:
+//   "no-background" (400: the model refuses background execution), "video-failed", "video-safety",
+//   "video-cancelled", "video-bad" (completed with bytes that are not a video), "video-uri",
+//   "video-slow" (never completes until POST /__stub/finish), and the error kinds above.
 // The same functions are exported for scripts/e2e-ai-background.cjs, which runs the stub in-process.
+const fs = require("node:fs");
 const http = require("node:http");
+const path = require("node:path");
 const zlib = require("node:zlib");
 
 // ---------------------------------------------------------------------------
@@ -153,10 +167,24 @@ function stillFor(aspect, kind = "soft") {
 // the server
 // ---------------------------------------------------------------------------
 
-/** `still`: "soft" (default, a dark gradient with one disc) or "busy" (busyPng). */
-function createImageStub({ still = "soft" } = {}) {
+const VIDEO_FILES = { webm: "motion.webm", mp4: "motion.mp4" };
+function videoBytes(kind = "webm") {
+  const id = `video:${kind}`;
+  if (!cache.has(id)) cache.set(id, fs.readFileSync(path.join(__dirname, "..", "fixtures", "visuals", VIDEO_FILES[kind] || VIDEO_FILES.webm)));
+  return cache.get(id);
+}
+
+/**
+ * `still`: "soft" (default, a dark gradient with one disc) or "busy" (busyPng).
+ * `video`: "webm" (default) or "mp4"; `videoPolls`: how many reads of an interaction answer
+ * "in_progress" before it completes.
+ */
+function createImageStub({ still = "soft", video = "webm", videoPolls = 1 } = {}) {
   const queue = [];
   const log = [];
+  /** id -> { kind, polls, model } */
+  const interactions = new Map();
+  let nextInteraction = 1;
 
   function send(res, status, body, headers = {}) {
     res.writeHead(status, { "content-type": "application/json", ...headers });
@@ -200,12 +228,101 @@ function createImageStub({ still = "soft" } = {}) {
     });
   }
 
+  /** The interaction resource as the API answers it, for a finished or running job. */
+  function interactionBody(id, job, host) {
+    const base = { id, model: job.model, object: "interaction" };
+    if (job.polls > 0) return { ...base, status: "in_progress" };
+    if (job.kind === "video-failed") return { ...base, status: "failed", errors: [{ code: "INTERNAL", message: "The video could not be generated." }] };
+    if (job.kind === "video-safety") return { ...base, status: "failed", errors: [{ code: "SAFETY", message: "The request was blocked by the safety policy." }] };
+    if (job.kind === "video-cancelled") return { ...base, status: "cancelled" };
+    const content =
+      job.kind === "video-bad"
+        ? { type: "video", mime_type: "video/mp4", data: stillFor("16:9", "soft").toString("base64") }
+        : job.kind === "video-uri"
+          ? { type: "video", mime_type: "video/mp4", uri: `http://${host}/v1beta/files/${id}:download` }
+          : { type: "video", mime_type: "video/mp4", data: videoBytes(video).toString("base64") };
+    return { ...base, status: "completed", steps: [{ type: "model_output", content: [content] }], usage: { total_tokens: 46100, total_output_tokens: 46080 } };
+  }
+
+  /** POST /v1beta/interactions and the reads that follow it. */
+  function interactionsRoute(req, res, url, text) {
+    const key = req.headers["x-goog-api-key"];
+    const hasKey = typeof key === "string" && key.length > 0;
+    const file = url.pathname.match(/^\/v1beta\/files\/([^/:]+):download$/);
+    if (file && req.method === "GET") {
+      log.push({ path: url.pathname, provider: "gemini", kind: "video-download", key: hasKey, keyInUrl: /key=/i.test(url.search) });
+      if (!hasKey) return geminiError(res, 403, "PERMISSION_DENIED", "Method doesn't allow unregistered callers.");
+      if (!interactions.has(decodeURIComponent(file[1]))) return geminiError(res, 404, "NOT_FOUND", "File not found.");
+      res.writeHead(200, { "content-type": "video/mp4" });
+      return res.end(videoBytes(video));
+    }
+    const read = url.pathname.match(/^\/v1beta\/interactions\/([^/]+)$/);
+    if (read && req.method === "GET") {
+      const id = decodeURIComponent(read[1]);
+      const job = interactions.get(id);
+      log.push({ path: url.pathname, provider: "gemini", kind: "video-check", key: hasKey, keyInUrl: /key=/i.test(url.search), status: job ? (job.polls > 0 ? "in_progress" : "done") : "unknown" });
+      if (!job) return geminiError(res, 404, "NOT_FOUND", "Interaction not found.");
+      const body = interactionBody(id, job, req.headers.host);
+      if (job.polls > 0) job.polls--;
+      return send(res, 200, body);
+    }
+    if (url.pathname !== "/v1beta/interactions" || req.method !== "POST") return false;
+    let body = {};
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return geminiError(res, 400, "INVALID_ARGUMENT", "Invalid JSON payload received.");
+    }
+    const input = Array.isArray(body.input) ? body.input : [];
+    const image = input.find((p) => p?.type === "image");
+    const format = body.response_format || {};
+    log.push({
+      path: url.pathname,
+      provider: "gemini",
+      kind: "video",
+      model: body.model ?? null,
+      task: body.generation_config?.video_config?.task ?? null,
+      aspectRatio: format.aspect_ratio ?? null,
+      resolution: format.resolution ?? null,
+      duration: format.duration ?? null,
+      background: body.background === true,
+      key: hasKey,
+      keyInUrl: /key=/i.test(url.search),
+      prompt: input.find((p) => p?.type === "text")?.text ?? "",
+      // the still the clip starts from (its media type and size, never the bytes)
+      image: image ? { type: image.mime_type ?? null, bytes: Buffer.from(String(image.data ?? ""), "base64").length } : null,
+    });
+    const kind = queue.shift() || "video";
+    const model = body.model;
+    if (kind === "model-404") return geminiError(res, 404, "NOT_FOUND", `models/${model} is not found for API version v1beta, or is not supported for interactions.`);
+    if (kind === "invalid-400") return geminiError(res, 400, "INVALID_ARGUMENT", "Request contains an invalid argument.");
+    if (kind === "rate-429") {
+      res.setHeader("retry-after", "0");
+      return geminiError(res, 429, "RESOURCE_EXHAUSTED", "Resource has been exhausted (e.g. check quota).");
+    }
+    if (kind === "billing-429") {
+      return geminiError(res, 429, "RESOURCE_EXHAUSTED", "Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0", [
+        { "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier", quotaValue: "0" }] },
+      ]);
+    }
+    if (kind === "no-background" && body.background === true) return geminiError(res, 400, "INVALID_ARGUMENT", "Background execution is not supported for this model.");
+    const id = `v1_stub${nextInteraction++}`;
+    const job = { kind, model, polls: kind === "video-slow" ? Number.MAX_SAFE_INTEGER : body.background === true ? videoPolls : 0 };
+    interactions.set(id, job);
+    return send(res, 200, interactionBody(id, job, req.headers.host));
+  }
+
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
       const text = Buffer.concat(chunks).toString("utf8");
+      if (url.pathname === "/__stub/finish" && req.method === "POST") {
+        for (const job of interactions.values()) job.polls = 0;
+        return send(res, 200, { ok: true });
+      }
+      if (/^\/v1beta\/(interactions|files)(\/|$)/.test(url.pathname) && interactionsRoute(req, res, url, text) !== false) return;
       if (url.pathname === "/__stub/queue" && req.method === "POST") {
         const items = JSON.parse(text || "[]");
         queue.push(...(Array.isArray(items) ? items : [items]));
@@ -214,6 +331,7 @@ function createImageStub({ still = "soft" } = {}) {
       if (url.pathname === "/__stub/reset" && req.method === "POST") {
         queue.length = 0;
         log.length = 0;
+        interactions.clear();
         return send(res, 200, { ok: true });
       }
       if (url.pathname === "/__stub/log") return send(res, 200, log);
@@ -262,7 +380,13 @@ function createImageStub({ still = "soft" } = {}) {
     reset: () => {
       queue.length = 0;
       log.length = 0;
+      interactions.clear();
     },
+    /** every running interaction completes on its next read */
+    finish: () => {
+      for (const job of interactions.values()) job.polls = 0;
+    },
+    videoBytes: () => videoBytes(video),
     stillFor: (aspect) => stillFor(aspect, still),
     listen: (port) => new Promise((resolve, reject) => {
       server.once("error", reject);
@@ -277,7 +401,9 @@ module.exports = { createImageStub, stillPng, busyPng, stillFor, crc32 };
 if (require.main === module) {
   const port = Number(process.env.IMAGE_STUB_PORT || 3456);
   const still = process.env.IMAGE_STUB_STILL === "busy" ? "busy" : "soft";
-  createImageStub({ still })
+  const video = process.env.IMAGE_STUB_VIDEO === "mp4" ? "mp4" : "webm";
+  const polls = Number(process.env.IMAGE_STUB_VIDEO_POLLS);
+  createImageStub({ still, video, videoPolls: Number.isInteger(polls) && polls >= 0 ? polls : 1 })
     .listen(port)
-    .then(() => console.log(`image stub (${still} still) on http://127.0.0.1:${port} (Gemini /v1beta/models/<id>:generateContent, OpenAI /v1/images/generations)`));
+    .then(() => console.log(`image stub (${still} still, ${video} clip) on http://127.0.0.1:${port} (Gemini /v1beta/models/<id>:generateContent and /v1beta/interactions, OpenAI /v1/images/generations)`));
 }

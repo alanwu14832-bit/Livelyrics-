@@ -14,13 +14,17 @@
 //   on screen also dips out (0.25 s) when it is deleted or switched off, when the gate closes and
 //   when the last still goes (stepLiveBackground). The 黑場 (B) overlay covers the canvas, still
 //   included, like the scene.
+// - Motion (round 33): a still may have a generated motion clip (stageMotionOf). The clip loops behind
+//   the scene in the still's place and goes through exactly the same tint, cap, clearance and safety
+//   pass. Around the loop point the picture dissolves to the still itself (motionSeam), so the loop has
+//   no seam whatever the clip's last frame is; a clip that is not ready, or fails, is simply the still.
 // - Clearance: the words' box (the type layer's readable and display words, or the measured DOM
 //   lyric box) eased like the scene programs' knockout — fast attack, slow release, edges that grow
 //   fast and shrink slowly — and grown by the shader's feather, so full clearance covers the text
 //   box ± 0.02 (what scripts/legibility.cjs measures) whatever the image holds.
 
 import type { Asset } from "@/lib/types";
-import { isAiBackground, isStageBackground, MAX_AI_BACKGROUNDS } from "@/lib/ai-background";
+import { isAiStill, isStageBackground, MAX_AI_BACKGROUNDS } from "@/lib/ai-background";
 import type { BackgroundDraw } from "../gl/renderer";
 import type { RGB } from "../color";
 import type { ActiveSafety } from "../safety";
@@ -78,7 +82,7 @@ export function backgroundsKey(project: { assets?: unknown } | null | undefined)
   for (const raw of list) {
     if (!raw || typeof raw !== "object") continue;
     const a = raw as Asset;
-    if (typeof a.id !== "string" || !isAiBackground(a)) continue;
+    if (typeof a.id !== "string" || !isAiStill(a)) continue;
     parts.push(`${a.id}:${typeof a.file === "string" ? a.file : ""}:${a.stageOff === true ? 0 : 1}`);
   }
   return parts.join(",");
@@ -284,6 +288,38 @@ export function stepLiveBackground(prev: LiveBackground, s: BackgroundStep): Liv
 export function heldBackgrounds(list: readonly Asset[], live: Pick<LiveBackground, "shown">): Asset[] {
   const leaving = live.shown;
   return leaving && !list.some((a) => a.id === leaving.id) ? [...list, leaving] : [...list];
+}
+
+// ---------------------------------------------------------------------------
+// round 33: a still's motion clip
+//
+// The clip was generated from the still, so its first frame is the still. It loops; for
+// MOTION_SEAM_SECONDS after the loop point and before the next one the picture is dissolved toward
+// the still, which is all there is at the loop point itself. The stage plays the clip on its own
+// running clock (the picture moves while the song is paused, like the scene); the export uses song
+// time, so a frame of the video is the same from any range start.
+
+/** How long the dissolve to the still lasts on each side of the loop point (s). */
+export const MOTION_SEAM_SECONDS = 0.6;
+
+/** Where a clip of `duration` seconds is at `seconds` on the clock (0 when the duration is unknown). */
+export function motionTime(seconds: number, duration: number): number {
+  if (!(duration > 0) || !Number.isFinite(seconds)) return 0;
+  return ((seconds % duration) + duration) % duration;
+}
+
+/** How much of the still shows at `time` seconds into the clip: 1 at the loop point, 0 away from it. */
+export function motionSeam(time: number, duration: number): number {
+  if (!(duration > 0) || !Number.isFinite(time)) return 1;
+  const seam = Math.min(MOTION_SEAM_SECONDS, duration / 4);
+  const t = motionTime(time, duration);
+  return 1 - smooth(Math.min(t, duration - t) / seam);
+}
+
+/** The clip's length for the loop: what the file says once it is known, else the asset's record. */
+export function motionDuration(clip: Pick<Asset, "duration">, measured?: number | null): number {
+  if (typeof measured === "number" && Number.isFinite(measured) && measured > 0) return measured;
+  return typeof clip.duration === "number" && Number.isFinite(clip.duration) && clip.duration > 0 ? clip.duration : 0;
 }
 
 /** A look as the director holds it: scene and [background, primary, accent]. */

@@ -202,8 +202,8 @@ export function redactProviderText(text: string, key?: string): string {
   return out.replace(/\s+/g, " ").trim().slice(0, 300);
 }
 
-type LogValue = string | number | boolean | undefined;
-function logLine(level: "error" | "warn" | "info", event: string, fields: Record<string, LogValue>): void {
+export type LogValue = string | number | boolean | undefined;
+export function logLine(level: "error" | "warn" | "info", event: string, fields: Record<string, LogValue>): void {
   const parts: string[] = [];
   for (const [k, v] of Object.entries(fields)) {
     if (v === undefined || v === "") continue;
@@ -216,7 +216,7 @@ function logLine(level: "error" | "warn" | "info", event: string, fields: Record
 // reading responses (bounded)
 // ---------------------------------------------------------------------------
 
-async function readBounded(response: Response, limit: number): Promise<{ bytes: Buffer; complete: boolean }> {
+export async function readBounded(response: Response, limit: number): Promise<{ bytes: Buffer; complete: boolean }> {
   if (!response.body) return { bytes: Buffer.alloc(0), complete: true };
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -243,7 +243,7 @@ async function readBounded(response: Response, limit: number): Promise<{ bytes: 
   return { bytes: Buffer.concat(chunks, size), complete };
 }
 
-interface ProviderFailure {
+export interface ProviderFailure {
   status: number;
   /** Gemini error.status (NOT_FOUND, INVALID_ARGUMENT…) or OpenAI error.code */
   code?: string;
@@ -278,7 +278,7 @@ function retryAfterHeader(value: string | null): number | undefined {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
 }
 
-async function readFailure(response: Response): Promise<ProviderFailure> {
+export async function readFailure(response: Response): Promise<ProviderFailure> {
   let raw = "";
   try {
     raw = (await readBounded(response, ERROR_BODY_BYTES)).bytes.toString("utf8");
@@ -313,7 +313,7 @@ async function readFailure(response: Response): Promise<ProviderFailure> {
 // what a failure means, and what the owner reads
 // ---------------------------------------------------------------------------
 
-type FailureKind =
+export type FailureKind =
   | "model-not-found"
   | "key-invalid"
   | "billing"
@@ -340,7 +340,7 @@ const OPENAI_BILLING = new Set([
   "billing_not_active",
 ]);
 
-function classify(provider: AiBackgroundProvider, f: ProviderFailure, hasOptional: boolean): FailureKind {
+export function classify(provider: AiBackgroundProvider, f: ProviderFailure, hasOptional: boolean): FailureKind {
   const gemini = provider === "gemini";
   if (f.status === 404 || f.code === "NOT_FOUND" || f.code === "model_not_found" || (!gemini && f.status === 400 && f.param === "model")) return "model-not-found";
   if (f.status === 401 || f.reasons.includes("API_KEY_INVALID") || f.code === "invalid_api_key" || (f.status === 400 && /API key not valid|API_KEY_INVALID/i.test(f.raw))) return "key-invalid";
@@ -409,7 +409,7 @@ function failureMessage(kind: FailureKind, provider: AiBackgroundProvider, tried
   }
 }
 
-const CONNECT_CODES = new Set([
+export const CONNECT_CODES = new Set([
   "ENOTFOUND",
   "EAI_AGAIN",
   "ECONNREFUSED",
@@ -424,7 +424,7 @@ const CONNECT_CODES = new Set([
   "ERR_TLS_CERT_ALTNAME_INVALID",
 ]);
 
-function causeCode(err: unknown): string | undefined {
+export function causeCode(err: unknown): string | undefined {
   let e: unknown = err;
   for (let i = 0; i < 4 && e && typeof e === "object"; i++) {
     const code = (e as { code?: unknown }).code;

@@ -99,6 +99,8 @@ Cross-module stubs (owner replaces the implementation, **keeps the exported sign
 | `/api/projects/[id]/assets/[assetId]` GET/HEAD/PATCH/DELETE | SERVER | file with HTTP Range / edit `{name?,note?,tags?,kind?,stageOff?}` (`stageOff` only for AI 背景圖; `origin` is never read from a body) → `{asset, assets}` / delete (also clears plan sections that showed it) |
 | `/api/projects/[id]/visual-review` GET/POST | SERVER | 看成品 (round 31): `VisualReviewStatus` (whether a look at the real frames is due, and the moments to render) / `{ stamp, manual?, frames }` → the saved project once Claude kept or corrected the program; 202 `{ running: true }` while another request reviews the song, 409 not eligible / already looked at / the program changed, 403 cross-site (`maxDuration` 300) |
 | `/api/projects/[id]/ai-backgrounds` GET/POST | SERVER | AI 背景圖 (round 30): `AiBackgroundResponse` (200 for every existing project, also with the feature off) / `{ expectCalls, references? }` → one still (round 32: `references` = ids of the pictures to send along, Gemini only), the same shape plus `created` and `referencesSent`; 409 for a stale count, a running request or a limit, 403 off or cross-site, provider failures 502 / 422 / 429 / 503 / 504 (`maxDuration` 150) |
+| `/api/projects/[id]/ai-motion` GET/POST | SERVER | AI 背景圖's motion clip (round 33): `AiMotionResponse` (the song's motion state: `supported`, `calls`, `pending`, `failed`, `blocked`) / `{ still, expectCalls }` → starts the clip of one generated still; answers with `pending` once the provider accepted the job, or with `created` when the provider had to be waited for inside the request; 409 stale count / a clip already pending / a limit / a square canvas, 403 off, not Gemini or cross-site, provider failures as above (`maxDuration` 300) |
+| `/api/projects/[id]/ai-motion/check` POST | SERVER | Round 33: asks whether the pending clip has arrived and stores it (`created`); nothing pending, or another request fetching, answers the current state. The page calls it every 8 s while a clip is pending (`maxDuration` 150) |
 | `/api/projects/[id]/process` POST | SERVER | SSE stream of `PipelineEvent`, body `ProcessRequest` (steps lyrics / research / design / scene; cloud: one step per request with `run`, `maxDuration` 300) |
 | `/api/projects/[id]/moodboard` GET/POST, `/api/projects/[id]/moodboard/[imageId]` GET/HEAD/PATCH/DELETE | SERVER | 參考圖 (phase 4): `{ images }` / upload (the media-library contract, images only, ≤ 12, 8 MB, `meta.stats` = the colours measured in the browser) → `{ image, images }` / file / `{ note?, name? }` / delete |
 | `/api/projects/[id]/collected` GET/POST, `/api/projects/[id]/collected/[itemId]` GET/HEAD/PATCH/DELETE | SERVER | 研究找到的素材 (phase 8): `{ items, authorization }` / `{ action: "authorize", note? }` (the band's one-time acknowledgement) → `{ items, authorization, project }` / file with Range / `{ use?: "stage" \| "reference", stats? }` → `{ item, items, plan }` / 移除 → `{ ok, items, plan }`. An item with `use: "stage"` is also served by the project's asset route |
@@ -2335,6 +2337,85 @@ can now send the band's own pictures along as style references, so the plate bel
 - **Not done**: no live call against the real API here (the request rests on Google's documented example and
   the stub), so how much the pictures change a still is unmeasured; the operator cannot pick single pictures
   (all shown, or none); OpenAI gets no references; a cover larger than 2.5 MB is not offered.
+
+### Round 33: 動態背景 (a generated still becomes a looping clip)
+
+A generated still is one frame. With Google Gemini (16:9 and 9:16 canvases) the operator can turn each still
+into a short clip that plays behind the song in its place: 「讓它動起來」 on the still's card in 設計總覽.
+
+- **Model** (`src/lib/ai-background.ts`, `src/lib/types.ts Asset.motionOf`): the clip is its own asset —
+  `kind: "video"`, `origin: "ai-background"`, `motionOf: <still id>` — one per still. `isAiStill` /
+  `isAiMotion` tell them apart; `motionClipOf`, `stageMotionOf` (the clip when it is switched on) and
+  `withoutMotion` are the lookups. Everything that counted or listed 「AI 背景圖」 now means stills
+  (`aiStills`, `keptBackgrounds`, `backgroundsKey`); `stageAssets` leaves clips out, so neither the designer
+  nor the section picker ever sees one. `coerceAssets` keeps `motionOf` only on a server-made video.
+- **Provider** (`src/lib/server/ai-motion-provider.ts`): Gemini Omni (`gemini-omni-1.2-flash`;
+  `GEMINI_VIDEO_MODEL` names another to try first) through the Interactions API over plain fetch.
+  `POST /v1beta/interactions` with `input: [{ type "image", data, mime_type }, { type "text" }]`,
+  `generation_config.video_config.task: "image_to_video"`, `response_format: { type "video", aspect_ratio,
+  resolution, duration "8s" }` and `background: true`; the answer is an interaction id. `GET
+  /v1beta/interactions/{id}` later answers `in_progress` or `completed` with the clip inline (base64) or as a
+  `uri` (downloaded only from the API's own host, key in the header). Google documents background execution
+  without naming the video model: a 400 that mentions `background` makes the provider send the same request
+  without it and wait inside the request (the route has 300 s), and it stops asking for it. Resolution is
+  720p; `AI_MOTION_RESOLUTION=360p` asks for the cheaper size. `clip-info.ts` reads an MP4's length and frame
+  size from its `mvhd` / `tkhd` for the asset record (a WebM, or an unreadable file, falls back to what was
+  asked for; the browser measures the real numbers again when it plays the file).
+- **Job** (`src/lib/server/ai-motion-job.ts`, state in `ai-motion-state.ts`, stored as the project's private
+  `aiMotion { calls, pending?, failed? }`): two requests, because a clip takes minutes.
+  `startMotion` — one atomic write checks `expectCalls`, the limits (`MAX_AI_MOTION_CALLS` 4 per song, one
+  clip pending at a time, a design, not processing, not a square canvas), counts the call and records
+  `pending` with the request's lease; the still's bytes and `designer/motion-prompt.ts` go to the provider;
+  the interaction id is recorded. `checkMotion` — takes the pending clip's lease (one fetcher at a time),
+  asks the provider, and stores the clip when it is there (`asset-routes.ts buildGeneratedMotionAsset`,
+  replacing an older clip of the same still and deleting its file; the same write clears `pending`).
+  A start whose request died before the provider answered, and a clip that has not arrived after 30 minutes
+  (`MOTION_GIVE_UP_MS`), are given up on the next check.
+- **What is counted**: the call is given back only when nothing was produced — a refused start (bad key, no
+  quota, rate limit, no such model, a blocked request), an interaction that ended `failed` / `cancelled` /
+  `incomplete`, a still whose file could not be read. It stays counted when a clip was made but could not be
+  used or stored, and whenever the outcome is unknown (a timeout, a connection that broke after the request
+  left, a start that died, a clip that never arrived, an interaction that is gone). Google does not document
+  how failed generations are billed; this is the cautious reading, and the page says which case it was.
+- **Prompt** (`designer/motion-prompt.ts`): how the picture may move, nothing about the song — keep exactly
+  this picture, a locked-off camera, one continuous shot, end near the start, the lyric zone stays dark and
+  still, no flashes, no text or people; the pace follows the still's place in the song (calm, building, peak).
+- **Stage** (`src/lib/stage/media/background.ts motionTime` / `motionSeam` / `motionDuration`,
+  `src/components/stage/MotionBlend.ts`): the clip's pixels take the still's place in the same compositor
+  path, so every round-30 rule still holds (luma only, re-tinted, capped, cleared under the words, only
+  through the LED safety pass). The clip loops on a clock; a generated clip does not end where it starts, so
+  for `MOTION_SEAM_SECONDS` (0.6 s) on each side of the loop point it is dissolved into its still, which is
+  the frame it was made from — the loop reads as a breath, not a cut. A clip that is loading, seeking or
+  failed is the still. Live (`StageEngine.backgroundPixels`): the scene clock drives it, so 凍結 holds it
+  with the scene; only clips of held stills are loaded; `data-stage-motion` on the stage root says "clip" or
+  "still" for the frame. Export (`OfflineStage.backgroundPixels`): the exact frame at `motionTime(song time)`
+  through `ExactMedia`, so the same time renders the same frame. Single-frame renders (key still, style
+  frames, 看成品 frames) ignore clips (`withoutMotion`).
+- **Asset rules**: `removeAsset` takes a still's clip with it and abandons a clip being made for it; a PATCH
+  keeps a clip a video with its `motionOf` and the labels 「AI 生成」「動態背景」; `stageOff` on the clip is the
+  「動態」 switch (the still stays).
+- **Operator UI** (`src/components/process/AiBackgrounds.tsx` `StillCard`, `useAiMotion.ts`,
+  `ai-motion-model.ts`): the card's third row is the offer, the wait (「製作動態中・已等 1 分 20 秒」), or the
+  「動態」 switch with delete; the thumbnail previews the clip (muted, looping, not for
+  `prefers-reduced-motion`). The press is confirmed with what it buys (`motionConsent`: length, size, 「大約是
+  十幾張背景圖的價錢」, what counts, what is sent). While the status has `pending`, the hook posts
+  `/ai-motion/check` every 8 s, also after a reload or from another tab; a failure is told once on the page.
+  素材 lists a clip as 「動態背景」.
+- **Tests**: `src/lib/server/ai-motion.test.ts` (the model helpers and the seam, `clipInfo`, the prompt, the
+  provider's request, fallback, statuses and billing flags, the job's quota, leases, refunds, replace and
+  cascade delete, the routes, cloud storage), `src/components/process/ai-motion-model.test.ts` (the card
+  states and the copy). `scripts/image-stub.cjs` plays the Interactions API (fixtures
+  `fixtures/visuals/motion.webm` / `.mp4`), and `scripts/e2e-ai-motion.cjs` runs the whole flow in a real
+  browser: the confirm, the request the stub received, the wait across a reload, the stored clip and its
+  preview, the live stage flag and 凍結, the export's clip frame and loop-point frame, a refused generation,
+  cascade delete, a 390 px screen.
+- **Not done**: no live call against the real API here. The request follows Google's documented Interactions
+  shape as read in December 2026; whether Omni accepts `background`, how long a clip takes and how a failed
+  generation is billed are not documented and unmeasured. The model always generates sound (the players are
+  muted; the file keeps the track). A square canvas gets no clip. Only Gemini; the clip is not conditioned on
+  an end frame, the dissolve to the still makes the loop. The LED flash limiter measures the composited
+  frame as before, so a clip that flashes despite the prompt is limited like any other content, but it has
+  not been tried with a real generated clip.
 
 ### Cloud mode (Vercel)
 

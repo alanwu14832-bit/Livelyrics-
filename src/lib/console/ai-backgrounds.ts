@@ -3,14 +3,14 @@
 // and the Traditional Chinese lines the controls share. The stage itself decides what it draws
 // (src/lib/stage/media/background.ts); this file only describes it to the operator.
 
-import { isAiBackground } from "@/lib/ai-background";
+import { isAiStill } from "@/lib/ai-background";
 import { backgroundsCanShow } from "@/lib/stage/media/background";
 import { projectSafety } from "@/lib/stage/safety";
 import type { Asset, Project } from "@/lib/types";
 
 /** The song's generated stills, in stage order. */
 export function aiStills(assets: readonly Asset[] | null | undefined): Asset[] {
-  return (assets ?? []).filter(isAiBackground);
+  return (assets ?? []).filter(isAiStill);
 }
 
 /**
@@ -51,7 +51,7 @@ export function anyStillOn(assets: readonly Asset[] | null | undefined): boolean
 /** The asset list with every still switched on or off for the stage (other assets untouched). */
 export function withStillsOnStage(assets: readonly Asset[], on: boolean): Asset[] {
   return assets.map((a) => {
-    if (!isAiBackground(a) || (a.stageOff !== true) === on) return a;
+    if (!isAiStill(a) || (a.stageOff !== true) === on) return a;
     const next: Asset = { ...a };
     if (on) delete next.stageOff;
     else next.stageOff = true;
