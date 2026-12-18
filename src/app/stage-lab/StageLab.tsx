@@ -40,6 +40,8 @@ export interface StageLabInitial {
   slowmo?: string;
   /** LED 安全模式 (default on, like every projection); safe=0 shows the designed flash / bloom */
   safe?: string;
+  /** 後製 (round 35): finish=0 shows the picture without the finish pass (glow, mist, grade) */
+  finish?: string;
   /** 字體藝術: a stored project instead of the demo song */
   project?: string;
   /** 字體藝術: set every line in this voice (mv-card, title-sequence, ink, glitch; plan = as designed) */
@@ -177,10 +179,12 @@ export function StageLab({ initial }: { initial: StageLabInitial }) {
     return preset && preset.id !== "plan" ? preset.colors : null;
   }, [cw]);
   const safe = flag(initial.safe, true);
+  const finish = flag(initial.finish, true);
   const project = useMemo(() => {
     const p = applyDesignOverrides(baseProject, placement, colorway);
-    return safe ? p : { ...p, output: { ...p.output, safety: { ...p.output.safety, enabled: false } } };
-  }, [baseProject, placement, colorway, safe]);
+    const q = finish ? p : { ...p, output: { ...p.output, finish: false } };
+    return safe ? q : { ...q, output: { ...q.output, safety: { ...q.output.safety, enabled: false } } };
+  }, [baseProject, placement, colorway, safe, finish]);
 
   const [store] = useState(() => createStageStore({ ...initialStageState(baseProject.id), t: num(initial.t, 0, 0, duration) }));
   // `at` is re-anchored on the first publish (Date.now() is impure during render)

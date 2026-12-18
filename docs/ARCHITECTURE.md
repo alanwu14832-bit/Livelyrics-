@@ -2551,6 +2551,58 @@ keeps every contract above and changes only where things are kept and how long w
   SQL-over-HTTP endpoint), `cloud-storage.test.ts`, `blob-upload.test.ts`, `pipeline-cloud.test.ts`,
   `jobs.test.ts`, `auth.test.ts`, `src/proxy.test.ts`, `src/lib/process-runner.test.ts`.
 
+### Round 35: 後製 (one finish over every frame)
+
+A flat procedural shape reads as a drawing. The same shape with light spilling off it into the dark beside
+it, and one tone curve over the whole frame, reads as something lit and photographed. Round 35 adds that
+finish to every frame of the stage, the preview and the export; it costs nothing per song and needs no key.
+
+- **Where it sits.** `StageRenderer.renderLayers` (`src/lib/stage/gl/renderer.ts`): scene, transition,
+  media and the AI 背景圖 are drawn into target 10 (the picture), the finish composes it into the target the
+  type pass reads, then the type pass (with its legibility guarantee) and the LED safety pass run as before.
+  So the words are never blurred or graded, the type pass measures the finished picture, and the flash
+  limiter and the brightness cap still have the last word.
+- **Passes** (`src/lib/stage/scenes/finish.ts`): `finish-down` (picture → quarter size, keeping light above
+  a soft knee `FINISH_KNEE`, linear light stored as a square root), `finish-blur` (separable 9-tap Gaussian
+  in 5 bilinear fetches, two rounds at one-texel spacing: the glow), the same on a sixteenth-size copy (the
+  mist), then `finish-compose`. Ten small passes and one full-resolution pass per frame.
+- **Only light a pixel lacks is added.** Compose adds `max(blur − own, 0)`, as a screen. A halo comes off a
+  lit shape into the dark next to it; a flat field (and the flat-grey legibility probe) is left exactly as
+  it was. An earlier version added the blurred light everywhere, which lifted every evenly lit area and
+  left the lyric box as a visible darker rectangle; `finish.test.ts` pins the flat-field rule.
+- **Busy light backs off.** The spread is divided by `1 + FINISH_DENSITY ×` the wide blur's luma, so a
+  bright, busy frame is lifted less than a lone shape in the dark (orbits: mean luma 52 → 54 instead of 59).
+  Known limit: a field of small lights (city pop's windows) still gets a haze between them, because a glow
+  wider than the gaps fills them whatever its strength; the skyline's silhouettes come out softer.
+- **Black stays black.** Under `FINISH_FLOOR` (linear luma) the spread fades to nothing. The display is
+  gamma-encoded, so the faint tail of the wide blur (0.002 linear) lifted black by about ten levels across
+  the frame; `e2e-venue`'s LED-wall check caught it.
+- **The grade.** A toe deepens tones below about 0.5, the shadows lean to the look's ground colour, the
+  spread light leans to the look's accent (`leanOf`: luma 1, neutral for grey or black, no channel past
+  `LEAN_MAX`), saturation +10 %, and a ±0.5/255 dither against banding. The bright end is not touched.
+- **The words.** Inside the lyric box (`mediaLyricBox`, feathered by `FINISH_FEATHER`) the added light is
+  taken out: all of it for DOM lyrics, 70 % for the type layer, which keeps its own contrast.
+- **Per frame** (`src/lib/stage/finish.ts`): `finishFor` builds a `FinishDraw` from the look's colorway and
+  the section's energy (a chorus spills a little more light); `finishBetween` blends two looks along a
+  section change so the light never steps. The live engine eases the energy (0.6 s); the export uses the
+  frame's own look, so it is deterministic.
+- **Until it compiles** the frame goes out unfinished (the three programs compile lazily like every other;
+  `prewarmFinish`, and `ensureReady` waits for them in the export).
+- **Switch.** `ProjectOutput.finish` (`false` = off, absent = on; `normalizeOutput` stores only `false`),
+  PATCHed through `output`, 「畫面後製」 in the console's output settings. The console saves its whole
+  output, and a patch without `finish` means "keep", so it sends `outputPatchOf(output)` (the on state
+  spelled out); without it, turning the finish back on never reached the server. The stage root carries
+  `data-stage-finish` = `on` | `pending` | `failed` | `off`. `/stage-lab?finish=0` for before / after frames.
+- **Checks.** `src/lib/stage/finish.test.ts` (parameters, lean bounds, section blend, compose invariants,
+  flat field, the floor, clearance, shader and mirror constants in step, the output switch and its save
+  round trip) and `scripts/e2e-finish.cjs` (the finish changes the frame beyond the frame-to-frame noise,
+  an evenly lit frame is not lifted, 全黑 stays black, the console switch stores and applies and survives
+  a reload). Legibility on demo, ballad, city pop and folk, the same songs with the finish on and off:
+  44 / 45 lines both ways (the one miss is the same line, an `echo` line of the folk song, and reads worse
+  with the finish off); over the other 44 the contrast is 0.2 : 1 higher on average with the finish on.
+- **Not measured.** Frame-rate cost on a real GPU (the container renders on SwiftShader). The effect is
+  deliberately restrained: it does not turn flat vector shapes into textured material by itself.
+
 ## Modules
 
 ### SERVER — `src/lib/server/**` (except `designer/`), `src/lib/lyrics/**`, `src/app/api/**`

@@ -6,7 +6,7 @@
 // Steppers. Changes go to the projection at once and are saved after a short pause.
 
 import { useId, useState } from "react";
-import { Button, SegmentedControl, Stepper, TextField, cx } from "@/components/ui";
+import { Button, SegmentedControl, Stepper, Switch, TextField, cx } from "@/components/ui";
 import { ExportIcon } from "@/components/ui/Icon";
 import type { ConsoleController, OutputStatus } from "@/lib/console/controller";
 import { CUSTOM_PRESET, DEFAULT_OUTPUT, OUTPUT_MAX_PX, OUTPUT_MIN_PX, OUTPUT_PRESETS, SAFE_MAX, aspectLabel } from "@/lib/output";
@@ -76,6 +76,7 @@ export function OutputSettings({ controller, project, output }: { controller: Co
   const setSafe = (v: number) => controller.updateOutput({ lyricSafe: { top: v, right: v, bottom: v, left: v } });
   const windowSize = output.connected && output.width > 0 ? `${output.width} × ${output.height}` : null;
   const exact = windowSize != null && output.width === o.width && output.height === o.height;
+  const finishId = useId();
 
   return (
     <section aria-labelledby="ctl-output">
@@ -143,6 +144,14 @@ export function OutputSettings({ controller, project, output }: { controller: Co
         )}
         開啟測試圖可以檢查安全區。
       </Footnote>
+      {/* 後製 (round 35): on for every song unless turned off here */}
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <label htmlFor={finishId} className="flex min-w-0 flex-col">
+          <span className="text-c-body text-label">畫面後製</span>
+          <span className="text-c-footnote text-label-2">替每一格加上柔光與統一的色調，歌詞不受影響。關掉就是原本的畫面。</span>
+        </label>
+        <Switch id={finishId} checked={o.finish !== false} onChange={(on) => controller.updateOutput({ finish: on })} data-output-finish="" />
+      </div>
       <div className="mt-2 flex items-center justify-between gap-3">
         <span className="text-c-footnote text-label-2">音樂祭要預先算好的影片時，照這個尺寸匯出。</span>
         <Button variant="gray" size="sm" icon={ExportIcon} onClick={() => controller.openExport()}>

@@ -1,0 +1,159 @@
+// 後製 (round 35): what the finish pass is given for a frame, built the same way by the live stage
+// and by the export, and a mirror of its compose maths for the tests. Shaders:
+// src/lib/stage/scenes/finish.ts.
+
+import type { ProjectOutput } from "@/lib/types";
+import { FINISH_DENSITY, FINISH_FEATHER, FINISH_FLOOR, FINISH_KNEE, FINISH_TINT_MIX } from "./scenes/finish";
+
+type RGB = readonly [number, number, number];
+
+export interface FinishDraw {
+  /** 0..1 light spilling off the lit shapes */
+  glow: number;
+  /** 0..1 wide soft light across the frame */
+  mist: number;
+  /** 0..1 the tone curve, the shadows' lean and the saturation */
+  grade: number;
+  /** the spread light's lean (the look's accent), scaled to luma 1 */
+  tint: [number, number, number];
+  /** the shadows' lean (the look's ground colour), scaled to luma 1 */
+  shadow: [number, number, number];
+  /** the words' box in uv (x0, y0, x1, y1; y up) */
+  lyricBox: [number, number, number, number];
+  /** 0..1 how much of the added light the box takes out */
+  lyricAmount: number;
+}
+
+const W: RGB = [0.2126, 0.7152, 0.0722];
+const luma = (c: RGB) => c[0] * W[0] + c[1] * W[1] + c[2] * W[2];
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+
+/** No channel of a lean goes past this multiple of neutral. */
+const LEAN_MAX = 2.4;
+
+/** A colour as a lean: scaled to luma 1, pulled toward neutral when it is nearly grey or nearly black, and held to a gentle chroma. */
+export function leanOf(color: RGB, strength = 1): [number, number, number] {
+  const l = luma(color);
+  if (!(l > 0.004)) return [1, 1, 1];
+  const top = Math.max(color[0], color[1], color[2]);
+  const bottom = Math.min(color[0], color[1], color[2]);
+  const chroma = top > 0 ? (top - bottom) / top : 0;
+  const k = clamp01(strength) * smoothstep(0.05, 0.3, chroma);
+  const out: [number, number, number] = [0, 0, 0];
+  for (let i = 0; i < 3; i++) {
+    // no channel leans further than 2.2× or below 0.35×: a saturated blue ground must not turn the shadows neon
+    const scaled = Math.min(2.2, Math.max(0.35, color[i] / l));
+    out[i] = 1 + (scaled - 1) * k;
+  }
+  let n = luma(out);
+  let lean: [number, number, number] = [out[0] / n, out[1] / n, out[2] / n];
+  // bringing a dark hue (blue, violet) up to luma 1 can push its channel far out: pull the whole lean in
+  const top2 = Math.max(lean[0], lean[1], lean[2]);
+  if (top2 > LEAN_MAX) {
+    const pull = (LEAN_MAX - 1) / (top2 - 1);
+    lean = [1 + (lean[0] - 1) * pull, 1 + (lean[1] - 1) * pull, 1 + (lean[2] - 1) * pull];
+    n = luma(lean);
+    lean = [lean[0] / n, lean[1] / n, lean[2] / n];
+  }
+  return lean;
+}
+
+/** 後製 is on unless the song's output turned it off. */
+export function finishEnabled(output: Pick<ProjectOutput, "finish"> | null | undefined): boolean {
+  return output?.finish !== false;
+}
+
+/**
+ * The finish for a frame. `colorway`: the look's [ground, primary, accent] as display sRGB 0..1.
+ * `energy` 0..1 (the section's): a chorus spills a little more light than a verse. `typeLayer`: the
+ * words are drawn by the type pass, which keeps its own contrast, so the box takes out less.
+ */
+export function finishFor(opts: {
+  colorway: readonly [RGB, RGB, RGB];
+  energy: number;
+  lyricBox: [number, number, number, number];
+  lyricAmount: number;
+  typeLayer: boolean;
+}): FinishDraw {
+  const e = clamp01(Number.isFinite(opts.energy) ? opts.energy : 0.5);
+  return {
+    glow: 0.85 + 0.3 * e,
+    mist: 0.3 + 0.1 * e,
+    grade: 1,
+    tint: leanOf(opts.colorway[2]),
+    shadow: leanOf(opts.colorway[0]),
+    lyricBox: opts.lyricBox,
+    lyricAmount: clamp01(opts.lyricAmount) * (opts.typeLayer ? 0.7 : 1),
+  };
+}
+
+/** The share of a picture pixel's linear light that goes into the glow (the down pass's knee). */
+export function brightShare(linearLuma: number): number {
+  return smoothstep(FINISH_KNEE[0], FINISH_KNEE[1], linearLuma);
+}
+
+/** How much of the added light survives at `uv` (1 outside the words' box and its feather, 1 − amount inside). */
+export function clearanceAt(f: Pick<FinishDraw, "lyricBox" | "lyricAmount">, u: number, v: number): number {
+  const [x0, y0, x1, y1] = f.lyricBox;
+  const d = Math.max(Math.max(x0 - u, u - x1), Math.max(y0 - v, v - y1));
+  const outside = smoothstep(0, FINISH_FEATHER, d);
+  return 1 + (outside - 1) * f.lyricAmount;
+}
+
+/**
+ * The compose pass for one pixel (without the dither): `base` is the picture (display sRGB),
+ * `glow` and `mist` the blurred light there (linear), `clear` the words' clearance (clearanceAt).
+ */
+export function finishPixel(base: RGB, glow: RGB, mist: RGB, f: Pick<FinishDraw, "glow" | "mist" | "grade" | "tint" | "shadow">, clear = 1): [number, number, number] {
+  // only the light the pixel does not already have (a flat field gains nothing)
+  let spread: number[] = [0, 1, 2].map((i) => {
+    const own = base[i] * base[i];
+    // busy light backs off (the wide blur's luma): with a lot of light around, the spread lifts the dark less
+    return ((Math.max(glow[i] - own, 0) * f.glow + Math.max(mist[i] - own, 0) * f.mist) * clear) / (1 + FINISH_DENSITY * luma(mist));
+  });
+  // faint tails fade to nothing: black stays black away from the lit shapes
+  const gate = smoothstep(0, FINISH_FLOOR, luma(spread as unknown as RGB));
+  spread = spread.map((v) => v * gate);
+  const sl = luma(spread as unknown as RGB);
+  spread = spread.map((s, i) => s + (sl * f.tint[i] - s) * FINISH_TINT_MIX);
+  let col = [0, 1, 2].map((i) => {
+    const lin = base[i] * base[i];
+    return Math.sqrt(clamp01(lin + spread[i] * (1 - lin)));
+  });
+  let l = luma(col as unknown as RGB);
+  const low = 1 - smoothstep(0.25, 0.55, l);
+  col = col.map((c) => c + (c * c * (3 - 2 * c) - c) * 0.26 * f.grade * low);
+  l = luma(col as unknown as RGB);
+  const lean = smoothstep(0.015, 0.1, l) * (1 - smoothstep(0.22, 0.5, l));
+  col = col.map((c, i) => c + (l * f.shadow[i] - c) * 0.16 * f.grade * lean);
+  const g = luma(col as unknown as RGB);
+  col = col.map((c) => g + (c - g) * (1 + 0.1 * f.grade));
+  return [clamp01(col[0]), clamp01(col[1]), clamp01(col[2])];
+}
+
+/** A look's part in the finish: its colorway as display sRGB and its section's energy. */
+export interface FinishLook {
+  colorway: readonly [RGB, RGB, RGB];
+  energy: number;
+}
+
+/**
+ * The finish across a section change: the two looks' colours and energy meet along the transition's
+ * progress (0 = the outgoing look, 1 = the incoming one), so the light never steps.
+ */
+export function finishBetween(current: FinishLook, previous: FinishLook | null, progress: number | null, lyric: { box: [number, number, number, number]; amount: number; typeLayer: boolean }): FinishDraw {
+  const p = previous && progress != null ? clamp01(progress) : 1;
+  const from = previous ?? current;
+  const mixc = (a: RGB, b: RGB): RGB => [a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p, a[2] + (b[2] - a[2]) * p];
+  return finishFor({
+    colorway: [mixc(from.colorway[0], current.colorway[0]), mixc(from.colorway[1], current.colorway[1]), mixc(from.colorway[2], current.colorway[2])],
+    energy: from.energy + (current.energy - from.energy) * p,
+    lyricBox: lyric.box,
+    lyricAmount: lyric.amount,
+    typeLayer: lyric.typeLayer,
+  });
+}

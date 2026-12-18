@@ -22,6 +22,9 @@ Stack: Next.js 16 (webpack), React 19, TypeScript, zod v4, WebGL (GLSL), vitest,
 - Video export (pre-rendered, for media servers): `src/lib/export/` (`frames.ts`, `encode.ts` using mediabunny)
   and the `/p/[id]/export` route. See ARCHITECTURE.md "Pre-rendered video export".
 - Media and mood-board images (user uploads) show on stage through `src/lib/stage/media/`.
+- 後製 (round 35): one finish over every frame (glow into the dark, a tone curve, the look's colours in the
+  shadows), `src/lib/stage/scenes/finish.ts` (shaders), `src/lib/stage/finish.ts` (per-frame parameters and
+  the test mirror). It sits before the type pass and the LED safety pass; keep it there.
 - 場地模擬 (round 34): the live stage on the screen of a 3D hall, `src/lib/venue/` (the hall's numbers and
   geometry, pure) and `src/components/venue/` (raw WebGL2 over the real `StageView`). A new hall is one
   `VenueSpec` file; mark every number sourced or estimated.
@@ -60,6 +63,7 @@ node scripts/e2e*.cjs                   # against a production server, see ARCHI
 node scripts/legibility.cjs             # lyric legibility on real frames
 node scripts/set-variety.cjs            # prints the 12-song form / palette matrix
 node scripts/e2e-visual-review.cjs      # 看成品 in a real browser against scripts/claude-stub.cjs (never the real API)
+node scripts/e2e-finish.cjs             # 畫面後製: the finish changes the frame, keeps black black, the console switch
 ```
 
 Known failures that also happen on unmodified main: `e2e-led` (navigation timeout), `e2e-sync` (timecode

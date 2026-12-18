@@ -84,15 +84,26 @@ export function normalizeOutput(raw: unknown, base: ProjectOutput = DEFAULT_OUTP
   };
   // LED 安全模式: a file without it (older than phase 3) gets safe mode on with the LED 牆 preset
   const safety = normalizeSafety(o.safety, base.safety ?? DEFAULT_SAFETY);
+  // 後製 (round 35): stored only when it is off
+  const finish = o.finish === false ? { finish: false } : {};
   const preset = typeof o.preset === "string" ? presetById(o.preset) : undefined;
-  if (preset) return { width: preset.width, height: preset.height, preset: preset.id, lyricSafe, safety };
+  if (preset) return { width: preset.width, height: preset.height, preset: preset.id, lyricSafe, safety, ...finish };
   const width = px(o.width, base.width);
   const height = px(o.height, base.height);
   // "custom" is kept when asked for explicitly (the operator is typing a size); otherwise derived
-  return { width, height, preset: o.preset === CUSTOM_PRESET ? CUSTOM_PRESET : presetFor(width, height), lyricSafe, safety };
+  return { width, height, preset: o.preset === CUSTOM_PRESET ? CUSTOM_PRESET : presetFor(width, height), lyricSafe, safety, ...finish };
 }
 
-export type OutputPatch = { width?: number; height?: number; preset?: string; lyricSafe?: Partial<LyricSafeArea>; safety?: SafetyPatch };
+export type OutputPatch = { width?: number; height?: number; preset?: string; lyricSafe?: Partial<LyricSafeArea>; safety?: SafetyPatch; finish?: boolean };
+
+/**
+ * A whole stored output as a PATCH body. A stored output says 後製 is on by leaving `finish` out, and a
+ * patch that leaves it out means "keep what is stored", so the on state is spelled out here; without
+ * it, turning 後製 back on never reached the server.
+ */
+export function outputPatchOf(output: ProjectOutput): OutputPatch {
+  return { ...output, finish: output.finish !== false };
+}
 
 /**
  * The next canvas after a partial edit: a preset id replaces the size, a size edit keeps the
@@ -109,6 +120,7 @@ export function patchOutput(current: ProjectOutput, patch: OutputPatch): Project
       preset,
       lyricSafe: { ...current.lyricSafe, ...(patch.lyricSafe ?? {}) },
       safety: patch.safety ? patchSafety(base.safety, patch.safety) : base.safety,
+      finish: patch.finish ?? current.finish,
     },
     base,
   );

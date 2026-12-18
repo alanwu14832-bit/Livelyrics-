@@ -29,6 +29,8 @@ import {
   SAFETY_PRESENT_UNIFORMS,
 } from "../scenes/safety";
 import { TYPE_FRAGMENT, TYPE_TARGETS, TYPE_UNIFORMS } from "../scenes/type";
+import { FINISH_BLUR_FRAGMENT, FINISH_BLUR_UNIFORMS, FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DOWN_FRAGMENT, FINISH_DOWN_UNIFORMS } from "../scenes/finish";
+import type { FinishDraw } from "../finish";
 import { UNIFORM_NAMES, buildFragmentWithHeader, buildSceneFragment, buildVertex } from "../scenes/common";
 import { SCENE_SHADERS } from "../scenes";
 import { PROGRAM_UNIFORMS, buildProgramFragment, tidyCompileLog } from "../program/contract";
@@ -232,6 +234,8 @@ export interface RenderRequest {
   safety?: SafetyDraw | null;
   /** the type layer (字體藝術), composited before the safety pass; null = none */
   type?: TypeDraw | null;
+  /** 後製 (round 35): glow, mist and grade over the picture, under the words; null = none */
+  finish?: FinishDraw | null;
 }
 
 interface PendingRead {
@@ -245,6 +249,10 @@ interface PendingRead {
 }
 
 const SAFETY_PROGRAMS = ["safety-lowpass", "safety-present", "safety-down1", "safety-down2"] as const;
+const FINISH_PROGRAMS = ["finish-down", "finish-blur", "finish-compose"] as const;
+/** The glow is blurred at a quarter of the frame, the mist at a sixteenth. */
+const FINISH_GLOW_DIV = 4;
+const FINISH_MIST_DIV = 16;
 
 interface MediaTexture {
   tex: WebGLTexture;
@@ -299,9 +307,12 @@ export class StageRenderer {
   private motifSource: TexImageSource | null = null;
   /**
    * 0, 1: transition scenes; 2: scene under the media; 3: safety source S; 4, 5: safety low-pass
-   * ping-pong; 6: scene + media under the type; 7: the type layer alone (export)
+   * ping-pong; 6: scene + media under the type; 7: the type layer alone (export); 8, 9: the second
+   * safety chain; 10: the picture before the finish
    */
-  private targets: Array<Target | null> = [null, null, null, null, null, null, null, null, null, null];
+  private targets: Array<Target | null> = [null, null, null, null, null, null, null, null, null, null, null];
+  /** 後製: the small targets the spread light is blurred in (two a quarter of the frame, two a sixteenth) */
+  private finishTargets: Array<Target | null> = [null, null, null, null];
   private typeTex: WebGLTexture | null = null;
   /** 1 × 1 transparent texture bound as a program's type mask when no lyric is on screen */
   private emptyTex: WebGLTexture | null = null;
@@ -395,7 +406,8 @@ export class StageRenderer {
     e.preventDefault();
     this.lost = true;
     this.programs.clear();
-    this.targets = [null, null, null, null, null, null, null, null, null, null];
+    this.targets = [null, null, null, null, null, null, null, null, null, null, null];
+    this.finishTargets = [null, null, null, null];
     this.typeTex = null;
     this.emptyTex = null;
     this.typeTexState = { source: null, version: Number.NaN, w: 0, h: 0 };
@@ -527,6 +539,16 @@ export class StageRenderer {
     return this.entryFor(key, () => this.compile(key, buildFragmentWithHeader(frag, this.gl2), names));
   }
 
+  private finishProgram(key: (typeof FINISH_PROGRAMS)[number]): ProgramEntry | null {
+    const src: Record<(typeof FINISH_PROGRAMS)[number], [string, readonly string[]]> = {
+      "finish-down": [FINISH_DOWN_FRAGMENT, FINISH_DOWN_UNIFORMS],
+      "finish-blur": [FINISH_BLUR_FRAGMENT, FINISH_BLUR_UNIFORMS],
+      "finish-compose": [FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS],
+    };
+    const [frag, names] = src[key];
+    return this.entryFor(key, () => this.compile(key, buildFragmentWithHeader(frag, this.gl2), names));
+  }
+
   private programEntry(key: string): ProgramEntry | null {
     const code = this.programSources.get(key);
     if (code == null) return null;
@@ -554,6 +576,7 @@ export class StageRenderer {
     else if (key === "media") this.mediaProgram();
     else if (key === "type") this.typeProgram();
     else if ((SAFETY_PROGRAMS as readonly string[]).includes(key)) this.safetyProgram(key as (typeof SAFETY_PROGRAMS)[number]);
+    else if ((FINISH_PROGRAMS as readonly string[]).includes(key)) this.finishProgram(key as (typeof FINISH_PROGRAMS)[number]);
     else this.sceneProgram(key.slice(6) as SceneId);
   }
 
@@ -563,6 +586,27 @@ export class StageRenderer {
       this.warm.add(key);
       if (!this.queue.includes(key) && !this.programs.has(key)) this.queue.unshift(key);
     }
+  }
+
+  /** Queue the finish passes (後製) right behind the safety passes: the first frames already carry them. */
+  prewarmFinish() {
+    for (const key of [...FINISH_PROGRAMS].reverse()) {
+      this.warm.add(key);
+      if (!this.queue.includes(key) && !this.programs.has(key)) this.queue.unshift(key);
+    }
+  }
+
+  /** The finish passes: "ready", "pending" (the frame goes out without the finish meanwhile), "failed" or "none" (never asked for). */
+  finishState(): "none" | "ready" | "pending" | "failed" {
+    let seen = false;
+    let pending = false;
+    for (const key of FINISH_PROGRAMS) {
+      const e = this.programs.get(key);
+      if (e) seen = true;
+      if (e?.state === "failed") return "failed";
+      if (!e || e.state !== "ready") pending = true;
+    }
+    return !seen && !FINISH_PROGRAMS.some((k) => this.queue.includes(k)) ? "none" : pending ? "pending" : "ready";
   }
 
   /**
@@ -696,6 +740,7 @@ export class StageRenderer {
     this.prewarm(ids);
     if (program) this.prewarmProgram(program.key, program.code);
     if (media) this.prewarmMedia();
+    this.prewarmFinish();
     if (safety) this.prewarmSafety();
     if (type) this.prewarmType();
     const deadline = Date.now() + timeoutMs;
@@ -828,7 +873,7 @@ export class StageRenderer {
     return t;
   }
 
-  private target(i: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9): Target | null {
+  private target(i: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10): Target | null {
     const existing = this.targets[i];
     if (existing && existing.w === this.width && existing.h === this.height) return existing;
     if (existing) this.deleteTarget(existing);
@@ -881,9 +926,24 @@ export class StageRenderer {
     this.gl.deleteTexture(t.tex);
   }
 
+  /** 後製: a small target at its size for the current frame (reallocated when the frame's size changes). */
+  private finishTarget(i: 0 | 1 | 2 | 3): Target | null {
+    const div = i < 2 ? FINISH_GLOW_DIV : FINISH_MIST_DIV;
+    const w = Math.max(2, Math.ceil(this.width / div));
+    const h = Math.max(2, Math.ceil(this.height / div));
+    const existing = this.finishTargets[i];
+    if (existing && existing.w === w && existing.h === h) return existing;
+    if (existing) this.deleteTarget(existing);
+    const t = this.makeTarget(w, h);
+    this.finishTargets[i] = t;
+    return t;
+  }
+
   private freeTargets() {
     for (const t of this.targets) if (t) this.deleteTarget(t);
-    this.targets = [null, null, null, null, null, null, null, null, null, null];
+    for (const t of this.finishTargets) if (t) this.deleteTarget(t);
+    this.finishTargets = [null, null, null, null];
+    this.targets = [null, null, null, null, null, null, null, null, null, null, null];
     this.feedbackValid = [false, false];
   }
 
@@ -1075,14 +1135,117 @@ export class StageRenderer {
     this.typeReady = false;
     if (req.type && (req.current.program || req.previous?.program)) this.typeReady = this.typeTexture(req.type);
     const sceneTarget = mediaProg?.program ? this.target(2) : null;
+    // 後製: the picture goes into its own target first, and the finish lays it into `out`. Until the
+    // three passes are compiled (or when a target cannot be made) the frame goes out unfinished.
+    const finish = req.finish && (req.finish.glow > 0.001 || req.finish.mist > 0.001 || req.finish.grade > 0.001) ? req.finish : null;
+    const finishReady = finish ? this.finishPasses() : null;
+    const picture = finishReady ? this.target(10) : null;
+    const pre = picture ?? out;
     // without the media pass (no layers, still compiling, no FBO) the scene goes straight on
     if (sceneTarget && mediaProg?.program) {
       this.drawSceneLayer(req, sceneTarget);
-      this.drawMedia(mediaProg, sceneTarget, layers, req.media, background, bgTex, out);
-    } else this.drawSceneLayer(req, out);
+      this.drawMedia(mediaProg, sceneTarget, layers, req.media, background, bgTex, pre);
+    } else this.drawSceneLayer(req, pre);
+    if (picture && finishReady && finish) this.drawFinish(finishReady, picture, finish, out);
     // the legibility guarantee aims at the contrast after the safety pass (its soften and cap)
     if (under && typeProg && type) this.drawType(typeProg, under, type, dest, false, req.safety?.soften ?? 0, req.safety?.gain ?? 1);
     return true;
+  }
+
+  /** 後製: the three passes and the four small targets, or null while any of them is missing. */
+  private finishPasses(): { down: ProgramEntry; blur: ProgramEntry; compose: ProgramEntry; small: [Target, Target, Target, Target] } | null {
+    const down = this.finishProgram("finish-down");
+    const blur = this.finishProgram("finish-blur");
+    const compose = this.finishProgram("finish-compose");
+    if (!down?.program || !blur?.program || !compose?.program) return null;
+    const a = this.finishTarget(0);
+    const b = this.finishTarget(1);
+    const c = this.finishTarget(2);
+    const d = this.finishTarget(3);
+    return a && b && c && d ? { down, blur, compose, small: [a, b, c, d] } : null;
+  }
+
+  /** 後製: `picture` + its spread light, graded, into `dest` (null = the screen). See src/lib/stage/scenes/finish.ts. */
+  private drawFinish(p: NonNullable<ReturnType<StageRenderer["finishPasses"]>>, picture: Target, f: FinishDraw, dest: Target | null) {
+    const gl = this.gl;
+    const [qa, qb, sa, sb] = p.small;
+    gl.activeTexture(gl.TEXTURE1);
+    const pass = (entry: ProgramEntry, src: Target, dst: Target, set: (L: Map<string, WebGLUniformLocation | null>) => void) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+      gl.viewport(0, 0, dst.w, dst.h);
+      gl.useProgram(entry.program);
+      const L = entry.locations;
+      gl.bindTexture(gl.TEXTURE_2D, src.tex);
+      const us = L.get("uSrc");
+      if (us) gl.uniform1i(us, 1);
+      const ud = L.get("uDst");
+      if (ud) gl.uniform2f(ud, dst.w, dst.h);
+      set(L);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
+    const down = (src: Target, dst: Target, bright: number) =>
+      pass(p.down, src, dst, (L) => {
+        const ut = L.get("uTexel");
+        if (ut) gl.uniform2f(ut, 1 / src.w, 1 / src.h);
+        const ub = L.get("uBright");
+        if (ub) gl.uniform1f(ub, bright);
+      });
+    const blur = (src: Target, dst: Target, dx: number, dy: number) =>
+      pass(p.blur, src, dst, (L) => {
+        const u = L.get("uDir");
+        if (u) gl.uniform2f(u, dx, dy);
+      });
+    // The taps stay one texel apart (a stretched kernel shows a thin bright line as separate
+    // ghosts); the width comes from running the blur twice.
+    const soften = (a: Target, b: Target) => {
+      for (let i = 0; i < 2; i++) {
+        blur(a, b, 1 / a.w, 0);
+        blur(b, a, 0, 1 / a.h);
+      }
+    };
+    // the glow: the picture's light at a quarter of the frame
+    down(picture, qa, 1);
+    soften(qa, qb);
+    // the mist: that glow again at a sixteenth
+    down(qa, sa, 0);
+    soften(sa, sb);
+    // compose
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dest ? dest.fbo : null);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(p.compose.program);
+    const L = p.compose.locations;
+    const f1 = (n: string, v: number) => {
+      const l = L.get(n);
+      if (l) gl.uniform1f(l, Number.isFinite(v) ? v : 0);
+    };
+    const ur = L.get("uRes");
+    if (ur) gl.uniform2f(ur, this.width, this.height);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, picture.tex);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, qa.tex);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, sa.tex);
+    for (const [name, unit] of [["uSrc", 1], ["uGlowTex", 2], ["uMistTex", 3]] as const) {
+      const l = L.get(name);
+      if (l) gl.uniform1i(l, unit);
+    }
+    f1("uGlow", f.glow);
+    f1("uMist", f.mist);
+    f1("uGrade", f.grade);
+    const ut = L.get("uTint");
+    if (ut) gl.uniform3f(ut, f.tint[0], f.tint[1], f.tint[2]);
+    const ush = L.get("uShadow");
+    if (ush) gl.uniform3f(ush, f.shadow[0], f.shadow[1], f.shadow[2]);
+    const ub = L.get("uBox");
+    if (ub) gl.uniform4f(ub, f.lyricBox[0], f.lyricBox[1], f.lyricBox[2], f.lyricBox[3]);
+    f1("uBoxAmt", f.lyricAmount);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    for (const unit of [gl.TEXTURE3, gl.TEXTURE2, gl.TEXTURE1]) {
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   /** Upload (or refresh) the type texture on unit 6. */

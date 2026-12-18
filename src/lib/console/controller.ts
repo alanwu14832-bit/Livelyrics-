@@ -40,7 +40,7 @@ import {
 } from "@/lib/stage/protocol";
 import { beatPhaseAt, lineIndexAt, sectionIndexAt } from "@/lib/timeline";
 import { timingEstimated } from "@/lib/lyrics/lrc";
-import { patchOutput, type OutputPatch } from "@/lib/output";
+import { outputPatchOf, patchOutput, type OutputPatch } from "@/lib/output";
 import { MANUAL_KEY } from "./hotkeys";
 import { aiStills, errorText, withStillsOnStage } from "./ai-backgrounds";
 import type { SafetyPatch } from "@/lib/stage/safety";
@@ -2161,7 +2161,7 @@ export class ConsoleController {
     if (!output) return;
     this.pendingOutput = null;
     try {
-      await api.updateProject(this.id, { output });
+      await api.updateProject(this.id, { output: outputPatchOf(output) });
     } catch (err) {
       if (!this.pendingOutput) this.pendingOutput = output;
       this.notify(`輸出設定沒有存成功：${errorMessage(err, "儲存失敗")}`, "error");
@@ -2178,7 +2178,7 @@ export class ConsoleController {
       void fetch(`/api/projects/${encodeURIComponent(this.id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ output }),
+        body: JSON.stringify({ output: outputPatchOf(output) }),
         keepalive: true,
       }).catch(() => {});
     } catch {
