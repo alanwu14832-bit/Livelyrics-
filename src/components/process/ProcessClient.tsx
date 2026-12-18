@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppHeader, Banner, Button, Disclosure, EmptyState, Skeleton, SkeletonGroup, SkeletonText, Tooltip, cx, pageContainerClass } from "@/components/ui";
-import { ExportIcon, FileTextIcon, MonitorPlayIcon, PencilSimpleIcon, SparkleIcon, SwatchesIcon, TextAaIcon, WarningCircleIcon } from "@/components/ui/Icon";
+import { ExportIcon, FileTextIcon, MonitorPlayIcon, PencilSimpleIcon, ProjectorScreenIcon, SparkleIcon, SwatchesIcon, TextAaIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { api, type ProcessRequest } from "@/lib/api-client";
 import { retryFrom } from "@/lib/process-runner";
 import type { Asset, DesignPlan, PipelineEvent, Project } from "@/lib/types";
@@ -422,6 +422,13 @@ export function ProcessClient({
             >
               <Button href={hasDirections ? `/p/${encodeURIComponent(id)}/proposal` : "#directions"} transitionTypes={hasDirections ? PUSH : undefined} variant="gray" icon={hasDirections ? FileTextIcon : SwatchesIcon} data-testid="proposal-link">
                 {hasDirections ? "一頁提案" : "設計方向"}
+              </Button>
+            </Tooltip>
+          )}
+          {plan && !running && (
+            <Tooltip content="場地模擬：在 3D 的場地裡，從每個座位看這首歌的畫面" placement="bottom-end">
+              <Button href={`/p/${encodeURIComponent(id)}/venue`} variant="gray" icon={ProjectorScreenIcon} data-venue-link="">
+                場地模擬
               </Button>
             </Tooltip>
           )}

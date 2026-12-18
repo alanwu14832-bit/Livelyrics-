@@ -84,6 +84,7 @@ Cross-module stubs (owner replaces the implementation, **keeps the exported sign
 | `/p/[id]` | CONSOLE | operator console |
 | `/p/[id]/output` | STAGE | projection window — animation + lyrics only |
 | `/p/[id]/export` | STAGE + HOME | pre-rendered video export for media servers (`?t=` = 單格預覽 time; the console passes its playhead) |
+| `/p/[id]/venue` | STAGE | 場地模擬 (round 34): the song's live stage on the screen of a 3D model of the hall, seen from any seat (`?venue=` picks the hall; 臺大一活怡仁堂 is the only one so far) |
 | `/p/[id]/proposal` | HOME | 一頁提案 (phase 4): the band sign-off sheet of the design directions, A4 landscape print layout, 「列印／存成 PDF」 |
 | `/p/[id]/type` | HOME | 排版 (phase 6): the song's 字體語言 and every line's composition, desktop and phone (edits live on the projection) |
 | `/stage-lab` | STAGE | dev gallery of every scene × lyric style with a demo plan (`?voice=&aspect=&project=`: 字體藝術 in a voice on a canvas; `?program=`: 專屬畫面) |
@@ -2416,6 +2417,65 @@ into a short clip that plays behind the song in its place: 「讓它動起來」
   an end frame, the dissolve to the still makes the loop. The LED flash limiter measures the composited
   frame as before, so a clip that flashes despite the prompt is limited like any other content, but it has
   not been tried with a real generated clip.
+
+### Round 34: 場地模擬 (the song in a 3D model of the hall)
+
+`/p/[id]/venue` shows the song's real stage picture on the screen of a 3D model of the venue, from any seat.
+The first (and default) hall is 臺大第一學生活動中心 怡仁堂.
+
+- **The picture is the real stage, not a copy.** `src/components/venue/VenueSim.tsx` mounts the same
+  `StageView` the projection window uses (scene, lyrics, type layer, LED safety pass) on a local store that
+  publishes like the console, and lays that element on the screen's rectangle with a CSS `matrix3d` computed
+  from the hall's camera (`src/lib/venue/mat4.ts elementMatrix`: viewport × view-projection × the rectangle's
+  model matrix, z dropped). The hall is a WebGL2 canvas on top (`VenueRenderer.ts`): it draws everything
+  opaque, then writes alpha 0 where the screen's quad is the nearest surface, so the stage shows through
+  exactly there and anything in front (the band, heads, the curtain's edge) covers it by depth. On the
+  premultiplied canvas a colour with alpha 0 adds light to what is underneath: room light on a projected
+  picture (`uVeil`: house lights squared, plus a share of the stage wash; an LED wall takes 12 % of it) and
+  the beams crossing the screen are drawn that way. No new dependency: the hall is raw WebGL2, three programs.
+- **Light.** A dim house level, the screen as a soft area light in the picture's own mean colour (the page
+  reads the stage's canvas into a 16 × 9 probe a few times a second, in the same animation frame the stage
+  drew it), and the stage wash in the current section's `colorway[1]` / `colorway[2]`, as lit surfaces and as
+  additive cones. Flat shading, no shadows.
+- **The hall** (`src/lib/venue/`): `types.ts VenueSpec` (metres; origin on the front floor at the middle of
+  the front wall, +z into the house), `model.ts` (pure: `buildVenue` → triangles, `seatsOf`, `floorAt`,
+  `screenRect`, `venueViews`, `eyeAt`, `viewing`, `fixturesOf`), `venues.ts`. `yiren-hall.ts` is 怡仁堂 from
+  the venue office's as-built plan (竣工圖 2016/12/06, 1/120), equipment list and briefing deck
+  (active.ntu.edu.tw): the stage's plan dimensions (1100 / 842 / 725 cm), every seat (288 = 87 + 121 + 80,
+  the short front row on the left, no front row on the right where the wheelchair space is), the control
+  desk (380 × 150 cm), the 270-inch 4:3 electric screen and the XGA 8,200 lm projector. No published source
+  gives a height: the stage's (≈ 0.68 m, four risers), the opening's (≈ 4.8 m), the ceiling's (≈ 6.2 m) and
+  the rake (≈ 17 cm a row) are read off the office's photographs. `VenueSpec.facts` lists every number with
+  its source link or `estimated: true`; the panel shows the list and the caveat.
+- **What follows from the sourced numbers.** A 16:9 picture on the 4:3 screen is 5.5 × 3.1 m with fabric
+  showing above and below (`screenRect` centres it), and the projector gives it 1024 × 576 pixels: in
+  projection mode the stage element is exactly that many pixels wide (`rect.pixels`), so the softness on the
+  screen is the projector's. An LED wall (the other screen kind) is the picture itself at 1280 px, any width
+  up to the opening.
+- **Looking.** Seven views (`venueViews`: seats front / middle / back / side, the control desk, the stage
+  looking out, an overview); a click on the plan (`VenueMap.tsx`, SVG, arrow keys on the marker) sits the
+  viewer in the nearest seat or stands them in an aisle or on the stage; drag turns the head, the wheel zooms.
+  The camera eases to its target (a jump for reduced motion). The viewer's own seat is left empty. The
+  readout gives the distance to the picture, that distance in picture heights with AV practice's 4 / 6 / 8
+  rule of thumb (detail / ordinary text / large type only), and the letter height that subtends 20 minutes of
+  arc.
+- **Operator's setup** (`VenueSetup`): screen kind, picture width, the screen's height above the boards,
+  house lights, stage lights, the band (a five-piece in silhouette: where they stand in front of the screen
+  shows what the lyrics lose) and the audience.
+- **Playback.** A local clock like the stage lab's, opened two seconds into the first chorus; the song's
+  audio follows it and leads while it is really running (a stalled or blocked sound is ignored).
+- **Tests**: `src/lib/venue/venue.test.ts` (the camera and the CSS matrix against projected corners, the 288
+  seats and their blocks, no overlap, the floor, the letterboxed picture and its pixels, the views, the
+  click-to-sit rules, the mesh: finite, inside the building, deterministic). `scripts/e2e-venue.cjs` runs the
+  page in a real browser: the link from 設計總覽, the stage on the screen, the seats' distances, the plan,
+  house lights washing a projected picture out and an LED wall keeping its blacks, the sourced / estimated
+  list, playback, a 390 px screen.
+- **Not done**: no site measurement, so every height is an estimate and the drawing itself says the site
+  governs; the rear wall's shallow V, the stepped ceiling and the side galleries are simplified; the two
+  flat displays beside the opening are drawn dark (what they show is not published); no shadows and no real
+  photometry (the wash-out of a projected picture is a model, not a measurement of this projector on this
+  screen); frame rate on a real GPU is unmeasured (the test machine renders in software); one hall only,
+  chosen by `?venue=`, with no editor for adding another; the view does not follow a running console.
 
 ### Cloud mode (Vercel)
 
