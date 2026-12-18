@@ -84,8 +84,8 @@ export function normalizeOutput(raw: unknown, base: ProjectOutput = DEFAULT_OUTP
   };
   // LED 安全模式: a file without it (older than phase 3) gets safe mode on with the LED 牆 preset
   const safety = normalizeSafety(o.safety, base.safety ?? DEFAULT_SAFETY);
-  // 後製 (round 35): stored only when it is off
-  const finish = o.finish === false ? { finish: false } : {};
+  // 後製 (round 35): stored only when it is off; AI 背景圖 as the main picture (round 36): stored only when chosen
+  const finish = { ...(o.finish === false ? { finish: false } : {}), ...(o.backdrop === "plate" ? { backdrop: "plate" as const } : {}) };
   const preset = typeof o.preset === "string" ? presetById(o.preset) : undefined;
   if (preset) return { width: preset.width, height: preset.height, preset: preset.id, lyricSafe, safety, ...finish };
   const width = px(o.width, base.width);
@@ -94,15 +94,21 @@ export function normalizeOutput(raw: unknown, base: ProjectOutput = DEFAULT_OUTP
   return { width, height, preset: o.preset === CUSTOM_PRESET ? CUSTOM_PRESET : presetFor(width, height), lyricSafe, safety, ...finish };
 }
 
-export type OutputPatch = { width?: number; height?: number; preset?: string; lyricSafe?: Partial<LyricSafeArea>; safety?: SafetyPatch; finish?: boolean };
+export type OutputPatch = { width?: number; height?: number; preset?: string; lyricSafe?: Partial<LyricSafeArea>; safety?: SafetyPatch; finish?: boolean; backdrop?: "texture" | "plate" };
+
+/** AI 背景圖 is the main picture for this song (round 36). */
+export function backdropIsPlate(output: Pick<ProjectOutput, "backdrop"> | null | undefined): boolean {
+  return output?.backdrop === "plate";
+}
 
 /**
- * A whole stored output as a PATCH body. A stored output says 後製 is on by leaving `finish` out, and a
- * patch that leaves it out means "keep what is stored", so the on state is spelled out here; without
- * it, turning 後製 back on never reached the server.
+ * A whole stored output as a PATCH body. A stored output says 後製 is on by leaving `finish` out and
+ * that the still is a texture by leaving `backdrop` out, and a patch that leaves a key out means
+ * "keep what is stored", so both defaults are spelled out here; without it, turning 後製 back on (or
+ * the still back to a texture) never reached the server.
  */
 export function outputPatchOf(output: ProjectOutput): OutputPatch {
-  return { ...output, finish: output.finish !== false };
+  return { ...output, finish: output.finish !== false, backdrop: output.backdrop === "plate" ? "plate" : "texture" };
 }
 
 /**
@@ -121,6 +127,7 @@ export function patchOutput(current: ProjectOutput, patch: OutputPatch): Project
       lyricSafe: { ...current.lyricSafe, ...(patch.lyricSafe ?? {}) },
       safety: patch.safety ? patchSafety(base.safety, patch.safety) : base.safety,
       finish: patch.finish ?? current.finish,
+      backdrop: patch.backdrop ?? current.backdrop,
     },
     base,
   );

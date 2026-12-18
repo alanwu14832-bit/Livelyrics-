@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aspectLabel, fitCanvas, normalizeOutput, patchOutput, renderSize, safeRectPercent } from "./output";
+import { aspectLabel, backdropIsPlate, DEFAULT_OUTPUT, fitCanvas, normalizeOutput, outputPatchOf, patchOutput, renderSize, safeRectPercent } from "./output";
 import { adaptMetrics, placementBox, STYLE_METRICS } from "./stage/lyrics/layout";
 
 describe("normalizeOutput / patchOutput", () => {
@@ -127,5 +127,37 @@ describe("LED 安全模式 in the output settings", () => {
     expect(patchOutput(off, { preset: "4k" }).safety.enabled).toBe(false);
     // bad values are clamped
     expect(normalizeOutput({ safety: { brightness: 9, soften: "x", enabled: "no" } }).safety).toMatchObject({ brightness: 1, soften: 0.25, enabled: true });
+  });
+});
+
+describe("AI 背景圖 as the main picture (round 36): output.backdrop", () => {
+  it("is a texture unless the song chose the plate, and only the plate is stored", () => {
+    expect(backdropIsPlate(DEFAULT_OUTPUT)).toBe(false);
+    expect(backdropIsPlate(null)).toBe(false);
+    expect("backdrop" in normalizeOutput({})).toBe(false);
+    expect("backdrop" in normalizeOutput({ backdrop: "texture" })).toBe(false);
+    expect("backdrop" in normalizeOutput({ backdrop: "poster" })).toBe(false);
+    const plate = normalizeOutput({ backdrop: "plate", preset: "4k", finish: false });
+    expect(plate.backdrop).toBe("plate");
+    expect(plate.finish).toBe(false);
+    expect(backdropIsPlate(plate)).toBe(true);
+  });
+
+  it("a patch chooses it and takes it back, and leaves it alone otherwise", () => {
+    const plate = patchOutput(DEFAULT_OUTPUT, { backdrop: "plate" });
+    expect(plate.backdrop).toBe("plate");
+    expect(patchOutput(plate, { lyricSafe: { top: 0.1 } }).backdrop).toBe("plate");
+    expect(patchOutput(plate, { finish: false }).backdrop).toBe("plate");
+    expect("backdrop" in patchOutput(plate, { backdrop: "texture" })).toBe(false);
+  });
+
+  it("the console's whole-output save spells the texture out, so going back to it reaches the server", () => {
+    const stored = patchOutput(DEFAULT_OUTPUT, { backdrop: "plate" });
+    const local = patchOutput(stored, { backdrop: "texture" });
+    // sent as it is, the server would keep its stored plate
+    expect(patchOutput(stored, local).backdrop).toBe("plate");
+    expect(outputPatchOf(local).backdrop).toBe("texture");
+    expect("backdrop" in patchOutput(stored, outputPatchOf(local))).toBe(false);
+    expect(patchOutput(DEFAULT_OUTPUT, outputPatchOf(stored)).backdrop).toBe("plate");
   });
 });

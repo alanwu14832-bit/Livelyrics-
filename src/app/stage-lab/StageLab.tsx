@@ -42,6 +42,8 @@ export interface StageLabInitial {
   safe?: string;
   /** 後製 (round 35): finish=0 shows the picture without the finish pass (glow, mist, grade) */
   finish?: string;
+  /** AI 背景圖 (round 36): plate=1 shows the still as the main picture, plate=0 as the dim texture; absent = the project's own setting */
+  plate?: string;
   /** 字體藝術: a stored project instead of the demo song */
   project?: string;
   /** 字體藝術: set every line in this voice (mv-card, title-sequence, ink, glitch; plan = as designed) */
@@ -182,9 +184,10 @@ export function StageLab({ initial }: { initial: StageLabInitial }) {
   const finish = flag(initial.finish, true);
   const project = useMemo(() => {
     const p = applyDesignOverrides(baseProject, placement, colorway);
-    const q = finish ? p : { ...p, output: { ...p.output, finish: false } };
+    const f = finish ? p : { ...p, output: { ...p.output, finish: false } };
+    const q = initial.plate === "1" ? { ...f, output: { ...f.output, backdrop: "plate" as const } } : initial.plate === "0" ? { ...f, output: { ...f.output, backdrop: undefined } } : f;
     return safe ? q : { ...q, output: { ...q.output, safety: { ...q.output.safety, enabled: false } } };
-  }, [baseProject, placement, colorway, safe, finish]);
+  }, [baseProject, placement, colorway, safe, finish, initial.plate]);
 
   const [store] = useState(() => createStageStore({ ...initialStageState(baseProject.id), t: num(initial.t, 0, 0, duration) }));
   // `at` is re-anchored on the first publish (Date.now() is impure during render)

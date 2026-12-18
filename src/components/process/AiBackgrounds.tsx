@@ -21,7 +21,7 @@
 // The stills shown here are the page's own asset list (`assets`), so this panel and 素材 below agree.
 // Server contract: src/lib/ai-background.ts; copy and the loop: ./ai-backgrounds-model.ts.
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Alert, Button, ProgressBar, Select, Spinner, Switch, cx } from "@/components/ui";
 import { FilmStripIcon, SparkleIcon, TrashIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { api } from "@/lib/api-client";
@@ -85,9 +85,11 @@ export interface AiBackgroundsProps {
   onAssets: (assets: Asset[], plan?: DesignPlan | null) => void;
   /** round 32: the pictures a generation may send along (referenceCandidates(project), with their addresses) */
   references?: ReferenceThumb[];
+  /** round 36: the song's 底紋 / 主畫面 choice (BackdropRole), shown above the kept stills */
+  role?: ReactNode;
 }
 
-export function AiBackgrounds({ projectId, assets, canShow, onAssets, references = [] }: AiBackgroundsProps) {
+export function AiBackgrounds({ projectId, assets, canShow, onAssets, references = [], role }: AiBackgroundsProps) {
   const url = `/api/projects/${encodeURIComponent(projectId)}/ai-backgrounds`;
   const headingId = useId();
   const countId = useId();
@@ -487,6 +489,8 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets, references
             </p>
           )}
         </div>
+
+        {role}
 
         {stills.length > 0 && (
           <ul className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="已保留的 AI 背景圖">

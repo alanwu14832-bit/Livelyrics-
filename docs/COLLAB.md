@@ -22,6 +22,10 @@ Stack: Next.js 16 (webpack), React 19, TypeScript, zod v4, WebGL (GLSL), vitest,
 - Video export (pre-rendered, for media servers): `src/lib/export/` (`frames.ts`, `encode.ts` using mediabunny)
   and the `/p/[id]/export` route. See ARCHITECTURE.md "Pre-rendered video export".
 - Media and mood-board images (user uploads) show on stage through `src/lib/stage/media/`.
+- AI 背景圖 as the main picture (round 36): `output.backdrop = "plate"`; the compose is the `uBackgroundPlate`
+  branch of `behindScene` (`src/lib/stage/scenes/media.ts`), its constants are in
+  `src/lib/stage/media/background.ts`, and `background-words.test.ts` runs that GLSL on the CPU. Keep the
+  rule that nothing of the still is inside the words' box.
 - 後製 (round 35): one finish over every frame (glow into the dark, a tone curve, the look's colours in the
   shadows), `src/lib/stage/scenes/finish.ts` (shaders), `src/lib/stage/finish.ts` (per-frame parameters and
   the test mirror). It sits before the type pass and the LED safety pass; keep it there.
@@ -64,6 +68,7 @@ node scripts/legibility.cjs             # lyric legibility on real frames
 node scripts/set-variety.cjs            # prints the 12-song form / palette matrix
 node scripts/e2e-visual-review.cjs      # 看成品 in a real browser against scripts/claude-stub.cjs (never the real API)
 node scripts/e2e-finish.cjs             # 畫面後製: the finish changes the frame, keeps black black, the console switch
+node scripts/e2e-plate.cjs              # AI 背景圖 as the main picture, against scripts/image-stub.cjs (never the real API)
 ```
 
 Known failures that also happen on unmodified main: `e2e-led` (navigation timeout), `e2e-sync` (timecode

@@ -552,6 +552,36 @@ describe("AI background prompt", () => {
     }
   });
 
+  it("round 36: as the main picture the prompt asks for a whole picture with a calm, darker place for the words", () => {
+    for (const { key, input: song } of auditEight()) {
+      const project = asProject(song);
+      for (const shape of ["landscape", "portrait", "square"] as const) {
+        for (let i = 0; i < MAX_AI_BACKGROUNDS; i++) {
+          const prompt = backgroundPrompt(project, i, shape, { plate: true });
+          // the same privacy and safety lines as the texture's prompt
+          expect(prompt, key).not.toContain(song.meta.title);
+          expect(prompt, key).not.toContain(song.meta.artist);
+          for (const line of song.lyrics.lines) expect(prompt, `${key}: ${line.text}`).not.toContain(line.text.trim());
+          expect(prompt, key).not.toMatch(/#[0-9a-f]{6}|OKLCH/i);
+          expect(prompt, key).toMatch(/No text, letters.*no people or faces; no pure white/);
+          // a picture, not a near-black texture
+          expect(prompt, key).toContain("a complete picture with depth");
+          expect(prompt, key).toContain("because the lyrics sit there");
+          expect(prompt, key).not.toMatch(/near-black ground|under a quarter of the frame|flat and empty/);
+        }
+      }
+    }
+    const project = asProject(input, plan);
+    // the texture's prompt is what it was
+    expect(backgroundPrompt(project, 0, "landscape", { plate: false })).toBe(backgroundPrompt(project, 0, "landscape"));
+    expect(backgroundPrompt(project, 0, "landscape", { plate: true })).not.toBe(backgroundPrompt(project, 0, "landscape"));
+    // the arc and the wall's world are shared
+    const peak = backgroundPrompt(project, 2, "landscape", { plate: true });
+    expect(peak).toContain("the peak");
+    expect(peak).toContain("city skyline");
+    expect(backgroundPrompt(project, 0, "portrait", { plate: true })).toMatch(/9:16 portrait.*The lower half is calm, darker/);
+  });
+
   it("follows the song's arc and the wall's form, and keeps the lyric zone dark", () => {
     const project = asProject(input, plan);
     const [opening, build, peak] = [0, 1, 2].map((i) => backgroundPrompt(project, i, "landscape"));

@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import { compileForCpu, type Uniforms } from "../program/glsl-eval";
 import { PROBE_COVER } from "../program/probe";
-import { BACKGROUND_FEATHER, BACKGROUND_LUMA_CAP, CLEAR_ATTACK, clearanceUv, stepClearance, NO_CLEARANCE, type Box } from "../media/background";
+import { BACKGROUND_FEATHER, BACKGROUND_LUMA_CAP, CLEAR_ATTACK, clearanceUv, PLATE_FEATHER, PLATE_LUMA_CAP, PLATE_SCENE, stepClearance, NO_CLEARANCE, type Box } from "../media/background";
 import { MEDIA_FRAGMENT } from "./media";
 import { WORDS_MASK } from "./words-mask";
 
@@ -24,6 +24,8 @@ const BEHIND = (found?.[0] ?? "")
   .replace(/uBackgroundAccent/g, "uAcc")
   // the opacity: carried in a scalar the evaluator has
   .replace(/uBackgroundAmt/g, "uIntensity")
+  // round 36, the plate amount: another scalar the evaluator has (0 unless a test sets it)
+  .replace(/uBackgroundPlate/g, "uReact")
   // the shader's own wordsMask text, not the evaluator's built-in one
   .replace(/wordsMask\(/g, "wordsMaskShader(");
 const MASK = WORDS_MASK.replace("float wordsMask(", "float wordsMaskShader(");
@@ -76,11 +78,11 @@ function uniforms(o: Partial<Uniforms>): Uniforms {
 }
 
 /** The still over `scene` (a GLSL vec3 expression); returns (u, v) → rgb with v y-DOWN (as legibility.cjs). */
-function render(photo: keyof typeof PHOTO, scene: string, o: { box?: Box | null; clear?: number; amount?: number; pri?: Rgb; acc?: Rgb } = {}) {
+function render(photo: keyof typeof PHOTO, scene: string, o: { box?: Box | null; clear?: number; amount?: number; pri?: Rgb; acc?: Rgb; plate?: number } = {}) {
   // the clearance as the stage sends it: the words' box (y down) after the attack, grown by the feather
   const c = o.box ? clearanceUv({ box: o.box, amount: o.clear ?? 1 }) : { box: [0, 0, 0, 0] as Box, amount: 0 };
   const code = `${PHOTO[photo]}\n${MASK}\n${BEHIND}\nvec3 scene(vec2 fc) { vec2 uv = fc / uRes; return behindScene(${scene}, uv); }\n`;
-  const prog = compileForCpu(code, uniforms({ uPri: o.pri ?? [1, 1, 1], uAcc: o.acc ?? [1, 1, 1], uTypeBox: c.box, uTypeAmt: c.amount, uIntensity: o.amount ?? 1 }));
+  const prog = compileForCpu(code, uniforms({ uPri: o.pri ?? [1, 1, 1], uAcc: o.acc ?? [1, 1, 1], uTypeBox: c.box, uTypeAmt: c.amount, uIntensity: o.amount ?? 1, uReact: o.plate ?? 0 }));
   return (u: number, v: number) => prog.scene([u * W, (1 - v) * H]).color;
 }
 const luma = (c: readonly number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -254,5 +256,77 @@ describe("AI 背景圖: the still never fights the words (the media shader on th
 
   it("a transparent still leaves the scene exactly as it was", () => {
     expect(render("clear", "vec3(0.01)")(0.5, 0.9)).toEqual([0.01, 0.01, 0.01]);
+  });
+});
+
+describe("AI 背景圖 as the main picture (round 36): the plate never fights the words either", () => {
+  const DARK = "vec3(0.0)";
+  it("inside the padded lyric box the plate adds nothing once the clearance has attacked (any box, any palette)", () => {
+    for (const [name, box] of Object.entries(BOXES)) {
+      for (const [pri, acc] of PALETTES) {
+        const at = render("white", DARK, { box, pri, acc, plate: 1 });
+        const m = boxMetric(at, box);
+        expect(m.max, name).toBeLessThan(1 / 255);
+        // and over the busiest still there is, legibility.cjs's behind-the-words check holds
+        const busy = boxMetric(render("checker", DARK, { box, pri, acc, plate: 1 }), box);
+        expect(busy.lit, name).toBeLessThanOrEqual(legibility.BOX_LIT_MAX);
+        expect(busy.edge, name).toBeLessThanOrEqual(legibility.BOX_EDGE_MAX);
+      }
+    }
+  });
+
+  it("comes back around the words over a wide, round falloff: no rectangle", () => {
+    const box = BOXES.line;
+    const at = render("white", DARK, { box, plate: 1 });
+    const far = luma(at(0.5, 0.95));
+    const edgeV = box[3] + BOX_PAD;
+    // straight below the box: nothing at the edge, about half by half the feather, all of it past the feather
+    expect(luma(at(0.5, edgeV))).toBeLessThan(0.01);
+    const half = luma(at(0.5, edgeV + PLATE_FEATHER / 2));
+    expect(half).toBeGreaterThan(far * 0.3);
+    expect(half).toBeLessThan(far * 0.7);
+    expect(luma(at(0.5, edgeV + PLATE_FEATHER + 0.01))).toBeCloseTo(far, 3);
+    // off a corner the same distance is measured along the diagonal: the corner is round
+    const dx = (PLATE_FEATHER * 0.8 * H) / W;
+    const corner = luma(at(box[2] + BOX_PAD + dx, edgeV + PLATE_FEATHER * 0.8));
+    const side = luma(at(0.5, edgeV + PLATE_FEATHER * 0.8));
+    expect(corner).toBeGreaterThan(side);
+  });
+
+  it("is the main picture but never near-white: at most the plate's cap, over any still and palette", () => {
+    for (const [pri, acc] of PALETTES) {
+      for (const photo of ["white", "checker"] as const) {
+        const at = render(photo, DARK, { pri, acc, plate: 1 });
+        let top = 0;
+        for (let i = 0; i < 40; i++) top = Math.max(top, luma(at(0.02 + i * 0.024, 0.07 + (i % 7) * 0.13)));
+        expect(top).toBeLessThanOrEqual(PLATE_LUMA_CAP + 1e-4);
+        expect(top).toBeGreaterThan(BACKGROUND_LUMA_CAP * 2);
+      }
+    }
+  });
+
+  it("the scene rides on it: a brighter scene pixel keeps its place (a little dimmed), a darker one is lifted to the plate and never past it", () => {
+    const plate = luma(render("white", DARK, { plate: 1 })(0.5, 0.9));
+    let last = -1;
+    for (let v = 0; v <= 1.0001; v += 0.05) {
+      const out = luma(render("white", `vec3(${v.toFixed(2)})`, { plate: 1 })(0.5, 0.9));
+      expect(out).toBeGreaterThanOrEqual(last - 1e-6);
+      expect(out).toBeLessThanOrEqual(Math.max(plate, v) + 1e-6);
+      if (v * PLATE_SCENE > plate) expect(out).toBeCloseTo(v * PLATE_SCENE, 5);
+      last = out;
+    }
+  });
+
+  it("opacity 0, a transparent still or plate 0 leave the picture as the texture mode has it", () => {
+    const scene = "vec3(0.3, 0.2, 0.1)";
+    expect(render("white", scene, { plate: 1, amount: 0 })(0.3, 0.8)).toEqual([0.3, 0.2, 0.1]);
+    expect(render("clear", scene, { plate: 1 })(0.3, 0.8)).toEqual([0.3, 0.2, 0.1]);
+    expect(render("white", "vec3(0.02)", { plate: 0 })(0.3, 0.8)).toEqual(render("white", "vec3(0.02)", {})(0.3, 0.8));
+    // half-way between the two (the live stage eases a change) is between them
+    const tex = luma(render("white", DARK, { plate: 0 })(0.3, 0.8));
+    const full = luma(render("white", DARK, { plate: 1 })(0.3, 0.8));
+    const mid = luma(render("white", DARK, { plate: 0.5 })(0.3, 0.8));
+    expect(mid).toBeGreaterThan(tex);
+    expect(mid).toBeLessThan(full);
   });
 });

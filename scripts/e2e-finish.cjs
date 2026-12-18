@@ -153,7 +153,8 @@ function compare(page, a, b) {
     const dark = await labFrame(page, "program=composer:orbits&t=34&blackout=1&finish=1", "blackout");
     const darkOff = await labFrame(page, "program=composer:orbits&t=34&blackout=1&finish=0", "");
     const black = await compare(page, darkOff.png, dark.png);
-    check("全黑 stays black under the finish", black.b < 2 && black.diff < 0.5, `mean luma ${black.b.toFixed(2)}`);
+    // the frame carries a ±1 level dither, so two loads differ by noise: what must hold is that the finish adds no light
+    check("全黑 stays black under the finish", black.b < 2 && black.b <= black.a + 0.5, `mean luma ${black.a.toFixed(2)} without, ${black.b.toFixed(2)} with`);
 
     // --- 3. the console's switch
     const id = await makeSong("後製之歌");

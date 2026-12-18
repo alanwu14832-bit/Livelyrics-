@@ -46,7 +46,7 @@ import { hasTypeSystem } from "@/lib/type/resolve";
 import { activeProgram, programCode } from "@/lib/stage/program/model";
 import { programFrame } from "@/lib/stage/program/runtime";
 import type { StageLook } from "@/lib/stage/resolve";
-import { DEFAULT_OUTPUT, outputAspect } from "@/lib/output";
+import { backdropIsPlate, DEFAULT_OUTPUT, outputAspect } from "@/lib/output";
 import type { Asset, Project, ProjectOutput, SceneId } from "@/lib/types";
 import { LyricLayer } from "../lyrics/LyricLayer";
 import { TypeLayer } from "../type/TypeLayer";
@@ -558,6 +558,7 @@ export class OfflineStage {
           progress: frame.transition ? frame.transition.progress : null,
           master: 1,
           color: (hex) => this.color(hex),
+          plate: backdropIsPlate(this.project.output) ? 1 : 0,
         })
       : null;
     const pacer = this.pacer;
