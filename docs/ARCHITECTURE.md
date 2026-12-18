@@ -2641,6 +2641,26 @@ role: the still is the main picture outside the words' box, and the procedural s
   the rounded falloff, monotonic over the scene); `background.test.ts`, `output.test.ts`,
   `ai-background-provider.test.ts`, `ai-background.test.ts` cover the steps, the setting, the model order
   and the prompt; `scripts/e2e-plate.cjs` runs the panel, the two requests and the stage in a browser.
+- **請設計師挑一張** (advisory). With two or more kept stills and a Claude key, the panel offers one Claude
+  call that looks at the kept stills and answers `{ best, verdicts: [{ id, keep, note }], summary }`
+  (`POST /api/projects/[id]/ai-backgrounds/pick`, `maxDuration` 150; job
+  `src/lib/server/ai-background-pick.ts`, prompt and strict parser
+  `src/lib/server/designer/background-pick.ts`, state `ai-background-pick-state.ts` stored as
+  `aiBackgroundPick`, UI `src/components/process/DesignerPick.tsx`).
+  - Nothing is switched and no image is generated: it does not touch the image quota. 「只用推薦的這張」 uses
+    the existing 用在舞台 switches and is reversible.
+  - Gate: 看成品's (a Claude key, `LIVELYRICS_VISUAL_REVIEW` not off), same-site POST, a plan, not
+    processing, no still being generated, a self-expiring lease. Refusals are 409; a Claude failure is 502
+    and stores nothing.
+  - Sent: the stills' stored bytes under their asset ids (a still over 3.5 MB or of another type is skipped
+    and named), and a summary of the plan's key visual (concept, mood, motifs, palette, canvas shape) with
+    the song's own words taken out (`privateWords`: title, artist, band, album, lyric lines and phrases,
+    quoted lyric words). It is told whether the stills are the dim texture or the main picture
+    (`PickBrief.plate`). Never the lyrics.
+  - The answer is stale once the set of kept stills (ids and files) differs from the one it was about
+    (`pickIsCurrent`); a stale answer is not shown as current.
+  - `scripts/e2e-designer-pick.cjs` (against `claude-stub.cjs` and `image-stub.cjs`) and
+    `ai-background-pick.test.ts`. No real Claude answer has been seen.
 - **Not verified.** No real generated picture has been seen in either role: the frames were judged with
   procedural stand-ins and the stub's busy still. The plate's numbers (cap, colour mix, scene dim) are a
   first setting to revisit once real stills exist.

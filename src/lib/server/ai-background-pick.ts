@@ -25,7 +25,7 @@ import {
   type AiBackgroundPickStatus,
   type AiBackgroundResponse,
 } from "@/lib/ai-background";
-import { outputAspect } from "@/lib/output";
+import { backdropIsPlate, outputAspect } from "@/lib/output";
 import type { Asset, Project } from "@/lib/types";
 import * as designer from "@/lib/server/designer";
 import type { DesignerDeps, PickStill } from "@/lib/server/designer";
@@ -165,7 +165,7 @@ export async function runBackgroundPick(id: string, deps: BackgroundPickDeps = {
     if (sent.length < MIN_PICK_STILLS) throw new HttpError(409, tooFewSendable(skipped));
 
     const band = claimed.bandId ? await getBand(claimed.bandId).catch(() => null) : null;
-    const brief = pickBrief(claimed, { shape: aiBackgroundShape(outputAspect(claimed.output)), names: [band?.name] });
+    const brief = pickBrief(claimed, { shape: aiBackgroundShape(outputAspect(claimed.output)), names: [band?.name], plate: backdropIsPlate(claimed.output) });
     let answer: Awaited<ReturnType<typeof designer.pickBackgroundStill>>;
     try {
       answer = await designer.pickBackgroundStill(

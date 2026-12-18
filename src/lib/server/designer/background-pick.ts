@@ -31,6 +31,8 @@ export interface PickBrief {
   motifs: string[];
   palette: Array<{ hex: string; name: string; role: string }>;
   shape: AiBackgroundShape;
+  /** round 36: the song shows its stills as the main picture (output.backdrop), not as the dim texture */
+  plate?: boolean;
 }
 
 /** What the designer answered, read strictly. */
@@ -102,7 +104,7 @@ export function privateWords(project: Pick<Project, "meta" | "lyrics">, names: r
 }
 
 /** The plan's design summary for a pick, with the song's own words taken out (see the file header). */
-export function pickBrief(project: Pick<Project, "meta" | "lyrics" | "plan">, opts: { shape?: AiBackgroundShape; names?: readonly (string | null | undefined)[] } = {}): PickBrief {
+export function pickBrief(project: Pick<Project, "meta" | "lyrics" | "plan">, opts: { shape?: AiBackgroundShape; names?: readonly (string | null | undefined)[]; plate?: boolean } = {}): PickBrief {
   const kv = project.plan?.keyVisual;
   const words = privateWords(project, opts.names);
   const line = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");
@@ -121,6 +123,7 @@ export function pickBrief(project: Pick<Project, "meta" | "lyrics" | "plan">, op
     motifs: list(kv?.motifs, 5).map((s) => s.slice(0, 32)),
     palette,
     shape: opts.shape ?? "landscape",
+    ...(opts.plate ? { plate: true } : {}),
   };
 }
 
@@ -161,7 +164,9 @@ export function buildPickPrompt(brief: PickBrief, ids: readonly string[]): strin
     ...design,
     "",
     "# 這些圖怎麼上台",
-    "- 圖會鋪在樂團後方的 LED 牆或投影幕上，在動畫的底下；舞台只取它的明暗，再染上這首歌的配色，所以看的是明暗結構和構圖，不是顏色準不準。",
+    brief.plate
+      ? "- 圖會鋪在樂團後方的 LED 牆或投影幕上，是歌詞以外的主畫面：保留它自己的明暗和一半的顏色，另一半染上這首歌的配色，動畫的圖形疊在它上面。所以看的是整張圖成不成立（主體、層次、氣氛），以及顏色和這首歌的配色合不合。"
+      : "- 圖會鋪在樂團後方的 LED 牆或投影幕上，在動畫的底下；舞台只取它的明暗，再染上這首歌的配色，所以看的是明暗結構和構圖，不是顏色準不準。",
     "- 歌詞會疊在圖的上面：圖上要有一塊平靜、偏暗的空間，字才站得住。",
     "- 圖上有文字、人臉、商標，或整張都是細碎的高對比細節，上台的效果都不好。",
     "",

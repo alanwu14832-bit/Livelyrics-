@@ -167,6 +167,20 @@ describe("what is sent (the brief and the prompt)", () => {
     expect(PICK_SYSTEM).toContain("只輸出 JSON");
   });
 
+  it("round 36: says how the stills are used on stage, as the dim texture or as the main picture", () => {
+    const ids = ["aaaaaaaaaaaa", "bbbbbbbbbbbb"];
+    const base = { meta: input.meta, lyrics: input.lyrics, plan: null };
+    const texture = buildPickPrompt(pickBrief(base), ids);
+    const plate = buildPickPrompt(pickBrief(base, { plate: true }), ids);
+    expect(pickBrief(base).plate).toBeUndefined();
+    expect(texture).toContain("舞台只取它的明暗");
+    expect(texture).not.toContain("主畫面");
+    expect(plate).toContain("是歌詞以外的主畫面");
+    expect(plate).not.toContain("舞台只取它的明暗");
+    // the words still need their calm place in both
+    for (const prompt of [texture, plate]) expect(prompt).toContain("歌詞會疊在圖的上面");
+  });
+
   it("a plan with nothing to say still makes a prompt", () => {
     const prompt = buildPickPrompt(pickBrief({ meta: input.meta, lyrics: input.lyrics, plan: null }), ["a", "b"]);
     expect(prompt).not.toContain("主視覺概念");
