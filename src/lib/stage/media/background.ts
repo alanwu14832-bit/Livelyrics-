@@ -328,6 +328,12 @@ export function heldBackgrounds(list: readonly Asset[], live: Pick<LiveBackgroun
 
 /** How long the dissolve to the still lasts on each side of the loop point (s). */
 export const MOTION_SEAM_SECONDS = 0.6;
+/**
+ * Round 37: the same for a clip generated with the still as its first and its last frame
+ * (`Asset.motionLoop`). The clip comes back to the still by itself, so the dissolve only has to cover
+ * what a model and a video codec leave between "the same frame" and the stored still.
+ */
+export const MOTION_LOOP_SEAM_SECONDS = 0.25;
 
 /** Where a clip of `duration` seconds is at `seconds` on the clock (0 when the duration is unknown). */
 export function motionTime(seconds: number, duration: number): number {
@@ -335,10 +341,13 @@ export function motionTime(seconds: number, duration: number): number {
   return ((seconds % duration) + duration) % duration;
 }
 
-/** How much of the still shows at `time` seconds into the clip: 1 at the loop point, 0 away from it. */
-export function motionSeam(time: number, duration: number): number {
+/**
+ * How much of the still shows at `time` seconds into the clip: 1 at the loop point, 0 away from it.
+ * `loop`: the clip ends on its still (round 37), so the dissolve is the short one.
+ */
+export function motionSeam(time: number, duration: number, loop = false): number {
   if (!(duration > 0) || !Number.isFinite(time)) return 1;
-  const seam = Math.min(MOTION_SEAM_SECONDS, duration / 4);
+  const seam = Math.min(loop ? MOTION_LOOP_SEAM_SECONDS : MOTION_SEAM_SECONDS, duration / 4);
   const t = motionTime(time, duration);
   return 1 - smooth(Math.min(t, duration - t) / seam);
 }

@@ -275,6 +275,7 @@ function createImageStub({ still = "soft", video = "webm", videoPolls = 1 } = {}
     }
     const input = Array.isArray(body.input) ? body.input : [];
     const image = input.find((p) => p?.type === "image");
+    const images = input.filter((p) => p?.type === "image");
     const format = body.response_format || {};
     log.push({
       path: url.pathname,
@@ -291,6 +292,9 @@ function createImageStub({ still = "soft", video = "webm", videoPolls = 1 } = {}
       prompt: input.find((p) => p?.type === "text")?.text ?? "",
       // the still the clip starts from (its media type and size, never the bytes)
       image: image ? { type: image.mime_type ?? null, bytes: Buffer.from(String(image.data ?? ""), "base64").length } : null,
+      // round 37: a second image is the ending frame; the same still twice asks for a seamless loop
+      images: images.length,
+      sameImages: images.length > 1 && images.every((p) => p.data === images[0].data && p.mime_type === images[0].mime_type),
     });
     const kind = queue.shift() || "video";
     const model = body.model;

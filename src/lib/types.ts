@@ -394,6 +394,12 @@ export interface Asset {
    * Set only by the server, like `origin`; the stage plays it behind the scene in place of its still.
    */
   motionOf?: string;
+  /**
+   * AI 背景圖 (round 37): this motion clip was generated with its still as both the first and the last
+   * frame, so it comes back to the still by itself and the stage only needs a short dissolve at the
+   * loop point. Set only by the server; absent = an open-ended clip (round 33).
+   */
+  motionLoop?: boolean;
 }
 
 // ---------------------------------------------------------------------------

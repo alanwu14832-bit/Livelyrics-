@@ -48,11 +48,17 @@ function priceWord(resolution: string): string {
   return resolution === "360p" ? "大約是五、六張背景圖的價錢" : "大約是十幾張背景圖的價錢";
 }
 
+/** Round 37: how a clip repeats, for its card. */
+export function motionLoopWord(clip: Pick<Asset, "motionLoop">): string {
+  return clip.motionLoop === true ? "無縫循環" : "循環點淡回原圖";
+}
+
 /** The confirm dialog: what is bought, what leaves the server, what counts. */
 export function motionConsent(status: Pick<AiMotionStatus, "provider" | "seconds" | "resolution" | "calls" | "maxCalls">): string {
   const who = status.provider ? AI_BACKGROUND_PROVIDER_LABEL[status.provider] : "生圖服務";
   return [
     `會把這張背景圖送到 ${who}，做成一段 ${status.seconds} 秒、${status.resolution} 的循環影片，通常要等幾分鐘。`,
+    "這張圖會同時當影片的第一格和最後一格，讓循環沒有接縫；模型不接受時改成只當第一格，循環點會淡回原圖。",
     `影片比圖片貴：${priceWord(status.resolution)}，實際以 ${who} 的帳單為準。`,
     `每按一次付費一次；逾時或影片不能用也算一次（這首歌已用 ${status.calls}／${status.maxCalls} 次）。`,
     "只送出這張圖和「怎麼動」的文字，不含歌詞、歌名與團名。",

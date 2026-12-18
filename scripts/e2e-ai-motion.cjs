@@ -17,6 +17,9 @@
 // clip behind the song (and holds it under 凍結), the export renders the clip's exact frame and the
 // still at the loop point; switching 動態 off puts the still back everywhere; a refused generation is
 // told on the card and not counted; deleting the still deletes its clip; the panel fits a 390 px screen.
+// Round 37: the request carries the still as the first and the last frame and the clip is stored and
+// labelled as a seamless loop; a model that refuses the two frames is asked once with the first frame
+// alone (uncounted), and that clip is stored and labelled as open-ended.
 // (SKIP_EXPORT=1 leaves out the export frames, the slow part under software GL.)
 const { chromium } = (() => {
   for (const id of ["playwright", "/opt/node22/lib/node_modules/playwright"]) {
@@ -229,6 +232,11 @@ async function exportPage(context, id) {
       JSON.stringify({ model: sent.model, task: sent.task, aspect: sent.aspectRatio, resolution: sent.resolution, duration: sent.duration, background: sent.background }),
     );
     check("it carried the still's own bytes, with the key in a header", sent.image?.type === "image/png" && sent.image?.bytes === stillBytes && sent.key === true && sent.keyInUrl === false, `${sent.image?.bytes} of ${stillBytes} bytes`);
+    check(
+      "round 37: the still is both the first and the last frame, and the prompt asks for a perfect loop",
+      sent.images === 2 && sent.sameImages === true && /It is a perfect loop/.test(sent.prompt ?? "") && (sent.prompt ?? "").endsWith("Use this image as both the starting frame and the final frame."),
+      `images=${sent.images} same=${sent.sameImages}`,
+    );
     const lyricWords = lrc.split("\n").map((l) => l.replace(/^\[[^\]]*\]/, "").trim()).filter((l) => l.length >= 2);
     check(
       "the prompt says how to move and nothing about the song",
@@ -265,6 +273,12 @@ async function exportPage(context, id) {
     const t1 = await preview.evaluate((v) => v.currentTime);
     check("the card previews the clip: playing, muted, looping", t0.w === 640 && !t0.paused && t0.muted && t0.loop && t1 !== t0.t, JSON.stringify({ ...t0, later: t1 }));
     check("the card has a 「動態」 switch, on", (await card(page).getByRole("switch", { name: /使用動態背景/ }).getAttribute("aria-checked")) === "true");
+    const loopLabel = card(page).locator("[data-ai-motion-loop]");
+    check(
+      "round 37: the clip is stored as a seamless loop and the card says so",
+      clipsOf(await getProject(id))[0]?.motionLoop === true && (await loopLabel.getAttribute("data-ai-motion-loop")) === "yes" && ((await loopLabel.textContent()) ?? "").includes("無縫循環"),
+      (await loopLabel.textContent()) ?? "",
+    );
     await shot(page, "motion-04-clip");
     const libraryLabels = await page.locator('[data-testid="asset-library"] [data-ai-asset]').evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
     check("素材 lists the clip as 動態背景", libraryLabels.some((l) => /動態背景/.test(l ?? "")) && libraryLabels.length === 2, libraryLabels.join(" | "));
@@ -366,6 +380,26 @@ async function exportPage(context, id) {
     check("the panel fits a 390 px screen and the button is a full touch target", fit.scroll <= 390 && fit.right <= 390 && fit.h >= 44, JSON.stringify(fit));
     await shot(small, "motion-09-phone");
     await phone.close();
+
+    // --- 11. round 37: a model that refuses the two frames gets the single first frame, once, and the clip says what it is
+    const beforeOpen = stub.log().length;
+    stub.queue("invalid-400");
+    const last = panel(page).locator('[data-ai-still][data-ai-motion="offer"]').first();
+    const lastId = await last.getAttribute("data-ai-still");
+    await last.locator("[data-ai-motion-start]").click();
+    const loopConsent = (await page.locator("dialog[open]").innerText()).replace(/\s+/g, " ");
+    check("round 37: the confirmation says the still is both ends of the clip, and what happens otherwise", loopConsent.includes("第一格和最後一格") && loopConsent.includes("循環點會淡回原圖"), loopConsent.slice(0, 60));
+    await page.locator("dialog[open]").getByRole("button", { name: "開始製作" }).click();
+    await page.waitForSelector(`[data-ai-still="${lastId}"][data-ai-motion="pending"]`, { timeout: 30_000 });
+    stub.finish();
+    await page.waitForSelector(`[data-ai-still="${lastId}"][data-ai-motion="on"]`, { timeout: 120_000 });
+    const openAsks = stub.log().slice(beforeOpen).filter((l) => l.kind === "video");
+    const openClip = clipsOf(await getProject(id)).find((a) => a.motionOf === lastId);
+    const openLabel = panel(page).locator(`[data-ai-still="${lastId}"] [data-ai-motion-loop]`);
+    check("the refused request had two frames, the next one the first frame alone with the plain prompt", openAsks.length === 2 && openAsks[0].images === 2 && openAsks[1].images === 1 && !/Use this image as both/.test(openAsks[1].prompt ?? ""), openAsks.map((l) => l.images).join(","));
+    check("the refusal was not counted: one more call, not two", (await motionStatus(id)).calls === 2, `calls=${(await motionStatus(id)).calls}`);
+    check("that clip is an open-ended one and its card says the loop point fades to the still", !!openClip && openClip.motionLoop === undefined && (await openLabel.getAttribute("data-ai-motion-loop")) === "no" && ((await openLabel.textContent()) ?? "").includes("循環點淡回原圖"), (await openLabel.textContent()) ?? "");
+    await shot(page, "motion-10-open-ended");
 
     check("no browser error", problems.length === 0, problems.slice(0, 3).join(" | "));
   } finally {
