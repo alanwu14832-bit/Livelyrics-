@@ -2597,7 +2597,9 @@ finish to every frame of the stage, the preview and the export; it costs nothing
   flat field, the floor, clearance, shader and mirror constants in step, the output switch and its save
   round trip) and `scripts/e2e-finish.cjs` (the finish changes the frame beyond the frame-to-frame noise,
   an evenly lit frame is not lifted, 全黑 stays black, the console switch stores and applies and survives
-  a reload). Legibility on demo, ballad, city pop and folk: 45 / 45 lines with the finish on and off.
+  a reload). Legibility on demo, ballad, city pop and folk, the same songs with the finish on and off:
+  44 / 45 lines both ways (the one miss is the same line, an `echo` line of the folk song, and reads worse
+  with the finish off); over the other 44 the contrast is 0.2 : 1 higher on average with the finish on.
 - **Not measured.** Frame-rate cost on a real GPU (the container renders on SwiftShader). The effect is
   deliberately restrained: it does not turn flat vector shapes into textured material by itself.
 
