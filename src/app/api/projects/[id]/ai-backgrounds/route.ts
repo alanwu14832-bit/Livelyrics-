@@ -1,13 +1,14 @@
 // AI 背景圖 (設計總覽): GET the song's state, POST `{ expectCalls, references? }` to generate exactly one still.
 // GET answers 200 for every existing project, also when the feature is off (no key, or a cloud
 // deployment without LIVELYRICS_PASSWORD), so stored stills can be managed without a key.
-// Both answer AiBackgroundResponse (src/lib/ai-background.ts).
+// Both answer AiBackgroundResponse (src/lib/ai-background.ts), which also carries the state of
+// 「請設計師挑一張」 (`pick`; its POST is ./pick/route.ts).
 
 import type { AiBackgroundResponse } from "@/lib/ai-background";
 import { aiBackgroundAccess, assertSameSite, disabledMessage, type AiBackgroundAccess } from "@/lib/server/ai-background-access";
-import { generateOneBackground, liveProcessing } from "@/lib/server/ai-background-job";
+import { generateOneBackground } from "@/lib/server/ai-background-job";
 import { backgroundProvider } from "@/lib/server/ai-background-provider";
-import { backgroundStatus } from "@/lib/server/ai-background-state";
+import { backgroundResponse } from "@/lib/server/ai-background-pick";
 import { handle, HttpError, isJsonRequest, json, readJson, requireProjectId } from "@/lib/server/http";
 import { getProject } from "@/lib/server/storage";
 import type { Project } from "@/lib/types";
@@ -21,8 +22,8 @@ type Ctx = { params: Promise<{ id: string }> };
 
 function respond(project: Project, access: AiBackgroundAccess, made?: { created: string; referencesSent: number }): Response {
   const body: AiBackgroundResponse = {
-    ...backgroundStatus(project, access, liveProcessing(project)),
-    assets: project.assets,
+    // the generation state, 「請設計師挑一張」 (`pick`) and the asset list
+    ...backgroundResponse(project, access),
     ...(made ? { created: made.created, referencesSent: made.referencesSent } : {}),
   };
   return json(body);

@@ -14,6 +14,7 @@
 //   stub.queue({ text: "…" })        the assistant's text (a JSON string for structured outputs)
 //   stub.queue({ refusal: true })     stop_reason "refusal"
 //   stub.queue({ status: 400 })       an API error (not retried by the SDK)
+//   stub.queue({ text, delayMs: 1500 }) any of the above, answered after a pause (to watch a page wait)
 const http = require("node:http");
 
 /** Width and height of a JPEG (its SOF0–SOF2 segment), or null. */
@@ -84,31 +85,37 @@ function createClaudeStub({ fallback = "{}" } = {}) {
         structured: !!(body.output_config && body.output_config.format),
       });
       const next = queue.shift() ?? { text: fallbackText };
-      if (next.status) {
-        res.writeHead(next.status, { "content-type": "application/json" });
-        res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: next.message ?? "claude stub: scripted error" } }));
-        return;
-      }
-      const message = {
-        id: `msg_stub_${++seq}`,
-        type: "message",
-        role: "assistant",
-        model: next.model ?? "claude-stub",
-        content: next.refusal ? [] : [{ type: "text", text: next.text ?? "{}", citations: null }],
-        stop_reason: next.refusal ? "refusal" : "end_turn",
-        stop_sequence: null,
-        stop_details: next.refusal ? { type: "refusal", category: null, explanation: "scripted refusal" } : null,
-        usage: { input_tokens: 1200, output_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
-      };
-      if (body.stream === true) {
-        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-        res.end(sse(message));
-      } else {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify(message));
-      }
+      if (next.delayMs > 0) setTimeout(() => answer(res, body, next), next.delayMs);
+      else answer(res, body, next);
     });
   });
+
+  /** Send the scripted answer `next` for the request `body`. */
+  function answer(res, body, next) {
+    if (next.status) {
+      res.writeHead(next.status, { "content-type": "application/json" });
+      res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: next.message ?? "claude stub: scripted error" } }));
+      return;
+    }
+    const message = {
+      id: `msg_stub_${++seq}`,
+      type: "message",
+      role: "assistant",
+      model: next.model ?? "claude-stub",
+      content: next.refusal ? [] : [{ type: "text", text: next.text ?? "{}", citations: null }],
+      stop_reason: next.refusal ? "refusal" : "end_turn",
+      stop_sequence: null,
+      stop_details: next.refusal ? { type: "refusal", category: null, explanation: "scripted refusal" } : null,
+      usage: { input_tokens: 1200, output_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+    };
+    if (body.stream === true) {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      res.end(sse(message));
+    } else {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(message));
+    }
+  }
 
   return {
     listen: (port) => new Promise((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve)),
