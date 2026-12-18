@@ -6,7 +6,7 @@
 // Blend: 0 normal · 1 screen · 2 multiply · 3 overlay. Common GLSL ES 1.00 / 3.00 subset.
 
 import { WORDS_MASK } from "./words-mask";
-import { BACKGROUND_FEATHER, BACKGROUND_LUMA_CAP } from "../media/background";
+import { BACKGROUND_FEATHER, BACKGROUND_LUMA_CAP, PLATE_FEATHER, PLATE_GAIN, PLATE_LUMA_CAP, PLATE_OWN_COLOUR, PLATE_SCENE } from "../media/background";
 
 const glslFloat = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
 
@@ -19,6 +19,7 @@ export const MEDIA_UNIFORMS = [
   "uBackgroundPrimary",
   "uBackgroundAccent",
   "uBackgroundAmt",
+  "uBackgroundPlate",
   "uTypeBox",
   "uTypeAmt",
   "uTime",
@@ -55,6 +56,7 @@ uniform vec2 uBackgroundScale;
 uniform vec3 uBackgroundPrimary;
 uniform vec3 uBackgroundAccent;
 uniform float uBackgroundAmt;  // AI 背景圖 opacity 0..1 (blackout look, master intensity, fades)
+uniform float uBackgroundPlate; // round 36: 0 = the dim texture, 1 = the still is the main picture
 uniform vec4 uTypeBox;         // the words' clearance (uv, y up), grown on the CPU by the feather
 uniform float uTypeAmt;
 uniform float uTime;        // song time (deterministic grain / weave)
@@ -248,7 +250,33 @@ vec3 behindScene(vec3 scene, vec2 uv) {
   // lifted toward the ink's luma and never past it (monotonic, the scene's hue is kept)
   float room = clamp(1.0 - luma(scene) / max(luma(ink), 1e-3), 0.0, 1.0);
   float clearance = 1.0 - wordsMask(uv, ${glslFloat(BACKGROUND_FEATHER)});
-  return scene + ink * (room * clearance * photo.a * clamp(uBackgroundAmt, 0.0, 1.0));
+  float shown = clearance * photo.a * clamp(uBackgroundAmt, 0.0, 1.0);
+  vec3 texture = scene + ink * (room * shown);
+  if (uBackgroundPlate < 0.001) return texture;
+  // Round 36, the still as the main picture: its own tones, half its own colour and half the
+  // look's (primary in the mids, accent in the lights), held under the plate's cap. The scene rides
+  // on it: a little dimmed where the plate shows, and a scene pixel darker than the plate is lifted
+  // to the plate's luma and never past it (the same monotonic rule as the texture).
+  float l = luma(photo.rgb);
+  vec3 lookInk = mix(uBackgroundPrimary, uBackgroundAccent, smoothstep(0.45, 0.95, l));
+  lookInk = lookInk / max(0.18, max(lookInk.r, max(lookInk.g, lookInk.b))) * l;
+  vec3 plate = mix(lookInk, photo.rgb, ${glslFloat(PLATE_OWN_COLOUR)}) * ${glslFloat(PLATE_GAIN)};
+  plate *= min(1.0, ${glslFloat(PLATE_LUMA_CAP)} / max(luma(plate), 1e-4));
+  // the words: nothing of the plate inside their box (uTypeBox is that box grown by the texture's
+  // feather), then back over a wide, round falloff, so the dark around the words is not a rectangle
+  float away = 1.0;
+  if (uTypeAmt >= 0.002 && uTypeBox.z > uTypeBox.x && uTypeBox.w > uTypeBox.y) {
+    float inset = ${glslFloat(BACKGROUND_FEATHER)} - 0.02;
+    vec2 q = max(uTypeBox.xy + inset - uv, uv - uTypeBox.zw + inset);
+    q.x *= uRes.x / max(uRes.y, 1.0);
+    float d = length(max(q, 0.0));
+    away = 1.0 - (1.0 - smoothstep(0.0, ${glslFloat(PLATE_FEATHER)}, d)) * uTypeAmt;
+  }
+  float k = away * photo.a * clamp(uBackgroundAmt, 0.0, 1.0) * clamp(uBackgroundPlate, 0.0, 1.0);
+  vec3 under = scene * mix(1.0, ${glslFloat(PLATE_SCENE)}, k);
+  float plateRoom = clamp(1.0 - luma(under) / max(luma(plate), 1e-3), 0.0, 1.0);
+  vec3 plated = under + plate * (plateRoom * k);
+  return mix(texture, plated, clamp(uBackgroundPlate, 0.0, 1.0));
 }
 
 void main() {

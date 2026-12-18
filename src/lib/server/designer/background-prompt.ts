@@ -1,5 +1,8 @@
 // AI 背景圖: the image prompt for one still (English: image models follow it best).
 //
+// Round 36: with `plate` the still is the song's main picture instead of the dim texture described
+// below; see plateComposition and the plate's Tone line. The rest of the prompt is shared.
+//
 // What the compositor does with the still decides what to ask for: it keeps only the still's
 // luminance, re-tints it with the section's colorway, caps it far below the lyrics and knocks it out
 // under the words (src/lib/stage/scenes/media.ts). So the prompt asks for clear tonal structure — a
@@ -197,7 +200,28 @@ function energyWords(energy: number): string {
 }
 
 /** Where the motif sits and what stays empty for the words. */
-function composition(shape: AiBackgroundShape, role: number, window: Window): string {
+function composition(shape: AiBackgroundShape, role: number, window: Window, plate = false): string {
+  if (plate) return plateComposition(shape, role, window);
+  return textureComposition(shape, role, window);
+}
+
+/**
+ * Round 36, the still as the main picture: the whole frame is a picture, and the words' part of it
+ * is calm and darker instead of empty (the stage takes the plate out of the words' box itself).
+ */
+function plateComposition(shape: AiBackgroundShape, role: number, window: Window): string {
+  const placements = window.sections.map((x) => x.section.lyricPlacement);
+  const wordsLeft = placements.some((p) => p === "left" || p === "vertical-left");
+  const wordsRight = placements.some((p) => p === "right" || p === "vertical-right");
+  const wordsTop = placements.includes("upper-third");
+  const side = wordsLeft && !wordsRight ? "right" : wordsRight && !wordsLeft ? "left" : role === 1 ? "right" : "left";
+  const calm = "calm, darker and low in detail, with no bright spot or hard edge in it, because the lyrics sit there";
+  if (shape === "portrait") return `The focal point sits in the upper part of the frame, toward the ${side}. The lower half is ${calm}.`;
+  if (wordsTop) return `The focal point sits toward the ${side} edge, in the middle band. The top band and the lower third are ${calm}.`;
+  return `The focal point sits in the upper band, toward the ${side}${role === 2 && !wordsLeft && !wordsRight ? ", and the picture opens out to both edges" : ""}. The centre and the lower third are ${calm}.`;
+}
+
+function textureComposition(shape: AiBackgroundShape, role: number, window: Window): string {
   const placements = window.sections.map((x) => x.section.lyricPlacement);
   const wordsLeft = placements.some((p) => p === "left" || p === "vertical-left");
   const wordsRight = placements.some((p) => p === "right" || p === "vertical-right");
@@ -224,7 +248,7 @@ function wallForm(project: Project): FormId | null {
  * The prompt for still `index` (0, 1, 2: establishing, building, peak) of a song, for a canvas of
  * `shape`. Deterministic.
  */
-export function backgroundPrompt(project: Project, index: number, shape: AiBackgroundShape = "landscape", opts: { references?: readonly AiReferenceKind[] } = {}): string {
+export function backgroundPrompt(project: Project, index: number, shape: AiBackgroundShape = "landscape", opts: { references?: readonly AiReferenceKind[]; plate?: boolean } = {}): string {
   const findings = analyzeFindings({
     meta: project.meta,
     analysis: project.analysis,
@@ -247,8 +271,10 @@ export function backgroundPrompt(project: Project, index: number, shape: AiBackg
     `Motif: ${subject}${atmosphere ? `, with a hint of ${atmosphere}` : ""}.`,
     `Style: ${FAMILY_STYLE[family.id]}${genre}.`,
     `Moment: ${ROLE_MOMENT[role]}; ${energyWords(window.energy)}.`,
-    composition(shape, role, window),
-    `Tone: a near-black ground with a ${colourWordEn(colours.ground)} cast; the motif is a few soft shapes of ${colourWordEn(colours.primary)} light in clear mid-to-light tones that separate cleanly from the deep shadow, with a touch of ${colourWordEn(colours.accent)}; the lit area stays under a quarter of the frame.`,
+    composition(shape, role, window, opts.plate),
+    opts.plate
+      ? `Tone: a complete picture with depth, atmosphere and a full range of tones, exposed low-key like night or dusk: deep ${colourWordEn(colours.ground)} shadows, the mid-tones in ${colourWordEn(colours.primary)}, and ${colourWordEn(colours.accent)} only in the few brightest details; soft light, gentle contrast, nothing brighter than a soft highlight; a limited palette of those three colours.`
+      : `Tone: a near-black ground with a ${colourWordEn(colours.ground)} cast; the motif is a few soft shapes of ${colourWordEn(colours.primary)} light in clear mid-to-light tones that separate cleanly from the deep shadow, with a touch of ${colourWordEn(colours.accent)}; the lit area stays under a quarter of the frame.`,
     ...(opts.references?.length ? [referenceBrief(opts.references)] : []),
     "No text, letters, numbers, signage, logos, watermarks, borders or colour swatches; no people or faces; no pure white, glare or lens flare.",
   ].join(" ");

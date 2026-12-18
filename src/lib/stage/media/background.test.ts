@@ -19,6 +19,8 @@ import {
   backgroundUv,
   backgroundsCanShow,
   backgroundsKey,
+  PLATE_EASE_SECONDS,
+  stepPlate,
   clearanceUv,
   heldBackgrounds,
   initialBackground,
@@ -112,6 +114,39 @@ describe("AI 背景圖: which assets the stage draws", () => {
     expect(backgroundsKey({ assets: [PHOTO] })).not.toBe(base);
     expect(backgroundsKey({ assets: [{ ...A, stageOff: true }, PHOTO] })).not.toBe(base);
     expect(backgroundsKey({ assets: [PHOTO] })).toBe("");
+    // round 36 / 35: the song's 底紋 / 主畫面 choice and the 後製 switch change the rendered frame too
+    expect(backgroundsKey({ assets: [A, PHOTO], output: { backdrop: "plate" } })).not.toBe(base);
+    expect(backgroundsKey({ assets: [A, PHOTO], output: { finish: false } })).not.toBe(base);
+    expect(backgroundsKey({ assets: [A, PHOTO], output: {} })).toBe(base);
+  });
+
+  it("round 36: a change of 底紋 / 主畫面 eases on the live stage and settles exactly", () => {
+    expect(stepPlate(null, true, 0.016)).toBe(1);
+    expect(stepPlate(null, false, 0.016)).toBe(0);
+    expect(stepPlate(0, true, 0)).toBe(1);
+    let v = 0;
+    const seen: number[] = [];
+    for (let i = 0; i < 120; i++) {
+      v = stepPlate(v, true, 1 / 60);
+      seen.push(v);
+    }
+    expect(seen[0]).toBeGreaterThan(0);
+    expect(seen[0]).toBeLessThan(0.2);
+    for (let i = 1; i < seen.length; i++) expect(seen[i]).toBeGreaterThanOrEqual(seen[i - 1]);
+    expect(seen[Math.round(PLATE_EASE_SECONDS * 60)]).toBeGreaterThan(0.9);
+    expect(v).toBe(1);
+    for (let i = 0; i < 120; i++) v = stepPlate(v, false, 1 / 60);
+    expect(v).toBe(0);
+  });
+
+  it("round 36: the draw carries how much the still is the main picture (0 unless the frame says so)", () => {
+    const pixels = { source: {} as unknown as TexImageSource, version: 1, width: 1376, height: 768 };
+    const state = { ...initialBackground(), fade: { id: A.id, level: 1, rise: 1 } };
+    const frame = { current: { scene: "aurora", colorway: ["#000000", "#ff8800", "#ffee00"] }, previous: null, progress: null, master: 1, color: () => [1, 1, 1] as [number, number, number] };
+    expect(backgroundDraw(A, pixels, 16 / 9, state, frame)?.plate).toBe(0);
+    expect(backgroundDraw(A, pixels, 16 / 9, state, { ...frame, plate: 1 })?.plate).toBe(1);
+    expect(backgroundDraw(A, pixels, 16 / 9, state, { ...frame, plate: 7 })?.plate).toBe(1);
+    expect(backgroundDraw(A, pixels, 16 / 9, state, { ...frame, plate: Number.NaN })?.plate).toBe(0);
   });
 });
 

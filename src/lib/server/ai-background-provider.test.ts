@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aiBackgroundShape, type AiBackgroundShape } from "@/lib/ai-background";
 import { aiBackgroundAccess, assertSameSite, imageKey } from "./ai-background-access";
-import { AiBackgroundError, backgroundProvider, DEFAULT_IMAGE_MODELS, imageModels, redactProviderText, REFERENCE_IMAGE_MODELS, testBaseUrl, type ProviderOptions } from "./ai-background-provider";
+import { AiBackgroundError, backgroundProvider, DEFAULT_IMAGE_MODELS, imageModels, PLATE_IMAGE_MODELS, redactProviderText, REFERENCE_IMAGE_MODELS, testBaseUrl, type ProviderOptions } from "./ai-background-provider";
 import { setStoresForTesting } from "./store";
 import { createLocalDocumentStore } from "./store/local-docs";
 import { createLocalFileStore } from "./store/local-files";
@@ -206,6 +206,32 @@ describe("AI background provider: reference pictures (round 32)", () => {
     // the log counts the pictures and never carries them
     expect(logs.some((l) => l.includes("result=image") && l.includes("references=2"))).toBe(true);
     for (const line of logs) expect(line).not.toContain("REFERENCE-");
+  });
+
+  it("round 36: a still that will be the main picture starts from Nano Banana 3, with the same-tier models as the fallback", async () => {
+    expect(PLATE_IMAGE_MODELS).toEqual(["gemini-nano-banana-3", "gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image"]);
+    // nothing outside the cheap tier is ever added by the plate
+    expect(PLATE_IMAGE_MODELS.slice(1).sort()).toEqual([...DEFAULT_IMAGE_MODELS.gemini].sort());
+    expect(imageModels("gemini", {}, { plate: true })).toEqual([...PLATE_IMAGE_MODELS]);
+    expect(imageModels("gemini", {}, { plate: true, references: true })).toEqual([...PLATE_IMAGE_MODELS]);
+    expect(imageModels("gemini", { GEMINI_IMAGE_MODEL: "gemini-nano-banana-2.1" }, { plate: true })).toEqual(["gemini-nano-banana-2.1", "gemini-nano-banana-3", "gemini-3.1-flash-lite-image"]);
+    // OpenAI has one order whatever the still is for
+    expect(imageModels("openai", {}, { plate: true })).toEqual([...DEFAULT_IMAGE_MODELS.openai]);
+    // the request: Nano Banana 3, the lowest thinking level (its thinking is billed), 1K, the same shape
+    const first = gemini([geminiImage()]);
+    const image = await first.provider.generate({ prompt: PROMPT, shape: "landscape", plate: true });
+    expect(image.model).toBe("gemini-nano-banana-3");
+    expect(first.url(0)).toContain("/v1beta/models/gemini-nano-banana-3:generateContent");
+    expect(first.body(0).generationConfig).toMatchObject({ responseModalities: ["IMAGE"], imageConfig: { aspectRatio: "16:9", imageSize: "1K" }, thinkingConfig: { thinkingLevel: "MINIMAL" } });
+    expect(first.body(0).generationConfig.maxOutputTokens).toBeUndefined();
+    // without the plate flag nothing changes for the texture
+    const plain = gemini([geminiImage()]);
+    expect((await plain.provider.generate({ prompt: PROMPT, shape: "landscape" })).model).toBe(DEFAULT_IMAGE_MODELS.gemini[0]);
+    // a deployment whose key cannot reach it yet falls back without a billed call, pictures still attached
+    const hop = gemini([geminiError(404, "NOT_FOUND", "models/gemini-nano-banana-3 is not found for API version v1beta"), geminiImage()]);
+    const fallback = await hop.provider.generate({ prompt: PROMPT, shape: "landscape", references: REFS, plate: true });
+    expect(fallback.model).toBe("gemini-nano-banana-2.1");
+    expect(hop.body(1).contents[0].parts).toHaveLength(3);
   });
 
   it("keeps the reference models in the text-only models' price tier, and the Lite model as the fallback", async () => {

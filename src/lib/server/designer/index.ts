@@ -39,6 +39,7 @@ import type { FetchLike } from "@/lib/server/research/http";
 import { safeCallbacks, type DesignerCallbacks, type DesignerInput, type DesignRequest } from "./types";
 import { buildScenePrompt, ensureSceneProgram, offlineSceneProgram, programFromDraft, SCENE_SYSTEM, SceneProgramDraftSchema, SceneReviewDraftSchema, type SceneReviewDraft } from "./scene-program";
 import { reviewBlock, reviewContent, type SceneReviewFrame } from "./scene-review";
+import { buildPickPrompt, parsePickAnswer, PICK_SYSTEM, pickAnswerSchema, pickContent, type PickAnswer, type PickBrief, type PickStill } from "./background-pick";
 
 export type { DesignerCallbacks, DesignerInput, DesignRequest } from "./types";
 export { normalizePlan } from "./normalize";
@@ -52,6 +53,7 @@ export { offlineArc, applyArc, type ArcInput, type ArcSong } from "./arc";
 export { offlineDirectionSpecs, expandDirection, buildDirections, normalizeDirectionDrafts, type DirectionSpec } from "./directions";
 export type { VisionImage } from "./moodboard";
 export type { SceneReviewFrame } from "./scene-review";
+export type { PickAnswer, PickBrief, PickStill } from "./background-pick";
 
 /** true when an Anthropic credential is configured (otherwise the offline designer is used) */
 export function isClaudeConfigured(): boolean {
@@ -654,4 +656,30 @@ export async function reviewSceneProgram(
     cbs.onLog(`看成品沒有完成：${why}`);
     return { ...current, review: stamp("failed", `看成品沒有完成：${why}`.slice(0, 200)) };
   }
+}
+
+// ---------------------------------------------------------------------------
+// 「請設計師挑一張」
+// ---------------------------------------------------------------------------
+
+/**
+ * One Claude call that looks at a song's kept AI 背景圖 (`stills`, as stored) next to the design summary
+ * and says which serves the stage best, with one verdict per still (background-pick.ts holds the prompt
+ * and the strict reading of the answer). Unlike the designer's other jobs there is no offline stand-in:
+ * every Claude problem — no credential, a refusal, a timeout, an answer about other pictures — throws,
+ * and the caller reports it and stores nothing.
+ */
+export async function pickBackgroundStill(brief: PickBrief, stills: readonly PickStill[], cb: DesignerCallbacks = {}, deps: DesignerDeps = {}): Promise<PickAnswer & { model: string }> {
+  const cbs = safeCallbacks(cb);
+  throwIfAborted(cb.signal);
+  const d = resolveDeps(deps);
+  if (!d.configured) throw new Error("沒有連接 Claude");
+  const ids = stills.map((s) => s.id);
+  cbs.onLog(`Claude（${d.model}）正在看 ${stills.length} 張背景圖…`);
+  const { raw, model } = await claudeStructured(
+    { system: PICK_SYSTEM, prompt: buildPickPrompt(brief, ids), schema: pickAnswerSchema(ids), label: "挑背景圖", effort: "medium", maxTokens: 8000, before: pickContent(stills) },
+    cbs,
+    { transport: d.transport(cbs.onLog), model: d.model, now: d.now },
+  );
+  return { ...parsePickAnswer(raw, ids), model };
 }

@@ -19,7 +19,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { AI_REFERENCE_TAG, aiBackgroundShape, MAX_AI_BACKGROUNDS, MAX_AI_REFERENCE_BYTES, MAX_AI_REFERENCES, referenceCandidates, type AiReferenceItem } from "@/lib/ai-background";
 import { MAX_ASSETS_PER_PROJECT } from "@/lib/assets";
-import { outputAspect } from "@/lib/output";
+import { backdropIsPlate, outputAspect } from "@/lib/output";
 import type { Project } from "@/lib/types";
 import { AiBackgroundError, type BackgroundProvider, type GeneratedImage, type ReferenceImage } from "./ai-background-provider";
 import { keptBackgrounds, leaseActive, readBackgroundState, stateRefusal, writeBackgroundState } from "./ai-background-state";
@@ -175,6 +175,8 @@ export async function generateOneBackground(id: string, expectCalls: unknown, pr
   const counted = readBackgroundState(project).calls;
   const shape = aiBackgroundShape(outputAspect(project.output));
   const index = Math.min(keptBackgrounds(project), MAX_AI_BACKGROUNDS - 1);
+  // round 36: the song shows its stills as the main picture, so this one is asked for (and drawn by a model) as one
+  const plate = backdropIsPlate(project.output);
 
   let refund = false;
   let model: string | undefined;
@@ -184,13 +186,13 @@ export async function generateOneBackground(id: string, expectCalls: unknown, pr
     let references: Array<{ item: AiReferenceItem; image: ReferenceImage }> = [];
     try {
       if (provider.references) references = await loadReferences(project, requestedReferences(opts.references));
-      prompt = backgroundPrompt(project, index, shape, { references: references.map((r) => r.item.kind) });
+      prompt = backgroundPrompt(project, index, shape, { references: references.map((r) => r.item.kind), plate });
     } catch (err) {
       refund = true; // nothing was sent
       throw err;
     }
     try {
-      image = await provider.generate({ prompt, shape, ...(references.length ? { references: references.map((r) => r.image) } : {}) });
+      image = await provider.generate({ prompt, shape, ...(references.length ? { references: references.map((r) => r.image) } : {}), ...(plate ? { plate } : {}) });
     } catch (err) {
       refund = err instanceof AiBackgroundError && !err.billed;
       model = err instanceof AiBackgroundError ? err.model : undefined;

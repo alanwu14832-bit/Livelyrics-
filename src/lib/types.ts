@@ -536,6 +536,12 @@ export interface ProjectOutput {
   safety: OutputSafety;
   /** 後製 (round 35): false = the song plays without the finish pass (glow, mist, grade); absent = on */
   finish?: boolean;
+  /**
+   * AI 背景圖's part on stage (round 36): "plate" = the generated still is the main picture outside
+   * the words' zone (its own tones and some of its own colour, the scene's shapes over it); absent =
+   * a dim texture in the look's colours under the scene (rounds 30 to 35).
+   */
+  backdrop?: "plate";
 }
 
 export interface Project {

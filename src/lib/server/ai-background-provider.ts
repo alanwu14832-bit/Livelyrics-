@@ -60,10 +60,20 @@ export const DEFAULT_IMAGE_MODELS: Readonly<Record<AiBackgroundProvider, readonl
  * are billed as input tokens (2.1: $1.50 per million, a fraction of a cent for three pictures).
  */
 export const REFERENCE_IMAGE_MODELS: readonly string[] = ["gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image"];
+/**
+ * Round 36, the still as the main picture (Gemini only): Nano Banana 3 first. As a dim texture only the
+ * still's tones survive, so the cheapest model was enough; as the main picture its drawing shows, and
+ * Nano Banana 3 is Google's current image model (GA 2026-12-08, `gemini-nano-banana-3`). Same price per
+ * 1K still as the others ($0.0336, Gemini price list); what differs is small per call: its input is
+ * $1.50 per million tokens (the Lite model: $0.25) and its thinking is billed, so it is sent the
+ * lowest level like the others. It takes reference pictures (up to 14). The other two stay as the
+ * same-tier fallback.
+ */
+export const PLATE_IMAGE_MODELS: readonly string[] = ["gemini-nano-banana-3", "gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image"];
 const MODEL_ENV: Record<AiBackgroundProvider, string> = { gemini: "GEMINI_IMAGE_MODEL", openai: "OPENAI_IMAGE_MODEL" };
 const MODEL_ID = /^[a-z0-9][a-z0-9.-]{2,63}$/;
 /** Gemini ids documented to take generationConfig.thinkingConfig.thinkingLevel "MINIMAL". */
-const GEMINI_MINIMAL_THINKING = new Set(["gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1", "gemini-3.1-flash-image"]);
+const GEMINI_MINIMAL_THINKING = new Set(["gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1", "gemini-3.1-flash-image", "gemini-nano-banana-3"]);
 /** Gemini ids with one size only (1K): imageSize is not sent. */
 const GEMINI_SINGLE_SIZE = new Set(["gemini-3.1-flash-lite-image"]);
 /** OpenAI ids not sent `background: "opaque"`. */
@@ -100,6 +110,8 @@ export interface GenerateRequest {
   shape: AiBackgroundShape;
   /** style references, in the order the prompt names them (only a provider with `references` is given any) */
   references?: readonly ReferenceImage[];
+  /** round 36: the still will be the main picture; Gemini then starts from PLATE_IMAGE_MODELS */
+  plate?: boolean;
 }
 
 export interface GeneratedImage {
@@ -155,10 +167,12 @@ function warnOnce(id: string, line: string): void {
 
 /**
  * The model ids tried in order: a valid override first, then the defaults (no duplicates). With
- * reference pictures (Gemini) the defaults are REFERENCE_IMAGE_MODELS.
+ * reference pictures (Gemini) the defaults are REFERENCE_IMAGE_MODELS; for a still that will be the
+ * main picture (Gemini) they are PLATE_IMAGE_MODELS, with or without references.
  */
-export function imageModels(provider: AiBackgroundProvider, env: Environment = process.env, opts: { references?: boolean } = {}): string[] {
-  const defaults = opts.references && provider === "gemini" ? [...REFERENCE_IMAGE_MODELS] : [...DEFAULT_IMAGE_MODELS[provider]];
+export function imageModels(provider: AiBackgroundProvider, env: Environment = process.env, opts: { references?: boolean; plate?: boolean } = {}): string[] {
+  const gem = provider === "gemini";
+  const defaults = opts.plate && gem ? [...PLATE_IMAGE_MODELS] : opts.references && gem ? [...REFERENCE_IMAGE_MODELS] : [...DEFAULT_IMAGE_MODELS[provider]];
   const variable = MODEL_ENV[provider];
   const raw = env[variable]?.trim();
   if (!raw) return defaults;
@@ -489,6 +503,7 @@ export function backgroundProvider(env: Environment = process.env, request: Fetc
   const label = AI_BACKGROUND_PROVIDER_LABEL[name];
   const models = imageModels(name, env);
   const referenceModels = imageModels(name, env, { references: true });
+  const plateModels = imageModels(name, env, { plate: true });
   const base = testBaseUrl(env) ?? (gemini ? GEMINI_BASE : OPENAI_BASE);
   const timeoutMs = options.timeoutMs ?? PROVIDER_TIMEOUT_MS[name];
   const budgetMs = options.budgetMs ?? PROVIDER_BUDGET_MS;
@@ -600,7 +615,7 @@ export function backgroundProvider(env: Environment = process.env, request: Fetc
   return {
     name,
     references: gemini,
-    async generate({ prompt, shape, references: given }) {
+    async generate({ prompt, shape, references: given, plate }) {
       // only Gemini's request carries pictures; they pick the model order too
       const references = gemini ? (given ?? []) : [];
       if (!wellFormed) {
@@ -612,7 +627,7 @@ export function backgroundProvider(env: Environment = process.env, request: Fetc
       let requests = 0;
       let retried = false;
       let last: AiBackgroundError | null = null;
-      for (const model of references.length ? referenceModels : models) {
+      for (const model of plate && gemini ? plateModels : references.length ? referenceModels : models) {
         tried.push(model);
         let optional = optionalFields(model);
         for (;;) {

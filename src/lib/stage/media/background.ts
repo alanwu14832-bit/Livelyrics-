@@ -22,6 +22,10 @@
 //   lyric box) eased like the scene programs' knockout — fast attack, slow release, edges that grow
 //   fast and shrink slowly — and grown by the shader's feather, so full clearance covers the text
 //   box ± 0.02 (what scripts/legibility.cjs measures) whatever the image holds.
+// - Plate (round 36): with `output.backdrop = "plate"` the still is the main picture outside the
+//   words' box: its own tones up to PLATE_LUMA_CAP, half its own colour and half the look's, the
+//   scene's shapes riding on it a little dimmed. The gate, the choice by section, the fades, the
+//   clearance and the safety pass are the texture's; only the compose differs (uBackgroundPlate).
 
 import type { Asset } from "@/lib/types";
 import { isAiStill, isStageBackground, MAX_AI_BACKGROUNDS } from "@/lib/ai-background";
@@ -38,6 +42,25 @@ export type Box = [number, number, number, number];
 export const BACKGROUND_FEATHER = 0.055;
 /** The still's brightest contribution (sRGB luma): the scene programs' knockout level, under the wall's "lit" 0.2. */
 export const BACKGROUND_LUMA_CAP = 0.16;
+/**
+ * Round 36, the still as the main picture ("plate"): its brightest contribution (sRGB luma, before the
+ * LED cap). Bright enough to carry the frame, well under the lyric ink, and all of it leaves the
+ * words' box like the texture does.
+ */
+export const PLATE_LUMA_CAP = 0.55;
+/** How much of the plate is the still's own colour; the rest is its tones in the look's primary and accent. */
+export const PLATE_OWN_COLOUR = 0.5;
+/** The plate's tones are lifted by this before the cap: a generated still is usually darker than a stage picture. */
+export const PLATE_GAIN = 1.2;
+/**
+ * The plate leaves the words' box completely, like the texture, but comes back over this distance
+ * (fractions of the frame's height, rounded corners): a soft dark around the words, not a rectangle.
+ */
+export const PLATE_FEATHER = 0.22;
+/** The scene's own light where the plate shows: its shapes ride on the picture instead of covering it. */
+export const PLATE_SCENE = 0.8;
+/** A change of 底紋 / 主畫面 on the live stage eases over this long (s). */
+export const PLATE_EASE_SECONDS = 0.6;
 /** Below this opacity the still is not drawn at all (the frame is the scene's own). */
 export const BACKGROUND_MIN_AMOUNT = 0.01;
 /** Lyric clearance: time constants (s) of the attack and the release, like the scene's koMask. */
@@ -75,8 +98,11 @@ export function stageBackgrounds(project: { assets?: unknown } | null | undefine
   return out;
 }
 
-/** Every generated still with its file and on/off state: part of the render caches' keys (key still, style frames). */
-export function backgroundsKey(project: { assets?: unknown } | null | undefined): string {
+/**
+ * Every generated still with its file and on/off state, whether the still is the main picture, and
+ * whether 後製 is off: part of the render caches' keys (key still, style frames).
+ */
+export function backgroundsKey(project: { assets?: unknown; output?: { backdrop?: unknown; finish?: unknown } | null } | null | undefined): string {
   const list: unknown[] = project && Array.isArray(project.assets) ? project.assets : [];
   const parts: string[] = [];
   for (const raw of list) {
@@ -85,7 +111,8 @@ export function backgroundsKey(project: { assets?: unknown } | null | undefined)
     if (typeof a.id !== "string" || !isAiStill(a)) continue;
     parts.push(`${a.id}:${typeof a.file === "string" ? a.file : ""}:${a.stageOff === true ? 0 : 1}`);
   }
-  return parts.join(",");
+  const output = project?.output;
+  return `${parts.join(",")}${output?.backdrop === "plate" ? "|plate" : ""}${output?.finish === false ? "|plain" : ""}`;
 }
 
 /** Which of n stills a section shows (-1 when there are none): the song's sections split into n runs. */
@@ -336,6 +363,8 @@ export interface BackgroundFrame {
   progress: number | null;
   /** the console's 畫面強度 (live; the export passes 1): above 1 does not brighten the still */
   master: number;
+  /** round 36: 0..1 how much the still is the main picture (0 = the dim texture); absent = 0 */
+  plate?: number;
   color: (hex: string) => RGB;
 }
 
@@ -345,6 +374,14 @@ export function backgroundAmount(state: BackgroundState, f: Pick<BackgroundFrame
   const light = sceneLight(f.current.scene, tween ? f.previous!.scene : null, tween ? f.progress : null);
   const master = Number.isFinite(f.master) ? clamp01(f.master) : 1;
   return light * smooth(state.fade.level) * master;
+}
+
+/** One live frame of the 底紋 / 主畫面 choice: eased, so a change in the panel never steps the picture. dt <= 0 settles at once. */
+export function stepPlate(prev: number | null, target: boolean, dt: number): number {
+  const goal = target ? 1 : 0;
+  if (prev == null || !(dt > 0) || !Number.isFinite(prev)) return goal;
+  const next = goal + (prev - goal) * Math.exp(-dt / (PLATE_EASE_SECONDS / 3));
+  return Math.abs(next - goal) < 0.002 ? goal : clamp01(next);
 }
 
 /** The tint: the look's primary and accent, tweened from the outgoing look's across a transition. */
@@ -382,5 +419,6 @@ export function backgroundDraw(asset: Asset, pixels: MediaPixels, aspect: number
     lyricBox: clear.box,
     lyricAmount: clear.amount,
     amount,
+    plate: clamp01(Number.isFinite(f.plate) ? (f.plate as number) : 0),
   };
 }

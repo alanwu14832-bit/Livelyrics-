@@ -15,13 +15,13 @@ import { StageRenderer, type BackgroundDraw, type GridReadback, type MediaDraw, 
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { placementBox, writingModeFor } from "@/lib/stage/lyrics/layout";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo, type MediaLayerState } from "@/lib/stage/media/model";
-import { backgroundDraw, backgroundsCanShow, heldBackgrounds, initialLiveBackground, motionDuration, motionSeam, motionTime, shouldMeasure, stageBackgrounds, stepLiveBackground, type Box, type LiveBackground } from "@/lib/stage/media/background";
+import { backgroundDraw, backgroundsCanShow, heldBackgrounds, initialLiveBackground, motionDuration, motionSeam, motionTime, shouldMeasure, stageBackgrounds, stepLiveBackground, stepPlate, type Box, type LiveBackground } from "@/lib/stage/media/background";
 import { stageMotionOf } from "@/lib/ai-background";
 import { finishBetween, finishEnabled, type FinishDraw } from "@/lib/stage/finish";
 import type { MediaPixels } from "@/lib/stage/media/draw";
 import { MotionBlend } from "./MotionBlend";
 import { isVideoAsset, mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
-import { DEFAULT_OUTPUT, outputAspect, renderSize } from "@/lib/output";
+import { backdropIsPlate, DEFAULT_OUTPUT, outputAspect, renderSize } from "@/lib/output";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
 import { stageTime, type StageState, type StageStore } from "@/lib/stage/protocol";
 import { clamp, lyricLookAt, resolveLineDesign, resolveLook, type StageLook } from "@/lib/stage/resolve";
@@ -418,8 +418,12 @@ export class StageEngine {
       progress: df.transition ? df.transition.progress : null,
       master: this.masterIntensity,
       color: (hex) => this.color(hex),
+      plate: (this.plateAmt = stepPlate(this.plateAmt, backdropIsPlate(project.output), dt)),
     });
   }
+
+  /** Round 36: how much the still is the main picture, eased across a change of the song's setting. */
+  private plateAmt: number | null = null;
 
   /**
    * The pixels of the still on screen: its motion clip where it has one (looping on the scene clock,

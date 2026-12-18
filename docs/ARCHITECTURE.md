@@ -2603,6 +2603,68 @@ finish to every frame of the stage, the preview and the export; it costs nothing
 - **Not measured.** Frame-rate cost on a real GPU (the container renders on SwiftShader). The effect is
   deliberately restrained: it does not turn flat vector shapes into textured material by itself.
 
+### Round 36: AI 背景圖 as the main picture (主畫面), and 請設計師挑一張
+
+Round 30 to 35 kept a generated still as a dim texture: only its tones, re-inked in the look's colours,
+capped at luma 0.16. That is safe, and it cannot carry a frame. Round 36 lets a song choose the other
+role: the still is the main picture outside the words' box, and the procedural scene rides on it.
+
+- **The choice.** `ProjectOutput.backdrop` (`"plate"`; absent = the texture, so nothing changes for an
+  existing song). PATCHed through `output` (`backdrop: "texture" | "plate"`), spelled out by
+  `outputPatchOf` like `finish`. 「背景圖在舞台上的份量」 in the AI 背景圖 panel
+  (`src/components/process/BackdropRole.tsx`). `/stage-lab?plate=1|0` overrides it for frames.
+- **Compose** (`behindScene` in `src/lib/stage/scenes/media.ts`, `uBackgroundPlate` 0..1): the still's own
+  tones × `PLATE_GAIN`, half its own colour and half the look's (`PLATE_OWN_COLOUR`; primary in the mids,
+  accent in the lights), capped at `PLATE_LUMA_CAP` (0.55 before the LED cap). The scene is dimmed to
+  `PLATE_SCENE` where the plate shows; a scene pixel darker than the plate is lifted to the plate's luma
+  and never past it (the texture's monotonic rule). Known limit: the scene has no alpha, so the dark
+  parts of a scene shape let the plate through.
+- **The words.** Nothing of the plate inside the words' box (the same box and attack as the texture), then
+  back over `PLATE_FEATHER` (0.22 of the frame's height, measured as a rounded distance), so the dark
+  around the words is not a rectangle. The type pass's own guarantee and the LED safety pass are unchanged
+  and still run after it.
+- **Gate, choice by section, fades, motion clip, clearance timing**: the texture's (`background.ts`). The
+  live stage eases a change of the setting (`stepPlate`, `PLATE_EASE_SECONDS`); the export uses the stored
+  value. `backgroundsKey` carries the choice (and the 後製 switch), so key stills and style frames re-render.
+- **What is asked for.** `backgroundPrompt(…, { plate: true })`: a complete low-key picture with depth in the
+  look's three colours, and a calm, darker, low-detail place where the words sit (`plateComposition`),
+  instead of a near-black ground with a few light shapes. The privacy and safety lines are shared.
+- **Who draws it.** For a plate Gemini starts from `PLATE_IMAGE_MODELS`: `gemini-nano-banana-3` (GA
+  2026-12-08), then the two same-tier models. Per 1K still the price is the same ($0.0336); its input is
+  $1.50 per million tokens instead of $0.25 and its thinking is billed, so it is sent `MINIMAL` like the
+  others. Its default output is JPEG (the provider already sniffs the bytes) and thought parts may carry
+  images (already skipped). Facts from Google's model, pricing and image-generation pages, read
+  2026-12-18; no live call was made. The texture keeps the cheapest model. Quota and the one-image-per-press
+  rule are unchanged.
+- **Checks.** `background-words.test.ts` runs the plate branch of the real GLSL on the CPU (nothing inside
+  the padded box over any still, legibility.cjs's behind-the-words metric over the busiest still, the cap,
+  the rounded falloff, monotonic over the scene); `background.test.ts`, `output.test.ts`,
+  `ai-background-provider.test.ts`, `ai-background.test.ts` cover the steps, the setting, the model order
+  and the prompt; `scripts/e2e-plate.cjs` runs the panel, the two requests and the stage in a browser.
+- **請設計師挑一張** (advisory). With two or more kept stills and a Claude key, the panel offers one Claude
+  call that looks at the kept stills and answers `{ best, verdicts: [{ id, keep, note }], summary }`
+  (`POST /api/projects/[id]/ai-backgrounds/pick`, `maxDuration` 150; job
+  `src/lib/server/ai-background-pick.ts`, prompt and strict parser
+  `src/lib/server/designer/background-pick.ts`, state `ai-background-pick-state.ts` stored as
+  `aiBackgroundPick`, UI `src/components/process/DesignerPick.tsx`).
+  - Nothing is switched and no image is generated: it does not touch the image quota. 「只用推薦的這張」 uses
+    the existing 用在舞台 switches and is reversible.
+  - Gate: 看成品's (a Claude key, `LIVELYRICS_VISUAL_REVIEW` not off), same-site POST, a plan, not
+    processing, no still being generated, a self-expiring lease. Refusals are 409; a Claude failure is 502
+    and stores nothing.
+  - Sent: the stills' stored bytes under their asset ids (a still over 3.5 MB or of another type is skipped
+    and named), and a summary of the plan's key visual (concept, mood, motifs, palette, canvas shape) with
+    the song's own words taken out (`privateWords`: title, artist, band, album, lyric lines and phrases,
+    quoted lyric words). It is told whether the stills are the dim texture or the main picture
+    (`PickBrief.plate`). Never the lyrics.
+  - The answer is stale once the set of kept stills (ids and files) differs from the one it was about
+    (`pickIsCurrent`); a stale answer is not shown as current.
+  - `scripts/e2e-designer-pick.cjs` (against `claude-stub.cjs` and `image-stub.cjs`) and
+    `ai-background-pick.test.ts`. No real Claude answer has been seen.
+- **Not verified.** No real generated picture has been seen in either role: the frames were judged with
+  procedural stand-ins and the stub's busy still. The plate's numbers (cap, colour mix, scene dim) are a
+  first setting to revisit once real stills exist.
+
 ## Modules
 
 ### SERVER — `src/lib/server/**` (except `designer/`), `src/lib/lyrics/**`, `src/app/api/**`

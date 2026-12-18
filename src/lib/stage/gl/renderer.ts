@@ -144,6 +144,8 @@ export interface BackgroundDraw extends Pick<MediaLayerDraw, "key" | "source" | 
   lyricAmount: number;
   /** 0..1 the still's opacity (blackout look, master intensity, fades); below 0.01 it is not drawn */
   amount: number;
+  /** round 36: 0..1 how much the still is the main picture (0 = the dim texture) */
+  plate?: number;
 }
 
 /** LED 安全模式 (phase 3): the final safety pass of the frame (see src/lib/stage/scenes/safety.ts). */
@@ -1745,6 +1747,7 @@ export class StageRenderer {
       f4("uTypeBox", ...background.lyricBox);
       f1("uTypeAmt", background.lyricAmount);
       f1("uBackgroundAmt", Math.min(1, Math.max(0, background.amount)));
+      f1("uBackgroundPlate", Math.min(1, Math.max(0, background.plate ?? 0)));
     }
     if (media) {
       f1("uTime", media.time);
