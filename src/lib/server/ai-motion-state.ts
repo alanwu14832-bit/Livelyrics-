@@ -26,6 +26,8 @@ export interface MotionPending {
   /** the provider's interaction (absent while the start request is still out) */
   interaction?: string;
   model?: string;
+  /** round 37: the accepted request carried the still as the last frame too (the clip is a seamless loop) */
+  loop?: boolean;
   lease?: MotionLease;
 }
 
@@ -64,6 +66,7 @@ export function restoreMotionState(project: Project, raw: unknown): void {
       const model = text(p.model, 64);
       if (interaction) pending.interaction = interaction;
       if (model) pending.model = model;
+      if (p.loop === true) pending.loop = true;
       const lease = p.lease as Partial<MotionLease> | undefined;
       const leaseId = text(lease?.id, 64);
       const until = time(lease?.until);

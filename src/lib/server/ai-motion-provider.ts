@@ -1,9 +1,9 @@
 // AI 背景圖's motion clip (round 33): one short video made from a generated still, by Google's
 // Gemini Omni through the Interactions API, over plain fetch.
 //
-//   POST /v1beta/interactions   { model, input: [image, text], generation_config.video_config.task
-//                                 "image_to_video", response_format { type "video", aspect_ratio,
-//                                 resolution, duration }, background: true }
+//   POST /v1beta/interactions   { model, input: [image, (image,) text], generation_config.
+//                                 video_config.task "image_to_video", response_format { type "video",
+//                                 aspect_ratio, resolution, duration }, background: true }
 //   GET  /v1beta/interactions/{id}   until `status` is completed / failed / cancelled / incomplete
 //
 // A clip takes longer to make than a request may run here (a route has 300 s), so the generation is
@@ -11,6 +11,14 @@
 // execution for 「standard Gemini models」 without naming the video model: when the API refuses the
 // field, the same request is sent again without it and waited for inside this request (`start` then
 // answers `done`). Both paths end in the same place.
+//
+// Round 37, a seamless loop: with `loop` the still is sent twice. Google's reference says of
+// `image_to_video`: 「The first image defines the starting frame, and the optional second image defines
+// the ending frame」 (3 to 10 seconds), and its own Omni skill passes the same image twice for a loop
+// with the sentence LOOP_SENTENCE in the prompt. There is no field that marks the roles: the order
+// does. A model that answers such a request with a 400 is asked once more with the single first
+// frame (a 4xx is not billed), and the clip is then an open-ended one as in round 33; `loop` in the
+// answer says which was made.
 //
 // Billing: video is billed by its output, so a call that produced none (a non-2xx answer, a failed,
 // cancelled or blocked interaction) is not counted; a completed interaction whose clip cannot be used,
@@ -57,7 +65,12 @@ export interface MotionRequest {
   shape: MotionShape;
   /** the still the clip starts from */
   image: { mediaType: string; data: string };
+  /** round 37: also give the still as the last frame, so the clip comes back to it (a seamless loop) */
+  loop?: boolean;
 }
+
+/** What Google's own Omni skill adds to the prompt when the same image is both ends of the clip. */
+export const LOOP_SENTENCE = "Use this image as both the starting frame and the final frame.";
 
 export interface GeneratedClip {
   bytes: Uint8Array;
@@ -70,7 +83,8 @@ export interface GeneratedClip {
   model: string;
 }
 
-export type MotionStart = { kind: "pending"; interaction: string; model: string } | { kind: "done"; clip: GeneratedClip };
+/** `loop`: the request that was accepted carried the still as the last frame too. */
+export type MotionStart = { kind: "pending"; interaction: string; model: string; loop: boolean } | { kind: "done"; clip: GeneratedClip; loop: boolean };
 export type MotionCheck =
   | { kind: "pending" }
   | { kind: "done"; clip: GeneratedClip }
@@ -208,12 +222,14 @@ export function motionProvider(env: Environment = process.env, request: FetchLik
   /** background execution was refused once: this process stops asking for it */
   let background = true;
 
-  const body = (model: string, r: MotionRequest, inBackground: boolean): string =>
+  const body = (model: string, r: MotionRequest, inBackground: boolean, loop: boolean): string =>
     JSON.stringify({
       model,
       input: [
+        // the first image is the starting frame; a second one is the ending frame (the same still: a loop)
         { type: "image", data: r.image.data, mime_type: r.image.mediaType },
-        { type: "text", text: r.prompt },
+        ...(loop ? [{ type: "image", data: r.image.data, mime_type: r.image.mediaType }] : []),
+        { type: "text", text: loop ? `${r.prompt} ${LOOP_SENTENCE}` : r.prompt },
       ],
       generation_config: { video_config: { task: "image_to_video" } },
       response_format: { type: "video", aspect_ratio: ASPECT[r.shape], resolution, duration: `${AI_MOTION_SECONDS}s` },
@@ -307,6 +323,8 @@ export function motionProvider(env: Environment = process.env, request: FetchLik
       const tried: string[] = [];
       for (const model of models) {
         tried.push(model);
+        // round 37: the still as both ends of the clip, until this model refuses the request once
+        let loop = r.loop === true;
         for (;;) {
           const inBackground = background;
           const timeoutMs = inBackground ? startTimeoutMs : waitBudgetMs;
@@ -314,7 +332,7 @@ export function motionProvider(env: Environment = process.env, request: FetchLik
           const signal = AbortSignal.timeout(timeoutMs);
           let response: Response;
           try {
-            response = await request(`${base}/v1beta/interactions`, { method: "POST", headers, body: body(model, r, inBackground), signal, redirect: "error", cache: "no-store" });
+            response = await request(`${base}/v1beta/interactions`, { method: "POST", headers, body: body(model, r, inBackground, loop), signal, redirect: "error", cache: "no-store" });
           } catch (err) {
             const name = err instanceof Error ? err.name : typeof err;
             const code = causeCode(err);
@@ -337,6 +355,12 @@ export function motionProvider(env: Environment = process.env, request: FetchLik
               continue;
             }
             const kind = classify("gemini", failure, false);
+            // the request with two frames was refused as malformed: the single first frame once (nothing was billed)
+            if (loop && (kind === "bad-request" || kind === "optional-field")) {
+              log("warn", "provider-error", { model, status: failure.status, code: failure.code, kind: "no-last-frame", message: redactProviderText(failure.message, key) });
+              loop = false;
+              continue;
+            }
             log("error", "provider-error", { model, status: failure.status, code: failure.code, reason: failure.reasons[0], kind, message: redactProviderText(failure.message, key) });
             if (kind === "model-not-found") break;
             const { status, message } = startFailure(kind, tried);
@@ -348,10 +372,10 @@ export function motionProvider(env: Environment = process.env, request: FetchLik
             throw new AiBackgroundError(502, `${LABEL} 回傳的資料無法解讀，沒有可用的影片。${COUNTED}`, true, model);
           }
           const status = interaction.status ?? (videoOf(interaction) ? "completed" : "unknown");
-          if (status === "completed") return { kind: "done", clip: await clipOf(interaction, model, r.shape) };
+          if (status === "completed") return { kind: "done", clip: await clipOf(interaction, model, r.shape), loop };
           if (RUNNING.has(status) && interaction.id) {
-            log("info", "call", { model, result: "started", status });
-            return { kind: "pending", interaction: interaction.id, model };
+            log("info", "call", { model, result: "started", status, loop });
+            return { kind: "pending", interaction: interaction.id, model, loop };
           }
           if (RUNNING.has(status) || status === "unknown") {
             log("warn", "call", { model, result: "unreadable", status });

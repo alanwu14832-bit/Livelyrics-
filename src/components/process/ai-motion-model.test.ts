@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { AiMotionStatus } from "@/lib/ai-background";
 import type { Asset } from "@/lib/types";
 import { BackgroundRequestError } from "./ai-backgrounds-model";
-import { motionCardState, motionConsent, motionCountsLine, motionVerifiedLine, readMotionResponse, waitedLine } from "./ai-motion-model";
+import { motionCardState, motionConsent, motionCountsLine, motionLoopWord, motionVerifiedLine, readMotionResponse, waitedLine } from "./ai-motion-model";
 
 const still: Asset = { id: "aaaaaaaaaa01", kind: "image", name: "AI 背景圖 1", mimeType: "image/png", file: "aaaaaaaaaa01.png", width: 1376, height: 768, bytes: 10, createdAt: "2026-12-01T00:00:00.000Z", origin: "ai-background" };
 const clip: Asset = { id: "aaaaaaaaaa02", kind: "video", name: "AI 背景圖 1（動態）", mimeType: "video/mp4", file: "aaaaaaaaaa02.mp4", width: 1280, height: 720, bytes: 10, duration: 8, createdAt: "2026-12-01T00:00:00.000Z", origin: "ai-background", motionOf: still.id };
@@ -38,6 +38,11 @@ describe("motion copy", () => {
     const text = motionConsent(status());
     for (const part of ["Google Gemini", "8 秒", "720p", "十幾張背景圖", "帳單為準", "逾時或影片不能用也算一次", "1／4", "不含歌詞、歌名與團名"]) expect(text).toContain(part);
     expect(motionConsent(status({ resolution: "360p" }))).toContain("五、六張背景圖");
+    // round 37: the still is both ends of the clip, and what happens when the model takes one frame only
+    expect(text).toContain("第一格和最後一格");
+    expect(text).toContain("循環點會淡回原圖");
+    expect(motionLoopWord({ motionLoop: true })).toBe("無縫循環");
+    expect(motionLoopWord({})).toBe("循環點淡回原圖");
     expect(motionCountsLine(status({ calls: 3 }))).toBe("動態背景：這首歌已用 3／4 次");
   });
 

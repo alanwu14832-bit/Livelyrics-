@@ -34,7 +34,7 @@ Stack: Next.js 16 (webpack), React 19, TypeScript, zod v4, WebGL (GLSL), vitest,
   `VenueSpec` file; mark every number sourced or estimated.
 - Paid, optional additions (each switches itself off without its key): AI 背景圖 (round 30, generated
   background stills, `src/lib/server/ai-background-*.ts`; round 32, the band's pictures as style references; round 33, a still becomes a looping clip through Gemini's
-  video model, `src/lib/server/ai-motion-*.ts`) and 看成品 (round 31, Claude looks at real frames the
+  video model, `src/lib/server/ai-motion-*.ts`; round 37, the still is both ends of the clip, so the loop has no seam) and 看成品 (round 31, Claude looks at real frames the
   browser rendered and may correct its program once, `src/lib/server/visual-review.ts`).
 
 ## Hard rules (do not break)

@@ -465,7 +465,7 @@ export class OfflineStage {
     const duration = motionDuration(clip, this.media.duration(clip));
     if (!(duration > 0)) return stillPixels;
     const at = motionTime(t, duration);
-    return this.motionBlend.compose(await this.media.frame(clip, at), stillPixels, motionSeam(at, duration));
+    return this.motionBlend.compose(await this.media.frame(clip, at), stillPixels, motionSeam(at, duration, clip.motionLoop === true));
   }
 
   /** AI 背景圖: one frame of the still's fade and the words' clearance (src/lib/stage/media/background.ts). */

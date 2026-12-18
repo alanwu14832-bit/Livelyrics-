@@ -23,7 +23,7 @@ import { promises as fs } from "node:fs";
 import { AI_MOTION_SECONDS, aiBackgroundShape, isAiMotion, isAiStill, MAX_AI_BACKGROUND_BYTES, MAX_AI_MOTION_CALLS, type AiBackgroundShape, type AiMotionStatus } from "@/lib/ai-background";
 import { MAX_ASSETS_PER_PROJECT } from "@/lib/assets";
 import { aiStills } from "@/lib/console/ai-backgrounds";
-import { outputAspect } from "@/lib/output";
+import { backdropIsPlate, outputAspect } from "@/lib/output";
 import type { Asset, Project } from "@/lib/types";
 import { disabledMessage, type AiBackgroundAccess } from "./ai-background-access";
 import { liveProcessing, STALE_MESSAGE } from "./ai-background-job";
@@ -134,13 +134,13 @@ async function endPending(id: string, pendingId: string, message: string, refund
 }
 
 /** Release this request's lease on the pending clip (it is still being made). */
-async function releaseLease(id: string, pendingId: string, leaseId: string, patch: { interaction?: string; model?: string } = {}): Promise<Project | null> {
+async function releaseLease(id: string, pendingId: string, leaseId: string, patch: { interaction?: string; model?: string; loop?: boolean } = {}): Promise<Project | null> {
   try {
     return await updateProject(id, (current) => {
       const state = readMotionState(current);
       const p = state.pending;
       if (p?.id !== pendingId || p.lease?.id !== leaseId) throw NO_CHANGE;
-      const next = { id: p.id, still: p.still, startedAt: p.startedAt, ...(p.interaction ? { interaction: p.interaction } : {}), ...(p.model ? { model: p.model } : {}), ...patch };
+      const next = { id: p.id, still: p.still, startedAt: p.startedAt, ...(p.interaction ? { interaction: p.interaction } : {}), ...(p.model ? { model: p.model } : {}), ...(p.loop ? { loop: true } : {}), ...patch };
       writeMotionState(current, { ...state, pending: next });
     });
   } catch (err) {
@@ -159,12 +159,12 @@ function clipName(project: Project, still: Asset): string {
 }
 
 /** Store the finished clip as the motion of its still, replacing an older clip; the same write clears `pending`. */
-async function saveClip(project: Project, pendingId: string, stillId: string, clip: GeneratedClip): Promise<MotionResult> {
+async function saveClip(project: Project, pendingId: string, stillId: string, clip: GeneratedClip, loop = false): Promise<MotionResult> {
   const still = project.assets.find((a) => a.id === stillId);
   if (!still) throw new HttpError(409, `這張背景圖已經被刪除，動態背景沒有存下來。${COUNTED}`);
   const taken = await takenAssetIds(project.bandId);
   for (const a of [...project.assets, ...(project.moodboard ?? []), ...(project.collected ?? [])]) taken.add(a.id);
-  const asset = buildGeneratedMotionAsset(clip.bytes, clip.fileName, { name: clipName(project, still), width: clip.width, height: clip.height, duration: clip.duration }, taken, stillId);
+  const asset = buildGeneratedMotionAsset(clip.bytes, clip.fileName, { name: clipName(project, still), width: clip.width, height: clip.height, duration: clip.duration }, taken, stillId, loop);
   let replaced: Asset[] = [];
   const beforeAdd = (current: Project) => {
     const state = readMotionState(current);
@@ -256,7 +256,8 @@ export async function startMotion(id: string, body: { still?: unknown; expectCal
 
   let started;
   try {
-    started = await provider.start({ prompt: motionPrompt(index, shape), shape, image });
+    // round 37: the still as both the first and the last frame (a seamless loop); round 36: a plate's own words
+    started = await provider.start({ prompt: motionPrompt(index, shape, { loop: true, plate: backdropIsPlate(project.output) }), shape, image, loop: true });
   } catch (err) {
     const billed = !(err instanceof AiBackgroundError) || err.billed;
     const message = err instanceof AiBackgroundError ? err.message : `動態背景的生成沒有完成。${COUNTED}`;
@@ -268,13 +269,13 @@ export async function startMotion(id: string, body: { still?: unknown; expectCal
   }
 
   if (started.kind === "pending") {
-    const saved = await releaseLease(id, pendingId, leaseId, { interaction: started.interaction, model: started.model });
-    log(id, "started", { model: started.model, calls: counted });
+    const saved = await releaseLease(id, pendingId, leaseId, { interaction: started.interaction, model: started.model, ...(started.loop ? { loop: true } : {}) });
+    log(id, "started", { model: started.model, calls: counted, loop: started.loop ? "yes" : "no" });
     // the still was deleted while the provider answered: nothing is pending any more
     return { project: saved ?? project };
   }
   try {
-    const result = await saveClip(project, pendingId, stillId, started.clip);
+    const result = await saveClip(project, pendingId, stillId, started.clip, started.loop);
     log(id, "saved", { model: started.clip.model, calls: counted });
     return result;
   } catch (err) {
@@ -339,7 +340,7 @@ export async function checkMotion(id: string, provider: MotionProvider): Promise
     return { project: saved ?? project };
   }
   try {
-    const stored = await saveClip(project, pending.id, pending.still, result.clip);
+    const stored = await saveClip(project, pending.id, pending.still, result.clip, pending.loop === true);
     log(id, "saved", { model: result.clip.model, calls: readMotionState(stored.project).calls });
     return stored;
   } catch (err) {

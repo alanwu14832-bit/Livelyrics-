@@ -138,7 +138,11 @@ export function coerceAssets(raw: unknown): Asset[] {
       asset.origin = "ai-background";
       if (a.stageOff === true) asset.stageOff = true;
       // round 33: a generated motion clip names the still it animates
-      if (typeof a.motionOf === "string" && a.motionOf && a.motionOf.length <= 64 && kind === "video") asset.motionOf = a.motionOf;
+      if (typeof a.motionOf === "string" && a.motionOf && a.motionOf.length <= 64 && kind === "video") {
+        asset.motionOf = a.motionOf;
+        // round 37: the clip ends on its still (first and last frame given)
+        if (a.motionLoop === true) asset.motionLoop = true;
+      }
     }
     seen.add(a.id);
     out.push(asset);

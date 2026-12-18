@@ -2665,6 +2665,44 @@ role: the still is the main picture outside the words' box, and the procedural s
   procedural stand-ins and the stub's busy still. The plate's numbers (cap, colour mix, scene dim) are a
   first setting to revisit once real stills exist.
 
+### Round 37: a seamless loop for 動態背景 (the still as the first and the last frame)
+
+Round 33's clip starts on its still and ends wherever the model leaves it; the stage hides the jump by
+dissolving to the still for 0.6 s on each side of the loop point, which reads as the picture breathing
+out every eight seconds. Round 37 asks the model to come back to the still by itself.
+
+- **The request** (`src/lib/server/ai-motion-provider.ts`): with `loop` the still is in `input` twice.
+  Google's reference for `image_to_video`: 「The first image defines the starting frame, and the optional
+  second image defines the ending frame」, 3 to 10 seconds (ours: 8). There is no field for the roles; the
+  order sets them. Google's own Omni skill passes the same image twice for a loop and adds
+  `LOOP_SENTENCE` to the prompt, so the provider does the same. Read on 2026-12-18 from Google's Omni,
+  Interactions and pricing pages and its `gemini-skills` repository; no live call was made.
+- **Fallback.** A 400 that classifies as a malformed request is answered once with the single first
+  frame and the plain prompt (a 4xx is not billed, so nothing is counted for the refusal). The start's
+  answer says which request was accepted (`MotionStart.loop`).
+- **What is stored.** `MotionPending.loop` while the clip is made, then `Asset.motionLoop` on the clip
+  (server-set like `motionOf`: `coerceAssets` keeps it only on a generated clip, a PATCH can neither set
+  nor clear it).
+- **On stage.** `motionSeam(time, duration, loop)`: a looping clip dissolves through its still for
+  `MOTION_LOOP_SEAM_SECONDS` (0.25) instead of `MOTION_SEAM_SECONDS` (0.6). The short dissolve stays:
+  a model's "same frame" and a video codec's are not the stored still to the pixel. Live stage and
+  export share it; at the loop point the export frame is still exactly the still.
+- **The prompt** (`motionPrompt(index, shape, { loop, plate })`): for a loop, cyclic movement that eases
+  back to where it began; for a round 36 plate, the words' zone is described as calm rather than as
+  near-black and empty. No control strings (Google warns against `<FIRST_FRAME>` and the like).
+- **Price.** Unchanged: video is billed by its seconds of output ($0.07 per second at 720p, $0.023 at
+  360p, Gemini price list). The second image is a few input tokens.
+- **Panel.** The confirmation says the still is both ends of the clip and what happens when the model
+  takes one frame only; each clip's row says 「無縫循環」 or 「循環點淡回原圖」
+  (`data-ai-motion-loop`). A clip made before this round is the second kind until it is made again.
+- **Checks.** `ai-motion.test.ts` (the two-frame body, the one-time fallback and what is not retried, the
+  prompt, the pending record, the asset marker and its guards, the seam), `scripts/e2e-ai-motion.cjs`
+  (33 checks: the stub receives the same still twice; a refused two-frame request is retried once and
+  counted once).
+- **Not verified.** Whether a real clip returns to the still cleanly, and how good the movement is with
+  both ends pinned. Background execution is still undocumented for this model; the round 33 fallback
+  (waiting inside the request) covers it.
+
 ## Modules
 
 ### SERVER — `src/lib/server/**` (except `designer/`), `src/lib/lyrics/**`, `src/app/api/**`

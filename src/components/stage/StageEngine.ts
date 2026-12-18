@@ -440,7 +440,7 @@ export class StageEngine {
     const duration = motionDuration(clip, this.media.duration(clip));
     const at = motionTime(this.clock, duration);
     const clipPixels = this.media.frame(clip, now, { wanted: at, playing: !this.sceneFrozen });
-    const pixels = this.motionBlend.compose(clipPixels, stillPixels, motionSeam(at, duration));
+    const pixels = this.motionBlend.compose(clipPixels, stillPixels, motionSeam(at, duration, clip.motionLoop === true));
     this.motionDrew = pixels === stillPixels ? "still" : "clip";
     return pixels;
   }

@@ -25,13 +25,13 @@ import {
 import { stageAssets } from "@/lib/asset-scope";
 import { coerceAssets } from "@/lib/assets";
 import { aiStills } from "@/lib/console/ai-backgrounds";
-import { backgroundsKey, MOTION_SEAM_SECONDS, motionDuration, motionSeam, motionTime } from "@/lib/stage/media/background";
+import { backgroundsKey, MOTION_LOOP_SEAM_SECONDS, MOTION_SEAM_SECONDS, motionDuration, motionSeam, motionTime } from "@/lib/stage/media/background";
 import type { Asset, Project } from "@/lib/types";
 import { generateOneBackground } from "./ai-background-job";
 import { AiBackgroundError, type BackgroundProvider } from "./ai-background-provider";
 import { keptBackgrounds } from "./ai-background-state";
 import { checkMotion, CHECK_LEASE_MS, MOTION_GIVE_UP_MS, motionShapeOf, START_LEASE_MS, startMotion } from "./ai-motion-job";
-import { DEFAULT_MOTION_MODELS, motionModels, motionProvider, motionResolution, MotionRetryError, type GeneratedClip, type MotionProvider } from "./ai-motion-provider";
+import { DEFAULT_MOTION_MODELS, LOOP_SENTENCE, motionModels, motionProvider, motionResolution, MotionRetryError, type GeneratedClip, type MotionProvider } from "./ai-motion-provider";
 import { readMotionState, restoreMotionState, writeMotionState } from "./ai-motion-state";
 import { clipInfo } from "./clip-info";
 import { motionPrompt } from "./designer/motion-prompt";
@@ -116,7 +116,7 @@ const clip = (bytes: Uint8Array = MP4, over: Partial<GeneratedClip> = {}): Gener
 function fakeProvider(over: Partial<MotionProvider> = {}): MotionProvider & { start: ReturnType<typeof vi.fn>; check: ReturnType<typeof vi.fn> } {
   return {
     name: "gemini",
-    start: vi.fn(async () => ({ kind: "pending" as const, interaction: "v1_abc", model: "stub-video" })),
+    start: vi.fn(async () => ({ kind: "pending" as const, interaction: "v1_abc", model: "stub-video", loop: false })),
     check: vi.fn(async () => ({ kind: "done" as const, clip: clip() })),
     ...over,
   } as MotionProvider & { start: ReturnType<typeof vi.fn>; check: ReturnType<typeof vi.fn> };
@@ -195,6 +195,25 @@ describe("motion clips in the shared model", () => {
   it("only a server-made video keeps motionOf when a stored list is read", () => {
     const read = coerceAssets([motion, { ...upload, motionOf: still.id }, { ...still, motionOf: still.id }]);
     expect(read.map((a) => a.motionOf)).toEqual([still.id, undefined, undefined]);
+    // round 37: the same for the loop marker (a clip's own, and only `true`)
+    const loops = coerceAssets([{ ...motion, motionLoop: true }, { ...upload, motionLoop: true }, { ...still, motionLoop: true }]);
+    expect(loops.map((a) => a.motionLoop)).toEqual([true, undefined, undefined]);
+    expect(coerceAssets([{ ...motion, motionLoop: "yes" }])[0].motionLoop).toBeUndefined();
+  });
+
+  it("round 37: a clip that ends on its still gets the short dissolve, an open-ended clip the long one", () => {
+    // at the loop point both are the still itself
+    expect(motionSeam(0, 8, true)).toBe(1);
+    expect(motionSeam(8, 8, true)).toBe(1);
+    // a looping clip is all clip sooner after the loop point, and stays so until later before the next
+    expect(motionSeam(MOTION_LOOP_SEAM_SECONDS, 8, true)).toBe(0);
+    expect(motionSeam(MOTION_LOOP_SEAM_SECONDS, 8, false)).toBeGreaterThan(0);
+    expect(motionSeam(8 - MOTION_LOOP_SEAM_SECONDS, 8, true)).toBe(0);
+    for (const t of [0.05, 0.1, 0.2]) expect(motionSeam(t, 8, true)).toBeLessThan(motionSeam(t, 8, false));
+    // never longer than a quarter of a very short clip, and the default is the open-ended clip's
+    expect(motionSeam(0.1, 0.4, true)).toBe(0);
+    expect(motionSeam(0.3, 8)).toBe(motionSeam(0.3, 8, false));
+    expect(MOTION_LOOP_SEAM_SECONDS).toBeLessThan(MOTION_SEAM_SECONDS);
   });
 
   it("loops on a clock and dissolves to the still around the loop point", () => {
@@ -249,6 +268,19 @@ describe("motion prompt", () => {
     expect(text).toContain("the centre and the lower third");
     expect(motionPrompt(0, "portrait")).toContain("the lower half");
     expect(motionPrompt(0, "landscape")).toBe(text);
+  });
+
+  it("round 37: for a loop it says the last frame is the same picture; round 36: a plate's words-zone is calm, not empty", () => {
+    const loop = motionPrompt(0, "landscape", { loop: true });
+    expect(loop).toContain("It is a perfect loop: the last frame is this same picture again");
+    expect(loop).not.toContain("End very close to where it starts");
+    for (const phrase of ["Keep exactly this picture", "camera is locked off", "no flashes", "No text", "no people"]) expect(loop).toContain(phrase);
+    // Google warns against control strings in the text
+    expect(loop).not.toMatch(/<(FIRST|LAST)_FRAME>/i);
+    expect(motionPrompt(0, "landscape", {})).toBe(motionPrompt(0, "landscape"));
+    const plate = motionPrompt(1, "portrait", { plate: true, loop: true });
+    expect(plate).toContain("The calm, darker part of the picture (the lower half of the frame) stays calm");
+    expect(plate).not.toContain("near-black");
   });
 
   it("moves more for the later stills, and clamps an index out of range", () => {
@@ -308,10 +340,56 @@ describe("motion provider: starting a clip", () => {
   const request = { prompt: motionPrompt(0, "landscape"), shape: "landscape" as const, image: { mediaType: "image/png", data: "AAAA" } };
   const provider = (network: ReturnType<typeof stubNetwork>, env: Record<string, string> = {}, options = {}) => motionProvider({ GEMINI_API_KEY: KEY, ...env }, network as unknown as (input: string, init: RequestInit) => Promise<Response>, options)!;
 
+  it("round 37: for a loop the still is both the first and the last frame, with Google's own sentence in the prompt", async () => {
+    const network = stubNetwork(running("v1_loop"));
+    const started = await provider(network).start({ ...request, loop: true });
+    expect(started).toEqual({ kind: "pending", interaction: "v1_loop", model: "gemini-omni-1.2-flash", loop: true });
+    const body = bodyOf(network);
+    expect(body.input).toEqual([
+      { type: "image", data: "AAAA", mime_type: "image/png" },
+      { type: "image", data: "AAAA", mime_type: "image/png" },
+      { type: "text", text: `${request.prompt} ${LOOP_SENTENCE}` },
+    ]);
+    // the task that reads a second image as the ending frame, and a length inside its 3 to 10 seconds
+    expect(body.generation_config).toEqual({ video_config: { task: "image_to_video" } });
+    expect(Number.parseInt(body.response_format.duration, 10)).toBeGreaterThanOrEqual(3);
+    expect(Number.parseInt(body.response_format.duration, 10)).toBeLessThanOrEqual(10);
+    // without `loop` the request is round 33's
+    const plain = stubNetwork(running());
+    await provider(plain).start(request);
+    expect(bodyOf(plain).input).toHaveLength(2);
+    expect(bodyOf(plain).input[1].text).toBe(request.prompt);
+  });
+
+  it("round 37: a model that refuses the two frames is asked once with the first frame alone, unbilled", async () => {
+    const network = stubNetwork(geminiError(400, "INVALID_ARGUMENT", "Request contains an invalid argument."), running("v1_open"));
+    const started = await provider(network).start({ ...request, loop: true });
+    expect(started).toEqual({ kind: "pending", interaction: "v1_open", model: "gemini-omni-1.2-flash", loop: false });
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(bodyOf(network, 0).input).toHaveLength(3);
+    expect(bodyOf(network, 1).input).toEqual([
+      { type: "image", data: "AAAA", mime_type: "image/png" },
+      { type: "text", text: request.prompt },
+    ]);
+    // refused again: the same unbilled failure as before, after exactly two requests
+    const twice = stubNetwork(geminiError(400, "INVALID_ARGUMENT", "Request contains an invalid argument."), geminiError(400, "INVALID_ARGUMENT", "Request contains an invalid argument."));
+    await expect(provider(twice).start({ ...request, loop: true })).rejects.toMatchObject({ billed: false });
+    expect(twice).toHaveBeenCalledTimes(2);
+    // a refusal that is not about the request's shape is not retried: a bad key stays a bad key
+    const key = stubNetwork(geminiError(400, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key."));
+    await expect(provider(key).start({ ...request, loop: true })).rejects.toMatchObject({ billed: false });
+    expect(key).toHaveBeenCalledTimes(1);
+    // a clip made inside the request (no background) keeps the answer's `loop`
+    const waited = stubNetwork(geminiError(400, "INVALID_ARGUMENT", "Background execution is not supported for this model."), completed(MP4));
+    expect(await provider(waited).start({ ...request, loop: true })).toMatchObject({ kind: "done", loop: true });
+    expect(bodyOf(waited, 1).input).toHaveLength(3);
+    expect(bodyOf(waited, 1).background).toBeUndefined();
+  });
+
   it("posts the still and the prompt to the Interactions API in the background, with the key in a header", async () => {
     const network = stubNetwork(running("v1_job"));
     const started = await provider(network).start(request);
-    expect(started).toEqual({ kind: "pending", interaction: "v1_job", model: "gemini-omni-1.2-flash" });
+    expect(started).toEqual({ kind: "pending", interaction: "v1_job", model: "gemini-omni-1.2-flash", loop: false });
     const [url, init] = network.mock.calls[0];
     expect(String(url)).toBe("https://generativelanguage.googleapis.com/v1beta/interactions");
     expect(String(url)).not.toContain(KEY);
@@ -482,7 +560,7 @@ describe("motion job: start, then check", () => {
     const sent = provider.start.mock.calls[0][0];
     expect(sent.shape).toBe("landscape");
     expect(sent.image).toEqual({ mediaType: "image/png", data: Buffer.from(STILL_PNG).toString("base64") });
-    expect(sent.prompt).toBe(motionPrompt(1, "landscape"));
+    expect(sent.prompt).toBe(motionPrompt(1, "landscape", { loop: true, plate: false }));
     for (const word of [input.meta.title, input.meta.artist]) if (word) expect(sent.prompt).not.toContain(word);
 
     const done = await checkMotion(id, provider);
@@ -511,9 +589,32 @@ describe("motion job: start, then check", () => {
     expect((await checkMotion(id, provider)).created).toEqual(expect.any(String));
   });
 
+  it("round 37: asks for a seamless loop, and the saved clip says whether it is one", async () => {
+    const { id, stills } = await songWithStills(3);
+    // the provider accepted the still as both ends of the clip: the pending record and the asset carry it
+    const looping = fakeProvider({ start: vi.fn(async () => ({ kind: "pending" as const, interaction: "v1_loop", model: "stub-video", loop: true })) });
+    const started = await startMotion(id, { still: stills[0], expectCalls: 0 }, looping);
+    const sent = looping.start.mock.calls[0][0] as { loop?: boolean; prompt: string };
+    expect(sent.loop).toBe(true);
+    expect(sent.prompt).toContain("It is a perfect loop");
+    expect(readMotionState(started.project).pending).toMatchObject({ interaction: "v1_loop", loop: true });
+    const done = await checkMotion(id, looping);
+    expect(done.project.assets.find((a) => a.id === done.created)).toMatchObject({ motionOf: stills[0], motionLoop: true });
+    // the provider fell back to the single first frame: an open-ended clip, as in round 33
+    const open = fakeProvider();
+    await startMotion(id, { still: stills[1], expectCalls: 1 }, open);
+    expect(readMotionState((await getProject(id))!).pending?.loop).toBeUndefined();
+    const plain = await checkMotion(id, open);
+    expect(plain.project.assets.find((a) => a.id === plain.created)?.motionLoop).toBeUndefined();
+    // a clip made inside the start request says so too
+    const waited = fakeProvider({ start: vi.fn(async () => ({ kind: "done" as const, clip: clip(), loop: true })) });
+    const now = await startMotion(id, { still: stills[2], expectCalls: 2 }, waited);
+    expect(now.project.assets.find((a) => a.id === now.created)?.motionLoop).toBe(true);
+  });
+
   it("stores the clip at once when the provider had to wait for it inside the start", async () => {
     const { id, stills } = await songWithStills();
-    const provider = fakeProvider({ start: vi.fn(async () => ({ kind: "done" as const, clip: clip(WEBM, { fileName: "motion.webm", width: 1280, height: 720, duration: 8 }) })) });
+    const provider = fakeProvider({ start: vi.fn(async () => ({ kind: "done" as const, clip: clip(WEBM, { fileName: "motion.webm", width: 1280, height: 720, duration: 8 }), loop: false })) });
     const result = await startMotion(id, { still: stills[0], expectCalls: 0 }, provider);
     const asset = result.project.assets.find((a) => a.id === result.created)!;
     expect(asset).toMatchObject({ mimeType: "video/webm", motionOf: stills[0], duration: 8 });
@@ -815,6 +916,21 @@ describe("motion clips in the asset routes", () => {
     const res = await patchAsset(new Request(`http://localhost/api/projects/${id}/assets/${assetId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), assetCtx(id, assetId));
     return { status: res.status, body: (await res.json()) as { asset: Asset; assets: Asset[]; error?: string } };
   };
+
+  it("round 37: only the server says a clip is a seamless loop; a PATCH can neither set nor clear it", async () => {
+    const { id, stills } = await songWithStills(2);
+    const looping = fakeProvider({ start: vi.fn(async () => ({ kind: "pending" as const, interaction: "v1_loop", model: "stub-video", loop: true })) });
+    await startMotion(id, { still: stills[0], expectCalls: 0 }, looping);
+    const loopId = (await checkMotion(id, looping)).created!;
+    const kept = await patch(id, loopId, { name: "循環", motionLoop: false, stageOff: true });
+    expect(kept.body.asset).toMatchObject({ name: "循環", motionLoop: true, stageOff: true });
+    const open = fakeProvider();
+    await startMotion(id, { still: stills[1], expectCalls: 1 }, open);
+    const openId = (await checkMotion(id, open)).created!;
+    expect((await patch(id, openId, { motionLoop: true })).body.asset.motionLoop).toBeUndefined();
+    // a still is never one
+    expect((await patch(id, stills[0], { motionLoop: true })).body.asset.motionLoop).toBeUndefined();
+  });
 
   it("a clip can be switched off and renamed, and stays the video of its still", async () => {
     const { id, stills } = await songWithStills();

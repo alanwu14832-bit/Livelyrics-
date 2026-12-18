@@ -45,7 +45,7 @@ import {
   writeReferencesPref,
   type ReferenceThumb,
 } from "./ai-backgrounds-model";
-import { motionCardState, motionConsent, motionCountsLine, waitedLine, type MotionCardState } from "./ai-motion-model";
+import { motionCardState, motionConsent, motionCountsLine, motionLoopWord, waitedLine, type MotionCardState } from "./ai-motion-model";
 import { useAiMotion } from "./useAiMotion";
 import { DesignerPick, PickCardNote } from "./DesignerPick";
 
@@ -693,8 +693,10 @@ function StillCard({ projectId, asset, busy, onStage, onDelete, motion, motionBu
       </span>
       {motion.kind === "clip" && (
         <span className="flex min-w-0 items-center gap-1 border-t border-separator py-0.5 pr-0.5 pl-3">
-          <label htmlFor={motionId} className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center text-[13px] leading-5 text-label">
+          <label htmlFor={motionId} className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 text-[13px] leading-5 text-label" data-ai-motion-loop={motion.clip.motionLoop === true ? "yes" : "no"}>
             動態
+            {/* round 37: how the clip repeats (a clip made before it, or by a model that took one frame only, dissolves through its still) */}
+            <span className="min-w-0 truncate text-label-2">{motionLoopWord(motion.clip)}</span>
           </label>
           <Switch id={motionId} checked={motion.on} disabled={motionBusy} onChange={(v) => onMotionStage(motion.clip, v)} aria-label={`「${asset.name}」使用動態背景`} />
           <Button

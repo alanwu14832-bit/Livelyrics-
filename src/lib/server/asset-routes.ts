@@ -104,6 +104,8 @@ export function buildGeneratedMotionAsset(
   meta: { width: number; height: number; duration: number; name: string },
   taken: ReadonlySet<string>,
   stillId: string,
+  /** round 37: generated with the still as both the first and the last frame */
+  loop = false,
 ): Asset {
   const type = resolveAssetType(fileName, bytes);
   if (!type.ok) throw new HttpError(415, type.error);
@@ -113,6 +115,7 @@ export function buildGeneratedMotionAsset(
   asset.tags = [AI_BACKGROUND_TAG, AI_MOTION_TAG];
   asset.origin = AI_BACKGROUND_ORIGIN;
   asset.motionOf = stillId;
+  if (loop) asset.motionLoop = true;
   return asset;
 }
 
@@ -258,6 +261,9 @@ export function patchAssetInList(list: Asset[], assetId: string, body: unknown):
     updated.kind = motion ? "video" : "image";
     if (motion) updated.motionOf = current.motionOf;
     else delete updated.motionOf;
+    // round 37: how the clip was made is the server's to say, like motionOf
+    if (motion && current.motionLoop === true) updated.motionLoop = true;
+    else delete updated.motionLoop;
     const labels = motion ? [AI_BACKGROUND_TAG, AI_MOTION_TAG] : [AI_BACKGROUND_TAG];
     updated.tags = [...labels, ...tags.slice(0, MAX_TAGS - labels.length)];
     if (stageOff === true) updated.stageOff = true;
@@ -266,6 +272,7 @@ export function patchAssetInList(list: Asset[], assetId: string, body: unknown):
     delete updated.origin;
     delete updated.stageOff;
     delete updated.motionOf;
+    delete updated.motionLoop;
     if (tags.length) updated.tags = tags;
     else delete updated.tags;
   }
