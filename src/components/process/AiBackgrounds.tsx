@@ -47,6 +47,7 @@ import {
 } from "./ai-backgrounds-model";
 import { motionCardState, motionConsent, motionCountsLine, waitedLine, type MotionCardState } from "./ai-motion-model";
 import { useAiMotion } from "./useAiMotion";
+import { DesignerPick, PickCardNote } from "./DesignerPick";
 
 const POLL_MS = 3000;
 const NEEDS_PASSWORD = "雲端部署需要先設定網站密碼（LIVELYRICS_PASSWORD），才能使用 AI 背景圖。";
@@ -513,6 +514,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets, references
                     setDeleteError("");
                     setConfirmDelete(clip);
                   }}
+                  footer={<PickCardNote pick={status?.pick} assets={assets} assetId={asset.id} />}
                 />
               );
             })}
@@ -536,6 +538,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets, references
             </p>
           )}
         </div>
+        <DesignerPick projectId={projectId} assets={assets} pick={status?.pick} generating={generating} onAnswer={apply} onAssets={onAssets} />
       </div>
 
       <Alert
@@ -617,9 +620,11 @@ interface StillCardProps {
   onMotion: () => void;
   onMotionStage: (clip: Asset, on: boolean) => void;
   onMotionDelete: (clip: Asset) => void;
+  /** a last row under the card's controls (「請設計師挑一張」: the designer's note on this still) */
+  footer?: React.ReactNode;
 }
 
-function StillCard({ projectId, asset, busy, onStage, onDelete, motion, motionBusy, starting, now, onMotion, onMotionStage, onMotionDelete }: StillCardProps) {
+function StillCard({ projectId, asset, busy, onStage, onDelete, motion, motionBusy, starting, now, onMotion, onMotionStage, onMotionDelete, footer }: StillCardProps) {
   const switchId = useId();
   const motionId = useId();
   const [failed, setFailed] = useState(false);
@@ -723,6 +728,7 @@ function StillCard({ projectId, asset, busy, onStage, onDelete, motion, motionBu
           </Button>
         </span>
       )}
+      {footer}
     </li>
   );
 }

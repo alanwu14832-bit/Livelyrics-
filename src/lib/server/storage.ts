@@ -40,6 +40,7 @@ import { StorageError } from "./store/errors";
 import { DOC_ID_RE, isValidDocId, newDocId } from "./store/ids";
 import { dataDir } from "./store/local-fs";
 import { isAiMotion, isAiStill } from "@/lib/ai-background";
+import { restorePickState } from "./ai-background-pick-state";
 import { restoreBackgroundState } from "./ai-background-state";
 import { readMotionState, restoreMotionState, writeMotionState } from "./ai-motion-state";
 import { restoreReviewState } from "./visual-review-state";
@@ -222,6 +223,7 @@ export function coerceProject(raw: unknown, id: string, fallbackTime: string): P
   restoreBackgroundState(project, raw.aiBackgroundGeneration);
   restoreReviewState(project, raw.visualReview);
   restoreMotionState(project, raw.aiMotion);
+  restorePickState(project, raw.aiBackgroundPick);
   if (typeof raw.error === "string" && raw.error) project.error = raw.error;
   // projects created before bands existed have no bandId; bandAssets is never stored
   if (typeof raw.bandId === "string" && PROJECT_ID_RE.test(raw.bandId)) project.bandId = raw.bandId;

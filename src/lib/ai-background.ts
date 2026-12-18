@@ -169,6 +169,8 @@ export interface AiBackgroundStatus {
   blocked?: string;
   /** round 32: the configured provider can take reference images (Google Gemini) */
   references?: boolean;
+  /** 「請設計師挑一張」: whether Claude may be asked to choose among the kept stills, and its last answer */
+  pick?: AiBackgroundPickStatus;
 }
 
 export interface AiBackgroundResponse extends AiBackgroundStatus {
@@ -192,6 +194,69 @@ export interface AiBackgroundRequest {
    * showed them). The server sends only ids that are still candidates; absent or empty = text only.
    */
   references?: string[];
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/projects/[id]/ai-backgrounds/pick: 「請設計師挑一張」 (advisory, one Claude call)
+// ---------------------------------------------------------------------------
+
+/** how many kept stills a pick needs */
+export const MIN_PICK_STILLS = 2;
+/** a still as it is stored: larger files are not sent (the server does not rescale images) */
+export const MAX_PICK_IMAGE_BYTES = 3_500_000;
+export const PICK_IMAGE_TYPES: readonly string[] = ["image/jpeg", "image/png", "image/webp"];
+/** the designer's sentences are short: one line under a card, one under the button */
+export const PICK_NOTE_MAX = 40;
+export const PICK_SUMMARY_MAX = 80;
+
+/** What the designer said about one still. */
+export interface AiBackgroundPickVerdict {
+  /** the still's asset id */
+  id: string;
+  /** worth keeping on the stage */
+  keep: boolean;
+  /** 繁中, one short reason (≤ PICK_NOTE_MAX characters) */
+  note: string;
+}
+
+/**
+ * The designer's stored answer. Advisory: nothing is switched by it. `stills` is the set of kept
+ * stills it was made for (ids and files); once the song keeps a different set, the answer is stale
+ * (`pickIsCurrent`).
+ */
+export interface AiBackgroundPick {
+  /** ISO time of the answer */
+  at: string;
+  /** the still that serves the stage best (one of `verdicts`) */
+  best: string;
+  /** one per still that was shown to the designer */
+  verdicts: AiBackgroundPickVerdict[];
+  /** 繁中, one line (≤ PICK_SUMMARY_MAX characters) */
+  summary: string;
+  /** the stills the song kept when it was asked */
+  stills: Array<{ id: string; file: string }>;
+  /** kept stills that could not be shown (a file over MAX_PICK_IMAGE_BYTES, or not JPEG / PNG / WebP) */
+  skipped?: string[];
+}
+
+export interface AiBackgroundPickStatus {
+  /** Claude is connected and the deployment allows it (the same rule as 看成品) */
+  enabled: boolean;
+  /** a pick is running for this song now */
+  running: boolean;
+  /** 繁中: why a press would be refused right now (absent when a press can ask) */
+  blocked?: string;
+  /** the last answer, also when it is stale (the page decides with `pickIsCurrent`) */
+  result?: AiBackgroundPick;
+}
+
+/** The pick was made for exactly the stills the song keeps now (the same ids and files, in any order). */
+export function pickIsCurrent(pick: Pick<AiBackgroundPick, "stills"> | null | undefined, assets: readonly Asset[] | null | undefined): boolean {
+  if (!pick || !Array.isArray(pick.stills)) return false;
+  const kept = (assets ?? []).filter(isAiStill);
+  if (kept.length !== pick.stills.length) return false;
+  const seen = new Set(pick.stills.map((s) => `${s.id}/${s.file}`));
+  return seen.size === kept.length && kept.every((a) => seen.has(`${a.id}/${a.file}`));
 }
 
 // ---------------------------------------------------------------------------
