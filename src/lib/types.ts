@@ -534,6 +534,8 @@ export interface ProjectOutput {
   lyricSafe: LyricSafeArea;
   /** LED 安全模式 (phase 3) */
   safety: OutputSafety;
+  /** 後製 (round 35): false = the song plays without the finish pass (glow, mist, grade); absent = on */
+  finish?: boolean;
 }
 
 export interface Project {

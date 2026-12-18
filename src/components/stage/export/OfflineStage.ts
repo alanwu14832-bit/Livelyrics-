@@ -31,6 +31,7 @@ import { FlashLimiter, LYRIC_INK, gridSize, projectSafety, transformRgb, type Ac
 import { mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
 import { NO_CLEARANCE, backgroundDraw, backgroundsCanShow, initialBackground, motionDuration, motionSeam, motionTime, shouldMeasure, shownBackground, stageBackgrounds, stepBackground, type BackgroundState, type Box } from "@/lib/stage/media/background";
 import { stageMotionOf } from "@/lib/ai-background";
+import { finishBetween, finishEnabled } from "@/lib/stage/finish";
 import { MotionBlend } from "../MotionBlend";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo } from "@/lib/stage/media/model";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
@@ -570,6 +571,7 @@ export class OfflineStage {
       // paced (the preview): the grid comes back through the fenced read, waited for off the main thread
       safety: s.on ? { soften: s.soften, gain: s.gain, alpha: limiter ? null : 1, measure: limiter ? { ...this.grid, sync: !pacer } : null, chain } : null,
       type: typeDraw,
+      finish: finishEnabled(this.project.output) ? this.finishDraw(frame, chain) : null,
     });
     if (!ok) throw new Error(this.rendererError ?? "WebGL 繪製失敗");
     let measured = limiter ? r.lastGrid : null;
@@ -607,6 +609,25 @@ export class OfflineStage {
     const box = this.lyrics.textBounds();
     if (!box) return null;
     return { box, rgb: transformRgb(this.color(frame.lyricLook.lyricColor), this.safety), amount: this.lyricAmt * LYRIC_INK };
+  }
+
+  /**
+   * 後製 (round 35): the finish for this frame. The two looks of a section change meet along its
+   * progress; chain 1 (the background-only picture) has no words, so nothing is cleared for them.
+   */
+  private finishDraw(frame: OfflineSceneFrame, chain: 0 | 1) {
+    const part = (look: StageLook) => ({
+      colorway: [this.color(look.colorway[0]), this.color(look.colorway[1]), this.color(look.colorway[2])] as const,
+      energy: look.section?.energy ?? 0.5,
+    });
+    const lines = this.project.lyrics?.lines ?? [];
+    const line = typeof frame.state.lineIndex === "number" ? lines[frame.state.lineIndex] : undefined;
+    const style = line ? resolveLineDesign(this.project.plan, line.id, frame.lyricLook.lyricStyle, null).style : "hidden";
+    const showing = !!line && !!line.text?.trim() && style !== "hidden";
+    const textBox = this.typeMode ? this.type.textBounds(this.output) : null;
+    const box = mediaLyricBox(textBox, showing, style, frame.lyricLook, this.output.lyricSafe, outputAspect(this.output));
+    const previous = frame.transition && frame.previous && frame.previousLook ? part(frame.previousLook) : null;
+    return finishBetween(part(frame.look), previous, frame.transition ? frame.transition.progress : null, { box, amount: chain === 1 ? 0 : this.lyricAmt, typeLayer: this.typeMode });
   }
 
   private slotDraw(slot: SceneSlot, audio: StageAudioFrame, t: number, beatIndex: number): SceneDraw {

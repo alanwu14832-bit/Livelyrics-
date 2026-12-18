@@ -297,6 +297,7 @@ const OutputPatchSchema = z.object({
   preset: z.string().max(32).optional(),
   lyricSafe: z.object({ top: Fraction.optional(), right: Fraction.optional(), bottom: Fraction.optional(), left: Fraction.optional() }).optional(),
   safety: SafetyPatchSchema.optional(),
+  finish: z.boolean().optional(),
 });
 
 /** Apply a PATCH `output` object on top of the current canvas. */

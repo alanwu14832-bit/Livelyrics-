@@ -17,6 +17,7 @@ import { placementBox, writingModeFor } from "@/lib/stage/lyrics/layout";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo, type MediaLayerState } from "@/lib/stage/media/model";
 import { backgroundDraw, backgroundsCanShow, heldBackgrounds, initialLiveBackground, motionDuration, motionSeam, motionTime, shouldMeasure, stageBackgrounds, stepLiveBackground, type Box, type LiveBackground } from "@/lib/stage/media/background";
 import { stageMotionOf } from "@/lib/ai-background";
+import { finishBetween, finishEnabled, type FinishDraw } from "@/lib/stage/finish";
 import type { MediaPixels } from "@/lib/stage/media/draw";
 import { MotionBlend } from "./MotionBlend";
 import { isVideoAsset, mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
@@ -552,6 +553,7 @@ export class StageEngine {
     this.renderer.prewarm([...new Set<SceneId>([...planScenes, "gradient", ...SCENE_IDS])]);
     // LED 安全模式 is on by default: its passes go first (a safe frame needs them)
     this.renderer.prewarmSafety();
+    if (finishEnabled(project?.output)) this.renderer.prewarmFinish();
   }
 
   private adapt(now: number, dt: number) {
@@ -598,6 +600,24 @@ export class StageEngine {
     return mediaLayerDraw(layer, t, beat, src, outputAspect(this.output), (hex) => this.color(hex));
   }
 
+  /** 後製 (round 35): the finish for this frame, from the looks on screen and where the words are. */
+  private finishDraw(df: { current: SceneSlot; previous: SceneSlot | null; transition: { progress: number } | null }, look: StageLook, lyricLook: StageLook, dt: number): FinishDraw {
+    // the section's energy is eased, so a cut between sections does not step the light
+    const energy = look.section?.energy ?? 0.5;
+    this.finishEnergy = this.finishEnergy == null ? energy : this.finishEnergy + (energy - this.finishEnergy) * (dt > 0 ? 1 - Math.exp(-dt / 0.6) : 1);
+    const eased = this.finishEnergy;
+    const part = (target: SceneTarget) => ({
+      colorway: [this.color(target.colorway[0]), this.color(target.colorway[1]), this.color(target.colorway[2])] as const,
+      energy: eased,
+    });
+    const { showing, style } = this.presence;
+    // the type layer knows its words' bounds; the DOM lyrics are given their placement box
+    const textBox = this.typeMode ? this.type.textBounds(this.output) : null;
+    const box = mediaLyricBox(textBox, showing, style, lyricLook, this.output.lyricSafe, outputAspect(this.output));
+    return finishBetween(part(df.current.target), df.transition && df.previous ? part(df.previous.target) : null, df.transition ? df.transition.progress : null, { box, amount: this.lyricAmt, typeLayer: this.typeMode });
+  }
+
+  private finishEnergy: number | null = null;
   private presence: { showing: boolean; style: LyricStyleId } = { showing: false, style: "hidden" };
 
   /** Is a lyric line on screen (not hidden)? Updates the smoothed lyric amount. */
@@ -965,6 +985,7 @@ export class StageEngine {
           background: limiter ? background : null,
           safety: safety.on ? { soften: safety.soften, gain: safety.gain, alpha, measure: limiter ? { ...grid, sync: false } : null } : null,
           type: typeDraw ? { ...typeDraw, relation: pd ? pd.relation : 0 } : null,
+          finish: finishEnabled(project.output) ? this.finishDraw(df, look, lyricLook, dt) : null,
         });
         this.checkProgram(project, look, pd, dt);
         if (!ok) backend = "lost";
@@ -1043,6 +1064,10 @@ export class StageEngine {
       this.root.dataset.stageBackend = backend;
       // diagnostics (e2e): how many media layers the last frame drew, and the LED-safety state
       this.root.dataset.stageMedia = String(this.mediaLayers);
+      // 後製 (round 35): "on" once the finish is drawn, "pending" while its programs compile, "failed" when they
+      // did not (the frame goes out unfinished), "off" when the song turned it off
+      const finishState = r && finishEnabled(project.output) ? r.finishState() : null;
+      this.root.dataset.stageFinish = !finishState ? "off" : finishState === "ready" ? "on" : finishState === "failed" ? "failed" : "pending";
       this.root.dataset.safety = safety.on ? String(Math.round(safety.brightness * 100)) : "off";
       this.root.dataset.transition = df.transition ? `${df.transition.kind}:${df.transition.progress.toFixed(2)}` : "none";
       this.root.dataset.limiter = damping ? "damping" : limiter ? "idle" : "off";
