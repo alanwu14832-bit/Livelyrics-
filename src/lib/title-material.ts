@@ -44,10 +44,13 @@ export function titleMaterialById(id: unknown): TitleMaterial | null {
   return typeof id === "string" ? (TITLE_MATERIALS.find((m) => m.id === id) ?? null) : null;
 }
 
-/** The picture of the glyphs the browser sends, per output shape (the model answers in the same shape). */
+/**
+ * The picture of the glyphs the browser sends, per output shape: the size Gemini answers in at 1K
+ * (the model returns the same shape, and the stage stretches the answer back over the frame).
+ */
 export const TITLE_GLYPH_SIZE: Record<AiBackgroundShape, { width: number; height: number }> = {
-  landscape: { width: 1344, height: 768 },
-  portrait: { width: 768, height: 1344 },
+  landscape: { width: 1376, height: 768 },
+  portrait: { width: 768, height: 1376 },
   square: { width: 1024, height: 1024 },
 };
 /** White letters on black compress to a few tens of kilobytes; anything near this is not that picture. */

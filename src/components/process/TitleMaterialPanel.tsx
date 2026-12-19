@@ -142,7 +142,10 @@ export function TitleMaterialPanel({ project, onProject, ...ctx }: { project: Pr
     api
       .updateProject(project.id, { output: { titleCard: next } })
       .then((saved) => {
-        if (mounted.current) onProject(saved);
+        if (!mounted.current) return;
+        onProject(saved);
+        // whether a material may be bought depends on the card being on: read it again
+        ctx.recheck();
       })
       .catch((err: unknown) => {
         if (mounted.current) setError(errorText(err, "沒有存成功，請再試一次。"));

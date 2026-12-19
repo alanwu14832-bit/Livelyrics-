@@ -13,7 +13,7 @@
 
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
-import { aiBackgroundShape, isTitleMaterial, MAX_AI_BACKGROUND_CALLS, type AiBackgroundShape, type TitleMaterialStatus } from "@/lib/ai-background";
+import { AI_BACKGROUND_PROVIDER_LABEL, aiBackgroundShape, isTitleMaterial, MAX_AI_BACKGROUND_CALLS, type AiBackgroundShape, type TitleMaterialStatus } from "@/lib/ai-background";
 import { MAX_ASSETS_PER_PROJECT } from "@/lib/assets";
 import { outputAspect } from "@/lib/output";
 import { isTitleLayoutKey, MAX_TITLE_GLYPH_BYTES, TITLE_GLYPH_SIZE, titleMaterialById, type TitleMaterial } from "@/lib/title-material";
@@ -209,6 +209,10 @@ export async function generateTitleMaterial(id: string, input: TitleMaterialInpu
     } catch (err) {
       refund = err instanceof AiBackgroundError && !err.billed;
       model = err instanceof AiBackgroundError ? err.model : undefined;
+      // a content refusal: the provider's own words are about a still's description of the song, which is not what was sent here
+      if (err instanceof AiBackgroundError && err.status === 422) {
+        throw new AiBackgroundError(422, `${AI_BACKGROUND_PROVIDER_LABEL[provider.name]} 基於內容安全拒絕了這次請求（送出的是字卡的字形圖片與質感描述），沒有產生圖片。${err.billed ? COUNTED : "這次不計入生成次數。"}可以換一種質感再試。`, err.billed, err.model);
+      }
       throw err;
     }
     model = image.model;

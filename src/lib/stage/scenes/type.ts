@@ -16,27 +16,17 @@
 // is attenuated until the lyric colour meets the contrast target (legibility.ts).
 // 字卡質感 (round 39): uMaterial is a picture of the title card's lettering restyled by an image model
 // (frame uv). It is only ever the *colour of the ink plate*: the glyph shapes stay TypePainter's. The
-// fill's luminance has a floor (materialFloor) and the legibility guarantee protects that floor
-// instead of the plain ink, so the darkest stroke of a material still meets the contrast target; a
-// dark ink only gets darker. Where the model's picture is black (its surround, or lettering that
+// fill's luminance on the wall has a floor (materialFloor) and the legibility guarantee protects that
+// floor instead of the plain ink, so the darkest stroke of a material still meets the contrast
+// target; a dark ink is only shaded. Where the model's picture is black (its surround, or lettering that
 // drifted off the real glyphs) the plain ink shows.
 // Common GLSL ES 1.00 / 3.00 subset.
 
 import { WIPE_GLSL } from "./composite";
-import { DISPLAY_TARGET, LEGIBILITY_GLSL, LEGIBLE_TARGET } from "./legibility";
+import { DISPLAY_TARGET, LEGIBILITY_GLSL, LEGIBLE_TARGET, MATERIAL_FLOOR } from "./legibility";
 
 /** The type pass' contrast targets (the renderer sets the uniforms from these). */
 export const TYPE_TARGETS = { readable: LEGIBLE_TARGET, display: DISPLAY_TARGET } as const;
-
-/**
- * 字卡質感: how far (linear light) a material may take light letters below the lyric colour before
- * the floor holds them. The background under the card is attenuated for that floor, so the
- * guarantee is exact; a lower value shows more of the material's shading and darkens the picture
- * under the card more.
- */
-export const MATERIAL_FLOOR = 0.55;
-/** …and the margin kept above the protected luminance (a saturated fill loses more to the safety shoulder than a grey one). */
-export const MATERIAL_MARGIN = 1.08;
 
 export const TYPE_UNIFORMS = [
   "uRes",
@@ -143,40 +133,49 @@ vec4 plates(vec2 uv) { return TEX(uType, clamp(uv, 0.0, 1.0)); }
 ${LEGIBILITY_GLSL}
 ${WIPE_GLSL}
 
-// 字卡質感. Light ink is the side legibleBgT darkens the picture for.
+// 字卡質感 (mirrors in legibility.ts: materialIsLight, materialFloor, materialInk). Everything is
+// decided on the luminance that leaves the wall; that luminance is concave along a line in linear
+// light, so mixing towards a brighter colour by the chord's fraction reaches at least what is asked.
 bool materialLight(vec3 ink, float soft, float gain) {
   float cw = legInkOut(vec3(1.0), soft, gain);
   return legInkOut(ink, soft, gain) > sqrt(0.05 * (cw + 0.05)) - 0.05;
 }
-// the darkest fill a material may give light letters: the ink at MATERIAL_FLOOR of its light, kept
-// on the light side and able to reach the target over black (never above the ink itself)
+// the darkest fill a material may give light letters: the ink at MATERIAL_FLOOR of its light,
+// brought back towards the ink until it is on the light side and can reach the target over black
 vec3 materialFloor(vec3 ink, float soft, float gain, float target) {
   vec3 full = legToLin(ink);
   vec3 il = full * ${MATERIAL_FLOOR.toFixed(3)};
-  float cw = max(legInkOut(vec3(1.0), soft, gain), 1e-4);
-  float need = max(0.05 * target - 0.05 + 0.004, sqrt(0.05 * (cw + 0.05)) - 0.05) * 1.06 / cw;
-  need = min(need, legLum(full));
-  float pre = legLum(il);
-  if (pre < need) il += (1.0 - il) * ((need - pre) / max(1.0 - pre, 1e-5));
+  float cw = legInkOut(vec3(1.0), soft, gain);
+  float li = legInkOut(ink, soft, gain);
+  float need = min(li, max(0.05 * target - 0.05 + 0.004, sqrt(0.05 * (cw + 0.05)) - 0.05) * 1.04);
+  float lo = legInkOut(legToSrgb(il), soft, gain);
+  if (lo < need) il = mix(il, full, min(1.0, (need - lo) / max(li - lo, 1e-5)));
   return legToSrgb(il);
 }
-// the ink plate's colour with a material: the material's hue and shading, its luminance held at or
-// above the floor (light ink) or at or below the ink (dark ink)
-vec3 materialInk(vec3 ink, vec3 floorC, vec3 m, float k, bool light) {
+// the ink plate's colour with a material. Light ink: the material's hue and shading, lifted towards
+// white until it leaves the wall at least as bright as the floor. Dark ink: the ink shaded by the
+// material (never lighter, no hue). The model's black surround gives the plain ink.
+vec3 materialInk(vec3 ink, vec3 floorC, vec3 m, float k, bool light, float soft, float gain) {
   vec3 il = legToLin(ink);
   vec3 ml = legToLin(m);
   float li = legLum(il);
   float lm = legLum(ml);
-  float lo = light ? min(li, legLum(legToLin(floorC)) * ${MATERIAL_MARGIN.toFixed(3)}) : 0.0;
-  float hi = light ? 1.0 : li;
-  float lt = clamp(lm, lo, hi);
+  float present = smoothstep(0.004, 0.03, lm) * clamp(k, 0.0, 1.0);
+  if (!light) {
+    float shade = mix(${MATERIAL_FLOOR.toFixed(3)}, 1.0, sqrt(clamp(lm, 0.0, 1.0)));
+    return legToSrgb(mix(il, il * shade, present));
+  }
+  float lo = min(li, legLum(legToLin(floorC)));
+  float lt = clamp(lm, lo, 1.0);
   vec3 c = ml * (lt / max(lm, 1e-4));
   // a channel past 1 keeps the luminance and gives up saturation
   float mx = max(c.r, max(c.g, c.b));
   if (mx > 1.0) c = mix(vec3(lt), c, (1.0 - lt) / max(mx - lt, 1e-5));
-  // the model's black surround is not a material
-  float present = smoothstep(0.004, 0.03, lm) * clamp(k, 0.0, 1.0);
-  return legToSrgb(mix(il, clamp(c, 0.0, 1.0), present));
+  vec3 o = mix(il, clamp(c, 0.0, 1.0), present);
+  float want = legInkOut(floorC, soft, gain);
+  float got = legInkOut(legToSrgb(o), soft, gain);
+  if (got < want) o = mix(o, vec3(1.0), min(1.0, (want - got) / max(legInkOut(vec3(1.0), soft, gain) - got, 1e-5)));
+  return legToSrgb(o);
 }
 
 void main() {
@@ -332,7 +331,7 @@ void main() {
     al = max(al, acc);
     vec3 inkM = vec3(inkR, ink, inkB);
     vec3 inkL = uInk;
-    if (matOn) inkL = materialInk(uInk, materialFloor(uInk, uSoften, uGain, uTarget), matC, uMaterialK, materialLight(uInk, uSoften, uGain));
+    if (matOn) inkL = materialInk(uInk, materialFloor(uInk, uSoften, uGain, uTarget), matC, uMaterialK, materialLight(uInk, uSoften, uGain), uSoften, uGain);
     c = c * (1.0 - inkM) + inkL * inkM;
     al = max(al, max(ink, max(inkR, inkB)));
     c = c * (1.0 - seal) + uSpot * seal;
@@ -370,7 +369,7 @@ void main() {
   if (matOn) {
     bool lightInk = materialLight(inkC, uSoften, uGain);
     if (lightInk) inkRef = materialFloor(inkC, uSoften, uGain, target);
-    inkF = materialInk(inkC, inkRef, matC, uMaterialK, lightInk);
+    inkF = materialInk(inkC, inkRef, matC, uMaterialK, lightInk, uSoften, uGain);
   }
   // the legibility halo: the stage darkens softly under readable text (no box, no scrim), more
   // where the picture is bright (light type on a light scene still reads from the back of the hall)

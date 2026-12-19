@@ -175,6 +175,7 @@ export class StageEngine {
   /** 字卡質感 (round 39): the song's title material while it is on the stage, and what the last frame did with it */
   private material: Asset | null = null;
   private materialDrew: "on" | "stale" | "loading" | "" = "";
+  private materialFlag = "";
   private motionBlend = new MotionBlend();
   /** what the still on screen drew this frame: "clip" (its motion clip), "still" (the still standing in for it), "" (it has no clip) */
   private motionDrew: "" | "clip" | "still" = "";
@@ -1073,7 +1074,10 @@ export class StageEngine {
       this.motionFlag = motionFlag;
       if (motionFlag) this.root.dataset.stageMotion = motionFlag;
       else delete this.root.dataset.stageMotion;
-      // 字卡質感: on = the card's letters carry the material this frame; stale = the layout changed since it was made
+    }
+    // 字卡質感: on = the card's letters carry the material this frame; stale = the layout changed since it was made
+    if (this.materialDrew !== this.materialFlag) {
+      this.materialFlag = this.materialDrew;
       if (this.materialDrew) this.root.dataset.stageTitleMaterial = this.materialDrew;
       else delete this.root.dataset.stageTitleMaterial;
     }
