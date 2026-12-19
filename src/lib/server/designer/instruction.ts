@@ -97,6 +97,9 @@ const FONTS: Array<[RegExp, FontId]> = [
   [/楷書|手寫|文楷/, "lxgw-wenkai-tc"],
   [/圓體|可愛/, "huninn"],
   [/黑體|粗體/, "chiron-hei-hk"],
+  [/海報|窄體/, "wdxl-lubrifont-tc"],
+  [/麥克筆|馬克筆|塗鴉/, "lxgw-marker-gothic"],
+  [/書法明體|鋒利/, "uoq-mun-then-khung"],
   [/復古|古典/, "cactus-classical-serif"],
 ];
 

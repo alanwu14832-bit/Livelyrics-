@@ -299,6 +299,7 @@ const OutputPatchSchema = z.object({
   safety: SafetyPatchSchema.optional(),
   finish: z.boolean().optional(),
   backdrop: z.enum(["texture", "plate"]).optional(),
+  titleCard: z.boolean().optional(),
 });
 
 /** Apply a PATCH `output` object on top of the current canvas. */

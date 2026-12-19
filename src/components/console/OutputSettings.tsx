@@ -10,6 +10,7 @@ import { Button, SegmentedControl, Stepper, Switch, TextField, cx } from "@/comp
 import { ExportIcon } from "@/components/ui/Icon";
 import type { ConsoleController, OutputStatus } from "@/lib/console/controller";
 import { CUSTOM_PRESET, DEFAULT_OUTPUT, OUTPUT_MAX_PX, OUTPUT_MIN_PX, OUTPUT_PRESETS, SAFE_MAX, aspectLabel } from "@/lib/output";
+import { titleCardEnabled, titleCardNote } from "@/lib/type/title-card";
 import type { LyricSafeArea, Project } from "@/lib/types";
 import { Footnote, Group, GroupTitle, PopupSelect } from "./ui";
 
@@ -77,6 +78,7 @@ export function OutputSettings({ controller, project, output }: { controller: Co
   const windowSize = output.connected && output.width > 0 ? `${output.width} × ${output.height}` : null;
   const exact = windowSize != null && output.width === o.width && output.height === o.height;
   const finishId = useId();
+  const titleCardId = useId();
 
   return (
     <section aria-labelledby="ctl-output">
@@ -151,6 +153,16 @@ export function OutputSettings({ controller, project, output }: { controller: Co
           <span className="text-c-footnote text-label-2">替每一格加上柔光與統一的色調，歌詞不受影響。關掉就是原本的畫面。</span>
         </label>
         <Switch id={finishId} checked={o.finish !== false} onChange={(on) => controller.updateOutput({ finish: on })} data-output-finish="" />
+      </div>
+      {/* 歌名字卡 (round 38): off unless turned on here; the line under it says when the card shows for this song */}
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <label htmlFor={titleCardId} className="flex min-w-0 flex-col">
+          <span className="text-c-body text-label">歌名字卡</span>
+          <span className="text-c-footnote text-label-2" data-output-title-card-note="">
+            {titleCardNote(project)}
+          </span>
+        </label>
+        <Switch id={titleCardId} checked={titleCardEnabled(o)} onChange={(on) => controller.updateOutput({ titleCard: on })} data-output-title-card="" />
       </div>
       <div className="mt-2 flex items-center justify-between gap-3">
         <span className="text-c-footnote text-label-2">音樂祭要預先算好的影片時，照這個尺寸匯出。</span>

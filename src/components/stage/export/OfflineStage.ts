@@ -47,6 +47,7 @@ import { activeProgram, programCode } from "@/lib/stage/program/model";
 import { programFrame } from "@/lib/stage/program/runtime";
 import type { StageLook } from "@/lib/stage/resolve";
 import { backdropIsPlate, DEFAULT_OUTPUT, outputAspect } from "@/lib/output";
+import { titleCardShowing } from "@/lib/type/title-card";
 import type { Asset, Project, ProjectOutput, SceneId } from "@/lib/types";
 import { LyricLayer } from "../lyrics/LyricLayer";
 import { TypeLayer } from "../type/TypeLayer";
@@ -408,7 +409,8 @@ export class OfflineStage {
     const lines = project.lyrics?.lines ?? [];
     const line = typeof state.lineIndex === "number" ? lines[state.lineIndex] : undefined;
     const style = line ? resolveLineDesign(project.plan, line.id, lyricLook.lyricStyle, null).style : "hidden";
-    const showing = !!line && !!line.text?.trim() && style !== "hidden";
+    // 歌名字卡 (round 38): the title on screen is words on screen, as on the live stage
+    const showing = (!!line && !!line.text?.trim() && style !== "hidden") || (this.typeMode && titleCardShowing(project, t, state.lineIndex));
     this.lyricAmt += ((showing ? 1 : 0) - this.lyricAmt) * (dt > 0 ? 1 - Math.exp(-dt / 0.25) : 1);
     // legacy lyrics: the still steps with the DOM box measured after the previous update (as live)
     if (!this.typeMode) this.stepBackground(frame, showing, dt, this.bgLegacyBox);
@@ -624,7 +626,7 @@ export class OfflineStage {
     const lines = this.project.lyrics?.lines ?? [];
     const line = typeof frame.state.lineIndex === "number" ? lines[frame.state.lineIndex] : undefined;
     const style = line ? resolveLineDesign(this.project.plan, line.id, frame.lyricLook.lyricStyle, null).style : "hidden";
-    const showing = !!line && !!line.text?.trim() && style !== "hidden";
+    const showing = (!!line && !!line.text?.trim() && style !== "hidden") || (this.typeMode && titleCardShowing(this.project, frame.state.t, frame.state.lineIndex));
     const textBox = this.typeMode ? this.type.textBounds(this.output) : null;
     const box = mediaLyricBox(textBox, showing, style, frame.lyricLook, this.output.lyricSafe, outputAspect(this.output));
     const previous = frame.transition && frame.previous && frame.previousLook ? part(frame.previousLook) : null;
@@ -675,7 +677,7 @@ export class OfflineStage {
     const lines = project.lyrics?.lines ?? [];
     const line = typeof state.lineIndex === "number" ? lines[state.lineIndex] : undefined;
     const style = line ? resolveLineDesign(project.plan, line.id, lyricLook.lyricStyle, null).style : "hidden";
-    const showing = !!line && !!line.text?.trim() && style !== "hidden";
+    const showing = (!!line && !!line.text?.trim() && style !== "hidden") || (this.typeMode && titleCardShowing(project, t, state.lineIndex));
     const textBox = layers.some((l) => l.treatment === TREATMENT_CODE["mask-lyrics"]) ? (this.typeMode ? this.type.textBounds(this.output) : this.lyrics.textBounds()) : null;
     const lyricBox = mediaLyricBox(textBox, showing, style, lyricLook, this.output.lyricSafe, outputAspect(this.output));
     return { layers, time: t, lyricBox, lyricAmount: this.lyricAmt };

@@ -2703,6 +2703,64 @@ out every eight seconds. Round 37 asks the model to come back to the still by it
   both ends pinned. Background execution is still undocumented for this model; the round 33 fallback
   (waiting inside the request) covers it.
 
+### Round 38: 歌名字卡 and five display faces (and why no image model draws the words)
+
+The plan was "title cards from an image model that is good at text, plus licensed display fonts". Both
+halves were checked against the vendors' own pages (read 2026-12-19) before anything was built:
+
+- **No image model is trusted with Traditional Chinese.** Ideogram's own guide: 「Non-Latin scripts, such
+  as Arabic or Chinese, render less reliably than English… Keep non-Latin text to a word or two」. Recraft
+  documents no Chinese support (its V3 `text_layout` takes Latin, Greek and Cyrillic capitals only).
+  Nano Banana 3 names no language for its text rendering and lists `zh-CN`, not `zh-TW`. One wrong stroke
+  in a song's title on a venue wall is not acceptable, so no model draws the words. (Ideogram's API terms
+  would also require a "Powered by Ideogram" credit.)
+- **A web-font subscription does not cover this app.** justfont's licence: 「不得將本授權標的用於多人使用之
+  軟體服務中」; Arphic's forbids installing on a server; Adobe Fonts bars 「hosting Web Fonts or Web Projects
+  for your own customers or clients」. Rendering on behalf of customers needs a negotiated licence with each
+  foundry. The SIL Open Font License 1.1 covers web embedding, projection, video and commercial bundling
+  with no further permission (OFL FAQ 1.1: 「video titling, signage… No additional license or permission
+  is required」), so every face here is an OFL face from Google Fonts, self-hosted by `next/font`.
+
+What was built instead:
+
+- **歌名字卡** (`src/lib/type/title-card.ts`). The song's title, set as a card during the intro. It is one
+  synthetic lyric line (`TITLE_CARD_LINE_ID`; the artist rides as its second-language line) composed by the
+  song's own type system with the `title-card` recipe, so it is drawn with real fonts in the song's
+  typographic voice, through the same painter, legibility guarantee, plate clearance, 後製 and LED safety
+  pass as a sung line. Nothing leaves the server and nothing is paid for.
+  - When: from `TITLE_CARD_IN` (0.8 s) until `TITLE_CARD_GAP` (1 s) before the first timed line, for at
+    most `TITLE_CARD_HOLD` (8 s); none when that is under `TITLE_CARD_MIN` (2.5 s), when there is no
+    title, or when the title is over `TITLE_CARD_MAX_CHARS`. A song cued live shows it for its first
+    seconds and the first cue replaces it. 歌詞顯示 off hides it like any line.
+  - Size: the largest of `TITLE_CARD_SCALES` whose drawing stays inside the lyric safe area (found once
+    per layout by `TypeLayer.composeTitleCard`).
+  - Wiring: `TypeLayer.frame` takes the card as the current composition when no line is current (index
+    `TITLE_CARD_INDEX`); `StageEngine.updatePresence` and `OfflineStage` count it as words on screen, so
+    the still, the plate and the finish clear it. The export draws it (same layer, song time).
+  - Setting: `ProjectOutput.titleCard` (`true` only; absent = no card, so existing songs do not change),
+    patched through `output` and spelled out by `outputPatchOf`. 「歌名字卡」 in the console's output
+    settings, with a line that says when the card shows for this song or why it cannot (`titleCardNote`).
+    `/stage-lab?titlecard=1|0` for frames.
+- **Five display faces** (`src/lib/fonts.ts`, `font-meta.ts`, `schema.ts` `FONT_IDS`): WDXL Lubrifont TC
+  (condensed poster), LXGW Marker Gothic (marker pen), Chiron GoRound TC (rounded, 200 to 900), Chocolate
+  Classical Sans (classical gothic), UoqMunThenKhung 宇文天穹 (calligraphic Ming). Each covers all 5,401
+  Big5 level-1 characters (measured on the repository's font files); a rarer character falls back to
+  思源黑體 (`fontStack` now appends it for every other CJK face). Offered to the designers through
+  `FONT_CATALOG` and each voice's `fontsOk`; a voice's default pair is unchanged, so existing designs do
+  not move. Google Fonts has no brush or pixel face with Traditional Chinese coverage, and its Japanese
+  display faces miss 12 to 17 % of common Traditional characters, so none of those was added.
+- **Build cost.** Twelve CJK families are about 1,600 font slices (79 MB of static media). Behind this
+  container's proxy the build retried several hundred slice downloads and finished; a build that cannot
+  reach fonts.gstatic.com fails, as before.
+- **Checks.** `src/lib/type/title-card.test.ts` (17: the setting and its save round trip, the text, the
+  window, the composition's real glyph boxes at every scale, the faces' registry, fallback and voices);
+  `scripts/e2e-title-card.cjs` (23: the console switch, the card inside its window only, the export, each
+  of the five faces loaded and drawing the card); `scripts/legibility.cjs` now measures the card as line
+  -1 (four songs over the stub's busy still as the main picture: 10.8 : 1 or better).
+- **Not done.** A model restyling the app's own correct glyphs (a mask or an edit) could add texture to a
+  card without risking the characters; it would be a paid step with a per-card check, and is left for
+  later. No calligraphy or pixel face.
+
 ## Modules
 
 ### SERVER — `src/lib/server/**` (except `designer/`), `src/lib/lyrics/**`, `src/app/api/**`

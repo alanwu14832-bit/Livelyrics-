@@ -7,15 +7,20 @@ import {
   Anton,
   Bebas_Neue,
   Cactus_Classical_Serif,
+  Chiron_GoRound_TC,
   Chiron_Hei_HK,
+  Chocolate_Classical_Sans,
   Geist_Mono,
   Huninn,
   Iansui,
+  LXGW_Marker_Gothic,
   LXGW_WenKai_TC,
   Noto_Sans_TC,
   Noto_Serif_TC,
   Playfair_Display,
   Space_Grotesk,
+  UoqMunThenKhung,
+  WDXL_Lubrifont_TC,
 } from "next/font/google";
 
 // Nothing is preloaded: CJK fonts are huge (Google serves them in unicode-range slices),
@@ -31,6 +36,13 @@ const huninn = Huninn({ subsets: ["latin"], weight: "400", variable: "--font-hun
 const chironHei = Chiron_Hei_HK({ subsets: ["latin"], variable: "--font-chiron-hei-hk", display: "swap", preload: false, adjustFontFallback: false });
 const iansui = Iansui({ subsets: ["latin"], weight: "400", variable: "--font-iansui", display: "swap", preload: false, adjustFontFallback: false });
 const cactus = Cactus_Classical_Serif({ subsets: ["latin"], weight: "400", variable: "--font-cactus-classical-serif", display: "swap", preload: false });
+// Round 38: display faces (SIL OFL 1.1, like every face here). Their fallback metrics are left off like
+// the other CJK faces without any.
+const lubrifont = WDXL_Lubrifont_TC({ subsets: ["latin"], weight: "400", variable: "--font-wdxl-lubrifont-tc", display: "swap", preload: false, adjustFontFallback: false });
+const markerGothic = LXGW_Marker_Gothic({ subsets: ["latin"], weight: "400", variable: "--font-lxgw-marker-gothic", display: "swap", preload: false, adjustFontFallback: false });
+const goRound = Chiron_GoRound_TC({ subsets: ["latin"], variable: "--font-chiron-goround-tc", display: "swap", preload: false, adjustFontFallback: false });
+const chocolate = Chocolate_Classical_Sans({ subsets: ["latin"], weight: "400", variable: "--font-chocolate-classical-sans", display: "swap", preload: false, adjustFontFallback: false });
+const uoqMun = UoqMunThenKhung({ subsets: ["latin"], weight: "400", variable: "--font-uoq-mun-then-khung", display: "swap", preload: false, adjustFontFallback: false });
 const bebas = Bebas_Neue({ subsets: ["latin"], weight: "400", variable: "--font-bebas-neue", display: "swap", preload: false });
 const anton = Anton({ subsets: ["latin"], weight: "400", variable: "--font-anton", display: "swap", preload: false });
 const spaceGrotesk = Space_Grotesk({ subsets: ["latin"], variable: "--font-space-grotesk", display: "swap", preload: false });
@@ -46,6 +58,11 @@ export const fontVariables = [
   chironHei,
   iansui,
   cactus,
+  lubrifont,
+  markerGothic,
+  goRound,
+  chocolate,
+  uoqMun,
   bebas,
   anton,
   spaceGrotesk,

@@ -548,6 +548,11 @@ export interface ProjectOutput {
    * a dim texture in the look's colours under the scene (rounds 30 to 35).
    */
   backdrop?: "plate";
+  /**
+   * 歌名字卡 (round 38): true = the song's title is set as a card during the intro, before the first
+   * sung line (src/lib/type/title-card.ts); absent = no card (every song before round 38).
+   */
+  titleCard?: boolean;
 }
 
 export interface Project {

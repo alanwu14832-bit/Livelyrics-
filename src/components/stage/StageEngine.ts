@@ -22,6 +22,7 @@ import type { MediaPixels } from "@/lib/stage/media/draw";
 import { MotionBlend } from "./MotionBlend";
 import { isVideoAsset, mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
 import { backdropIsPlate, DEFAULT_OUTPUT, outputAspect, renderSize } from "@/lib/output";
+import { titleCardShowing } from "@/lib/type/title-card";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
 import { stageTime, type StageState, type StageStore } from "@/lib/stage/protocol";
 import { clamp, lyricLookAt, resolveLineDesign, resolveLook, type StageLook } from "@/lib/stage/resolve";
@@ -625,12 +626,14 @@ export class StageEngine {
   private presence: { showing: boolean; style: LyricStyleId } = { showing: false, style: "hidden" };
 
   /** Is a lyric line on screen (not hidden)? Updates the smoothed lyric amount. */
-  private updatePresence(project: Project, state: StageState, lyricLook: StageLook, dt: number) {
+  private updatePresence(project: Project, state: StageState, lyricLook: StageLook, dt: number, t: number) {
     const lines = project.lyrics?.lines ?? [];
     const idx = state.lineIndex;
     const line = typeof idx === "number" ? lines[idx] : undefined;
     const style = line ? resolveLineDesign(project.plan, line.id, lyricLook.lyricStyle, this.typeMode ? null : state.overrides?.lyricStyle).style : "hidden";
-    const showing = !!line && !!line.text?.trim() && style !== "hidden" && state.overrides?.lyricsVisible !== false;
+    // 歌名字卡 (round 38): the title on screen is words on screen (the still and the finish clear it like a line)
+    const card = this.typeMode && state.overrides?.lyricsVisible !== false && titleCardShowing(project, t, state.lineIndex);
+    const showing = (!!line && !!line.text?.trim() && style !== "hidden" && state.overrides?.lyricsVisible !== false) || card;
     this.lyricAmt += ((showing ? 1 : 0) - this.lyricAmt) * (dt > 0 ? 1 - Math.exp(-dt / 0.25) : 1);
     this.presence = { showing, style };
   }
@@ -927,7 +930,7 @@ export class StageEngine {
       if (typeMode) this.lyrics.clear();
       else this.type.clear();
     }
-    this.updatePresence(project, state, lyricLook, dt);
+    this.updatePresence(project, state, lyricLook, dt, t);
 
     // the type layer (its texture goes into the GL pass; without WebGL it paints into the DOM)
     const r = this.renderer;

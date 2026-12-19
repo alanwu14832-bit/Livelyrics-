@@ -77,6 +77,12 @@ export const FONT_IDS = [
   "chiron-hei-hk", // 昭源黑體 — modern bold sans
   "iansui", // 芫荽 — playful hand-lettered
   "cactus-classical-serif", // 仙人掌明體 — classical old-style serif
+  // round 38: display faces (all SIL OFL 1.1 on Google Fonts, full Big5 level-1 coverage)
+  "wdxl-lubrifont-tc", // WDXL Lubrifont TC — condensed poster display
+  "lxgw-marker-gothic", // LXGW Marker Gothic — marker-pen display
+  "chiron-goround-tc", // Chiron GoRound TC — rounded gothic, 200 to 900
+  "chocolate-classical-sans", // Chocolate Classical Sans — classical gothic, inherited glyphs
+  "uoq-mun-then-khung", // 宇文天穹 UoqMunThenKhung — high-contrast calligraphic Ming
   "bebas-neue", // latin condensed display caps
   "anton", // latin heavy condensed
   "space-grotesk", // latin geometric grotesk
