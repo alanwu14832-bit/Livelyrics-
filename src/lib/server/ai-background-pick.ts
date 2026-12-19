@@ -14,6 +14,7 @@
 //                 the stills sent and the song still keeps the same stills. Advisory: nothing is
 //                 switched. No image-provider call happens, so nothing counts against the image quota.
 
+import { materialStatus } from "./title-material-job";
 import { randomUUID } from "node:crypto";
 import {
   aiBackgroundShape,
@@ -105,7 +106,8 @@ export function pickStatus(project: Project, opts: { configured?: boolean; now?:
 
 /** What both ai-backgrounds routes answer: the song's generation state, the pick state and the asset list. */
 export function backgroundResponse(project: Project, access: AiBackgroundAccess = aiBackgroundAccess()): AiBackgroundResponse {
-  return { ...backgroundStatus(project, access, liveProcessing(project)), pick: pickStatus(project), assets: project.assets };
+  const processing = liveProcessing(project);
+  return { ...backgroundStatus(project, access, processing), pick: pickStatus(project), material: materialStatus(project, access, processing), assets: project.assets };
 }
 
 // ---------------------------------------------------------------------------

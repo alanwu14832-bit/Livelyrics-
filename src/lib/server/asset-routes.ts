@@ -6,12 +6,13 @@
 
 import { promises as fs } from "node:fs";
 import { MAX_ASSET_BYTES, MAX_TAGS, coerceBlobRef, isAssetKind, sanitizeAssetName, sanitizeNote, sanitizeTags, validateDimensions } from "@/lib/assets";
-import { AI_BACKGROUND_ORIGIN, AI_BACKGROUND_TAG, AI_MOTION_TAG, isAiBackground, isAiMotion, MAX_AI_BACKGROUND_BYTES, MAX_AI_MOTION_BYTES } from "@/lib/ai-background";
+import { AI_BACKGROUND_ORIGIN, AI_BACKGROUND_TAG, AI_MOTION_TAG, isAiBackground, isAiMotion, isTitleMaterial, MAX_AI_BACKGROUND_BYTES, MAX_AI_MOTION_BYTES } from "@/lib/ai-background";
 import type { Asset, AssetKind } from "@/lib/types";
 import { mimeForAssetFile, resolveAssetType } from "./asset-files";
 import { sanitizeFileName } from "./audio-files";
 import { HttpError, json, readJson } from "./http";
 export { isJsonRequest } from "./http";
+import { TITLE_MATERIAL_TAG } from "@/lib/title-material";
 import { parseMultipart } from "./multipart";
 import { createUploadTempPath, newAssetId } from "./storage";
 import { files, StorageError, type StoredFile } from "./store";
@@ -91,6 +92,23 @@ export function buildGeneratedImageAsset(
   const asset = buildAsset(meta, fileName, type, bytes.length, taken, true);
   asset.tags = [AI_BACKGROUND_TAG];
   asset.origin = AI_BACKGROUND_ORIGIN;
+  return asset;
+}
+
+/**
+ * Round 39 (字卡質感): a material for the title card's letters. A server-made image that names the
+ * card layout it was made for (`titleCard`); never a background, never offered to the designer.
+ */
+export function buildGeneratedTitleMaterial(
+  bytes: Uint8Array,
+  fileName: string,
+  meta: { width: number; height: number; name: string },
+  taken: ReadonlySet<string>,
+  layout: string,
+): Asset {
+  const asset = buildGeneratedImageAsset(bytes, fileName, meta, taken);
+  asset.tags = [AI_BACKGROUND_TAG, TITLE_MATERIAL_TAG];
+  asset.titleCard = layout;
   return asset;
 }
 
@@ -252,7 +270,7 @@ export function patchAssetInList(list: Asset[], assetId: string, body: unknown):
   const current = list[i];
   const stageOff = body && typeof body === "object" && !Array.isArray(body) ? stageOffOf(current, body as Record<string, unknown>) : undefined;
   const updated = applyAssetPatch(current, body);
-  const reserved = new Set([AI_BACKGROUND_TAG.toLowerCase(), AI_MOTION_TAG.toLowerCase()]);
+  const reserved = new Set([AI_BACKGROUND_TAG.toLowerCase(), AI_MOTION_TAG.toLowerCase(), TITLE_MATERIAL_TAG.toLowerCase()]);
   const tags = updated.tags?.filter((tag) => !reserved.has(tag.toLowerCase())) ?? [];
   if (isAiBackground(current)) {
     updated.origin = AI_BACKGROUND_ORIGIN;
@@ -264,7 +282,11 @@ export function patchAssetInList(list: Asset[], assetId: string, body: unknown):
     // round 37: how the clip was made is the server's to say, like motionOf
     if (motion && current.motionLoop === true) updated.motionLoop = true;
     else delete updated.motionLoop;
-    const labels = motion ? [AI_BACKGROUND_TAG, AI_MOTION_TAG] : [AI_BACKGROUND_TAG];
+    // round 39: which card layout a title material was made for is the server's to say too
+    const material = !motion && isTitleMaterial(current);
+    if (material) updated.titleCard = current.titleCard;
+    else delete updated.titleCard;
+    const labels = motion ? [AI_BACKGROUND_TAG, AI_MOTION_TAG] : material ? [AI_BACKGROUND_TAG, TITLE_MATERIAL_TAG] : [AI_BACKGROUND_TAG];
     updated.tags = [...labels, ...tags.slice(0, MAX_TAGS - labels.length)];
     if (stageOff === true) updated.stageOff = true;
     else if (stageOff === false) delete updated.stageOff;
@@ -273,6 +295,7 @@ export function patchAssetInList(list: Asset[], assetId: string, body: unknown):
     delete updated.stageOff;
     delete updated.motionOf;
     delete updated.motionLoop;
+    delete updated.titleCard;
     if (tags.length) updated.tags = tags;
     else delete updated.tags;
   }

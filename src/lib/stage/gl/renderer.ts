@@ -220,6 +220,13 @@ export interface TypeDraw {
   transition?: { kind: number; progress: number } | null;
   /** the display word's box (GL uv, padded), or null: the full ink colour and the display contrast target there */
   display?: [number, number, number, number] | null;
+  /**
+   * 字卡質感 (round 39): the layout key of the 歌名字卡 when it is all the type on screen (TypeLayer
+   * sets it); the stage attaches `material` when the song has one made for that layout.
+   */
+  card?: string | null;
+  /** 字卡質感: the picture that colours the ink plate (stretched over the frame); null = the plain lyric colour */
+  material?: (Pick<MediaLayerDraw, "key" | "source" | "version" | "width" | "height"> & { hold?: boolean }) | null;
 }
 
 export interface RenderRequest {
@@ -1312,6 +1319,15 @@ export class StageRenderer {
     gl.bindTexture(gl.TEXTURE_2D, scene.tex);
     const us = L.get("uScene");
     if (us) gl.uniform1i(us, 3);
+    // 字卡質感: the material on unit 7 (the still's unit; the media pass is done by now)
+    const material = t.material?.source ? this.mediaTexture({ ...t.material, hold: t.material.hold ?? false }, 7) : null;
+    if (!material) {
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, this.emptyTexture());
+    }
+    const um = L.get("uMaterial");
+    if (um) gl.uniform1i(um, 7);
+    f1("uMaterialK", material ? 1 : 0);
     gl.activeTexture(gl.TEXTURE6);
     gl.bindTexture(gl.TEXTURE_2D, this.typeTex);
     const ut = L.get("uType");
@@ -1352,7 +1368,7 @@ export class StageRenderer {
     f1("uTarget", TYPE_TARGETS.readable);
     f1("uDisplayTarget", TYPE_TARGETS.display);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    for (const unit of [3, 6]) {
+    for (const unit of [3, 6, 7]) {
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, null);
     }

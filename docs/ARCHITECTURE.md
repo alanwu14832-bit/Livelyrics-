@@ -100,6 +100,7 @@ Cross-module stubs (owner replaces the implementation, **keeps the exported sign
 | `/api/projects/[id]/assets/[assetId]` GET/HEAD/PATCH/DELETE | SERVER | file with HTTP Range / edit `{name?,note?,tags?,kind?,stageOff?}` (`stageOff` only for AI 背景圖; `origin` is never read from a body) → `{asset, assets}` / delete (also clears plan sections that showed it) |
 | `/api/projects/[id]/visual-review` GET/POST | SERVER | 看成品 (round 31): `VisualReviewStatus` (whether a look at the real frames is due, and the moments to render) / `{ stamp, manual?, frames }` → the saved project once Claude kept or corrected the program; 202 `{ running: true }` while another request reviews the song, 409 not eligible / already looked at / the program changed, 403 cross-site (`maxDuration` 300) |
 | `/api/projects/[id]/ai-backgrounds` GET/POST | SERVER | AI 背景圖 (round 30): `AiBackgroundResponse` (200 for every existing project, also with the feature off) / `{ expectCalls, references? }` → one still (round 32: `references` = ids of the pictures to send along, Gemini only), the same shape plus `created` and `referencesSent`; 409 for a stale count, a running request or a limit, 403 off or cross-site, provider failures 502 / 422 / 429 / 503 / 504 (`maxDuration` 150) |
+| `/api/projects/[id]/title-card` POST | SERVER | 字卡質感 (round 39): `{ glyphs (base64 PNG of the card's glyphs), layout, material, expectCalls }` → `AiBackgroundResponse`; one image call on the AI 背景圖 counter, the answer stored as the song's title material (`Asset.titleCard`) |
 | `/api/projects/[id]/ai-motion` GET/POST | SERVER | AI 背景圖's motion clip (round 33): `AiMotionResponse` (the song's motion state: `supported`, `calls`, `pending`, `failed`, `blocked`) / `{ still, expectCalls }` → starts the clip of one generated still; answers with `pending` once the provider accepted the job, or with `created` when the provider had to be waited for inside the request; 409 stale count / a clip already pending / a limit / a square canvas, 403 off, not Gemini or cross-site, provider failures as above (`maxDuration` 300) |
 | `/api/projects/[id]/ai-motion/check` POST | SERVER | Round 33: asks whether the pending clip has arrived and stores it (`created`); nothing pending, or another request fetching, answers the current state. The page calls it every 8 s while a clip is pending (`maxDuration` 150) |
 | `/api/projects/[id]/process` POST | SERVER | SSE stream of `PipelineEvent`, body `ProcessRequest` (steps lyrics / research / design / scene; cloud: one step per request with `run`, `maxDuration` 300) |
@@ -2760,6 +2761,74 @@ What was built instead:
 - **Not done.** A model restyling the app's own correct glyphs (a mask or an edit) could add texture to a
   card without risking the characters; it would be a paid step with a per-card check, and is left for
   later. No calligraphy or pixel face.
+
+### Round 39: 字卡質感 (an image model gives the title card's letters a material; the letters stay the font's)
+
+Round 38 left this open: a model may not draw the words, but it can restyle the app's own correct glyphs.
+This round builds that, with the correctness carried by a mask instead of by trust.
+
+- **How the characters stay correct.** The model never draws what the audience reads.
+  1. The browser renders the card's real glyphs with the stage's own type layer (`TypeLayer.titleGlyphs`,
+     `src/components/process/title-glyphs.ts`): the settled layout, the ink plate only, white on black, in
+     the size Gemini answers in for the output's shape (`TITLE_GLYPH_SIZE`: 1376×768, 768×1376, 1024×1024).
+  2. The server sends that picture with a restyle prompt (`designer/title-material-prompt.ts`) and stores
+     the answer as a generated asset that names the layout it was made for (`Asset.titleCard`, server-set).
+  3. The type pass (`src/lib/stage/scenes/type.ts`) samples the picture by frame uv (`uMaterial`,
+     `uMaterialK`) and uses it only as **the colour of the ink plate**. Coverage still comes from
+     TypePainter's plates, so a stroke the model changed, moved or invented is not drawn; where the model's
+     picture is black (its surround, or lettering that drifted off the real glyphs) the plain lyric colour
+     shows. `material.test.ts` asserts that the material never enters a coverage value.
+- **The legibility guarantee still holds, exactly.** A material has darks. `materialFloor` is the darkest
+  fill allowed: the ink at `MATERIAL_FLOOR` (0.55, linear light), brought back towards the ink until it is
+  still a light ink and can reach the target over black. While a material is on, the picture under the
+  card is attenuated for that floor (`inkRef`) instead of the plain ink, and `materialInk` lifts any fill
+  towards white until it **leaves the wall** at least as bright as the floor. Everything is decided after
+  the safety pass' shoulder and cap, because a saturated fill loses more there than a grey of the same
+  luminance (the first version clamped before the shoulder and a unit test found 4.4 : 1; output luminance
+  is concave along a line in linear light, so the chord's fraction always reaches the luminance asked
+  for). A dark ink (a light look) is only shaded by the material, never lighter, with no hue. The CPU
+  mirrors are in `legibility.ts` (`materialIsLight`, `materialFloor`, `materialInk`).
+- **One layout, one material.** The layout key (`titleLayoutKey`, `src/lib/title-material.ts`) is a hash of
+  the card's composition key: the text, the font ids, the type system, the canvas, the safe area and the
+  chosen scale — not the resolved CSS family names, which change with every build. `TypeLayer` reports it
+  as `TypeDraw.card` while the card is all the type on screen; `StageEngine` and `OfflineStage` attach
+  `TypeDraw.material` only when the song's material names that key and is switched on. A changed title,
+  artist, font or canvas shows the plain card (`data-stage-title-material="stale"`), and the panel says so.
+- **Cost and concurrency are the stills'.** `POST /api/projects/[id]/title-card`
+  (`src/lib/server/title-material-job.ts`, `maxDuration` 150) takes `{ glyphs, layout, material,
+  expectCalls }`, uses the AI 背景圖 lease (one image request per song at a time) and its lifetime call
+  counter (`MAX_AI_BACKGROUND_CALLS`), with the same refund rule. A song keeps one material: the new one
+  replaces the old in the same write, so it never takes one of the three stills' places (`isAiStill` and
+  `isStageBackground` exclude it; `isTitleMaterial`). The picture must be a PNG of exactly the output
+  shape's size; a stale count, another size, a JPEG, an unknown material, a malformed key and another site
+  are refused before anything is counted. Only a provider that takes a picture can restyle one
+  (`AiBackgroundStatus.material.supported`: Google Gemini), and the request goes to the plate models
+  (Nano Banana 3 first), the ones that keep a given picture's content.
+- **What is sent, and consent.** The prompt holds no title, artist or lyric (tested for the eight audit
+  songs × five materials); the glyph picture shows the title and the artist, so the panel's confirmation
+  says exactly that, names the service, the price (one image) and the count, and that no lyric is sent.
+- **Materials** (`TITLE_MATERIALS`): 金屬箔, 鏡面鉻, 霓虹燈管, 全像虹彩, 石刻. All are light-emitting or
+  reflective on purpose: with a floor under the luminance, a material that lives in its darks (ink wash,
+  charcoal) would be flattened.
+- **Operator UI.** `TitleMaterialPanel` inside the AI 背景圖 panel on 設計總覽 (it shares that panel's
+  status, polling and delete dialog): the 歌名字卡 switch (the same `output.titleCard` as the console's),
+  the material picker, 「上質感」 / 「重新上質感」 behind the confirmation, the result seen only through the
+  letters (a 2D preview: the stage also holds the brightness up, and the panel says so), 「用在舞台」 and
+  delete. The library lists it as 「字卡質感」. `/stage-lab?background=0` keeps it.
+- **Checks.** `src/lib/stage/scenes/material.test.ts` (8: the shader's use of the material, the floor,
+  the fill, and the guarantee over 14,400 random ink × picture × material × safety combinations);
+  `src/lib/title-material.test.ts` (10: the marker, the key, what the stage may use);
+  `src/lib/server/title-material.test.ts` (18: the request, the refusals, the job, the shared counter and
+  lease, the route, the asset PATCH, the prompt); `scripts/e2e-title-material.cjs` (30, in a browser
+  against the stub's busy still as a hostile material: the panel, the one request and what it carries, the
+  stage and the export, stale / replace / delete, 390 px). `scripts/legibility.cjs` on the card with that
+  hostile material, four songs: 9.0 to 11.4 : 1 over the songs' own pictures, 8.3 to 10.7 : 1 over the
+  busy still as the main picture.
+- **Not verified.** No real Gemini request was made: how closely Nano Banana 3 keeps the lettering in
+  place, and how a real material looks once its darks are held at the floor, is unknown until a real key
+  is used. If the model's lettering drifts, the letters stay correct and only show less of the material.
+- **Not done.** One material per song (not per section); the entrance animation moves the glyphs across a
+  still material; `MATERIAL_FLOOR` was tuned on the stub's noise, not on a real material.
 
 ## Modules
 

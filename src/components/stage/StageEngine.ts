@@ -15,6 +15,7 @@ import { StageRenderer, type BackgroundDraw, type GridReadback, type MediaDraw, 
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { placementBox, writingModeFor } from "@/lib/stage/lyrics/layout";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo, type MediaLayerState } from "@/lib/stage/media/model";
+import { titleMaterialOf } from "@/lib/title-material";
 import { backgroundDraw, backgroundsCanShow, heldBackgrounds, initialLiveBackground, motionDuration, motionSeam, motionTime, shouldMeasure, stageBackgrounds, stepLiveBackground, stepPlate, type Box, type LiveBackground } from "@/lib/stage/media/background";
 import { stageMotionOf } from "@/lib/ai-background";
 import { finishBetween, finishEnabled, type FinishDraw } from "@/lib/stage/finish";
@@ -171,6 +172,10 @@ export class StageEngine {
   private bg: LiveBackground = initialLiveBackground();
   /** round 33: each still's motion clip (still id → clip), loaded with the stills while the gate is open */
   private motions = new Map<string, Asset>();
+  /** 字卡質感 (round 39): the song's title material while it is on the stage, and what the last frame did with it */
+  private material: Asset | null = null;
+  private materialDrew: "on" | "stale" | "loading" | "" = "";
+  private materialFlag = "";
   private motionBlend = new MotionBlend();
   /** what the still on screen drew this frame: "clip" (its motion clip), "still" (the still standing in for it), "" (it has no clip) */
   private motionDrew: "" | "clip" | "still" = "";
@@ -359,7 +364,11 @@ export class StageEngine {
         used.add(clip.id);
       }
     }
-    const assets = [...this.assets, ...stills, ...this.motions.values()];
+    // 字卡質感: the title card's material (an ink colour, not a background: it does not wait for the still's gate)
+    const material = titleMaterialOf(raw);
+    this.material = material && material.stageOff !== true && material.mimeType.startsWith("image/") ? material : null;
+    if (this.material) used.add(this.material.id);
+    const assets = [...this.assets, ...stills, ...this.motions.values(), ...(this.material ? [this.material] : [])];
     const key = `${project.id}|${project.bandId ?? ""}|${open ? "bg" : "nobg"}|${assets.map((a) => `${a.id}:${a.file}:${a.scope ?? ""}`).join(",")}|${[...used].sort().join(",")}`;
     if (key === this.mediaKey) return;
     this.mediaKey = key;
@@ -955,6 +964,19 @@ export class StageEngine {
         transition: df.transition && sec ? { kind: TRANSITION_CODE[df.transition.kind], progress: df.transition.progress, sectionStart: sec.start, seconds: TRANSITION_SECONDS[df.transition.kind] * this.transitionScale } : null,
       });
     }
+    // 字卡質感: while the title card is the type on screen and the song's material was made for this
+    // layout, the material colours the letters (a changed layout shows the plain card)
+    this.materialDrew = "";
+    if (typeDraw?.card && this.material) {
+      if (this.material.titleCard !== typeDraw.card) this.materialDrew = "stale";
+      else {
+        const px = this.media.frame(this.material, now);
+        if (px.source) {
+          typeDraw = { ...typeDraw, material: { key: this.material.id, source: px.source, version: px.version, width: px.width, height: px.height } };
+          this.materialDrew = "on";
+        } else this.materialDrew = "loading";
+      }
+    }
 
     // AI 背景圖: stepped every frame (also under the 黑場 overlay), drawn with the scene
     let background: BackgroundDraw | null = null;
@@ -1052,6 +1074,12 @@ export class StageEngine {
       this.motionFlag = motionFlag;
       if (motionFlag) this.root.dataset.stageMotion = motionFlag;
       else delete this.root.dataset.stageMotion;
+    }
+    // 字卡質感: on = the card's letters carry the material this frame; stale = the layout changed since it was made
+    if (this.materialDrew !== this.materialFlag) {
+      this.materialFlag = this.materialDrew;
+      if (this.materialDrew) this.root.dataset.stageTitleMaterial = this.materialDrew;
+      else delete this.root.dataset.stageTitleMaterial;
     }
 
     // stats

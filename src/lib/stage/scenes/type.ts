@@ -14,10 +14,16 @@
 // uLayer = 1 renders the type alone over transparent (premultiplied) for the export's lyric layer.
 // 可讀性保證 (phase 7): for every relation the picture under a dilated mask of the readable glyphs
 // is attenuated until the lyric colour meets the contrast target (legibility.ts).
+// 字卡質感 (round 39): uMaterial is a picture of the title card's lettering restyled by an image model
+// (frame uv). It is only ever the *colour of the ink plate*: the glyph shapes stay TypePainter's. The
+// fill's luminance on the wall has a floor (materialFloor) and the legibility guarantee protects that
+// floor instead of the plain ink, so the darkest stroke of a material still meets the contrast
+// target; a dark ink is only shaded. Where the model's picture is black (its surround, or lettering that
+// drifted off the real glyphs) the plain ink shows.
 // Common GLSL ES 1.00 / 3.00 subset.
 
 import { WIPE_GLSL } from "./composite";
-import { DISPLAY_TARGET, LEGIBILITY_GLSL, LEGIBLE_TARGET } from "./legibility";
+import { DISPLAY_TARGET, LEGIBILITY_GLSL, LEGIBLE_TARGET, MATERIAL_FLOOR } from "./legibility";
 
 /** The type pass' contrast targets (the renderer sets the uniforms from these). */
 export const TYPE_TARGETS = { readable: LEGIBLE_TARGET, display: DISPLAY_TARGET } as const;
@@ -57,6 +63,8 @@ export const TYPE_UNIFORMS = [
   "uDisplayTarget",
   "uTransition",
   "uTransitionP",
+  "uMaterial",
+  "uMaterialK",
 ] as const;
 
 export const TYPE_FRAGMENT = /* glsl */ `
@@ -94,6 +102,8 @@ uniform float uTarget;        // the legibility target around readable text (WCA
 uniform float uDisplayTarget; // …and around the display word
 uniform float uTransition;    // round 12: the section transition the words enter with (0 none, 1 fade, 2 flash, 3 wipe, 4 bloom)
 uniform float uTransitionP;   // …and its progress 0–1
+uniform sampler2D uMaterial;  // 字卡質感: the title card's lettering as a material (frame uv, y up)
+uniform float uMaterialK;     // 0 = no material
 
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float vnoise(vec2 p) {
@@ -122,6 +132,51 @@ vec3 softenC(vec3 x, float s) {
 vec4 plates(vec2 uv) { return TEX(uType, clamp(uv, 0.0, 1.0)); }
 ${LEGIBILITY_GLSL}
 ${WIPE_GLSL}
+
+// 字卡質感 (mirrors in legibility.ts: materialIsLight, materialFloor, materialInk). Everything is
+// decided on the luminance that leaves the wall; that luminance is concave along a line in linear
+// light, so mixing towards a brighter colour by the chord's fraction reaches at least what is asked.
+bool materialLight(vec3 ink, float soft, float gain) {
+  float cw = legInkOut(vec3(1.0), soft, gain);
+  return legInkOut(ink, soft, gain) > sqrt(0.05 * (cw + 0.05)) - 0.05;
+}
+// the darkest fill a material may give light letters: the ink at MATERIAL_FLOOR of its light,
+// brought back towards the ink until it is on the light side and can reach the target over black
+vec3 materialFloor(vec3 ink, float soft, float gain, float target) {
+  vec3 full = legToLin(ink);
+  vec3 il = full * ${MATERIAL_FLOOR.toFixed(3)};
+  float cw = legInkOut(vec3(1.0), soft, gain);
+  float li = legInkOut(ink, soft, gain);
+  float need = min(li, max(0.05 * target - 0.05 + 0.004, sqrt(0.05 * (cw + 0.05)) - 0.05) * 1.04);
+  float lo = legInkOut(legToSrgb(il), soft, gain);
+  if (lo < need) il = mix(il, full, min(1.0, (need - lo) / max(li - lo, 1e-5)));
+  return legToSrgb(il);
+}
+// the ink plate's colour with a material. Light ink: the material's hue and shading, lifted towards
+// white until it leaves the wall at least as bright as the floor. Dark ink: the ink shaded by the
+// material (never lighter, no hue). The model's black surround gives the plain ink.
+vec3 materialInk(vec3 ink, vec3 floorC, vec3 m, float k, bool light, float soft, float gain) {
+  vec3 il = legToLin(ink);
+  vec3 ml = legToLin(m);
+  float li = legLum(il);
+  float lm = legLum(ml);
+  float present = smoothstep(0.004, 0.03, lm) * clamp(k, 0.0, 1.0);
+  if (!light) {
+    float shade = mix(${MATERIAL_FLOOR.toFixed(3)}, 1.0, sqrt(clamp(lm, 0.0, 1.0)));
+    return legToSrgb(mix(il, il * shade, present));
+  }
+  float lo = min(li, legLum(legToLin(floorC)));
+  float lt = clamp(lm, lo, 1.0);
+  vec3 c = ml * (lt / max(lm, 1e-4));
+  // a channel past 1 keeps the luminance and gives up saturation
+  float mx = max(c.r, max(c.g, c.b));
+  if (mx > 1.0) c = mix(vec3(lt), c, (1.0 - lt) / max(mx - lt, 1e-5));
+  vec3 o = mix(il, clamp(c, 0.0, 1.0), present);
+  float want = legInkOut(floorC, soft, gain);
+  float got = legInkOut(legToSrgb(o), soft, gain);
+  if (got < want) o = mix(o, vec3(1.0), min(1.0, (want - got) / max(legInkOut(vec3(1.0), soft, gain) - got, 1e-5)));
+  return legToSrgb(o);
+}
 
 void main() {
   vec2 fc = gl_FragCoord.xy;
@@ -260,6 +315,9 @@ void main() {
   }
   float seal = uSeal > 0.5 ? spot : 0.0;
   float grain = (hash12(fc + fract(uTime * 7.3) * 91.0) - 0.5) * uGrain * 0.22;
+  // 字卡質感: the material under this pixel (only ever used as the ink plate's colour)
+  bool matOn = uMaterialK > 0.001;
+  vec3 matC = matOn ? TEX(uMaterial, uv).rgb : vec3(0.0);
 
   if (uLayer > 0.5) {
     // the type alone, premultiplied, for the export's lyric layer
@@ -272,7 +330,9 @@ void main() {
     c = c * (1.0 - acc) + uAccent * acc;
     al = max(al, acc);
     vec3 inkM = vec3(inkR, ink, inkB);
-    c = c * (1.0 - inkM) + uInk * inkM;
+    vec3 inkL = uInk;
+    if (matOn) inkL = materialInk(uInk, materialFloor(uInk, uSoften, uGain, uTarget), matC, uMaterialK, materialLight(uInk, uSoften, uGain), uSoften, uGain);
+    c = c * (1.0 - inkM) + inkL * inkM;
     al = max(al, max(ink, max(inkR, inkB)));
     c = c * (1.0 - seal) + uSpot * seal;
     al = max(al, seal);
@@ -302,6 +362,15 @@ void main() {
   float target = (inDisplay ? uDisplayTarget : uTarget) * (1.0 + 0.35 * clamp(uRgb + uGlitch, 0.0, 1.0));
   if (inDisplay) inkC = uInk;
   if (inArea) inkC = legibleInkT(inkC, uSoften, uGain, target);
+  // 字卡質感: the guarantee protects the darkest fill the material may take (inkRef), the letters are
+  // filled with the material held above it (inkF)
+  vec3 inkRef = inkC;
+  vec3 inkF = inkC;
+  if (matOn) {
+    bool lightInk = materialLight(inkC, uSoften, uGain);
+    if (lightInk) inkRef = materialFloor(inkC, uSoften, uGain, target);
+    inkF = materialInk(inkC, inkRef, matC, uMaterialK, lightInk, uSoften, uGain);
+  }
   // the legibility halo: the stage darkens softly under readable text (no box, no scrim), more
   // where the picture is bright (light type on a light scene still reads from the back of the hall)
   float haloK = clamp(uHalo * (0.6 + 0.75 * smoothstep(0.25, 0.75, sl)), 0.0, 0.96) * haloScale;
@@ -313,7 +382,7 @@ void main() {
   // knockout: the words cut a clean window out of the image's shapes — around the letters the
   // picture gives way to the background tone (a printed knockout), the letters keep the lyric colour
   if (uRelation > 0.5 && uRelation < 1.5) col = mix(col, uFill * 0.9 + col * 0.06, cover * 0.9);
-  if (cover > 0.001) col = mix(col, legibleBgT(col, inkC, uSoften, uGain, target), cover);
+  if (cover > 0.001) col = mix(col, legibleBgT(col, inkRef, uSoften, uGain, target), cover);
   // glow: the halo turned into light (bloom entrances, 光, the transition's flare; a lit relation glows a little)
   col += inkC * halo * (uGlow * 0.55 + tGlow * 0.5 + (uRelation > 2.5 ? 0.16 : 0.0));
   // 鏤空窗: a plate of the background tone around the window word (its box only); the letters are
@@ -343,10 +412,10 @@ void main() {
   // the type's own accent layers (a glitch echo stack, an overprint) behind the readable letters
   // meet the same contrast right around the letters (further out they keep their colour)
   float ghost = covers.y * min(1.0, acc * 3.0);
-  if (ghost > 0.001) col = mix(col, legibleBgT(col, inkC, uSoften, uGain, target), ghost);
+  if (ghost > 0.001) col = mix(col, legibleBgT(col, inkRef, uSoften, uGain, target), ghost);
   // the RGB split stays a fringe: the base glyph keeps (most of) the ink in every channel
   vec3 inkM = vec3(max(inkR, ink * 0.88), ink, max(inkB, ink * 0.88));
-  col = col * (1.0 - inkM) + inkC * inkM;
+  col = col * (1.0 - inkM) + inkF * inkM;
   col = mix(col, uSpot, seal);
   col += grain * max(ink, acc);
   FRAG = vec4(clamp(col, 0.0, 1.0), 1.0);

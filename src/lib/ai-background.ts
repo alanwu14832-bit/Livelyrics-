@@ -36,9 +36,17 @@ export function isAiMotion(asset: Pick<Asset, "origin" | "motionOf">): boolean {
   return asset.origin === AI_BACKGROUND_ORIGIN && typeof asset.motionOf === "string" && asset.motionOf.length > 0;
 }
 
-/** A generated still (what the song keeps at most MAX_AI_BACKGROUNDS of): not a motion clip. */
-export function isAiStill(asset: Pick<Asset, "origin" | "motionOf">): boolean {
-  return isAiBackground(asset) && !isAiMotion(asset);
+/**
+ * Round 39 (字卡質感): a generated material for the 歌名字卡's letters (an image that names the card
+ * layout it was made for). Never a background: the stage shows it only inside the real glyphs.
+ */
+export function isTitleMaterial(asset: Pick<Asset, "origin" | "titleCard">): boolean {
+  return asset.origin === AI_BACKGROUND_ORIGIN && typeof asset.titleCard === "string" && asset.titleCard.length > 0;
+}
+
+/** A generated still (what the song keeps at most MAX_AI_BACKGROUNDS of): not a motion clip, not a title material. */
+export function isAiStill(asset: Pick<Asset, "origin" | "motionOf" | "titleCard">): boolean {
+  return isAiBackground(asset) && !isAiMotion(asset) && !isTitleMaterial(asset);
 }
 
 /** The project without its motion clips: a single rendered frame (a key still, a thumbnail) shows the still. */
@@ -59,8 +67,8 @@ export function stageMotionOf(assets: readonly Asset[] | null | undefined, still
 }
 
 /** A generated still the stage may draw: an image the operator has not taken off the stage. */
-export function isStageBackground(asset: Pick<Asset, "origin" | "stageOff" | "mimeType">): boolean {
-  return isAiBackground(asset) && asset.stageOff !== true && typeof asset.mimeType === "string" && asset.mimeType.startsWith("image/");
+export function isStageBackground(asset: Pick<Asset, "origin" | "stageOff" | "mimeType" | "titleCard">): boolean {
+  return isAiBackground(asset) && !isTitleMaterial(asset) && asset.stageOff !== true && typeof asset.mimeType === "string" && asset.mimeType.startsWith("image/");
 }
 
 // ---------------------------------------------------------------------------
@@ -171,6 +179,15 @@ export interface AiBackgroundStatus {
   references?: boolean;
   /** 「請設計師挑一張」: whether Claude may be asked to choose among the kept stills, and its last answer */
   pick?: AiBackgroundPickStatus;
+  /** round 39 (字卡質感): whether a press may buy a material for the title card (it uses the same `calls`) */
+  material?: TitleMaterialStatus;
+}
+
+/** 字卡質感: the configured provider can restyle a picture (Google Gemini), and why a press would be refused now. */
+export interface TitleMaterialStatus {
+  supported: boolean;
+  /** 繁中: absent when a press can generate */
+  blocked?: string;
 }
 
 export interface AiBackgroundResponse extends AiBackgroundStatus {

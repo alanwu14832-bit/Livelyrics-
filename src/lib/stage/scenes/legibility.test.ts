@@ -73,7 +73,9 @@ describe("legibility guarantee (mirror of the type pass)", () => {
 
   it("is what the type pass runs", () => {
     expect(TYPE_FRAGMENT).toContain(LEGIBILITY_GLSL.trim().slice(0, 60));
-    expect(TYPE_FRAGMENT).toContain("legibleBgT(col, inkC, uSoften, uGain, target)");
+    // round 39: the picture is attenuated for `inkRef`, which is the ink itself unless a title material is on
+    expect(TYPE_FRAGMENT).toContain("vec3 inkRef = inkC;");
+    expect(TYPE_FRAGMENT).toContain("legibleBgT(col, inkRef, uSoften, uGain, target)");
     expect(TYPE_FRAGMENT).toContain("inkC = legibleInkT(inkC, uSoften, uGain, target)");
     expect(LEGIBILITY_GLSL).toContain(String(LEGIBLE_TARGET));
     expect(LEGIBILITY_GLSL).toContain(String(DISPLAY_TARGET));
