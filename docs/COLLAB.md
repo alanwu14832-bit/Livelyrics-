@@ -27,6 +27,11 @@ Stack: Next.js 16 (webpack), React 19, TypeScript, zod v4, WebGL (GLSL), vitest,
   of its own, and do not let an image model draw words (ARCHITECTURE.md round 38 says why). A new face goes
   into `FONT_IDS`, `font-meta.ts`, `fonts.ts`, `FONT_CATALOG` and a voice's `fontsOk`; only OFL faces with
   full Big5 level-1 coverage.
+- 字卡質感 (round 39): `src/lib/title-material.ts` (the contract), `src/lib/server/title-material-job.ts`,
+  `TitleMaterialPanel.tsx`. The model's picture is only ever the colour of the ink plate
+  (`materialInk` in `scenes/type.ts`, mirrored in `scenes/legibility.ts`): never let it into a coverage
+  value, and keep every luminance decision after the safety pass (`material.test.ts` checks both). The
+  layout key must not contain anything that changes between builds.
 - AI 背景圖 as the main picture (round 36): `output.backdrop = "plate"`; the compose is the `uBackgroundPlate`
   branch of `behindScene` (`src/lib/stage/scenes/media.ts`), its constants are in
   `src/lib/stage/media/background.ts`, and `background-words.test.ts` runs that GLSL on the CPU. Keep the
@@ -75,6 +80,7 @@ node scripts/e2e-visual-review.cjs      # 看成品 in a real browser against sc
 node scripts/e2e-finish.cjs             # 畫面後製: the finish changes the frame, keeps black black, the console switch
 node scripts/e2e-plate.cjs              # AI 背景圖 as the main picture, against scripts/image-stub.cjs (never the real API)
 node scripts/e2e-title-card.cjs         # 歌名字卡 and the display faces (no AI service)
+node scripts/e2e-title-material.cjs     # 字卡質感, against image-stub.cjs (never the real API)
 node scripts/e2e-designer-pick.cjs      # 請設計師挑一張, against claude-stub.cjs and image-stub.cjs (never the real APIs)
 ```
 

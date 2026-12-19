@@ -304,7 +304,7 @@ async function post(url, body) {
     await page.locator("[data-title-material-start]").click();
     const again = (await dialog.first().textContent()) ?? "";
     await dialog.first().getByRole("button", { name: "送出並生成" }).click();
-    await page.waitForFunction((old) => !document.querySelector("[data-title-material-status]")?.textContent?.includes("正在") && document.querySelector("[data-title-material]")?.getAttribute("data-title-material") === "on" && !document.querySelector("[data-title-material-start]")?.disabled, first.id, { timeout: WAIT });
+    await page.waitForFunction(() => !document.querySelector("[data-title-material-status]")?.textContent?.includes("正在") && document.querySelector("[data-title-material]")?.getAttribute("data-title-material") === "on" && !document.querySelector("[data-title-material-start]")?.disabled, null, { timeout: WAIT });
     project = await api("GET", `/api/projects/${id}`);
     mats = materials(project);
     const second = mats[0];
