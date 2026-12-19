@@ -30,6 +30,7 @@ function one(sp: SearchParams, key: string): string | undefined {
  *   &safe=0 (LED 安全模式 off: the designed flash / bloom transitions, full brightness)
  *   &finish=0 (後製 off: the picture without glow, mist and grade, for comparing)
  *   &plate=1|0 (AI 背景圖 as the main picture, or as the dim texture, whatever the project stores)
+ *   &titlecard=1|0 (歌名字卡 in the intro, on or off, whatever the project stores)
  *   字體藝術: &project=<id> (a stored project) &voice=mv-card|title-sequence|ink|glitch
  *   &aspect=16:9|32:9|9:16 (the output canvas) &gen=<n> (another draw of the voice's rules)
  *   專屬畫面: &program=plan|off|<example id> (the song's program, the built-in scenes, a hand-written example)
@@ -57,6 +58,7 @@ export default async function StageLabPage({ searchParams }: { searchParams: Pro
     safe: one(sp, "safe"),
     finish: one(sp, "finish"),
     plate: one(sp, "plate"),
+    titlecard: one(sp, "titlecard"),
     background: one(sp, "background"),
     project: one(sp, "project"),
     voice: one(sp, "voice"),

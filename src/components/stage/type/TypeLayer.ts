@@ -25,6 +25,7 @@ import { composeProjectLine } from "@/lib/type/prepare";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
 import { SEAL_COLOR } from "@/lib/type/vocab";
 import type { AudioAnalysis, Project, ProjectOutput } from "@/lib/types";
+import { TITLE_CARD_INDEX, TITLE_CARD_SCALES, titleCardEnabled, titleCardLine, titleCardShowing, titleCardText, titleCardWindow } from "@/lib/type/title-card";
 import { loadFaces, resolveFamilies, type TypeFamilies } from "./fonts";
 import { TypePainter, type PaintItem } from "./TypePainter";
 
@@ -207,7 +208,9 @@ export class TypeLayer {
     const el = this.text;
     if (!el) return;
     const cur = this.visibleAmt > 0.02 ? this.current : null;
-    const line = cur ? project.lyrics?.lines?.[cur.index] : undefined;
+    // the card's "line" is the title (its index is not a lyric's)
+    const cardText = cur && cur.index === TITLE_CARD_INDEX ? titleCardText(project) : null;
+    const line = cardText ? { text: cardText.title } : cur ? project.lyrics?.lines?.[cur.index] : undefined;
     const key = cur && line ? `${cur.index}|${cur.comp.recipe}|${cur.comp.voice}|${line.text}` : "";
     if (key === this.textKey) return;
     this.textKey = key;
@@ -324,7 +327,7 @@ export class TypeLayer {
     // load the faces for the characters this song shows (once per lyric set and system)
     const chars = new Set<string>();
     for (const l of project.lyrics?.lines ?? []) for (const ch of `${l.text ?? ""}${l.translation ?? ""}`) chars.add(ch);
-    for (const ch of `${ts.seal ?? ""}${project.meta?.title ?? ""}0123456789「」﹁﹂—CHORUSVERSEBRIDGEINTROUTLPEAKDWN`) chars.add(ch);
+    for (const ch of `${ts.seal ?? ""}${project.meta?.title ?? ""}${titleCardEnabled(project.output) ? (project.meta?.artist ?? "") : ""}0123456789「」﹁﹂—CHORUSVERSEBRIDGEINTROUTLPEAKDWN`) chars.add(ch);
     // the plan's section labels (副歌一) are drawn as ornaments
     for (const s of project.plan?.sections ?? []) for (const ch of s.label ?? "") chars.add(ch);
     chars.delete(" ");
@@ -346,13 +349,50 @@ export class TypeLayer {
     const sys = resolveSystem(project.plan.typeSystem);
     const chars = new Set<string>();
     for (const l of project.lyrics?.lines ?? []) for (const ch of `${l.text ?? ""}${l.translation ?? ""}`) chars.add(ch);
-    for (const ch of `${project.plan.typeSystem.seal ?? ""}${project.meta?.title ?? ""}${ORNAMENT_CHARS}`) chars.add(ch);
+    for (const ch of `${project.plan.typeSystem.seal ?? ""}${project.meta?.title ?? ""}${titleCardEnabled(project.output) ? (project.meta?.artist ?? "") : ""}${ORNAMENT_CHARS}`) chars.add(ch);
     for (const s of project.plan.sections ?? []) for (const ch of s.label ?? "") chars.add(ch);
     chars.delete(" ");
     const ok = await loadFaces(this.families, [...new Set([sys.weight, Math.max(500, sys.weight - 100), Math.max(500, sys.weight - 200), 700])], [...chars].join(""), 20000);
     this.fontToken++;
     this.invalidate();
     return ok;
+  }
+
+  /** 歌名字卡: the scale chosen for the current layout (see composeTitleCard). */
+  private titleScale: { key: string; scale: number } | null = null;
+
+  /** 歌名字卡 (round 38): the title's composition while the card is due (src/lib/type/title-card.ts), else null. */
+  private composeTitleCard(project: Project, t: number, lineIndex: number | null, canvas: CanvasSpec): { comp: Composition; key: string; window: [number, number] } | null {
+    const plan = project.plan;
+    if (!hasTypeSystem(plan) || !titleCardShowing(project, t, lineIndex)) return null;
+    const window = titleCardWindow(project);
+    const text = titleCardText(project);
+    if (!window || !text) return null;
+    const duration = project.meta?.duration || project.analysis?.duration || 0;
+    // the largest of the card's scales whose drawing stays inside the lyric safe area (found once per layout)
+    const safe = canvas.safe;
+    const rect = { x0: canvas.width * (safe?.left ?? 0), y0: canvas.height * (safe?.top ?? 0), x1: canvas.width * (1 - (safe?.right ?? 0)), y1: canvas.height * (1 - (safe?.bottom ?? 0)) };
+    const scaleKey = `${this.familiesKey}|${canvas.width}x${canvas.height}|${rect.x0},${rect.y0},${rect.x1},${rect.y1}|${text.title}|${text.artist}|${plan.typeSystem.generation ?? 0}`;
+    const composeAt = (scale: number) => composeProjectLine(titleCardLine(plan, text, window, scale).plan, titleCardLine(plan, text, window, scale).lines, 0, canvas, this.painter.measure, { duration, songTitle: "", generated: false });
+    if (this.titleScale?.key !== scaleKey) {
+      let chosen = 1;
+      for (const scale of TITLE_CARD_SCALES) {
+        const b = composeAt(scale)?.comp.bounds;
+        if (b && b.x >= rect.x0 - 1 && b.y >= rect.y0 - 1 && b.x + b.w <= rect.x1 + 1 && b.y + b.h <= rect.y1 + 1) {
+          chosen = scale;
+          break;
+        }
+      }
+      this.titleScale = { key: scaleKey, scale: chosen };
+    }
+    const r = composeAt(this.titleScale.scale);
+    if (!r) return null;
+    const key = `title|${r.key}|${this.familiesKey}`;
+    const hit = this.cache.get(key);
+    if (hit) return { comp: hit, key, window };
+    if (this.cache.size > 96) this.cache.clear();
+    this.cache.set(key, r.comp);
+    return { comp: r.comp, key, window };
   }
 
   private compose(project: Project, index: number, canvas: CanvasSpec, generated: boolean): { comp: Composition; key: string } | null {
@@ -401,10 +441,13 @@ export class TypeLayer {
     let valid = typeof idx === "number" && Number.isInteger(idx) && idx >= 0 && idx < lines.length && !!lines[idx]?.text?.trim() ? idx : null;
     if (valid != null && resolveLineDesign(plan, lines[valid].id, f.look.lyricStyle, null).style === "hidden") valid = null;
 
+    // 歌名字卡 (round 38): with no line current, inside the intro's window, the title is the composition
+    const card = valid == null ? this.composeTitleCard(project, f.t, idx, canvas) : null;
     // the current line: a new line enters (the old one leaves); a changed layout of the same line swaps in place
-    const next = valid != null ? this.compose(project, valid, canvas, !!f.generated) : null;
+    const next = valid != null ? this.compose(project, valid, canvas, !!f.generated) : card;
+    const nextIndex = valid != null ? valid : card ? TITLE_CARD_INDEX : null;
     const cur = this.current;
-    if (!next || !cur || cur.index !== valid) {
+    if (!next || !cur || cur.index !== nextIndex) {
       // a cut exit is gone at once (never drawn under the incoming line, not even for the one
       // frame a throttled tab renders); the other exits leave over their duration
       if (cur && cur.comp.exit !== "cut") {
@@ -412,13 +455,13 @@ export class TypeLayer {
         this.leaving.push(cur);
       }
       this.current = null;
-      if (next && valid != null) {
-        const span = lineSpan(lines, valid, project.meta?.duration || project.analysis?.duration || 0);
+      if (next && nextIndex != null) {
+        const span = valid != null ? lineSpan(lines, valid, project.meta?.duration || project.analysis?.duration || 0) : (card?.window ?? null);
         const enterAt = span ? (next.comp.snap ? snapToBeat(project.analysis, span[0]) : span[0]) : null;
         // the incoming line waits for an outgoing one it would be drawn over
         let delay = 0;
         for (const a of this.leaving) if (a.exitAt != null) delay = Math.max(delay, entranceDelay(next.comp, a.comp, (now - a.exitAt) / 1000));
-        this.current = { index: valid, key: next.key, comp: next.comp, enterAt, cueAt: Number.isFinite(state.lineStartedAt) ? state.lineStartedAt : f.nowEpoch, exitAt: null, delay };
+        this.current = { index: nextIndex, key: next.key, comp: next.comp, enterAt, cueAt: Number.isFinite(state.lineStartedAt) ? state.lineStartedAt : f.nowEpoch, exitAt: null, delay };
       }
     } else if (cur.key !== next.key) {
       cur.key = next.key;

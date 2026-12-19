@@ -14,6 +14,7 @@
 // ring, glyphs, ringPx, decor, dark, boxLit, boxEdge }. Runs in the page (a 2D canvas
 // decodes the PNGs), so it needs no dependency.
 //
+// (Round 38: a project with 歌名字卡 on gets its title card measured too, as line -1.)
 // As a script (round 10, B3): checks every sung line of the given projects (every project of the
 // server without ids) on the song's own program — ≥ 4.5 : 1 for every line, ≥ 7 : 1 for the display
 // word (the giant / bled / window word, from the type layer's `data-display` box), and (round 17)
@@ -375,6 +376,18 @@ if (require.main === module) {
         .map((l, i, all) => ({ ...l, end: l.end ?? all[i + 1]?.start ?? duration, index: i }))
         .filter((l) => l.text && l.text.trim() && l.end - l.start > 0.9)
         .filter((l) => !ONLY.length || ONLY.some((o) => (o.t == null ? o.index === l.index : o.t >= l.start && o.t < l.end)));
+      // round 38: 歌名字卡 is words on the wall too. With the song's card on, its moment in the intro is
+      // measured like a line (index -1; LEGIBILITY_LINES=-1 measures it alone). The window is
+      // src/lib/type/title-card.ts's: in at 0.8 s, out 1 s before the first sung line, 8 s at most,
+      // never under 2.5 s.
+      const cardTitle = String(project.meta?.title ?? "").replace(/\s+/g, " ").trim();
+      if (project.output?.titleCard === true && cardTitle && Array.from(cardTitle).length <= 40) {
+        const starts = (project.lyrics?.lines ?? []).filter((l) => l.text && l.text.trim() && Number.isFinite(l.start)).map((l) => l.start);
+        const limit = starts.length ? Math.min(...starts) - 1 : duration > 0 ? duration : Infinity;
+        const out = Math.min(limit, 0.8 + 8);
+        const card = { index: -1, text: `歌名字卡「${cardTitle}」`, start: 0.8, end: out };
+        if (out - 0.8 >= 2.5 && (!ONLY.length || ONLY.some((o) => o.index === -1 || (o.t != null && o.t >= card.start && o.t < card.end)))) lines.unshift(card);
+      }
       if (!lines.length) {
         console.log(`-- ${title}: no sung lines, skipped`);
         continue;
