@@ -400,6 +400,12 @@ export interface Asset {
    * loop point. Set only by the server; absent = an open-ended clip (round 33).
    */
   motionLoop?: boolean;
+  /**
+   * 字卡質感 (round 39): this generated image is a material for the 歌名字卡's letters, made for one
+   * layout of the card (the layout key of src/lib/title-material.ts). Set only by the server; the
+   * stage shows it only inside the real glyphs, and only while the card's layout is still that one.
+   */
+  titleCard?: string;
 }
 
 // ---------------------------------------------------------------------------

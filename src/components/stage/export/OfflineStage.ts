@@ -30,6 +30,7 @@ import { StageRenderer, type MediaDraw, type MediaLayerDraw, type ProgramDraw, t
 import { FlashLimiter, LYRIC_INK, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
 import { NO_CLEARANCE, backgroundDraw, backgroundsCanShow, initialBackground, motionDuration, motionSeam, motionTime, shouldMeasure, shownBackground, stageBackgrounds, stepBackground, type BackgroundState, type Box } from "@/lib/stage/media/background";
+import { titleMaterialOf } from "@/lib/title-material";
 import { stageMotionOf } from "@/lib/ai-background";
 import { finishBetween, finishEnabled } from "@/lib/stage/finish";
 import { MotionBlend } from "../MotionBlend";
@@ -192,6 +193,8 @@ export class OfflineStage {
   private bg: BackgroundState = initialBackground();
   /** round 33: each still's motion clip (still id → clip) */
   private motions = new Map<string, Asset>();
+  /** 字卡質感 (round 39): the title card's material, when it is on the stage */
+  private material: Asset | null = null;
   private motionBlend = new MotionBlend();
   private bgLegacyBox: Box | null = null;
   private bgLegacyAt: { at: number; line: number | null } | null = null;
@@ -372,7 +375,11 @@ export class OfflineStage {
         used.add(clip.id);
       }
     }
-    const failed = await this.media.load(project, [...this.assetMap.values(), ...backgrounds, ...this.motions.values()], used);
+    // 字卡質感: the title card's material (used only while the card's layout is the one it was made for)
+    const material = titleMaterialOf(project.assets);
+    this.material = material && material.stageOff !== true && material.mimeType.startsWith("image/") ? material : null;
+    if (this.material) used.add(this.material.id);
+    const failed = await this.media.load(project, [...this.assetMap.values(), ...backgrounds, ...this.motions.values(), ...(this.material ? [this.material] : [])], used);
     if (failed.length) warnings.push(`素材無法解碼，將不會出現在影片中：${failed.join("、")}`);
 
     // shaders: compile everything the plan needs now (the live stage compiles lazily)
@@ -548,7 +555,9 @@ export class OfflineStage {
     // 專屬畫面: the program for the section (and the outgoing one during a transition)
     const pd = this.programDraw(frame.look, t, audio, beatIndex);
     const prevPd = frame.previous ? this.programDraw(frame.previousLook, t, audio, beatIndex) : null;
-    const typeDraw = this.typeMode && chain === 0 && this.typeDraw ? { ...this.typeDraw, relation: pd ? pd.relation : 0 } : null;
+    let typeDraw: TypeDraw | null = this.typeMode && chain === 0 && this.typeDraw ? { ...this.typeDraw, relation: pd ? pd.relation : 0 } : null;
+    // 字卡質感: the same rule as the live stage (the material's layout key is the card's on screen)
+    if (typeDraw) typeDraw = await this.withMaterial(typeDraw);
     // the background variant (chain 1) has no lyric: the program sees no type mask either
     const noType = (d: ProgramDraw | null) => (d && chain === 1 ? { ...d, typeAmt: 0 } : d);
     // AI 背景圖: the state step() advanced; the background variant (chain 1) has no words to clear
@@ -740,6 +749,14 @@ export class OfflineStage {
   }
 
   /** The type pass alone over transparent into the lyric canvas (coloured) and the matte (white at its alpha). */
+  /** 字卡質感: the draw with the song's material while the card on screen has the layout it was made for. */
+  private async withMaterial(draw: TypeDraw): Promise<TypeDraw> {
+    const m = this.material;
+    if (!draw.card || !m || m.titleCard !== draw.card || !this.media.ready(m)) return draw;
+    const px = await this.media.frame(m, 0);
+    return px.source ? { ...draw, material: { key: m.id, source: px.source, version: px.version, width: px.width, height: px.height } } : draw;
+  }
+
   private async paintTypeLayer(color: boolean, matte: boolean) {
     const pacer = this.pacer;
     const r = this.renderer;
@@ -749,8 +766,9 @@ export class OfflineStage {
     const mctx = this.matteCanvas.getContext("2d");
     lctx?.clearRect(0, 0, W, H);
     mctx?.clearRect(0, 0, W, H);
-    const draw = this.typeDraw;
-    if (!r || !draw) return;
+    const plain = this.typeDraw;
+    if (!r || !plain) return;
+    const draw = await this.withMaterial(plain);
     const s = this.safety;
     const data = pacer ? await r.renderTypeLayerAsync(draw, s.on ? s.soften : 0, s.on ? s.gain : 1, pacer.signal).catch(() => null) : r.renderTypeLayer(draw, s.on ? s.soften : 0, s.on ? s.gain : 1);
     if (pacer) throwIfAborted(pacer.signal);

@@ -12,6 +12,7 @@ import { api, type ProcessRequest } from "@/lib/api-client";
 import { retryFrom } from "@/lib/process-runner";
 import type { Asset, DesignPlan, PipelineEvent, Project } from "@/lib/types";
 import { isAiStill, referenceCandidates } from "@/lib/ai-background";
+import { titleMaterialOf } from "@/lib/title-material";
 import { aiStills, stillsCanShow } from "@/lib/console/ai-backgrounds";
 import { validPalette } from "@/components/home/ProjectArt";
 import { ProjectHeading } from "@/components/home/ProjectHeading";
@@ -606,7 +607,7 @@ export function ProcessClient({
           )}
 
           {/* AI 背景圖: offered with a key once there is a design; without a key only to manage stills already kept */}
-          {!running && ((aiBackgroundsEnabled && plan) || hasAiStills) && (
+          {!running && ((aiBackgroundsEnabled && plan) || hasAiStills || titleMaterialOf(project.assets) != null) && (
             <AiBackgrounds
               projectId={project.id}
               assets={project.assets}
@@ -614,6 +615,7 @@ export function ProcessClient({
               onAssets={applyAssets}
               references={referenceThumbs(project)}
               role={<BackdropRole project={project} onProject={setProject} stills={project.assets.filter(isAiStill).length} />}
+              material={{ project, onProject: setProject }}
             />
           )}
 

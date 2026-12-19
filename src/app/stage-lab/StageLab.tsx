@@ -18,7 +18,7 @@ import { exampleProgram, instantiateExample } from "@/lib/stage/program/examples
 import { FORM_IDS, composeSceneProgram, type FormId } from "@/lib/stage/program/composer";
 import { hashString } from "@/lib/stage/motif";
 import type { LyricPlacement, LyricStyleId, Project, SceneId, TypeVoiceId } from "@/lib/types";
-import { isAiBackground } from "@/lib/ai-background";
+import { isAiBackground, isTitleMaterial } from "@/lib/ai-background";
 
 export interface StageLabInitial {
   scene?: string;
@@ -155,7 +155,7 @@ export function StageLab({ initial }: { initial: StageLabInitial }) {
   const gen = num(initial.gen, 0, 0, 1e6);
   const baseProject = useMemo(() => {
     const project = withProgram(withVoice(withAspect(remote ?? demo, initial.aspect), voice, gen), initial.program);
-    return initial.background === "0" ? { ...project, assets: project.assets.filter((asset) => !isAiBackground(asset)) } : project;
+    return initial.background === "0" ? { ...project, assets: project.assets.filter((asset) => !isAiBackground(asset) || isTitleMaterial(asset)) } : project;
   }, [remote, demo, initial.aspect, voice, gen, initial.program, initial.background]);
   const duration = baseProject.meta.duration;
 

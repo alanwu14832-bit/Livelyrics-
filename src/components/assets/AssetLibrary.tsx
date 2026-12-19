@@ -16,7 +16,8 @@ import { FilmStripIcon, ImageIcon, ImagesIcon, SparkleIcon, TrashIcon, UploadSim
 import { api, type AssetOwner } from "@/lib/api-client";
 import { ASSET_ACCEPT, ASSET_FORMATS_LABEL, ASSET_KIND_LABELS, MAX_ASSET_BYTES, formatBytes, formatDuration, isVideoAsset, sanitizeTags } from "@/lib/assets";
 import { looksLikeMedia, probeMedia } from "@/lib/media-probe";
-import { AI_BACKGROUND_TAG, AI_MOTION_TAG, isAiBackground, isAiMotion } from "@/lib/ai-background";
+import { AI_BACKGROUND_TAG, AI_MOTION_TAG, isAiBackground, isAiMotion, isTitleMaterial } from "@/lib/ai-background";
+import { TITLE_MATERIAL_TAG } from "@/lib/title-material";
 import { errorText } from "@/lib/console/ai-backgrounds";
 import type { Asset, DesignPlan } from "@/lib/types";
 
@@ -100,7 +101,8 @@ function AssetCard({ owner, asset, onOpen, compact }: { owner: AssetOwner; asset
   const background = isAiBackground(asset);
   const off = background && asset.stageOff === true;
   // round 33: a generated still's motion clip is listed as what it is
-  const kindLabel = isAiMotion(asset) ? AI_MOTION_TAG : background ? AI_BACKGROUND_TAG : ASSET_KIND_LABELS[asset.kind];
+  // round 39: a title card's material is listed as what it is too
+  const kindLabel = isAiMotion(asset) ? AI_MOTION_TAG : isTitleMaterial(asset) ? TITLE_MATERIAL_TAG : background ? AI_BACKGROUND_TAG : ASSET_KIND_LABELS[asset.kind];
   return (
     <li className="min-w-0">
       <button
@@ -524,7 +526,9 @@ export function AssetLibrary({
           <>
             {band
               ? "檔案會從樂團素材庫移除，所有歌曲與演出畫面中用到它的地方改回只顯示場景。"
-              : confirm && isAiMotion(confirm)
+              : confirm && isTitleMaterial(confirm)
+                ? "歌名字卡會改回原本的歌詞顏色。已用掉的生成次數不會退回；只想暫時不用，可以關閉「用在舞台」。"
+                : confirm && isAiMotion(confirm)
                 ? "舞台會改回這張背景圖的靜態畫面。已用掉的動態背景生成次數不會退回；只想暫時不用，可以關閉「動態」。"
                 : confirm && isAiBackground(confirm)
                 ? "舞台會改回沒有這張背景圖的畫面。這張圖的動態背景也會一起刪除。刪除後會空出一個保留位置，但已用掉的生成次數不會退回；只想暫時不用，可以關閉「用在舞台」。"

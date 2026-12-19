@@ -143,6 +143,8 @@ export function coerceAssets(raw: unknown): Asset[] {
         // round 37: the clip ends on its still (first and last frame given)
         if (a.motionLoop === true) asset.motionLoop = true;
       }
+      // round 39: a material for the title card's letters names the layout it was made for
+      if (typeof a.titleCard === "string" && /^[a-z0-9]{4,24}$/.test(a.titleCard) && kind === "image" && !asset.motionOf) asset.titleCard = a.titleCard;
     }
     seen.add(a.id);
     out.push(asset);

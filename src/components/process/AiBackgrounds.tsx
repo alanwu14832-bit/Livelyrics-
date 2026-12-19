@@ -25,9 +25,9 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { Alert, Button, ProgressBar, Select, Spinner, Switch, cx } from "@/components/ui";
 import { FilmStripIcon, SparkleIcon, TrashIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { api } from "@/lib/api-client";
-import { AI_REFERENCE_KIND_LABEL, isAiMotion, motionClipOf, type AiBackgroundResponse, type AiBackgroundStatus } from "@/lib/ai-background";
+import { AI_REFERENCE_KIND_LABEL, isAiMotion, isTitleMaterial, motionClipOf, type AiBackgroundResponse, type AiBackgroundStatus } from "@/lib/ai-background";
 import { aiStills, errorText, STILLS_GATE_NOTE } from "@/lib/console/ai-backgrounds";
-import type { Asset, DesignPlan } from "@/lib/types";
+import type { Asset, DesignPlan, Project } from "@/lib/types";
 import {
   BackgroundRequestError,
   connectionError,
@@ -48,6 +48,7 @@ import {
 import { motionCardState, motionConsent, motionCountsLine, motionLoopWord, waitedLine, type MotionCardState } from "./ai-motion-model";
 import { useAiMotion } from "./useAiMotion";
 import { DesignerPick, PickCardNote } from "./DesignerPick";
+import { TitleMaterialPanel } from "./TitleMaterialPanel";
 
 const POLL_MS = 3000;
 const NEEDS_PASSWORD = "雲端部署需要先設定網站密碼（LIVELYRICS_PASSWORD），才能使用 AI 背景圖。";
@@ -88,9 +89,11 @@ export interface AiBackgroundsProps {
   references?: ReferenceThumb[];
   /** round 36: the song's 底紋 / 主畫面 choice (BackdropRole), shown above the kept stills */
   role?: ReactNode;
+  /** round 39: 歌名字卡 and its 字卡質感 (TitleMaterialPanel), which share this panel's call counter */
+  material?: { project: Project; onProject: (project: Project) => void };
 }
 
-export function AiBackgrounds({ projectId, assets, canShow, onAssets, references = [], role }: AiBackgroundsProps) {
+export function AiBackgrounds({ projectId, assets, canShow, onAssets, references = [], role, material }: AiBackgroundsProps) {
   const url = `/api/projects/${encodeURIComponent(projectId)}/ai-backgrounds`;
   const headingId = useId();
   const countId = useId();
@@ -115,6 +118,8 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets, references
   // round 33: the still whose motion clip the operator is about to buy
   const [askMotion, setAskMotion] = useState<Asset | null>(null);
   const motion = useAiMotion({ projectId, assets, onAssets });
+  // round 39: a title material is being generated (the same lease and counter as a still)
+  const [materialRun, setMaterialRun] = useState(false);
 
   const mounted = useRef(true);
   const stopRef = useRef(false);
@@ -160,8 +165,20 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets, references
     return true;
   }, []);
 
+  // round 39 (字卡質感): what TitleMaterialPanel is handed
+  const materialRunning = useCallback((running: boolean) => {
+    // a GET sent before the request, or before its answer, is stale
+    epoch.current++;
+    setMaterialRun(running);
+  }, []);
+  const materialApply = useCallback((answer: AiBackgroundResponse) => void apply(answer), [apply]);
+  const materialRecheck = useCallback(() => {
+    setChecking(true);
+    setRecheck((n) => n + 1);
+  }, []);
+
   const generating = run != null;
-  const polling = checking || generating || status?.running === true;
+  const polling = checking || generating || materialRun || status?.running === true;
 
   // poll while anything is in flight; back off while the server cannot be reached
   useEffect(() => {
@@ -237,7 +254,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets, references
   const kept = stills.length;
   const pick = status ? pickable(status, kept) : 0;
   const n = Math.min(Math.max(1, count), Math.max(1, pick));
-  const busy = generating || checking || status?.running === true;
+  const busy = generating || checking || materialRun || status?.running === true;
   const canPress = !!status?.enabled && !status.blocked && pick > 0 && !busy;
   // pictures go along only with a provider that takes them, pictures to send, and the switch on
   const canRefer = status?.references === true && references.length > 0;
@@ -543,6 +560,23 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets, references
           )}
         </div>
         <DesignerPick projectId={projectId} assets={assets} pick={status?.pick} generating={generating} onAnswer={apply} onAssets={onAssets} />
+        {material && (
+          <TitleMaterialPanel
+            project={material.project}
+            onProject={material.onProject}
+            status={status}
+            busy={generating || checking || status?.running === true}
+            busyId={busyId}
+            setRunning={materialRunning}
+            apply={materialApply}
+            recheck={materialRecheck}
+            setStage={(asset, on) => void setStage(asset, on)}
+            askDelete={(asset) => {
+              setDeleteError("");
+              setConfirmDelete(asset);
+            }}
+          />
+        )}
       </div>
 
       <Alert
@@ -579,7 +613,13 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets, references
         open={confirmDelete != null}
         title={confirmDelete && isAiMotion(confirmDelete) ? "刪除這段動態背景？" : `刪除「${confirmDelete?.name ?? ""}」？`}
         message={
-          confirmDelete && isAiMotion(confirmDelete) ? (
+          confirmDelete && isTitleMaterial(confirmDelete) ? (
+            <>
+              刪除後歌名字卡改回原本的歌詞顏色。已用掉的生成次數不會退回
+              {status ? `（這首歌已用 ${status.calls}／${status.maxCalls} 次）` : ""}。只想暫時不用，可以關閉「用在舞台」。
+              {deleteError && <span className="mt-1 block text-red-text">{deleteError}</span>}
+            </>
+          ) : confirmDelete && isAiMotion(confirmDelete) ? (
             <>
               舞台會改回這張背景圖的靜態畫面。已用掉的動態背景生成次數不會退回
               {motion.status ? `（這首歌已用 ${motion.status.calls}／${motion.status.maxCalls} 次）` : ""}。只想暫時不用，可以關閉「動態」。

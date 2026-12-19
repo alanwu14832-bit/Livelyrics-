@@ -18,6 +18,8 @@ import type { StageState } from "@/lib/stage/protocol";
 import { resolveLineDesign, type StageLook } from "@/lib/stage/resolve";
 import { transformHex, type ActiveSafety } from "@/lib/stage/safety";
 import { lineSpan } from "@/lib/timeline";
+import { normalizeOutput } from "@/lib/output";
+import { titleLayoutKey } from "@/lib/title-material";
 import { compositionUniforms, mergeUniforms, type TypeClock } from "@/lib/type/animate";
 import { ORNAMENT_CHARS } from "@/lib/type/compose";
 import { EMPTY_BOX, pieceBox, unionBox, type Box, type CanvasSpec, type Composition } from "@/lib/type/model";
@@ -267,6 +269,8 @@ export class TypeLayer {
   /** Fonts finished loading: measurements and sprites are stale. */
   invalidate() {
     this.cache.clear();
+    // the card's scale was chosen with the faces' metrics
+    this.titleScale = null;
     this.painter.invalidate();
     this.staticKey = "";
     if (this.current) this.current.key = "";
@@ -360,11 +364,23 @@ export class TypeLayer {
 
   /** 歌名字卡: the scale chosen for the current layout (see composeTitleCard). */
   private titleScale: { key: string; scale: number } | null = null;
+  /**
+   * 字卡質感: the layout key of the card composition `key` (a hash of the composition's own key: the
+   * text, the font ids, the type system, the canvas, the scale — not the resolved CSS family names,
+   * which change with every build).
+   */
+  private cardLayout: { key: string; layout: string } | null = null;
 
   /** 歌名字卡 (round 38): the title's composition while the card is due (src/lib/type/title-card.ts), else null. */
   private composeTitleCard(project: Project, t: number, lineIndex: number | null, canvas: CanvasSpec): { comp: Composition; key: string; window: [number, number] } | null {
+    if (!hasTypeSystem(project.plan) || !titleCardShowing(project, t, lineIndex)) return null;
+    return this.cardComposition(project, canvas);
+  }
+
+  /** The card's composition for this canvas, whatever the clock says (also 字卡質感's picture of the glyphs). */
+  private cardComposition(project: Project, canvas: CanvasSpec): { comp: Composition; key: string; window: [number, number] } | null {
     const plan = project.plan;
-    if (!hasTypeSystem(plan) || !titleCardShowing(project, t, lineIndex)) return null;
+    if (!hasTypeSystem(plan)) return null;
     const window = titleCardWindow(project);
     const text = titleCardText(project);
     if (!window || !text) return null;
@@ -388,11 +404,45 @@ export class TypeLayer {
     const r = composeAt(this.titleScale.scale);
     if (!r) return null;
     const key = `title|${r.key}|${this.familiesKey}`;
+    if (this.cardLayout?.key !== key) this.cardLayout = { key, layout: titleLayoutKey(r.key) };
     const hit = this.cache.get(key);
     if (hit) return { comp: hit, key, window };
     if (this.cache.size > 96) this.cache.clear();
     this.cache.set(key, r.comp);
     return { comp: r.comp, key, window };
+  }
+
+  /**
+   * 字卡質感 (round 39): the title card's letters as the model is shown them — the settled layout the
+   * stage draws, the ink plate only, white on black, squeezed into `width` × `height` (the shape the
+   * model answers in; the stage stretches the answer back over the frame). `key` is the layout key
+   * the material is stored under. Call `prepare` first (the faces must be loaded: the layout depends
+   * on their metrics). Null when the song has no card.
+   */
+  titleGlyphs(project: Project, width: number, height: number): { canvas: HTMLCanvasElement; key: string } | null {
+    if (typeof document === "undefined") return null;
+    this.syncFonts(project);
+    const output = normalizeOutput(project.output);
+    const canvas: CanvasSpec = { width: output.width || 1920, height: output.height || 1080, safe: output.lyricSafe };
+    const card = this.cardComposition(project, canvas);
+    if (!card) return null;
+    const sys = resolveSystem(project.plan!.typeSystem!);
+    // the frame's own shape first (the painter scales uniformly), then squeezed into the model's
+    const W = Math.max(1, Math.round(width));
+    const fh = Math.max(1, Math.round((W * canvas.height) / canvas.width));
+    const clock: TypeClock = { since: card.comp.enterDur + 30, exit: null, t: (card.window[0] + card.window[1]) / 2, beat: { phase: 0, index: 0, known: false }, safe: true, intensity: 0, speed: sys.params.motionSpeed };
+    this.painter.resize(W, fh);
+    this.painter.paint([{ comp: card.comp, clock, alpha: 1 }], W / canvas.width, "color", { ink: "#ffffff", accent: "#000000", spot: "#000000" });
+    const out = document.createElement("canvas");
+    out.width = W;
+    out.height = Math.max(1, Math.round(height));
+    const ctx = out.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(this.painter.canvas, 0, 0, W, fh, 0, 0, out.width, out.height);
+    this.staticKey = "";
+    return { canvas: out, key: this.cardLayout?.key === card.key ? this.cardLayout.layout : "" };
   }
 
   private compose(project: Project, index: number, canvas: CanvasSpec, generated: boolean): { comp: Composition; key: string } | null {
@@ -558,10 +608,14 @@ export class TypeLayer {
     // the section transition reaches the words only when the line on screen entered with the section
     const tr = f.transition;
     const transition = tr && this.current && entersWithSection(this.current, tr, f.nowEpoch) ? { kind: tr.kind, progress: tr.progress } : null;
+    // 字卡質感: the card's layout key while the card is all the type on screen (entering, held or leaving)
+    const actives = [...this.leaving, ...(this.current ? [this.current] : [])];
+    const cardKey = actives.length > 0 && actives.every((a) => a.index === TITLE_CARD_INDEX && a.key === actives[0].key) && this.cardLayout?.key === actives[0].key ? this.cardLayout.layout : null;
     return {
       area,
       display,
       transition,
+      card: cardKey,
       source: this.painter.canvas,
       version: this.version,
       width: W,
