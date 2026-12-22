@@ -80,7 +80,7 @@ interface Shape {
 interface View {
   w: number;
   h: number;
-  /** half size: normals, positions, their shared depth; the lit picture, its reflections, the far glass */
+  /** half size: normals, positions, their shared depth; the lit picture, its reflections (walked at a quarter), the far glass */
   nrm: WebGLTexture;
   pos: WebGLTexture;
   near: WebGLFramebuffer;
@@ -126,6 +126,8 @@ const COMPLETION_STATUS = 0x91b1;
 const OPEN_SIZE = [96, 32] as const;
 /** Larger frames than this are drawn at this many pixels and enlarged: the picture is smooth, a wall is not finer. */
 export const MAX_VIEW_PIXELS = 2560 * 1440;
+/** Smaller frames (a 1024-wide projector) are drawn finer than they are shown, up to this many pixels: an edge stays a line. */
+export const FINE_PIXELS = { live: 1920 * 1080, exact: 2560 * 1440 } as const;
 
 type U = number | readonly number[] | Float32Array | WebGLTexture | { i: number | readonly number[] };
 
@@ -136,6 +138,8 @@ export class MonumentPass {
   steps = 26;
   /** larger frames are drawn whole (the export) */
   uncapped = false;
+  /** small frames are drawn at up to this many pixels (FINE_PIXELS), never more than twice their size; 0 = as they are (a preview) */
+  finest = 0;
   failed: string | null = null;
   private progs = new Map<Key, Prog>();
   private grids = new Map<string, Grid>();
@@ -311,7 +315,7 @@ export class MonumentPass {
       part: (ns + 1) / ((f as { parts?: number }).parts ?? 1),
       closed: f.closed,
       pos: this.tex(ns + 1, nv + 1, gl.RGBA32F, false),
-      nrm: this.tex(ns + 1, nv + 1, gl.RGBA16F, false),
+      nrm: this.tex(ns + 1, nv + 1, gl.RGBA16F, true),
       open: id === "far" ? null : this.tex(OPEN_SIZE[0], OPEN_SIZE[1], gl.RGBA16F, true, [along, gl.REPEAT]),
     };
     this.shapes.set(id, s);
@@ -334,7 +338,6 @@ export class MonumentPass {
       const near = this.framebuffer([nrm, pos], depthHalf);
       const lit = this.tex(hw, hh, gl.RGBA16F, true);
       const seen = this.tex(hw, hh, gl.RGBA16F, true);
-      const walk = this.tex(hw, hh, gl.RGBA16F, true);
       const far = this.tex(hw, hh, gl.RGBA16F, true);
       const farFbo = this.framebuffer([far.tex], depthHalf);
       const msColor = gl.createRenderbuffer()!;
@@ -352,6 +355,7 @@ export class MonumentPass {
       if (ok !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`multisampled ${ok.toString(16)}`);
       const q = [Math.max(2, w >> 2), Math.max(2, h >> 2), Math.max(2, w >> 4), Math.max(2, h >> 4)];
       const small = (a: number, b: number) => this.tex(a, b, gl.RGBA16F, true);
+      const walk = small(q[0], q[1]);
       this.view = {
         w, h, nrm, pos, near, depthHalf, lit, seen, walk, far, farFbo, ms, msColor, msDepth,
         back: this.tex(w, h, gl.RGBA16F, true),
@@ -448,8 +452,9 @@ export class MonumentPass {
     const gl = this.gl;
     const d = f.draw;
     if (!this.ready(d.form)) return false;
-    let k = Math.min(1, Math.max(0.35, this.scale));
-    if (!this.uncapped) k = Math.min(k, Math.sqrt(MAX_VIEW_PIXELS / Math.max(1, w * h)));
+    const px = Math.max(1, w * h);
+    let k = Math.min(1, Math.max(0.35, this.scale)) * Math.min(2, Math.max(1, Math.sqrt(this.finest / px)));
+    if (!this.uncapped) k = Math.min(k, Math.sqrt(MAX_VIEW_PIXELS / px));
     const vw = Math.max(16, Math.round((w * k) / 2) * 2);
     const vh = Math.max(16, Math.round((h * k) / 2) * 2);
     const v = this.viewOf(vw, vh);
@@ -459,7 +464,7 @@ export class MonumentPass {
     const st = d.state;
     const m = materialOf(d.material);
     const t = tonesOf(d.tone, f.colors);
-    const lamps = hangLamps(t, m, { phase: st.phase, open: st.open, swing: st.swing, level: st.lit, back: st.back }, form.key);
+    const lamps = hangLamps(t, m, { phase: st.phase, open: st.open, swing: st.swing, level: st.lit * (1 + 0.14 * st.surge), back: st.back }, form.key);
     const cam: MonumentCamera = camera(st, w / Math.max(1, h), d.mirror);
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
@@ -472,13 +477,13 @@ export class MonumentPass {
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
       }
       const room: Record<string, U> = {
-        uLd: lamps.dir, uLu: lamps.axis, uLv: lamps.side, uLc: lamps.color, uCeil: t.ceil, uEye: cam.eye, uPh: st.phase, uE: st.open, uWave: st.wave, uLit: st.lit, uKick: st.kick, uLiquid: m.liquid,
+        uLd: lamps.dir, uLu: lamps.axis, uLv: lamps.side, uLc: lamps.color, uCeil: t.ceil, uEye: cam.eye, uPh: st.phase, uE: st.open, uWave: st.wave, uSurge: st.surge, uLit: st.lit, uKick: st.kick, uLiquid: m.liquid,
         uHaze: t.haze, uDeep: t.deep, uAsp: w / Math.max(1, h), uMirror: d.mirror ? 1 : 0,
         uF0: m.F0, uBody: m.body, uSheen: m.sheen, uRough: m.rough, uGlassAt: form.glass, uCoat: m.coat,
         uSmoke: t.smoke.map((x) => x * m.smoke), uGlow: t.glow.map((x) => x * m.glow), uEdge: t.edge.map((x) => x * m.glow),
         uVP: cam.vp, uView: cam.view,
       };
-      const of = (s: Shape): Record<string, U> => ({ tPos: s.pos.tex, tNrm: s.nrm.tex, tOpen: s.open?.tex ?? this.white!, uGridI: { i: s.grid }, uPartI: { i: s.part } });
+      const of = (s: Shape): Record<string, U> => ({ tPos: s.pos.tex, tNrm: s.nrm.tex, tOpen: s.open?.tex ?? this.white!, uGridI: { i: s.grid }, uPartI: { i: s.part }, uGrid: s.grid, uClosed: s.closed ? 1 : 0, uPart: s.part });
       gl.frontFace(d.mirror ? gl.CW : gl.CCW);
       const [a, b, c, e] = v.spread;
       const pass = (key: Key, src: Tex, dst: Tex, u: Record<string, U>) => {
@@ -520,15 +525,19 @@ export class MonumentPass {
       this.into(v.lit.fbo, hw, hh);
       this.use("lit", { ...room, tN: v.nrm, tP: v.pos, tRoom: v.room.tex });
       this.full();
-      if (form.mirrors === false) {
+      if (form.seesItself === false) {
         this.into(v.seen.fbo, hw, hh);
         gl.clear(gl.COLOR_BUFFER_BIT);
       } else {
-        this.into(v.walk.fbo, hw, hh);
+        this.into(v.walk.fbo, v.walk.w, v.walk.h);
         this.use("seen", { ...room, tN: v.nrm, tP: v.pos, tC: v.lit.tex, uSteps: { i: this.steps } });
         this.full();
+        // settled twice: once wide, then between the points the first one read
+        this.into(v.far.fbo, hw, hh);
+        this.use("settle", { tSrc: v.walk.tex, tN: v.nrm, tP: v.pos, uPx: [1 / v.walk.w, 1 / v.walk.h] });
+        this.full();
         this.into(v.seen.fbo, hw, hh);
-        this.use("settle", { tSrc: v.walk.tex, tN: v.nrm, tP: v.pos, uPx: [1 / hw, 1 / hh] });
+        this.use("settle", { tSrc: v.far.tex, tN: v.nrm, tP: v.pos, uPx: [1.3 / hw, 1.3 / hh] });
         this.full();
       }
       // the glass seen from behind: its own light over nothing
@@ -544,7 +553,13 @@ export class MonumentPass {
       this.mesh(piece);
       gl.disable(gl.BLEND);
       gl.depthMask(true);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
       gl.cullFace(gl.BACK);
+      // seen through a hand of smoked glass: soft (and no edge of this small picture is left for the glass to magnify)
+      const haze = (0.62 * hh) / 540;
+      pass("blur", v.far, v.walk, { uDir: [haze / hw, 0] });
+      pass("blur", v.walk, v.far, { uDir: [0, haze / hh] });
       // --- full size
       const inv = [1 / vw, 1 / vh];
       this.into(v.ms, vw, vh);
@@ -571,7 +586,7 @@ export class MonumentPass {
       soften(c, e, 1);
       soften(c, e, 1.2);
       this.into(target, w, h);
-      this.use("finish", { tSrc: v.front.tex, tNear: a.tex, tWide: c.tex, uShade: t.shade, uMaster: 1.05 * f.master, uTypeBox: f.typeBox, uTypeAmt: f.typeAmt, uSpread: 1 });
+      this.use("finish", { tSrc: v.front.tex, uPx: inv, tNear: a.tex, tWide: c.tex, uShade: t.shade, uMaster: 1.05 * f.master, uTypeBox: f.typeBox, uTypeAmt: f.typeAmt, uSpread: 1 });
       this.full();
       return true;
     } catch (err) {

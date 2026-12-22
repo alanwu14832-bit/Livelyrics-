@@ -392,7 +392,7 @@ export class OfflineStage {
       const program = activeProgram(project.plan);
       const code = program ? programCode(program) : null;
       // 雕塑畫面: a file is drawn whole, whatever its size
-      this.renderer.setMonumentQuality(1, true);
+      this.renderer.setMonumentQuality(1, "exact");
       const bad = await this.renderer.ensureReady([...scenes], used.size > 0, 20000, this.safety.on, this.typeMode, code ? { ...code, sculpture: storedSculpture(program?.sculpture), monument: storedMonument(program?.monument) } : null);
       if (program && this.program.state === "failed") warnings.push(`專屬畫面「${program.title}」無法在這台電腦編譯，影片會改用每段的內建場景。`);
       if (this.typeMode && this.renderer.typeState() !== "ready") warnings.push("歌詞排版的著色器無法在這台電腦編譯：影片裡不會有排版的歌詞，請換一台電腦匯出。");

@@ -9,60 +9,18 @@ import { useId, useState } from "react";
 import { Button, InsetGroup, ListRow, SegmentedControl, Sheet } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { api } from "@/lib/api-client";
-import { hashString } from "@/lib/stage/motif";
-import { composeMonumentProgram } from "@/lib/stage/monument/compose";
-import { FORMS, FORM_IDS, type FormId } from "@/lib/stage/monument/forms";
-import { MATERIAL_IDS, MATERIAL_LABEL, type MaterialId, type ToneId } from "@/lib/stage/monument/light";
-import { monumentName, storedMonument, type StoredMonument } from "@/lib/stage/monument/spec";
+import { formatTimeShort } from "@/lib/timeline";
+import { FORMS, FORM_IDS } from "@/lib/stage/monument/forms";
+import { MATERIAL_IDS, MATERIAL_LABEL } from "@/lib/stage/monument/light";
+import { monumentName, storedMonument } from "@/lib/stage/monument/spec";
 import type { Project, SceneProgram } from "@/lib/types";
-
-export const NO_PIECE_INSTRUCTION = "不要雕塑，主角用畫的";
-
-export interface PiecePick {
-  form?: FormId;
-  material?: MaterialId;
-  tone?: ToneId;
-  mirror?: boolean;
-  /** another variation of the same form */
-  pose?: number;
-}
-
-/** A piece this panel (or the offline designer) put there: not a picture to come back to. */
-const picked = (p: SceneProgram) => p.engine === "offline" && !!p.monument;
-
-/** The program with this piece in it; the picture it replaces travels along. */
-export function withPiece(project: Project, pick: PiecePick): SceneProgram | null {
-  const plan = project.plan;
-  if (!plan) return null;
-  const now = plan.sceneProgram ?? null;
-  const worn = storedMonument(now?.monument);
-  const next = composeMonumentProgram({
-    form: pick.form ?? worn?.form ?? "ribbon",
-    material: pick.material ?? worn?.material ?? "silver",
-    tone: pick.tone ?? worn?.tone ?? "song",
-    mirror: pick.mirror ?? worn?.mirror,
-    sections: plan.sections.map((s) => ({ id: s.id, kind: s.kind, energy: s.energy })),
-    seed: hashString(project.id),
-    salt: pick.pose ?? 0,
-    lyrics: (project.lyrics?.lines ?? []).some((l) => l.text?.trim()),
-  });
-  // the pose stays when only the material, the light or the side changes
-  const keep = worn && pick.pose == null && (pick.form ?? worn.form) === worn.form;
-  const monument: StoredMonument = { ...(next.monument as StoredMonument), ...(keep ? { vary: [...worn.vary] } : {}) };
-  const before = now?.replaced ?? (now && !picked(now) ? { ...now, replaced: undefined } : undefined);
-  // choosing a piece shows it, also where the song's own picture was switched off
-  return { ...next, monument, enabled: pick.form ? true : now?.enabled !== false, ...(before ? { replaced: before } : {}) };
-}
-
-/** The picture the piece replaced, exactly as it was (a program switched off since then stays off). */
-export function withoutPiece(program: SceneProgram | null | undefined): SceneProgram | null {
-  const before = program?.replaced as SceneProgram | undefined;
-  if (!program || !before) return null;
-  return { ...before, enabled: program.enabled === false ? false : before.enabled };
-}
+import type { KeyStillState } from "./key-still";
+import { NO_PIECE_INSTRUCTION, withoutPiece, withPiece, type PiecePick } from "./piece-model";
 
 export interface MonumentPanelProps {
   project: Project;
+  /** the song's key still, as the page renders it: the sheet shows what a pick looks like on the stage */
+  still?: KeyStillState;
   disabled?: boolean;
   /** no Claude for this song: drawing it again is the offline composer's, and free */
   offline?: boolean;
@@ -70,7 +28,7 @@ export interface MonumentPanelProps {
   onRegenerate?: (instruction: string) => void;
 }
 
-export function MonumentPanel({ project, disabled, offline, onProject, onRegenerate }: MonumentPanelProps) {
+export function MonumentPanel({ project, still, disabled, offline, onProject, onRegenerate }: MonumentPanelProps) {
   const plan = project.plan;
   const program = plan?.sceneProgram ?? null;
   const [open, setOpen] = useState(false);
@@ -78,6 +36,10 @@ export function MonumentPanel({ project, disabled, offline, onProject, onRegener
   const [error, setError] = useState<string | null>(null);
   const formsId = useId();
   const materialsId = useId();
+  // the last still stays up, dimmed, while the next one is rendered
+  const fresh = still?.status === "ready" ? still.still : null;
+  const [kept, setKept] = useState(fresh);
+  if (fresh && fresh !== kept) setKept(fresh);
   if (!plan) return null;
 
   const piece = storedMonument(program?.monument);
@@ -128,8 +90,27 @@ export function MonumentPanel({ project, disabled, offline, onProject, onRegener
         />
       </InsetGroup>
       {error && <p className="mt-2 px-1 text-[13px] text-red-text">{error}</p>}
-      <Sheet open={open} onClose={() => setOpen(false)} title="雕塑畫面">
+      <Sheet open={open} onClose={() => setOpen(false)} title="雕塑畫面" cancelLabel="完成">
         <div className="space-y-5 p-4">
+          {piece && kept && (
+            <figure>
+              <div className="mx-auto w-fit max-w-full overflow-hidden rounded-xl bg-black">
+                {/* eslint-disable-next-line @next/next/no-img-element -- an object URL rendered in the browser */}
+                <img
+                  src={kept.url}
+                  alt={`${name}在這首歌的副歌裡`}
+                  width={kept.width}
+                  height={kept.height}
+                  className={cx("block max-h-[42vh] w-auto max-w-full transition-opacity", (!fresh || busy) && "opacity-50")}
+                  data-testid="piece-still"
+                  data-fresh={fresh && !busy ? "1" : "0"}
+                />
+              </div>
+              <figcaption className="mt-2 text-[13px] leading-5 text-label-2" aria-live="polite">
+                {still?.status === "error" ? still.error : fresh && !busy ? `${formatTimeShort(fresh.t)} 的畫面` : "正在算出這個樣子…"}
+              </figcaption>
+            </figure>
+          )}
           <section aria-labelledby={formsId}>
             <h3 id={formsId} className="mb-2 text-[13px] leading-5 text-label-2">
               造型
@@ -196,18 +177,16 @@ export function MonumentPanel({ project, disabled, offline, onProject, onRegener
                     { value: "ice", label: "冰藍" },
                   ]}
                 />
-                {FORMS[piece.form].mirrors !== false && (
-                  <SegmentedControl
-                    label="雕塑站在"
-                    fullWidth
-                    value={piece.mirror ? "left" : "right"}
-                    onChange={(side) => pick({ mirror: side === "left" }, "side")}
-                    options={[
-                      { value: "right", label: "右邊" },
-                      { value: "left", label: "左邊" },
-                    ]}
-                  />
-                )}
+                <SegmentedControl
+                  label="雕塑站在"
+                  fullWidth
+                  value={piece.mirror ? "left" : "right"}
+                  onChange={(side) => pick({ mirror: side === "left" }, "side")}
+                  options={[
+                    { value: "right", label: "右邊" },
+                    { value: "left", label: "左邊" },
+                  ]}
+                />
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button variant="gray" disabled={locked} onClick={() => pick({ pose: 1 + Math.floor(Math.random() * 9998) }, "pose")} data-testid="piece-pose">

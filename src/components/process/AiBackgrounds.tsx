@@ -26,7 +26,7 @@ import { Alert, Button, ProgressBar, Select, Spinner, Switch, cx } from "@/compo
 import { FilmStripIcon, SparkleIcon, TrashIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { api } from "@/lib/api-client";
 import { AI_REFERENCE_KIND_LABEL, isAiMotion, isTitleMaterial, motionClipOf, type AiBackgroundResponse, type AiBackgroundStatus } from "@/lib/ai-background";
-import { aiStills, errorText, STILLS_GATE_NOTE } from "@/lib/console/ai-backgrounds";
+import { aiStills, errorText } from "@/lib/console/ai-backgrounds";
 import type { Asset, DesignPlan, Project } from "@/lib/types";
 import {
   BackgroundRequestError,
@@ -81,8 +81,8 @@ export interface AiBackgroundsProps {
   projectId: string;
   /** the page's asset list: the stills shown here come from it */
   assets: Asset[];
-  /** the LED safety settings let stills show (stillsCanShow(project)) */
-  canShow: boolean;
+  /** why the stage cannot show stills now, and what brings them back (stillsGateNote(project)); null when it can */
+  gate: { note: string; until: string } | null;
   /** a new asset list from the server (a still generated, switched or deleted; `plan` after a delete) */
   onAssets: (assets: Asset[], plan?: DesignPlan | null) => void;
   /** round 32: the pictures a generation may send along (referenceCandidates(project), with their addresses) */
@@ -93,7 +93,7 @@ export interface AiBackgroundsProps {
   material?: { project: Project; onProject: (project: Project) => void };
 }
 
-export function AiBackgrounds({ projectId, assets, canShow, onAssets, references = [], role, material }: AiBackgroundsProps) {
+export function AiBackgrounds({ projectId, assets, gate, onAssets, references = [], role, material }: AiBackgroundsProps) {
   const url = `/api/projects/${encodeURIComponent(projectId)}/ai-backgrounds`;
   const headingId = useId();
   const countId = useId();
@@ -319,7 +319,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets, references
 
   const press = () => {
     if (!canPress) return;
-    if (!canShow) setAskGate(true);
+    if (gate) setAskGate(true);
     else void start();
   };
 
@@ -362,7 +362,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets, references
   const enabled = status?.enabled === true;
   const disabledReason = status && !status.enabled ? (status.disabledReason === "needs-password" ? NEEDS_PASSWORD : NO_KEY) : null;
   const othersRunning = status?.running === true && !generating;
-  const showGateNote = !canShow && (kept > 0 || enabled);
+  const showGateNote = gate != null && (kept > 0 || enabled);
 
   const statusRegion = (
     <div role="status" aria-live="polite" data-ai-status="">
@@ -491,7 +491,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets, references
         {showGateNote && (
           <p className="mt-3 flex items-start gap-2 rounded-md bg-orange-soft px-3 py-2.5 text-[13px] leading-5 text-label" data-ai-gate="closed">
             <WarningCircleIcon size={16} className="mt-0.5 shrink-0 text-orange" />
-            {STILLS_GATE_NOTE}
+            {gate?.note}
           </p>
         )}
 
@@ -586,7 +586,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets, references
           <>
             {motion.status ? motionConsent(motion.status) : ""}
             {askMotion && motionClipOf(assets, askMotion.id) ? "做好後會取代現在這段動態背景。" : ""}
-            {!canShow && <span className="mt-1 block">{STILLS_GATE_NOTE}</span>}
+            {gate && <span className="mt-1 block">{gate.note}</span>}
           </>
         }
         confirmLabel="開始製作"
@@ -601,7 +601,7 @@ export function AiBackgrounds({ projectId, assets, canShow, onAssets, references
       <Alert
         open={askGate}
         title="LED 安全保護關閉中，仍要生成？"
-        message={`${STILLS_GATE_NOTE}生成的圖片會先存進素材，每張照樣付費；重新開啟 LED 安全模式與閃爍限制後才會顯示。`}
+        message={`${gate?.note ?? ""}生成的圖片會先存進素材，每張照樣付費；${gate?.until ?? ""}`}
         confirmLabel="仍要生成"
         onCancel={() => setAskGate(false)}
         onConfirm={() => {

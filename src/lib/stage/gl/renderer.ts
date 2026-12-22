@@ -34,7 +34,7 @@ import type { FinishDraw } from "../finish";
 import { UNIFORM_NAMES, buildFragmentWithHeader, buildSceneFragment, buildVertex } from "../scenes/common";
 import { SCENE_SHADERS } from "../scenes";
 import { PROGRAM_UNIFORMS, buildProgramFragment, tidyCompileLog } from "../program/contract";
-import { MonumentPass } from "../monument/gl";
+import { FINE_PIXELS, MonumentPass } from "../monument/gl";
 import type { Monument } from "../monument/spec";
 import { monumentState, type MonumentPose, type MonumentState } from "../monument/state";
 import { SculpturePass } from "../sculpture/gl";
@@ -369,7 +369,7 @@ export class StageRenderer {
   /** the piece to compile ahead */
   private monumentAhead: Monument["form"] | null = null;
   private monumentScale = 1;
-  private monumentExact = false;
+  private monumentUse: "exact" | "live" | "preview" = "live";
   private width = 1;
   private height = 1;
   private reported = new Set<string>();
@@ -618,10 +618,10 @@ export class StageRenderer {
     if (!piece) this.monuments?.rest();
   }
 
-  /** The share of the frame the piece is drawn at (the live stage's first saving), and whether big frames are drawn whole (the export). */
-  setMonumentQuality(scale: number, exact = false) {
+  /** How the piece is drawn: its share of the full quality (the live stage's first saving), and whether for the export, the wall, or a small preview. */
+  setMonumentQuality(scale: number, use: "exact" | "live" | "preview" = "live") {
     this.monumentScale = Math.min(1, Math.max(0.5, scale));
-    this.monumentExact = exact;
+    this.monumentUse = use;
   }
 
   /** 雕塑畫面: the pass, or null where the machine has no float targets (the song's flat drawing shows). */
@@ -675,7 +675,8 @@ export class StageRenderer {
     const gl = this.gl;
     const u = draw.uniforms;
     pass.scale = this.monumentScale;
-    pass.uncapped = this.monumentExact;
+    pass.uncapped = this.monumentUse === "exact";
+    pass.finest = this.monumentUse === "preview" ? 0 : FINE_PIXELS[this.monumentUse];
     let ok = false;
     try {
       ok = pass.render(

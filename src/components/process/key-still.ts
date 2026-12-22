@@ -76,11 +76,16 @@ async function render(project: Project): Promise<KeyStill> {
   }
 }
 
-export function keyStill(project: Project): Promise<KeyStill> {
+/** `wanted` is asked when the still's turn comes: a pick that was already replaced by the next one is not rendered. */
+export function keyStill(project: Project, wanted: () => boolean = () => true): Promise<KeyStill> {
   const key = keyStillKey(project);
   const hit = cache.get(key);
   if (hit) return Promise.resolve(hit);
-  return enqueueRender(() => render(project)).then((still) => {
+  return enqueueRender(async () => {
+    const made = cache.get(key);
+    if (made) return made;
+    if (!wanted()) throw new Error("這一格已經不需要了");
+    const still = await render(project);
     cache.set(key, still);
     while (cache.size > 8) {
       const [k, old] = cache.entries().next().value as [string, KeyStill];
@@ -100,7 +105,7 @@ export function useKeyStill(project: Project | null): KeyStillState {
   useEffect(() => {
     if (!project?.plan || cache.has(key)) return;
     let live = true;
-    keyStill(project).then(
+    keyStill(project, () => live).then(
       (still) => live && setState({ key, value: { status: "ready", still } }),
       (err: unknown) => live && setState({ key, value: { status: "error", error: err instanceof Error ? err.message : String(err) } }),
     );

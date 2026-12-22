@@ -13,7 +13,7 @@ import { retryFrom } from "@/lib/process-runner";
 import type { Asset, DesignPlan, PipelineEvent, Project } from "@/lib/types";
 import { isAiStill, referenceCandidates } from "@/lib/ai-background";
 import { titleMaterialOf } from "@/lib/title-material";
-import { aiStills, stillsCanShow } from "@/lib/console/ai-backgrounds";
+import { aiStills, stillsGateNote } from "@/lib/console/ai-backgrounds";
 import { validPalette } from "@/components/home/ProjectArt";
 import { ProjectHeading } from "@/components/home/ProjectHeading";
 import { NOT_FOUND_HEADER_TITLE, ProjectNotFound } from "@/components/home/ProjectNotFound";
@@ -599,7 +599,8 @@ export function ProcessClient({
 
           {showSummary && (
             <KeyVisualSummary
-              key={`${project.updatedAt}-${plan.keyVisual.title}`}
+              // a new design starts over; a save (a switch, a pick in a sheet) keeps the stage preview and what is open
+              key={`${plan.keyVisual.title}|${plan.sections.map((x) => x.id).join()}`}
               project={project}
               reveal={showDone}
               scene={{ disabled: running, offline, onRegenerate: (instruction) => execute({ steps: ["scene"], instruction: instruction || undefined }), onProject: setProject }}
@@ -611,7 +612,7 @@ export function ProcessClient({
             <AiBackgrounds
               projectId={project.id}
               assets={project.assets}
-              canShow={stillsCanShow(project)}
+              gate={stillsGateNote(project)}
               onAssets={applyAssets}
               references={referenceThumbs(project)}
               role={<BackdropRole project={project} onProject={setProject} stills={project.assets.filter(isAiStill).length} />}

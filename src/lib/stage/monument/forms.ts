@@ -28,7 +28,7 @@ export interface Form {
   /** half the sheet's thickness */
   thick: number;
   /** false: the sheets lie so close that their reflections in each other are only noise */
-  mirrors?: boolean;
+  seesItself?: boolean;
   /** how much of the sheet is glass: its share of the width at a = +1 and at a = -1 */
   glass: readonly [number, number];
   /** where the large lamp hangs for this shape, and its half size (light.ts); absent = as for the ribbon */
@@ -221,7 +221,7 @@ const wing: Form = {
   grid: [5 * 129 - 1, 72],
   closed: false,
   parts: 5,
-  mirrors: false,
+  seesItself: false,
   thick: 0.05,
   glass: [0.24, 0.0],
   key: { at: [0.24, 0.54, 0.80], size: [1.7, 0.36] },
@@ -264,6 +264,7 @@ const veil: Form = {
   note: "一大塊垂下來的布。主歌收攏靜靜垂著，副歌被風整片掀起。",
   grid: [448, 160],
   closed: false,
+  seesItself: false,
   thick: 0.05,
   glass: [0.0, 0.40],
   key: { at: [-0.62, 0.50, 0.60], size: [1.2, 0.20] },

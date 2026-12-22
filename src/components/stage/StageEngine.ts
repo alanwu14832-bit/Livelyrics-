@@ -488,7 +488,13 @@ export class StageEngine {
     if (s !== this.renderScale) {
       this.renderScale = s;
       this.sizeDirty = true;
+      this.tunePiece();
     }
+  }
+
+  /** 雕塑畫面: the share of its full quality this stage has the time for; a small preview is drawn no finer than it is shown. */
+  private tunePiece() {
+    this.renderer?.setMonumentQuality(this.pieceScale, this.renderScale < 1 ? "preview" : "live");
   }
 
   setAdaptive(on: boolean) {
@@ -496,6 +502,10 @@ export class StageEngine {
     if (!on && this.quality !== 1) {
       this.quality = 1;
       this.sizeDirty = true;
+    }
+    if (!on && this.pieceScale !== 1) {
+      this.pieceScale = 1;
+      this.tunePiece();
     }
   }
 
@@ -590,7 +600,7 @@ export class StageEngine {
       if (!this.slowSince) this.slowSince = now;
       if (piece && now - this.slowSince > 1200 && this.pieceScale > 0.52) {
         this.pieceScale = Math.max(0.52, this.pieceScale * 0.84);
-        this.renderer.setMonumentQuality(this.pieceScale);
+        this.tunePiece();
         this.slowSince = now;
         this.frameTimes = [];
       } else if (now - this.slowSince > 1500 && this.quality > 0.5) {
@@ -609,7 +619,7 @@ export class StageEngine {
         this.sizeDirty = true;
       } else if (piece && now - this.fastSince > 6000 && this.pieceScale < 1) {
         this.pieceScale = Math.min(1, this.pieceScale * 1.12);
-        this.renderer.setMonumentQuality(this.pieceScale);
+        this.tunePiece();
         this.fastSince = now;
         this.frameTimes = [];
       }

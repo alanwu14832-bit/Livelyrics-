@@ -95,7 +95,7 @@ function monumentOf(f: ProgramFrameInput, program: NonNullable<ReturnType<typeof
   return { piece, pose: monumentPose(plan, f.look.sectionIndex ?? null, f.t), beats, seed: monumentSeed(f.project.id ?? "") };
 }
 
-const blendPose = (a: MonumentPose, b: MonumentPose, t: number): MonumentPose => ({ open: lerp(a.open, b.open, t), lit: lerp(a.lit, b.lit, t), back: lerp(a.back, b.back, t) });
+const blendPose = (a: MonumentPose, b: MonumentPose, t: number): MonumentPose => ({ open: lerp(a.open, b.open, t), lit: lerp(a.lit, b.lit, t), back: lerp(a.back, b.back, t), surge: lerp(a.surge, b.surge, t) });
 
 /** The lookKey of a slot drawn with a program (the mode and parameters are part of the look). */
 export function programLookKey(base: string, pd: ProgramDraw | null): string {

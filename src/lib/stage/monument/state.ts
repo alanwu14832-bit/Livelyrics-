@@ -17,6 +17,8 @@ export interface MonumentState {
   lit: number;
   /** 0..1: the light goes round behind it (bridge, breakdown): an outline and a rim */
   back: number;
+  /** 0..1: the air lights up as a chorus opens, and clears again over the next seconds */
+  surge: number;
   /** a small swell with the music, 0..1 */
   kick: number;
   /** the large lamp's swing across the piece (it travels as the piece opens) */
@@ -30,6 +32,7 @@ export interface MonumentPose {
   open: number;
   lit: number;
   back: number;
+  surge: number;
 }
 
 /** One turn of the slow phase, in seconds of the scene clock. */
@@ -38,7 +41,7 @@ export const PHASE_SECONDS = 22;
 const clamp01 = (x: number) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0);
 const ease = (x: number) => {
   const u = clamp01(x);
-  return u * u * u * (u * (u * 6 - 15) + 10);
+  return Math.min(1, u * u * u * (u * (u * 6 - 15) + 10));
 };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
@@ -51,23 +54,23 @@ export function settledPose(kind: SectionKind, energy = 0.5): MonumentPose {
   const e = clamp01(energy);
   switch (kind) {
     case "chorus":
-      return { open: 0.86 + 0.14 * e, lit: 1, back: 0 };
+      return { open: 0.86 + 0.14 * e, lit: 1, back: 0, surge: 0 };
     case "solo":
-      return { open: 0.68 + 0.18 * e, lit: 1, back: 0 };
+      return { open: 0.68 + 0.18 * e, lit: 1, back: 0, surge: 0 };
     case "pre-chorus":
-      return { open: 0.3 + 0.12 * e, lit: 0.95, back: 0 };
+      return { open: 0.3 + 0.12 * e, lit: 0.95, back: 0, surge: 0 };
     case "bridge":
-      return { open: 0.16 + 0.16 * e, lit: 0.85, back: 0.8 };
+      return { open: 0.16 + 0.16 * e, lit: 0.85, back: 0.8, surge: 0 };
     case "breakdown":
-      return { open: 0.03, lit: 0.62, back: 1 };
+      return { open: 0.03, lit: 0.62, back: 1, surge: 0 };
     case "interlude":
-      return { open: 0.1 + 0.18 * e, lit: 0.85, back: 0.15 };
+      return { open: 0.1 + 0.18 * e, lit: 0.85, back: 0.15, surge: 0 };
     case "intro":
-      return { open: 0.03, lit: 0.7, back: 0.35 };
+      return { open: 0.03, lit: 0.7, back: 0.35, surge: 0 };
     case "outro":
-      return { open: 0.02, lit: 0.6, back: 0.3 };
+      return { open: 0.02, lit: 0.6, back: 0.3, surge: 0 };
     default:
-      return { open: 0.05 + 0.13 * e, lit: 0.84, back: 0 };
+      return { open: 0.05 + 0.13 * e, lit: 0.84, back: 0, surge: 0 };
   }
 }
 
@@ -79,6 +82,8 @@ interface Leg {
 
 /** How long the chorus takes to open, and the fall after it. */
 export const RELEASE_SECONDS = [1.3, 2.4] as const;
+/** The lit air after the opening: down to a third in this many seconds. */
+const CLEAR_SECONDS = 3.4;
 export const DECAY_SECONDS = [2.6, 6.5] as const;
 
 /**
@@ -110,7 +115,9 @@ export function monumentTrack(sections: readonly Sec[]): { at(t: number): Monume
         const k = ease(u / T);
         // open, it breathes: slowly, and less than the eye would call a movement of its own
         const breath = u > T ? 0.022 * (1 - Math.cos(((u - T) / 7.5) * Math.PI * 2)) * ease((u - T) / 3) : 0;
-        return { open: clamp01(lerp(a.open, top, k) - breath), lit: lerp(a.lit, 1, k), back: lerp(a.back, 0, k) };
+        // the air takes the light with the gesture, then clears: the words and the black come back
+        const air = (again ? 0.6 : 1) * k * Math.exp(-Math.max(0, u - T) / CLEAR_SECONDS);
+        return { open: clamp01(lerp(a.open, top, k) - breath), lit: lerp(a.lit, 1, k), back: lerp(a.back, 0, k), surge: Math.max(air, a.surge * (1 - k)) };
       };
     } else {
       const fell = before != null && isPeak(before);
@@ -133,7 +140,7 @@ export function monumentTrack(sections: readonly Sec[]): { at(t: number): Monume
         }
         let lit = lerp(a.lit, leads ? lerp(rest.lit, 0.97, clamp01((t - (s.end - Math.max(span, 0.001))) / Math.max(span, 0.001))) : rest.lit, k);
         if (out) lit *= 1 - 0.55 * ease((t - (s.end - Math.min(8, len * 0.7))) / Math.min(8, len * 0.7));
-        return { open: clamp01(open), lit, back: lerp(a.back, rest.back, k) };
+        return { open: clamp01(open), lit, back: lerp(a.back, rest.back, k), surge: a.surge * Math.exp(-Math.max(0, u) / 1.2) };
       };
     }
     legs.push({ start: s.start, end: s.end, at });
@@ -186,6 +193,7 @@ export function monumentState(pose: MonumentPose, c: { clock: number; beats: num
     wave: (((c.beats / 8) % 1) + 1) % 1,
     lit: pose.lit,
     back: pose.back,
+    surge: pose.surge,
     kick: clamp01(0.55 * c.energy + 0.45 * c.bass) * 0.8,
     swing: lerp(-0.13, 0.13, now),
     far: (0.18 + 0.62 * now) * (0.35 + 0.65 * drift),
@@ -196,12 +204,13 @@ export function monumentState(pose: MonumentPose, c: { clock: number; beats: num
 export type LoopKind = "quiet" | "chorus" | "phrase";
 export function loopPose(kind: LoopKind, u: number): MonumentPose {
   const x = ((u % 1) + 1) % 1;
-  if (kind === "quiet") return { open: 0.08 + 0.03 * Math.sin(x * Math.PI * 2), lit: 0.86, back: 0 };
-  if (kind === "chorus") return { open: 0.95 + 0.03 * Math.sin(x * Math.PI * 2), lit: 1, back: 0 };
+  if (kind === "quiet") return { open: 0.08 + 0.03 * Math.sin(x * Math.PI * 2), lit: 0.86, back: 0, surge: 0 };
+  if (kind === "chorus") return { open: 0.95 + 0.03 * Math.sin(x * Math.PI * 2), lit: 1, back: 0, surge: 0 };
   const build = 0.46 * ease((x - 0.22) / 0.32);
   const release = 0.54 * ease((x - 0.54) / 0.13);
   const down = 1 - ease((x - 0.74) / 0.25);
-  return { open: clamp01(0.03 + 0.97 * (build + release) * down), lit: 0.86 + 0.14 * clamp01((build + release) * down), back: 0 };
+  const air = ease((x - 0.54) / 0.13) * Math.exp(-Math.max(0, x - 0.67) / 0.14) * down;
+  return { open: clamp01(0.03 + 0.97 * (build + release) * down), lit: 0.86 + 0.14 * clamp01((build + release) * down), back: 0, surge: air };
 }
 
 /** The state of a loop file at u (0..1): one turn of everything slow, `waves` whole runs of light, no music in it. */
@@ -214,6 +223,7 @@ export function loopState(kind: LoopKind, u: number, waves: number): MonumentSta
     wave: (x * Math.max(1, Math.round(waves))) % 1,
     lit: pose.lit,
     back: pose.back,
+    surge: pose.surge,
     kick: 0.15,
     swing: lerp(-0.13, 0.13, pose.open),
     far: (0.18 + 0.62 * pose.open) * (0.68 + 0.32 * Math.sin(x * Math.PI * 2)),

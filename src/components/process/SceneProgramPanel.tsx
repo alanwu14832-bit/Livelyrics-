@@ -152,7 +152,7 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
               accessory={<Switch checked={program.enabled !== false} disabled={saving || actions?.disabled} onChange={(v) => void setEnabled(v)} aria-label="使用專屬畫面" data-testid="scene-toggle" />}
             />
           </InsetGroup>
-          {actions && <MonumentPanel project={project} disabled={actions.disabled || saving} offline={actions.offline} onProject={actions.onProject} onRegenerate={actions.onRegenerate} />}
+          {actions && <MonumentPanel project={project} still={still} disabled={actions.disabled || saving} offline={actions.offline} onProject={actions.onProject} onRegenerate={actions.onRegenerate} />}
           {actions && !program.monument && <SculpturePanel project={project} disabled={actions.disabled || saving} onProject={actions.onProject} onRegenerate={actions.onRegenerate} />}
           <details className="mt-4">
             <summary className="cursor-pointer px-1 text-[13px] leading-5 text-label-2">每一段的畫面與字</summary>

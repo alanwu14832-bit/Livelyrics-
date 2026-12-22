@@ -26,7 +26,7 @@ describe("雕塑畫面: the curve over the song", () => {
     let most = 0;
     for (let t = 1 / 60; t < 222; t += 1 / 60) {
       const p = track.at(t);
-      for (const k of ["open", "lit", "back"] as const) expect(Number.isFinite(p[k]) && p[k] >= 0 && p[k] <= 1).toBe(true);
+      for (const k of ["open", "lit", "back", "surge"] as const) expect(Number.isFinite(p[k]) && p[k] >= 0 && p[k] <= 1).toBe(true);
       most = Math.max(most, Math.abs(p.open - last.open));
       last = p;
     }
@@ -50,6 +50,16 @@ describe("雕塑畫面: the curve over the song", () => {
     expect(peak(52, 78)).toBeLessThan(peak(170, 200));
     expect(peak(170, 200)).toBeGreaterThan(0.98);
     for (let t = 56; t < 78; t += 0.5) expect(track.at(t).open).toBeGreaterThan(0.75);
+  });
+
+  it("the air lights up with the opening, clears while the chorus holds, and is dark everywhere else", () => {
+    const most = (a: number, b: number) => Math.max(...Array.from({ length: 300 }, (_, i) => track.at(a + ((b - a) * i) / 299).surge));
+    expect(most(0, 51.9)).toBe(0);
+    expect(most(52, 56)).toBeGreaterThan(0.9);
+    // slow enough to be a swell, never a flash
+    for (let t = 52; t < 56; t += 1 / 30) expect(Math.abs(track.at(t + 1 / 30).surge - track.at(t).surge)).toBeLessThan(0.06);
+    expect(track.at(64).surge).toBeLessThan(0.08);
+    expect(most(82, 103.9)).toBeLessThan(0.01);
   });
 
   it("gathers before a chorus and comes back down after it", () => {
@@ -85,6 +95,7 @@ describe("雕塑畫面: the curve over the song", () => {
       const b = loopPose(k, 0.99999);
       expect(Math.abs(a.open - b.open)).toBeLessThan(0.002);
       expect(Math.abs(a.lit - b.lit)).toBeLessThan(0.002);
+      expect(Math.abs(a.surge - b.surge)).toBeLessThan(0.002);
     }
     const st = monumentState(loopPose("phrase", 0.6), { clock: 0, beats: 0, energy: 0, bass: 0, seed: 7 });
     expect(st.open).toBeGreaterThan(0.7);

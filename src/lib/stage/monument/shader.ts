@@ -105,15 +105,39 @@ void main() {
 export const MESH_VERTEX = `${HEAD}
 uniform sampler2D tPos; uniform sampler2D tNrm; uniform sampler2D tOpen;
 uniform mat4 uVP; uniform ivec2 uGridI; uniform int uPartI;
-centroid out vec3 vP; centroid out vec3 vN; centroid out vec2 vSA; centroid out float vOpen;
+centroid out vec3 vP; centroid out vec3 vN; centroid out vec2 vSA; centroid out float vOpen; centroid out vec2 vG;
 void main() {
   ivec2 ij = ivec2(gl_VertexID / (uGridI.y + 1), gl_VertexID % (uGridI.y + 1));
+  vG = vec2(ij);
   vec4 p = texelFetch(tPos, ij, 0);
   vP = p.xyz;
   vN = texelFetch(tNrm, ij, 0).xyz;
   vSA = vec2(float(ij.x % uPartI) / float(uPartI - 1) * 2.0 - 1.0 + 0.22 * float(ij.x / uPartI), p.w);
   vOpen = textureLod(tOpen, (vec2(ij) + 0.5) / vec2(uGridI), 0.0).r;
   gl_Position = uVP * vec4(p.xyz, 1.0);
+}`;
+
+/**
+ * The skin's normal at a point between the vertices: a cubic through the table of normals (four reads). A mirror
+ * shows every crease of a mesh; blended over triangles, a highlight along the rim breaks into beads.
+ */
+const SKIN = `
+centroid in vec2 vG;
+uniform sampler2D tNrm; uniform vec2 uGrid; uniform float uClosed; uniform float uPart;
+vec3 table(vec2 p, vec2 ends) {
+  p.y = mod(p.y, uGrid.y);
+  p.x = uClosed > 0.5 ? mod(p.x, uGrid.x) : clamp(p.x, ends.x, ends.y);
+  return textureLod(tNrm, (p + 0.5) / (uGrid + 1.0), 0.0).xyz;
+}
+vec3 skin() {
+  float first = floor((vG.x + 0.01) / uPart) * uPart;
+  vec2 ends = vec2(first, first + uPart - 1.0);
+  vec2 f = fract(vG), i = vG - f, g = 1.0 - f;
+  vec2 w0 = g * g * g / 6.0, w3 = f * f * f / 6.0;
+  vec2 w1 = 2.0 / 3.0 - f * f * (1.0 - 0.5 * f);
+  vec2 a = w0 + w1, b = 1.0 - a;
+  vec2 lo = i - 1.0 + w1 / a, hi = i + 1.0 + w3 / b;
+  return normalize(a.y * (a.x * table(lo, ends) + b.x * table(vec2(hi.x, lo.y), ends)) + b.y * (a.x * table(vec2(lo.x, hi.y), ends) + b.x * table(hi, ends)));
 }`;
 
 /** The room: the lamps, the haze, the light that runs through the metal. */
@@ -163,10 +187,10 @@ float wave(float s) { float x = fract(s * 0.5 - uWave) - 0.5; return exp(-x * x 
 `;
 
 const HAZE = `
-uniform vec3 uHaze; uniform vec3 uDeep; uniform float uAsp; uniform float uMirror;
+uniform float uSurge; uniform vec3 uHaze; uniform vec3 uDeep; uniform float uAsp; uniform float uMirror;
 float h21(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float drift(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y); }
-// thin smoke, seen only where a lamp crosses it
+// thin smoke, seen only where a lamp crosses it: most of it in the seconds after a chorus opens, then the black is black again
 vec3 haze(vec2 uv) {
   if (uMirror > 0.5) uv.x = 1.0 - uv.x;
   vec2 q = (uv - vec2(0.24, 1.12)) * vec2(uAsp, 1.0);
@@ -175,7 +199,7 @@ vec3 haze(vec2 uv) {
   vec2 m = (uv - vec2(0.68, 0.62)) * vec2(1.5, 1.7);
   float back = exp(-dot(m, m) * 3.2);
   float air = 0.72 + 0.56 * drift(uv * vec2(uAsp, 1.0) * 2.1 + vec2(uPh * 1.7, -uPh * 0.6));
-  return uDeep + uHaze * air * (beam * (0.35 + 1.5 * uE) + back * (0.10 + 0.62 * uE * uE)) * uLit;
+  return uDeep + uHaze * air * (beam * (0.30 + 0.34 * uE + 1.15 * uSurge) + back * (0.08 + 0.16 * uE * uE + 0.55 * uSurge)) * uLit;
 }`;
 
 /** The sheet's coating: 1 the metal, 0 clear glass. It thins out over a hand's width, there is no seam. */
@@ -211,8 +235,9 @@ export const NEAR_FRAGMENT = `${HEAD}
 centroid in vec3 vP; centroid in vec3 vN; centroid in vec2 vSA; centroid in float vOpen;
 layout(location = 0) out vec4 oN; layout(location = 1) out vec4 oP;
 const float TAU = 6.2831853;
-${COAT}
-void main() { if (coat(vSA) < 0.12) discard; oN = vec4(normalize(vN), vSA.x); oP = vec4(vP, 1.0 + clamp(vOpen, 0.0, 0.999)); }`;
+${COAT}${SKIN}
+// (positions keep, in w, how open the skin is and how much of it is metal)
+void main() { float k = coat(vSA); if (k < 0.12) discard; oN = vec4(skin(), vSA.x); oP = vec4(vP, 1.0 + clamp(vOpen, 0.0, 0.999) + 2.0 * floor(k * 200.0)); }`;
 
 export const LIT_FRAGMENT = `${HEAD}
 in vec2 uv; layout(location = 0) out vec4 o;
@@ -226,7 +251,7 @@ void main() {
   vec3 v = normalize(uEye - P.xyz);
   vec3 n = normalize(N.xyz); if (dot(n, v) < 0.0) n = -n;
   n = liquid(n, P.xyz);
-  o = vec4(metal(P.xyz, n, v, max(dot(n, v), 0.0), N.w, P.w - 1.0, rough(N.w) + 0.05, vec4(0.0)), distance(P.xyz, uEye));
+  o = vec4(metal(P.xyz, n, v, max(dot(n, v), 0.0), N.w, mod(P.w - 1.0, 2.0), rough(N.w) + 0.05, vec4(0.0)), distance(P.xyz, uEye));
 }`;
 
 /** The far piece, small: a shape in the smoke with a little light on it. a = where it is. */
@@ -258,30 +283,33 @@ void main() {
   float grow = 1.0 + 2.4 / float(uSteps);
   float st = 2.2 / float(uSteps) + 0.03;
   float t = 0.09;
-  bool before = true; // the ray is still in front of what the picture shows there
+  float was = 1e3; // how far in front of the picture the ray was a step ago (1e3: there was nothing there)
   for (int i = 0; i < 64; i++) {
     if (i >= uSteps) break;
     float cw; vec3 q = from + R * t; vec2 w = at(q, cw);
     if (cw < 0.1 || w.x < 0.0 || w.y < 0.0 || w.x > 1.0 || w.y > 1.0) break;
     vec4 H = texture(tP, w);
-    bool behind = H.w > 0.5 && distance(q, uEye) > distance(H.xyz, uEye);
-    if (behind && before) {
-      // it went through somewhere in this step: close in on the crossing
-      float lo = t - st / grow, hi = t;
-      for (int j = 0; j < 6; j++) {
+    float gap = H.w > 0.5 ? distance(H.xyz, uEye) - distance(q, uEye) : 1e3;
+    // it went through somewhere in this step, or ran out over the border just before it would have
+    if (was > 0.0 && (gap < 0.0 || (gap > 999.0 && was < 1.5 * st))) {
+      float lo = t - st / grow, hi = t, near = abs(gap), hit = t;
+      for (int j = 0; j < 7; j++) {
         float m = 0.5 * (lo + hi); vec3 mq = from + R * m; vec2 mw = at(mq, cw); vec4 M = texture(tP, mw);
-        if (M.w > 0.5 && distance(mq, uEye) > distance(M.xyz, uEye)) { hi = m; w = mw; H = M; } else lo = m;
+        float g = M.w > 0.5 ? distance(M.xyz, uEye) - distance(mq, uEye) : -1e3;
+        if (abs(g) < near) { near = abs(g); hit = m; w = mw; H = M; }
+        if (g < 0.0) hi = m; else lo = m;
       }
-      vec3 hq = from + R * hi;
-      if (distance(hq, H.xyz) < 0.10 + 0.05 * hi) {
+      if (near < 0.08 + 0.05 * hit) {
         vec3 hn = normalize(texture(tN, w).xyz);
         vec2 ed = smoothstep(vec2(0.0), vec2(0.08), w) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - w);
-        float sure = ed.x * ed.y * smoothstep(5.0, 2.0, hi) * smoothstep(0.08, 0.55, hi) * smoothstep(0.02, 0.30, abs(dot(R, hn)));
+        // where the metal it met thins out into glass, so does its reflection: there is no line where it ends
+        float solid = floor((H.w - 1.0) * 0.5) / 200.0;
+        float sure = ed.x * ed.y * smoothstep(5.0, 2.0, hit) * smoothstep(0.08, 0.55, hit) * smoothstep(0.02, 0.30, abs(dot(R, hn))) * smoothstep(0.2, 0.95, solid);
         o = vec4(textureLod(tC, w, 0.0).rgb, sure);
         return;
       }
     }
-    before = !behind;
+    was = gap;
     t += st; st *= grow;
   }
 }`;
@@ -312,7 +340,12 @@ void main() {
 
 /** How squarely the skin faces the eye, but never more edge-on than this pixel can show: a rim thinner than a pixel must not flare. */
 const FACING = `
-float facing(vec3 n, vec3 v) { float k = max(dot(n, v), 0.0); return clamp(max(k, 1.5 * fwidth(k)), 0.0, 1.0); }`;
+float facing(vec3 n, vec3 v) { float k = max(dot(n, v), 0.0); return clamp(max(k, 1.5 * fwidth(k)), 0.0, 1.0); }
+// 0..1: here the round edge (the last twentieth of the sheet, a quarter turn) is only a pixel or two wide. It
+// then shows a blur of the whole room, held back: a hair of light that glitters is worse than none
+float thread(float a) { float f = fwidth(a); return clamp(f * 16.0, 0.0, 1.0) * smoothstep(0.95 - 2.5 * f, 0.965, abs(a)); }
+// the same where the skin turns away from the eye: a lamp behind it lights the last pixel in dots
+float horizon(vec3 n, vec3 v) { float k = max(dot(n, v), 0.0); return mix(0.22, 1.0, smoothstep(0.5, 3.0, k / max(fwidth(k), 1e-4))); }`;
 
 const GLASS = `
 uniform vec3 uSmoke; uniform vec3 uGlow; uniform vec3 uEdge;
@@ -335,15 +368,18 @@ vec3 inside(vec3 n, vec3 v, float nv, vec2 sa, float open) {
 /** Half size, last: the far side of the glass (its own light, and how much it hides). */
 export const BEHIND_FRAGMENT = `${HEAD}
 centroid in vec3 vP; centroid in vec3 vN; centroid in vec2 vSA; centroid in float vOpen; layout(location = 0) out vec4 o;
-${ROOM}${COAT}${GLASS}${FACING}
+${ROOM}${COAT}${GLASS}${FACING}${SKIN}
 void main() {
-  float k = coat(vSA); if (k > 0.9) discard;
-  vec3 v = normalize(uEye - vP); vec3 n = normalize(vN); if (dot(n, v) < 0.0) n = -n;
+  // under the coating the front of the sheet hides it (NEAR_FRAGMENT's 0.12): gone before that line, or the line shows as steps
+  float k = coat(vSA); if (k > 0.11) discard;
+  vec3 v = normalize(uEye - vP); vec3 n = skin(); if (dot(n, v) < 0.0) n = -n;
   n = liquid(n, vP * 1.4);
   float nv = facing(n, v);
   vec3 T = exp(-uSmoke * 0.10 / max(nv, 0.14));
-  vec3 c = env(room(vP, reflect(-v, n)), 0.09) * schlick(nv) * vOpen + inside(n, v, nv, vSA, vOpen) * 0.6;
-  o = vec4(c, 1.0 - dot(T, vec3(0.3333))) * (1.0 - k);
+  // its round edge is a thread of light the front already draws; bent through the glass it would break into beads
+  float spec = schlick(nv) * vOpen * smoothstep(0.02, 0.14, 1.0 - abs(vSA.y));
+  vec3 c = env(room(vP, reflect(-v, n)), 0.12) * spec + inside(n, v, nv, vSA, vOpen) * 0.6;
+  o = vec4(c, 1.0 - dot(T, vec3(0.3333))) * smoothstep(0.11, 0.0, k);
 }`;
 
 /** The multisampled buffer holds light squeezed into 0..1, so an edge between white and black resolves evenly. */
@@ -370,19 +406,20 @@ void main() { o = vec4(pack(texture(tRoom, uv).rgb), 1.0); }`;
 const VARIANCE = `
   vec3 dx = dFdx(n), dy = dFdy(n);
   // where the skin turns fast inside one pixel it is rougher: a highlight never gets thinner than the wall can show
-  float r = clamp(sqrt(r0 * r0 + min(0.18, 0.6 * (dot(dx, dx) + dot(dy, dy)))), 0.04, 0.7);`;
+  float r = clamp(sqrt(r0 * r0 + min(0.18, 0.6 * (dot(dx, dx) + dot(dy, dy)))), 0.04, 0.7);
+  r = mix(r, 0.75, thread(vSA.y));`;
 
 export const METAL_FRAGMENT = `${HEAD}
 centroid in vec3 vP; centroid in vec3 vN; centroid in vec2 vSA; centroid in float vOpen; layout(location = 0) out vec4 o;
 uniform sampler2D tSeen; uniform sampler2D tRoom; uniform vec2 uInv;
-${ROOM}${COAT}${METAL}${PACK}${FACING}
+${ROOM}${COAT}${METAL}${PACK}${FACING}${SKIN}
 void main() {
   if (coat(vSA) < 0.995) discard;
   vec2 uv = gl_FragCoord.xy * uInv;
-  vec3 v = normalize(uEye - vP); vec3 n = normalize(vN); if (dot(n, v) < 0.0) n = -n;
+  vec3 v = normalize(uEye - vP); vec3 n = skin(); if (dot(n, v) < 0.0) n = -n;
   n = liquid(n, vP);
   float r0 = rough(vSA.x);${VARIANCE}
-  vec3 c = metal(vP, n, v, facing(n, v), vSA.x, vOpen, r, texture(tSeen, uv));
+  vec3 c = metal(vP, n, v, facing(n, v), vSA.x, vOpen * horizon(n, v), r, texture(tSeen, uv));
   // distance is haze
   float deep = clamp((length(uEye - vP) - 10.5) / 24.0, 0.0, 1.0);
   c = mix(c, texture(tRoom, uv).rgb * 1.4, smoothstep(0.0, 0.8, deep) * 0.9);
@@ -392,11 +429,11 @@ void main() {
 export const GLASS_FRAGMENT = `${HEAD}
 centroid in vec3 vP; centroid in vec3 vN; centroid in vec2 vSA; centroid in float vOpen; layout(location = 0) out vec4 o;
 uniform sampler2D tSeen; uniform sampler2D tBack; uniform sampler2D tFar; uniform sampler2D tC; uniform sampler2D tRoom; uniform vec2 uInv; uniform mat4 uView; uniform float uAsp; uniform float uMirror;
-${ROOM}${COAT}${METAL}${GLASS}${PACK}${FACING}
+${ROOM}${COAT}${METAL}${GLASS}${PACK}${FACING}${SKIN}
 void main() {
   float k = coat(vSA); if (k >= 0.995) discard;
   vec2 uv = gl_FragCoord.xy * uInv;
-  vec3 v = normalize(uEye - vP); vec3 n = normalize(vN); if (dot(n, v) < 0.0) n = -n;
+  vec3 v = normalize(uEye - vP); vec3 n = skin(); if (dot(n, v) < 0.0) n = -n;
   vec3 g = liquid(n, vP * 1.4);
   n = liquid(n, vP);
   float nv = facing(g, v);
@@ -409,11 +446,13 @@ void main() {
   vec4 far = texture(tFar, w);
   behind = behind * (1.0 - far.a) + far.rgb;
   vec3 T = exp(-uSmoke * 0.16 / max(nv, 0.13));
-  vec3 c = behind * T + env(room(vP, reflect(-v, g)), 0.075) * schlick(nv) * vOpen + inside(g, v, nv, vSA, vOpen);
+  float hair = thread(vSA.y);
+  float open = vOpen * horizon(g, v);
+  vec3 c = behind * T + env(room(vP, reflect(-v, g)), mix(0.075, 0.75, hair)) * schlick(nv) * open * (1.0 - 0.7 * hair) + inside(g, v, nv, vSA, vOpen);
   if (k > 0.004) {
     float r0 = rough(vSA.x);${VARIANCE}
     vec4 seen = texture(tSeen, uv); seen.a *= smoothstep(0.12, 0.5, k);
-    c = mix(c, metal(vP, n, v, facing(n, v), vSA.x, vOpen, r, seen), k);
+    c = mix(c, metal(vP, n, v, facing(n, v), vSA.x, open, r, seen), k);
   }
   float deep = clamp((length(uEye - vP) - 10.5) / 24.0, 0.0, 1.0);
   c = mix(c, texture(tRoom, uv).rgb * 1.4, smoothstep(0.0, 0.8, deep) * 0.9);
@@ -452,7 +491,24 @@ void main() {
 export const FINISH_FRAGMENT = `${HEAD}
 in vec2 uv; layout(location = 0) out vec4 o;
 uniform sampler2D tSrc; uniform sampler2D tNear; uniform sampler2D tWide; uniform vec3 uShade; uniform float uMaster; uniform vec4 uTypeBox; uniform float uTypeAmt; uniform float uSpread;
+uniform vec2 uPx;
 ${PACK}${WORDS_MASK}
+// a highlight a pixel wide is broken into dots along its way: read along the edge, not across it (FXAA, on the squeezed light)
+vec3 along(vec2 at) {
+  const vec3 L = vec3(0.299, 0.587, 0.114);
+  float nw = dot(texture(tSrc, at + vec2(-0.75, 0.75) * uPx).rgb, L), ne = dot(texture(tSrc, at + vec2(0.75, 0.75) * uPx).rgb, L);
+  float sw = dot(texture(tSrc, at + vec2(-0.75, -0.75) * uPx).rgb, L), se = dot(texture(tSrc, at + vec2(0.75, -0.75) * uPx).rgb, L);
+  vec3 c = texture(tSrc, at).rgb;
+  float m = dot(c, L);
+  float lo = min(m, min(min(nw, ne), min(sw, se))), hi = max(m, max(max(nw, ne), max(sw, se)));
+  if (hi - lo < max(0.012, hi * 0.08)) return c;
+  vec2 d = vec2((sw + se) - (nw + ne), (nw + sw) - (ne + se));
+  d = clamp(d / (min(abs(d.x), abs(d.y)) + max((nw + ne + sw + se) * 0.03, 0.004)), -6.0, 6.0) * uPx;
+  vec3 a = 0.5 * (texture(tSrc, at - d / 6.0).rgb + texture(tSrc, at + d / 6.0).rgb);
+  vec3 b = 0.5 * a + 0.25 * (texture(tSrc, at - d * 0.5).rgb + texture(tSrc, at + d * 0.5).rgb);
+  float l = dot(b, L);
+  return l < lo || l > hi ? a : b;
+}
 float h(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 // straight in the darks, a long shoulder: silver stays silver and never clips
 vec3 tone(vec3 c) {
@@ -461,7 +517,7 @@ vec3 tone(vec3 c) {
   return mix(c * s / max(m, 1e-5), vec3(s), smoothstep(1.2, 9.0, m) * 0.75);
 }
 void main() {
-  vec3 c = unpack(texture(tSrc, uv).rgb);
+  vec3 c = unpack(along(uv));
   c += (texture(tNear, uv).rgb * 0.055 + texture(tWide, uv).rgb * 0.095) * uSpread;
   c *= 1.0 - 0.30 * smoothstep(0.45, 1.05, length((uv - 0.5) * vec2(1.12, 1.0)) * 1.25);
   // the words stand on quiet ground
