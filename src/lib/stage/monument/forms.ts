@@ -23,6 +23,8 @@ export interface Form {
   grid: readonly [number, number];
   /** the two ends are one place (a closed band) */
   closed: boolean;
+  /** how far in from its two ends a sheet rounds off, in units (absent = 0.3) */
+  lip?: number;
   /** made of this many separate sheets (gPart = 0, 1, …; each has its own s from -1 to 1) */
   parts?: number;
   /** half the sheet's thickness */
@@ -203,8 +205,8 @@ vec3 mid(float s, float a) {
   vec3 t = normalize(stalk(h + 0.002) - stalk(h - 0.002));
   vec3 u = normalize(cross(t, vec3(0.0, 0.0, 1.0)));
   vec3 v = cross(u, t);
-  // the petal behind runs up to a point, the front rolls down
-  float point = exp(-abs(th - 0.25) * 2.1);
+  // the petal behind runs up to a point (on a vertex of the grid, or the point is cut flat), the front rolls down
+  float point = exp(-abs(a - 0.139249) * mix(8.19, 7.25, uE));
   float up = bloom * (mix(0.62, 1.10, uE) * back + mix(1.05, 1.55, uE) * point - mix(0.42, 0.95, uE) * (1.0 - back)) - mix(0.10, 0.45, uE) * pow(h, 10.0) * (0.4 + back);
   vec3 dir = u * sin(th) - v * cos(th);
   r += mix(0.22, 0.55, uE) * point * pow(h, 7.0);
@@ -320,7 +322,7 @@ vec3 mid(float s, float a) {
 export const FORMS: Record<FormId, Form> = { ribbon, veil, ring, lily, wing, loop, helix };
 
 /** The one far away that shows the size of the room; not a form a song can pick. */
-export const FAR_FORM: Pick<Form, "grid" | "closed" | "thick" | "glsl"> = {
+export const FAR_FORM: Pick<Form, "grid" | "closed" | "thick" | "lip" | "glsl"> = {
   grid: [256, 40],
   closed: false,
   thick: 0.16,

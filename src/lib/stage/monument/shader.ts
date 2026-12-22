@@ -60,7 +60,16 @@ void main() {
   float th = ${f.thick.toFixed(3)} * (1.0 + 0.90 * smoothstep(0.74, 0.98, abs(a)));
   vec3 out3 = across(s, am) * side * cos(an) * th;
   vec3 m = mid(s, am);
-  o = vec4(m + out3 * gThin, a);
+  float thin = gThin;
+${
+  f.closed
+    ? ""
+    : `  // both ends swell and round off: left open, one would look in between the two skins
+  float d = (1.0 - abs(s)) * distance(mid(s - 0.004, am), mid(s + 0.004, am)) / ${(0.008 * (f.lip ?? 0.3)).toFixed(6)};
+  float k = clamp(1.0 - d, 0.0, 1.0);
+  thin *= (1.75 - 0.75 * smoothstep(0.8, 3.0, d)) * sqrt(1.0 - k * k);
+`
+}  o = vec4(m + out3 * thin, a);
 }`;
 }
 
@@ -76,6 +85,11 @@ void main() {
   vec3 ds = texelFetch(tPos, ivec2(x1, p.y), 0).xyz - texelFetch(tPos, ivec2(x0, p.y), 0).xyz;
   vec3 dv = texelFetch(tPos, ivec2(p.x, y1), 0).xyz - texelFetch(tPos, ivec2(p.x, y0), 0).xyz;
   vec3 n = cross(ds, dv);
+  // an end, where the two skins meet: there the skin looks along the sheet, the same from either side
+  if (x0 == p.x || x1 == p.x) {
+    int x = x0 == p.x ? x1 : x0;
+    n = 2.0 * texelFetch(tPos, p, 0).xyz - texelFetch(tPos, ivec2(x, p.y), 0).xyz - texelFetch(tPos, ivec2(x, (g.y - p.y) % g.y), 0).xyz;
+  }
   o = vec4(n / max(length(n), 1e-9), gl_FragCoord.x / uGrid.x);
 }`;
 
@@ -125,8 +139,12 @@ const SKIN = `
 centroid in vec2 vG;
 uniform sampler2D tNrm; uniform vec2 uGrid; uniform float uClosed; uniform float uPart;
 vec3 table(vec2 p, vec2 ends) {
+  if (uClosed > 0.5) p.x = mod(p.x, uGrid.x);
+  else {
+    float in1 = clamp(p.x, ends.x, ends.y);
+    if (in1 != p.x) p = vec2(2.0 * in1 - p.x, uGrid.y - p.y); // over the end: on down the other skin
+  }
   p.y = mod(p.y, uGrid.y);
-  p.x = uClosed > 0.5 ? mod(p.x, uGrid.x) : clamp(p.x, ends.x, ends.y);
   return textureLod(tNrm, (p + 0.5) / (uGrid + 1.0), 0.0).xyz;
 }
 vec3 skin() {
@@ -158,7 +176,7 @@ float lamp(int i, vec3 d, float r) {
   vec2 h = vec2(uLu[i].w, uLc[i].w);
   float w = 0.02 + r * 1.15;
   float x = 1.0 - smoothstep(h.x * 0.35, h.x + w * 2.0, abs(p.x));
-  float y = smoothstep(-h.y - w, -h.y + w, p.y) * mix(smoothstep(h.y + w, h.y - w, p.y), exp(-max(p.y + h.y, 0.0) / (h.y * 0.9)), uLd[i].w);
+  float y = smoothstep(-h.y - w, -h.y + w, p.y) * mix(1.0 - smoothstep(h.y - w, h.y + w, p.y), exp(-max(p.y + h.y, 0.0) / (h.y * 0.9)), uLd[i].w);
   return x * y * smoothstep(0.02, 0.3, z);
 }
 vec3 env(vec3 d, float r) {
@@ -261,7 +279,8 @@ ${ROOM}
 void main() {
   vec3 v = normalize(uEye - vP); vec3 n = normalize(vN); if (dot(n, v) < 0.0) n = -n;
   vec3 c = env(reflect(-v, n), 0.55) * 0.5 + soak(n) * 0.14;
-  o = vec4(c * (0.55 + 0.9 * uE * wave(vSA.x)), 1.0);
+  // out of focus and small: its rim melts away, a hard one breaks into steps
+  o = vec4(c * (0.55 + 0.9 * uE * wave(vSA.x)) * (1.0 - smoothstep(0.72, 1.0, abs(vSA.y))), 1.0);
 }`;
 
 /** What the metal sees of itself: the reflected ray, walked over the picture. rgb the light, a how sure. */
@@ -304,7 +323,7 @@ void main() {
         vec2 ed = smoothstep(vec2(0.0), vec2(0.08), w) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - w);
         // where the metal it met thins out into glass, so does its reflection: there is no line where it ends
         float solid = floor((H.w - 1.0) * 0.5) / 200.0;
-        float sure = ed.x * ed.y * smoothstep(5.0, 2.0, hit) * smoothstep(0.08, 0.55, hit) * smoothstep(0.02, 0.30, abs(dot(R, hn))) * smoothstep(0.2, 0.95, solid);
+        float sure = ed.x * ed.y * (1.0 - smoothstep(2.0, 5.0, hit)) * smoothstep(0.08, 0.55, hit) * smoothstep(0.02, 0.30, abs(dot(R, hn))) * smoothstep(0.2, 0.95, solid);
         o = vec4(textureLod(tC, w, 0.0).rgb, sure);
         return;
       }
@@ -373,13 +392,18 @@ void main() {
   // under the coating the front of the sheet hides it (NEAR_FRAGMENT's 0.12): gone before that line, or the line shows as steps
   float k = coat(vSA); if (k > 0.11) discard;
   vec3 v = normalize(uEye - vP); vec3 n = skin(); if (dot(n, v) < 0.0) n = -n;
+  // where it turns over, the last triangles face either way: gone before that line too, or it shows as teeth
+  float turn = smoothstep(0.04, 0.34, dot(n, v));
   n = liquid(n, vP * 1.4);
   float nv = facing(n, v);
   vec3 T = exp(-uSmoke * 0.10 / max(nv, 0.14));
   // its round edge is a thread of light the front already draws; bent through the glass it would break into beads
   float spec = schlick(nv) * vOpen * smoothstep(0.02, 0.14, 1.0 - abs(vSA.y));
-  vec3 c = env(room(vP, reflect(-v, n)), 0.12) * spec + inside(n, v, nv, vSA, vOpen) * 0.6;
-  o = vec4(c, 1.0 - dot(T, vec3(0.3333))) * smoothstep(0.11, 0.0, k);
+  // half the size and seen through glass: a highlight here is never a thread either
+  vec3 dx = dFdx(n), dy = dFdy(n);
+  float r = sqrt(0.025 + min(0.25, 0.9 * (dot(dx, dx) + dot(dy, dy))));
+  vec3 c = env(room(vP, reflect(-v, n)), r) * spec + inside(n, v, nv, vSA, vOpen) * 0.6;
+  o = vec4(c, 1.0 - dot(T, vec3(0.3333))) * (1.0 - smoothstep(0.0, 0.11, k)) * turn;
 }`;
 
 /** The multisampled buffer holds light squeezed into 0..1, so an edge between white and black resolves evenly. */

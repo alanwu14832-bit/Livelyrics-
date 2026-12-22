@@ -505,7 +505,9 @@ export class MonumentPass {
         gl.clear(gl.COLOR_BUFFER_BIT);
         this.use("distance", { ...room, ...of(far) });
         this.mesh(far);
-        soften(a, b, 1.6);
+        // (in two steps: one wide one skips between its taps, and a bright rim comes out as a comb of lines)
+        soften(a, b, 1);
+        soften(a, b, 1.25);
       }
       this.into(v.room.fbo, v.room.w, v.room.h);
       this.use("room", { ...room, uFar: far ? st.far : 0, tFar: far ? a.tex : this.white });
@@ -581,7 +583,8 @@ export class MonumentPass {
       this.resolve(v, v.front);
       // --- the light that spills in the lens
       pass("down", v.front, a, { uPx: [1 / vw, 1 / vh], uFrom: 0.55 });
-      soften(a, b, 1.3);
+      soften(a, b, 1);
+      soften(a, b, 0.83);
       pass("down", a, c, { uPx: [1 / a.w, 1 / a.h], uFrom: 0 });
       soften(c, e, 1);
       soften(c, e, 1.2);

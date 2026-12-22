@@ -2957,8 +2957,9 @@ two light tones. It is not a video and not a GLSL scene; `src/lib/stage/monument
 - **The song's curve** (`state.ts`, pure). `monumentTrack(sections)` is one continuous function of song time: it rests in a verse, gathers before a
   chorus, opens once in 1.3 to 2.4 s, holds (the last chorus opens furthest), comes down over 2.6 to 6.5 s; a bridge or breakdown is lit from
   behind, the ending goes dark. `surge` is the air: it lights up with the opening and clears in the next seconds, so the words stand on black again.
-  Any moment looks the same however it is reached (playing, seeking, export). The music only stirs the reflections; a run of light passes
-  through the metal every two bars.
+  The pose of any moment is the same however it is reached (playing, seeking, export); a slow drift under it runs on the scene clock, so a paused
+  stage is never a photograph (two exports are the same frame for frame). The music only stirs the reflections; a run of light passes through the
+  metal every two bars.
 - **One frame** (`gl.ts`, `shader.ts`). Shape as a texture of positions, its normals, how open each patch is to the room; the far piece small and blurred;
   the room's haze; at half size the lit metal, the light it reflects from itself (rays walked over that picture at a quarter of the size, settled twice), the far side
   of the glass, blurred; at full size with 4x multisampling the metal, then the glass that bends what is behind it; a small spill of light; tone,
@@ -2967,7 +2968,9 @@ two light tones. It is not a video and not a GLSL scene; `src/lib/stage/monument
 - **Edges.** A wall shows a pixel as a dot of light, so nothing may be a pixel wide: normals are interpolated with a cubic (a mirror shows every crease of a
   mesh), a highlight gets rougher where the skin turns fast inside a pixel, a rim or horizon a pixel wide is held back, the last pass smooths along edges, and frames under
   1920 x 1080 (怡仁堂's projector shows 1024 x 576) are drawn finer than they are shown (`FINE_PIXELS`). 帷幕 and 羽翼 do not reflect themselves: their
-  sheets lie so close that it is only noise.
+  sheets lie so close that it is only noise. A sheet has no open end: both ends swell and round off (`shapeFragment`), and the normals run on over them
+  to the other skin; left open, one looks in between the two skins (the 海芋 looked cut in two). The far side of the glass fades before it turns over,
+  and the far piece is blurred in two steps with its rim melted: each of these showed as beads or a comb of lines on a wall.
 - **Words.** The camera composes the piece on one side and the words on the other (`compose.ts`), and the ground under the words is held quiet. A word that
   would run off the wall (`bleed`) stays in its own zone as a `giant-word` beside a piece or a 3D model (`restrain(…, solid)` in `src/lib/type/compose.ts`, `solid-zone.test.ts`):
   letters across a solid object made both unreadable.

@@ -285,8 +285,11 @@ const BACKDROP = `vec3 scene(vec2 fc) {
       check("the lyric is on it", sung.text.length > 0 && sung.piece === "drawn", sung.text.slice(0, 20));
       if (SHOTS) fs.writeFileSync(path.join(SHOTS, "piece-lyric.png"), sung.png);
       const again = await stageAt(lab, id, 27, "&lyrics=0");
-      const same = await difference(lab, at.open.png, again.png);
-      check("the same moment is the same picture", same.changed < 0.002, fmt(same));
+      // (a paused stage keeps drifting slowly on the scene clock, so the two are one pose, not one frame; the
+      // export part checks frame for frame)
+      const same = await difference(lab, at.open.png, again.png, 4);
+      const moved = await difference(lab, at.open.png, at.verse.png, 4);
+      check("the same moment is the same pose, however it is reached", same.mean < moved.mean * 0.1, `again ${same.mean.toFixed(2)}, verse to chorus ${moved.mean.toFixed(1)}`);
       const old = await stageAt(lab, id, 27, "&gl=1&lyrics=0");
       check("WebGL1 shows the flat picture instead, not nothing", old.backend === "webgl1" && old.piece !== "drawn" && old.program === "ready" && (await look(lab, old.png, zone)).all > 3, `${old.backend} / ${old.piece}`);
 

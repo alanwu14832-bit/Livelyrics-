@@ -276,6 +276,11 @@ describe("雕塑畫面: the shapes", () => {
       }
   });
 
+  it("both ends of an open sheet round off: nobody looks in between its two skins", () => {
+    for (const f of FORM_IDS) expect(shapeFragment(f).includes("both ends swell and round off")).toBe(!FORMS[f].closed);
+    expect(shapeFragment("far")).toContain("both ends swell and round off");
+  });
+
   it("a closed band closes, and the slow phase returns", () => {
     for (const f of FORM_IDS) {
       const a = eva(f, 0.6, 0, [0.3, -0.2, 0.5, 0.1], 0);
