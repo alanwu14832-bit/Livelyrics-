@@ -495,6 +495,15 @@ export const SceneProgramSchema = z.object({
    * (src/lib/stage/sculpture/spec.ts); the program is then its backdrop. null / absent = none.
    */
   sculpture: z.object({ library: z.string().optional(), data: z.unknown().optional(), size: z.number().optional() }).nullable().optional(),
+  /**
+   * 雕塑畫面 (round 42): the lit piece that is the whole picture — its form, material, tone, side and the
+   * song's own variation (src/lib/stage/monument/spec.ts); `source` is then the flat drawing for a machine
+   * that cannot draw it. null / absent = none. A program shows a piece or a model, never both.
+   */
+  monument: z
+    .object({ form: z.string(), material: z.string().optional(), tone: z.string().optional(), mirror: z.boolean().optional(), vary: z.array(z.number()).optional() })
+    .nullable()
+    .optional(),
   /** round 41: the picture a model picked by hand replaced (「拿掉立體主角」 brings it back) */
   replaced: z.unknown().optional(),
 });

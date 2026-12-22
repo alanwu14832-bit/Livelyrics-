@@ -23,6 +23,8 @@ import { probePlanProgram, type ProbeResult } from "@/lib/stage/program/probe";
 import { NEUTRAL_TUNE, offlineCheck, selfCheck, type SelfTune } from "@/lib/stage/program/self-check";
 import { selfCheckConfig } from "@/lib/stage/program/self-check-config";
 import { validateProgram } from "@/lib/stage/program/validate";
+import { composeMonumentProgram, monumentDraw } from "@/lib/stage/monument/compose";
+import { normalizeMonument, type StoredMonument } from "@/lib/stage/monument/spec";
 import { composeSculptureProgram } from "@/lib/stage/sculpture/compose";
 import { SCULPTURE_DOC } from "@/lib/stage/sculpture/doc";
 import { libraryModel } from "@/lib/stage/sculpture/library";
@@ -35,7 +37,8 @@ import { analyzeFindings, type Findings } from "./findings";
 import { recentFactor, recentUses, RECENT_USE_FACTORS, RECENT_WINDOW, type RecentLook } from "./recent";
 import { bibleBlock, energyCurveBlock, SENSITIVE_LYRICS_RULE, songBlock, trimBrief } from "./prompts";
 import { collectedBlock, leadPalette, leadTemperature } from "./collected";
-import { sculptureConfig, wallSculpture } from "./sculpture-choice";
+import { PIECE_DOC, pieceConfig, pieceWish, wallPiece } from "./piece-choice";
+import { rankSculptures, sculptureConfig, sculptureWish, STRONG, wallSculpture } from "./sculpture-choice";
 import { analyzeStructure } from "./structure";
 import type { DesignerInput, DesignRequest } from "./types";
 
@@ -557,18 +560,56 @@ function offlineSculpture(req: DesignerInput, plan: DesignPlan, model: string, s
   return program;
 }
 
+const piecesOn = (opts: { pieces?: boolean }) => opts.pieces ?? pieceConfig.enabled;
+
+/**
+ * Does the wall lead with a thing from the lyric (a boat, a lantern)? Yes when the song's strongest image is one
+ * the model library has — unless the library's last two songs both did: the third thing in a row is a piece.
+ */
+function leadsWithAThing(f: Findings, looks: readonly RecentLook[] | undefined): boolean {
+  if ((rankSculptures(f)[0]?.score ?? 0) < STRONG) return false;
+  return !(looks?.[0]?.form === "model" && looks[1]?.form === "model");
+}
+
+/**
+ * Round 42: every third press of 「重新產生畫面」 is a piece — the first one for a song of moods and movement,
+ * the second for a song that leads with a thing. The model's own rotation walks over the presses in between.
+ */
+const pieceTurn = (f: Findings, looks: readonly RecentLook[] | undefined, salt: number) => (salt - (leadsWithAThing(f, looks) ? 1 : 0)) / 3;
+function modelSalt(f: Findings, looks: readonly RecentLook[] | undefined, salt: number, opts: { pieces?: boolean }): number {
+  return piecesOn(opts) ? salt - Math.max(0, Math.floor(pieceTurn(f, looks, salt)) + 1) : salt;
+}
+
+/** 雕塑畫面 (round 42) for this press, or null: another kind of picture has the turn, or was asked for. */
+function offlinePiece(req: DesignerInput & { instruction?: string | null }, plan: DesignPlan, f: Findings, salt: number, lyrics: boolean, opts: { pieces?: boolean }): SceneProgram | null {
+  const wish = pieceWish(req.instruction);
+  if (wish.kind === "none") return null;
+  const turn = pieceTurn(f, req.recentLooks, salt);
+  if (wish.kind !== "any") {
+    if (!piecesOn(opts) || depthWish(req.instruction) || sculptureWish(req.instruction).kind) return null;
+    if (turn < 0 || !Number.isInteger(turn)) return null;
+  }
+  const pick = wallPiece(f, { looks: req.recentLooks, ballad: isBallad(f), dark: isDarkSong(req), temperature: leadTemperature(req.collected), turn: wish.kind === "any" ? salt : turn, instruction: req.instruction });
+  const program = composeMonumentProgram({ ...pick, sections: plan.sections.map((s) => ({ id: s.id, kind: s.kind, energy: s.energy })), seed: songSeed(req), salt, lyrics });
+  const tagged = { ...program, recipe: `${program.recipe}#${salt}` };
+  return normalizeSceneProgram(tagged, { sections: plan.sections }) ?? tagged;
+}
+
 /**
  * The offline composer's program for a request (salt: 「重新產生畫面」 without Claude draws another).
  * Round 28 (N3): unless `check` is false (default: on in production, off in the unit tests) the program is rendered on the CPU and measured by the same
  * critique Claude's programs get (stage/program/self-check.ts); the composer's knobs are walked
  * deterministically until it passes, and the result is recorded as `program.check` (the console line).
  */
-export function offlineSceneProgram(req: DesignerInput & { instruction?: string | null }, plan: DesignPlan, salt = 0, findings?: Findings, opts: { check?: boolean; models?: boolean } = {}): SceneProgram {
+export function offlineSceneProgram(req: DesignerInput & { instruction?: string | null }, plan: DesignPlan, salt = 0, findings?: Findings, opts: { check?: boolean; models?: boolean; pieces?: boolean } = {}): SceneProgram {
   const f = findings ?? analyzeFindings(req);
   const lyrics = (req.lyrics?.lines ?? []).some((l) => typeof l?.text === "string" && l.text.trim());
+  // round 42: 雕塑畫面 — asked for, or this song's turn for one
+  const piece = offlinePiece(req, plan, f, salt, lyrics, opts);
+  if (piece) return piece;
   // round 41: a real thing from the lyric, standing in the picture (「平面」 and 「立體空間」 ask for something else)
   if ((opts.models ?? sculptureConfig.enabled) && !depthWish(req.instruction)) {
-    const model = wallSculpture(f, { looks: req.recentLooks, ballad: isBallad(f), dark: isDarkSong(req), seed: songSeed(req), salt, instruction: req.instruction });
+    const model = wallSculpture(f, { looks: req.recentLooks, ballad: isBallad(f), dark: isDarkSong(req), seed: songSeed(req), salt: modelSalt(f, req.recentLooks, salt, opts), instruction: req.instruction });
     const program = model ? offlineSculpture(req, plan, model, salt, lyrics, opts.check) : null;
     if (program) return program;
   }
@@ -635,8 +676,8 @@ export function directionSceneProgram(req: DesignerInput, plan: DesignPlan, scen
  * runs once, on the one that is kept.)
  */
 export function redrawSalt(req: DesignerInput & { instruction?: string | null }, plan: DesignPlan, salt: number): number {
-  // (a model is told apart by which one it is)
-  const formOf = (p: SceneProgram | null | undefined) => (p?.engine === "offline" ? p.recipe?.split("#")[0].split("/").slice(0, p.recipe.startsWith("model/") ? 2 : 1).join("/") : undefined);
+  // (a model and a piece are told apart by which one it is)
+  const formOf = (p: SceneProgram | null | undefined) => (p?.engine === "offline" ? p.recipe?.split("#")[0].split("/").slice(0, /^(?:model|piece)\//.test(p.recipe) ? 2 : 1).join("/") : undefined);
   const worn = formOf(plan.sceneProgram);
   if (!worn || salt <= 0) return salt;
   const findings = analyzeFindings(req);
@@ -684,7 +725,7 @@ export const SceneProgramDraftSchema = z.object({
   title: z.string().describe("這個畫面的名字（繁體中文，2–8 字）"),
   concept: z.string().describe("畫面概念：一到兩句，這首歌在舞台上是什麼樣的一個畫面、為什麼（繁體中文）"),
   rationale: z.string().describe("設計理由：構圖、焦點、留白、質地與節制，從這首歌與這個樂團來（繁體中文，2–4 句）"),
-  sculpture: z.string().nullable().describe('立體主角：null（主角用 GLSL 畫）、"library:<id>"（模型庫），或你建的模型的 JSON 文字'),
+  sculpture: z.string().nullable().describe('立體主角：null（主角用 GLSL 畫）、"library:<id>"（模型庫）、"piece:<造型>/<材質>"（雕塑畫面），或你建的模型的 JSON 文字'),
   source: z.string().describe("GLSL 函式本體：輔助函式加上 vec3 scene(vec2 fc)，依照 uniform 合約，只用 ASCII（註解可以中文）；有立體主角時只畫它背後的背景"),
   keyMoment: z.number().nullable().describe("主視覺靜止畫面的歌曲時間（秒），挑最能代表這首歌的一刻（通常是第一次副歌裡）；null = 系統挑"),
   sections: z
@@ -806,6 +847,8 @@ function shortSource(src: string): string {
 
 /** The model the program under revision stands in its picture (a revision may keep it, change it or drop it). */
 function previousSculpture(p: SceneProgram): string[] {
+  const m = p.monument as StoredMonument | null | undefined;
+  if (m) return [`目前是雕塑畫面：piece:${m.form}/${m.material ?? "silver"}（要保留就原樣放回 sculpture）`];
   const s = p.sculpture as StoredSculpture | null | undefined;
   if (!s) return ["目前沒有立體主角（sculpture 是 null）。"];
   return s.library ? [`目前的立體主角：library:${s.library}`] : ["目前的立體主角（要保留就原樣放回 sculpture，要改就交完整的一份）：", JSON.stringify(s.data)];
@@ -895,7 +938,7 @@ export function buildScenePrompt(req: DesignRequest, plan: DesignPlan, opts: { e
   const lyrics = (req.lyrics?.lines ?? []).some((l) => typeof l?.text === "string" && l.text.trim());
   const look = genreLookBlock(findings, lyrics);
   if (look) parts.push("", "# 曲風的畫面語言（優先於和其他歌不同）", look);
-  parts.push("", "# uniform 合約（逐字）", PROGRAM_CONTRACT_DOC, "", SPACE_KIT_DOC, "", "# 立體主角", SCULPTURE_DOC, "", "# 參考", exampleBlock(findings, songSeed(req)));
+  parts.push("", "# uniform 合約（逐字）", PROGRAM_CONTRACT_DOC, "", SPACE_KIT_DOC, "", "# 立體主角", SCULPTURE_DOC, "", "# 雕塑畫面", PIECE_DOC, "", "# 參考", exampleBlock(findings, songSeed(req)));
   if (opts.previous) parts.push("", "# 目前的專屬畫面（要修改它，不是從頭再做，除非指示要求）", `「${opts.previous.title}」：${opts.previous.concept}`, "```glsl", opts.previous.source.slice(0, 9000), "```", ...previousSculpture(opts.previous));
   const instruction = req.instruction?.trim();
   if (instruction) parts.push("", "# 這次的指示（最優先）", instruction);
@@ -911,11 +954,17 @@ export function buildScenePrompt(req: DesignRequest, plan: DesignPlan, opts: { e
 }
 
 /** The draft's 立體主角 → what is stored, or why it is refused (round 41). */
-export function sculptureFromDraft(raw: unknown): { sculpture: StoredSculpture | null; errors: string[] } {
+export function sculptureFromDraft(raw: unknown): { sculpture: StoredSculpture | null; monument?: StoredMonument; errors: string[] } {
   if (raw == null || (typeof raw === "string" && (!raw.trim() || /^(null|none|無)$/i.test(raw.trim())))) return { sculpture: null, errors: [] };
   if (typeof raw === "string") {
     const lib = /^library:\s*([a-z-]+)$/i.exec(raw.trim());
     if (lib) return libraryModel(lib[1].toLowerCase()) ? { sculpture: { library: lib[1].toLowerCase() }, errors: [] } : { sculpture: null, errors: [`sculpture：模型庫裡沒有「${lib[1]}」`] };
+    // round 42: 雕塑畫面 — the stage's own lit piece is the whole picture
+    const piece = /^piece:\s*([a-z]+)(?:\s*\/\s*([a-z]+))?$/i.exec(raw.trim());
+    if (piece) {
+      const monument = normalizeMonument({ form: piece[1].toLowerCase(), material: piece[2]?.toLowerCase() });
+      return monument ? { sculpture: null, monument, errors: [] } : { sculpture: null, errors: [`sculpture：雕塑畫面沒有「${piece[1]}」這個造型`] };
+    }
   }
   // a fenced block or a sentence around the JSON is tolerated
   const text = typeof raw === "string" ? raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1) || raw : raw;
@@ -930,6 +979,9 @@ export function programFromDraft(raw: unknown, plan: DesignPlan, meta: { model: 
   const checked = validateProgram(draft.source);
   const model = sculptureFromDraft(draft.sculpture);
   if (!checked.ok || model.errors.length) return { program: null, errors: [...(checked.ok ? [] : checked.errors), ...model.errors] };
+  // the piece's own composition decides where the words stand, and its variation is the song's
+  const own = model.monument ? monumentDraw(hashString(plan.sections.map((s) => `${s.id}${s.start}`).join()), 0) : null;
+  const composed = model.monument && own ? composeMonumentProgram({ ...model.monument, mirror: own.mirror, sections: plan.sections.map((s) => ({ id: s.id, kind: s.kind, energy: s.energy })), seed: hashString(draft.title ?? "") }) : null;
   const program = normalizeSceneProgram(
     {
       version: 1,
@@ -938,9 +990,10 @@ export function programFromDraft(raw: unknown, plan: DesignPlan, meta: { model: 
       title: draft.title,
       concept: [draft.concept, draft.rationale].filter((s) => typeof s === "string" && s.trim()).join(" "),
       source: draft.source,
-      sections: draft.sections,
+      sections: composed?.sections.map((s) => ({ ...s, note: draft.sections?.find((d) => d?.sectionId === s.sectionId)?.note || s.note })) ?? draft.sections,
       keyMoment: draft.keyMoment,
       ...(model.sculpture ? { sculpture: model.sculpture } : {}),
+      ...(composed ? { monument: composed.monument } : {}),
       enabled: true,
       createdAt: meta.now.toISOString(),
       ...(meta.instruction ? { instruction: meta.instruction } : {}),

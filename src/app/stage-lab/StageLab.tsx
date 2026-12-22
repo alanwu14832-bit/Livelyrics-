@@ -17,6 +17,9 @@ import { VOICES } from "@/lib/type/vocab";
 import { exampleProgram, instantiateExample } from "@/lib/stage/program/examples";
 import { FORM_IDS, composeSceneProgram, type FormId } from "@/lib/stage/program/composer";
 import { hashString } from "@/lib/stage/motif";
+import { composeMonumentProgram } from "@/lib/stage/monument/compose";
+import { FORM_IDS as PIECE_IDS, type FormId as PieceId } from "@/lib/stage/monument/forms";
+import { MATERIAL_IDS, type MaterialId } from "@/lib/stage/monument/light";
 import { composeSculptureProgram } from "@/lib/stage/sculpture/compose";
 import type { LyricPlacement, LyricStyleId, Project, SceneId, TypeVoiceId } from "@/lib/types";
 import { isAiBackground, isTitleMaterial } from "@/lib/ai-background";
@@ -70,6 +73,13 @@ function withProgram(p: Project, program: string | undefined): Project {
   if (thing) {
     const sceneProgram = composeSculptureProgram({ model: thing[1], seed: hashString(p.id), sections: p.plan.sections, title: p.meta.title, lyrics: p.lyrics.lines.length > 0, salt: Number(thing[2] ?? 0) });
     return sceneProgram ? { ...p, plan: { ...p.plan, sceneProgram } } : p;
+  }
+  // piece:<form>[/<material>][/ice][:<salt>][:l|r] — 雕塑畫面
+  const piece = /^piece:([a-z]+)(?:\/([a-z]+))?(\/ice)?(?::(\d+))?(?::([lr]))?$/.exec(program);
+  if (piece && (PIECE_IDS as readonly string[]).includes(piece[1])) {
+    const material = (MATERIAL_IDS as readonly string[]).includes(piece[2] ?? "") ? (piece[2] as MaterialId) : undefined;
+    const sceneProgram = composeMonumentProgram({ form: piece[1] as PieceId, material, tone: piece[3] ? "ice" : "song", mirror: piece[5] ? piece[5] === "l" : undefined, seed: hashString(p.id), sections: p.plan.sections, lyrics: p.lyrics.lines.length > 0, salt: Number(piece[4] ?? 0) });
+    return { ...p, plan: { ...p.plan, sceneProgram } };
   }
   // composer:<form>[:<salt>] — the offline composer with one form (the lab's view of every form)
   const m = /^composer:([a-z]+)(?::(\d+))?$/.exec(program);

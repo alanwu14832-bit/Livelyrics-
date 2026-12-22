@@ -35,10 +35,12 @@ import {
 } from "@/lib/export/settings";
 import { aspectLabel } from "@/lib/output";
 import { SafetyCheck, SafetyOffAlert, safetyOf } from "@/components/console/SafetyControls";
+import { monumentName } from "@/lib/stage/monument/spec";
+import { loopLengths, type LoopKind } from "@/lib/stage/monument/state";
 import { safetySummary } from "@/lib/stage/safety";
 import { formatTime, formatTimeShort } from "@/lib/timeline";
 import type { Project } from "@/lib/types";
-import { ExportCanceled, debugExportToOpfs, debugStage, renderPreview, runExport, type DebugExportOptions, type ExportProgress, type ExportResult } from "./runExport";
+import { ExportCanceled, debugExportToOpfs, debugStage, renderPreview, runExport, runLoopExport, type DebugExportOptions, type ExportProgress, type ExportResult } from "./runExport";
 import { PreviewRunner } from "./preview-runner";
 
 export interface ExportHeaderInfo {
@@ -131,6 +133,9 @@ export function ExportClient({ id, initial, initialTime }: { id: string; initial
   const [preview, setPreview] = useState<PreviewState>({ busy: false, t: null, images: null, error: null, warnings: [] });
   const [previewView, setPreviewView] = useState<PreviewView>("full");
   const [timeText, setTimeText] = useState("");
+  // 循環檔 (round 42): the song's 雕塑 alone, seamless
+  const [loopKind, setLoopKind] = useState<LoopKind>("phrase");
+  const [loopBars, setLoopBars] = useState<number | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -308,6 +313,49 @@ export function ExportClient({ id, initial, initialTime }: { id: string; initial
     // settings is rebuilt every render; the values it holds are the deps below
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exportProject, toFolder, frames, range, cap, variants, lyricFormat, codec, quality, rate, withAudio, plannedBytes]);
+
+  const piece = monumentName(project?.plan?.sceneProgram?.enabled === false ? null : project?.plan?.sceneProgram?.monument);
+  const lengths = useMemo(() => loopLengths(project?.analysis?.bpm), [project?.analysis?.bpm]);
+  const loop = lengths.find((l) => l.bars === loopBars) ?? lengths[0];
+  const startLoop = useCallback(async () => {
+    if (!exportProject) return;
+    let dir: FileSystemDirectoryHandle | null = null;
+    let folder: string | null = null;
+    const picker = directoryPicker();
+    if (toFolder && picker) {
+      try {
+        dir = await picker({ mode: "readwrite", id: "livelyrics-export" });
+        folder = dir.name;
+      } catch {
+        return; // the operator closed the picker
+      }
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const total = Math.round(loop.seconds * fps);
+    setJob({ kind: "running", progress: { phase: "prepare", frame: 0, total, fps: 0, eta: null, t: 0 }, hidden: document.visibilityState === "hidden", folder });
+    try {
+      const plan = await planVideoCodec(codec, width, height, fps, (c) => targetBitrate(width, height, fps, quality, c), false);
+      if (!plan) throw new Error(`這個瀏覽器做不出 ${width} × ${height}、每秒 ${rate.label} 格的影片。請改用 Chrome 或 Edge，或換一個檔案格式。`);
+      const result = await runLoopExport({
+        project: exportProject,
+        kind: loopKind,
+        seconds: loop.seconds,
+        waves: Math.max(1, Math.round(loop.bars / 2)),
+        rate,
+        plan,
+        dir,
+        signal: controller.signal,
+        onProgress: (progress) => setJob((j) => (j.kind === "running" ? { ...j, progress } : j)),
+      });
+      setJob({ kind: "done", result, folder });
+    } catch (e) {
+      if (e instanceof ExportCanceled) setJob({ kind: "idle" });
+      else setJob({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      abortRef.current = null;
+    }
+  }, [exportProject, toFolder, loop, loopKind, fps, codec, width, height, quality, rate]);
 
   const previewTime = parseTimeInput(timeText);
   const runPreview = useCallback(async () => {
@@ -551,6 +599,43 @@ export function ExportClient({ id, initial, initialTime }: { id: string; initial
             </Button>
             <span className="text-[13px] leading-5 text-label-2 tabular">{Object.keys(cap.plans).length > 0 ? `${Object.keys(cap.plans).length} 個檔案，預估 ${formatBytes(plannedBytes)}` : variants.length === 0 ? "至少選一個版本" : ""}</span>
           </div>
+
+          {piece && (
+            <div data-testid="loop-export">
+              <InsetGroup
+                header="循環檔"
+                footer={`只有${piece}，沒有歌詞、沒有聲音，最後一格接回第一格，可以交給 VJ 或媒體伺服器一直播。尺寸、影格率、格式和畫質用上面的設定。`}
+              >
+                <SegmentRow label="內容">
+                  <SegmentedControl
+                    label="循環檔的內容"
+                    value={loopKind}
+                    onChange={setLoopKind}
+                    fullWidth
+                    options={[
+                      { value: "phrase", label: "完整起伏" },
+                      { value: "quiet", label: "安靜" },
+                      { value: "chorus", label: "副歌" },
+                    ]}
+                  />
+                </SegmentRow>
+                <SegmentRow label="長度">
+                  <Select aria-label="循環檔的長度" value={String(loop.bars)} onChange={(e) => setLoopBars(Number(e.target.value))} className="w-full" disabled={running}>
+                    {[...lengths].sort((a, b) => a.bars - b.bars).map((l) => (
+                      <option key={l.bars} value={l.bars}>
+                        {project?.analysis?.bpm ? `${l.bars} 小節，${l.seconds.toFixed(1)} 秒` : `${l.seconds.toFixed(1)} 秒`}
+                      </option>
+                    ))}
+                  </Select>
+                </SegmentRow>
+              </InsetGroup>
+              <div className="mt-3">
+                <Button variant="tinted" icon={ExportIcon} onClick={() => void startLoop()} disabled={running || !cap.webcodecs} data-testid="loop-start">
+                  匯出循環檔
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="min-w-0 space-y-4 lg:sticky lg:top-[68px]">

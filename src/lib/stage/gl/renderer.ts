@@ -34,6 +34,9 @@ import type { FinishDraw } from "../finish";
 import { UNIFORM_NAMES, buildFragmentWithHeader, buildSceneFragment, buildVertex } from "../scenes/common";
 import { SCENE_SHADERS } from "../scenes";
 import { PROGRAM_UNIFORMS, buildProgramFragment, tidyCompileLog } from "../program/contract";
+import { MonumentPass } from "../monument/gl";
+import type { Monument } from "../monument/spec";
+import { monumentState, type MonumentPose, type MonumentState } from "../monument/state";
 import { SculpturePass } from "../sculpture/gl";
 import { LAY_FRAGMENT, LAY_UNIFORMS } from "../sculpture/shader";
 import type { Sculpture } from "../sculpture/spec";
@@ -92,6 +95,8 @@ export interface ProgramDraw {
   /** 立體主角 (round 41): the model standing in the picture (null = none), and 0..1 the bridge's turn of its light */
   sculpture?: Sculpture | null;
   turn?: number;
+  /** 雕塑畫面 (round 42): the piece that is the whole picture (null = the program draws it), where the song has it, and the beats so far */
+  monument?: { piece: Monument; pose: MonumentPose; beats: number; seed: number; /** the whole state, decided elsewhere (a loop file) */ state?: MonumentState } | null;
 }
 
 export interface SceneDraw {
@@ -357,6 +362,14 @@ export class StageRenderer {
   private readonly broken = new WeakSet<object>();
   /** models to build and upload while the programs compile (a mesh takes a moment on the main thread) */
   private waiting: Sculpture[] = [];
+  /** 雕塑畫面: the pass (null = this machine cannot draw it; undefined = no song has asked yet) */
+  private monuments: MonumentPass | null | undefined;
+  /** 雕塑畫面 in the last frame: none asked for, drawn, still compiling (the flat drawing shows), or this machine cannot draw it */
+  monumentState: "none" | "drawn" | "pending" | "failed" = "none";
+  /** the piece to compile ahead */
+  private monumentAhead: Monument["form"] | null = null;
+  private monumentScale = 1;
+  private monumentExact = false;
   private width = 1;
   private height = 1;
   private reported = new Set<string>();
@@ -440,6 +453,7 @@ export class StageRenderer {
     this.feedbackValid = [false, false];
     this.mediaTex.clear();
     this.sculptures = null;
+    this.monuments = undefined;
     this.quad = null;
     this.motifTex = null;
     this.opts.onContextChange?.(true);
@@ -598,6 +612,102 @@ export class StageRenderer {
     if (!this.programs.has(k) && !this.queue.includes(k)) this.queue.unshift(k);
   }
 
+  /** 雕塑畫面: compile the piece's passes ahead (null = the song has none: its memory goes back). */
+  prewarmMonument(piece: Monument | null) {
+    this.monumentAhead = piece?.form ?? null;
+    if (!piece) this.monuments?.rest();
+  }
+
+  /** The share of the frame the piece is drawn at (the live stage's first saving), and whether big frames are drawn whole (the export). */
+  setMonumentQuality(scale: number, exact = false) {
+    this.monumentScale = Math.min(1, Math.max(0.5, scale));
+    this.monumentExact = exact;
+  }
+
+  /** 雕塑畫面: the pass, or null where the machine has no float targets (the song's flat drawing shows). */
+  private monumentPass(): MonumentPass | null {
+    if (this.monuments === undefined) {
+      const gl = this.gl;
+      this.monuments = this.gl2 && MonumentPass.supported(gl) ? new MonumentPass(gl) : null;
+    }
+    return this.monuments;
+  }
+
+  /** Move the piece's compilation along; true = there is nothing (more) to wait for. */
+  private stepMonument(): boolean {
+    const form = this.monumentAhead;
+    const pass = form ? this.monumentPass() : null;
+    if (!form || !pass || pass.failed || pass.ready(form)) return true;
+    try {
+      return pass.step(form);
+    } catch (e) {
+      pass.failed = e instanceof Error ? e.message : String(e);
+      this.report("monument", `雕塑畫面無法編譯：${pass.failed}`);
+      return true;
+    } finally {
+      this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.quad);
+    }
+  }
+
+  /** The piece this request shows can be drawn now. */
+  private monumentReady(draw: SceneDraw | null | undefined): boolean {
+    const m = draw?.program?.monument;
+    if (!m || draw!.scene === "blackout") return false;
+    const pass = this.monumentPass();
+    return !!pass && !pass.failed && pass.ready(m.piece.form);
+  }
+
+  /** 雕塑畫面: the slot's piece as its whole picture. False = the program draws the flat one. */
+  private drawMonument(draw: SceneDraw, target: Target | null): boolean {
+    const pd = draw.program;
+    const m = pd?.monument;
+    if (!pd || !m || draw.scene === "blackout") return false;
+    const pass = this.monumentPass();
+    if (!pass || pass.failed) {
+      this.monumentState = "failed";
+      return false;
+    }
+    if (!pass.ready(m.piece.form)) {
+      this.monumentAhead = m.piece.form;
+      this.monumentState = "pending";
+      return false;
+    }
+    const gl = this.gl;
+    const u = draw.uniforms;
+    pass.scale = this.monumentScale;
+    pass.uncapped = this.monumentExact;
+    let ok = false;
+    try {
+      ok = pass.render(
+        {
+          draw: { form: m.piece.form, material: m.piece.material, tone: m.piece.tone, vary: m.piece.vary, mirror: m.piece.mirror, state: m.state ?? monumentState(m.pose, { clock: u.time, beats: m.beats, energy: u.energy, bass: u.bass, seed: m.seed }) },
+          colors: { bg: u.bg, primary: u.primary, accent: u.accent },
+          master: Math.min(1.5, Math.max(0, pd.master)),
+          typeBox: pd.typeBox,
+          typeAmt: this.typeReady ? pd.typeAmt : 0,
+        },
+        target ? target.fbo : null,
+        this.width,
+        this.height,
+      );
+    } catch (e) {
+      pass.failed = e instanceof Error ? e.message : String(e);
+    } finally {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
+      gl.viewport(0, 0, this.width, this.height);
+    }
+    if (pass.failed) {
+      this.monumentState = "failed";
+      this.report("monument", `雕塑畫面無法繪製，改用平面畫法：${pass.failed}`);
+      return false;
+    }
+    if (ok) this.monumentState = "drawn";
+    return ok;
+  }
+
   /** A scene program's state and, when it failed, the compiler's log. */
   programState(key: string): { state: "none" | "pending" | "ready" | "failed"; log?: string } {
     const e = this.programs.get(`program:${key}`);
@@ -752,6 +862,7 @@ export class StageRenderer {
           this.compileKey(key);
         }
         for (const [key, entry] of this.programs) if (entry.state === "pending") this.finalize(key, entry);
+        this.stepMonument();
         if (this.waiting.length) this.prepareSculpture();
       } else if (this.queue.length) {
         const key = this.queue.shift()!;
@@ -761,7 +872,8 @@ export class StageRenderer {
           const k = this.queue.shift()!;
           if (!this.programs.has(k)) this.compileKey(k);
         }
-      } else if (this.waiting.length) this.prepareSculpture();
+      } else if (!this.stepMonument()) return;
+      else if (this.waiting.length) this.prepareSculpture();
     } catch (e) {
       this.report("idle", `著色器預先編譯失敗：${e instanceof Error ? e.message : String(e)}`);
     }
@@ -773,9 +885,10 @@ export class StageRenderer {
    * frame falls back to a plain background while a shader compiles. Resolves with the ids that
    * failed (they render the gradient scene, as live).
    */
-  async ensureReady(ids: readonly SceneId[], media: boolean, timeoutMs = 20000, safety = false, type = false, program: { key: string; code: string; sculpture?: Sculpture | null } | null = null): Promise<string[]> {
+  async ensureReady(ids: readonly SceneId[], media: boolean, timeoutMs = 20000, safety = false, type = false, program: { key: string; code: string; sculpture?: Sculpture | null; monument?: Monument | null } | null = null): Promise<string[]> {
     this.prewarm(ids);
     if (program) this.prewarmProgram(program.key, program.code, program.sculpture ?? null);
+    if (program) this.prewarmMonument(program.monument ?? null);
     while (this.waiting.length) this.prepareSculpture();
     if (media) this.prewarmMedia();
     this.prewarmFinish();
@@ -786,7 +899,7 @@ export class StageRenderer {
       if (this.lost || this.disposed) return [...this.warm];
       this.idle();
       const pending = [...this.programs.values()].some((e) => e.state === "pending");
-      if (!this.queue.length && !pending) break;
+      if (!this.queue.length && !pending && this.stepMonument()) break;
       if (Date.now() > deadline) break;
       // round 20: give the page the main thread back between programs (one compile at a time
       // without the parallel extension; polling with it)
@@ -1192,6 +1305,7 @@ export class StageRenderer {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
     gl.viewport(0, 0, this.width, this.height);
+    if (draw.program?.monument && this.drawMonument(draw, target)) return;
     if (draw.program && draw.scene !== "blackout" && this.drawProgram(draw, draw.program)) return;
     if (draw.scene === "blackout") {
       gl.clearColor(0, 0, 0, 1);
@@ -1221,6 +1335,7 @@ export class StageRenderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
       this.serial++;
       this.sculptureState = "none";
+      this.monumentState = "none";
       this.pendingCompose = null;
       const safety = req.safety ?? null;
       // LED 安全模式: everything renders into S first; until the safety passes are compiled the
@@ -1260,7 +1375,9 @@ export class StageRenderer {
   private renderLayers(req: RenderRequest, dest: Target | null): boolean {
     const layers = (req.media?.layers ?? []).filter((l) => l.weight > 0.001 && l.source).slice(0, 2);
     // The image can only reach the safety input framebuffer with an active flash detector.
-    const background = dest && req.safety?.measure && req.background?.source && req.background.amount >= 0.01 ? req.background : null;
+    // 雕塑畫面 is the whole picture, lit and finished by its own pass: no still behind it, no second glow
+    const piece = this.monumentReady(req.current);
+    const background = !piece && dest && req.safety?.measure && req.background?.source && req.background.amount >= 0.01 ? req.background : null;
     const bgTex = background ? this.mediaTexture(background, 7) : null;
     const mediaProg = layers.length || bgTex ? this.mediaProgram() : null;
     const type = req.type && req.type.alpha > 0.001 ? req.type : null;
@@ -1273,7 +1390,7 @@ export class StageRenderer {
     const sceneTarget = mediaProg?.program ? this.target(2) : null;
     // 後製: the picture goes into its own target first, and the finish lays it into `out`. Until the
     // three passes are compiled (or when a target cannot be made) the frame goes out unfinished.
-    const finish = req.finish && (req.finish.glow > 0.001 || req.finish.mist > 0.001 || req.finish.grade > 0.001) ? req.finish : null;
+    const finish = !piece && req.finish && (req.finish.glow > 0.001 || req.finish.mist > 0.001 || req.finish.grade > 0.001) ? req.finish : null;
     const finishReady = finish ? this.finishPasses() : null;
     const picture = finishReady ? this.target(10) : null;
     const pre = picture ?? out;
@@ -1824,6 +1941,11 @@ export class StageRenderer {
           program: blendProgramDraw(prev.program!, req.current.program!, tr.progress, MODE_CUT[TRANSITION_CODE[tr.kind]]),
         }
       : req.current;
+    // one object in one room: a section change moves it, nothing sweeps over it
+    if (merged && this.monumentReady(cur)) {
+      this.drawScene(cur, out, true);
+      return null;
+    }
     const later = defer && !!merged;
     this.drawScene(cur, a, !later);
     const sameLook = !!merged || (prev.lookKey === req.current.lookKey && prev.scene === req.current.scene);
@@ -1975,6 +2097,8 @@ export class StageRenderer {
         for (const t of Object.values(this.gridTargets)) if (t) this.deleteTarget(t);
         this.sculptures?.dispose();
         this.sculptures = null;
+        this.monuments?.dispose();
+        this.monuments = null;
         for (const r of this.reads) {
           if (r.sync) (gl as WebGL2RenderingContext).deleteSync(r.sync);
           gl.deleteBuffer(r.buf);

@@ -3,6 +3,7 @@
 // pass their own fetch (the free research and its lookups take one).
 
 import { selfCheckConfig } from "@/lib/stage/program/self-check-config";
+import { pieceConfig } from "@/lib/server/designer/piece-choice";
 import { sculptureConfig } from "@/lib/server/designer/sculpture-choice";
 
 const realFetch = globalThis.fetch;
@@ -17,6 +18,9 @@ selfCheckConfig.enabled = false;
 
 // round 41: the drawn forms are what most designer tests check; the tests of the 立體主角 library ask for the models
 sculptureConfig.enabled = false;
+
+// round 42: and the tests of 雕塑畫面 ask for the pieces
+pieceConfig.enabled = false;
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;

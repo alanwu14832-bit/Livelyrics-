@@ -14,6 +14,8 @@ import type { Findings } from "./findings";
 import { MOOD_VOCABULARY } from "./lexicon/moods";
 import type { SongStructure } from "./structure";
 import { hasDarkWord } from "@/lib/type/sensitive";
+import { FORMS, type FormId as PieceId } from "@/lib/stage/monument/forms";
+import { MATERIAL_LABEL, type MaterialId } from "@/lib/stage/monument/light";
 import { libraryModel } from "@/lib/stage/sculpture/library";
 import type { ImageryHit } from "./imagery";
 import { artistWhere } from "./free-research";
@@ -301,6 +303,9 @@ export function wallThing(w: Pick<WallFacts, "title" | "recipe">): string {
   // round 41: a model is the thing itself — its note opens with it (「一盞掛著的紙燈籠」)
   const model = form === "model" ? libraryModel(/^model\/([a-z-]+)/.exec(w.recipe ?? "")?.[1] ?? "") : null;
   if (model) return model.note.split(/[，：；。]/)[0];
+  // round 42: a piece is named by its material and form (「一件液態銀的緞帶」)
+  const piece = form === "piece" ? /^piece\/([a-z]+)\/([a-z]+)/.exec(w.recipe ?? "") : null;
+  if (piece && piece[1] in FORMS && piece[2] in MATERIAL_LABEL) return `一件巨大的${MATERIAL_LABEL[piece[2] as MaterialId]}${FORMS[piece[1] as PieceId].name}`;
   return (form && FORM_THING[form]) || `「${w.title}」`;
 }
 

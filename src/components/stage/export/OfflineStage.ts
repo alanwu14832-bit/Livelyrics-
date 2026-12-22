@@ -45,6 +45,8 @@ import { resolveTypography, type StageTypography } from "@/lib/stage/typography"
 import { FONTS } from "@/lib/font-meta";
 import { hasTypeSystem } from "@/lib/type/resolve";
 import { activeProgram, programCode } from "@/lib/stage/program/model";
+import { storedMonument } from "@/lib/stage/monument/spec";
+import { loopState, type LoopKind } from "@/lib/stage/monument/state";
 import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import { programFrame } from "@/lib/stage/program/runtime";
 import type { StageLook } from "@/lib/stage/resolve";
@@ -389,7 +391,9 @@ export class OfflineStage {
       for (const s of project.plan?.sections ?? []) if ((SCENE_IDS as readonly string[]).includes(s.scene)) scenes.add(s.scene);
       const program = activeProgram(project.plan);
       const code = program ? programCode(program) : null;
-      const bad = await this.renderer.ensureReady([...scenes], used.size > 0, 20000, this.safety.on, this.typeMode, code ? { ...code, sculpture: storedSculpture(program?.sculpture) } : null);
+      // 雕塑畫面: a file is drawn whole, whatever its size
+      this.renderer.setMonumentQuality(1, true);
+      const bad = await this.renderer.ensureReady([...scenes], used.size > 0, 20000, this.safety.on, this.typeMode, code ? { ...code, sculpture: storedSculpture(program?.sculpture), monument: storedMonument(program?.monument) } : null);
       if (program && this.program.state === "failed") warnings.push(`專屬畫面「${program.title}」無法在這台電腦編譯，影片會改用每段的內建場景。`);
       if (this.typeMode && this.renderer.typeState() !== "ready") warnings.push("歌詞排版的著色器無法在這台電腦編譯：影片裡不會有排版的歌詞，請換一台電腦匯出。");
       if (this.safety.on && this.renderer.safetyState() !== "ready") warnings.push("LED 安全模式的著色器無法在這台電腦編譯：影片不會套用場景的亮度上限與閃爍限制，請換一台電腦匯出。");
@@ -615,6 +619,38 @@ export class OfflineStage {
     }
     // paced: the frame is finished on the GPU before anything reads the canvas (no stall then)
     if (pacer) await pacer.settle(r);
+  }
+
+  /**
+   * 循環檔 (round 42): frame u (0..1) of a seamless loop of the song's 雕塑 alone, into `sceneCanvas` — no
+   * words, no music in it, the colours of the section the loop is for. A pure function of u: the frame
+   * after the last one is the first. False = this machine (or this song) has no piece to draw.
+   */
+  renderLoopFrame(u: number, loop: { kind: LoopKind; waves: number }): boolean {
+    const r = this.renderer;
+    const sections = this.project.plan?.sections ?? [];
+    if (!r || r.lost || !sections.length) return false;
+    const by = (f: (e: number, best: number) => boolean) => sections.reduce((a, b) => (f(b.energy, a.energy) ? b : a));
+    const at = loop.kind === "quiet" ? (sections.find((s) => s.kind === "verse") ?? by((e, m) => e < m)) : (sections.find((s) => s.kind === "chorus") ?? by((e, m) => e > m));
+    const t = (at.start + at.end) / 2;
+    const frame = offlineSceneFrame(this.project, t, this.clock);
+    const still: StageAudioFrame = { level: 0, bass: 0, onset: 0, brightness: 0, beat: 0, energy: 0, pulse: 0 };
+    const pd = this.programDraw(frame.look, t, still, 0);
+    if (!pd?.monument) return false;
+    const s = this.safety;
+    const ok = r.render({
+      current: { ...this.slotDraw(frame.current, still, t, 0), program: { ...pd, typeAmt: 0, typeBox: [0, 0, 0, 0], monument: { ...pd.monument, state: loopState(loop.kind, u, loop.waves) } } },
+      previous: null,
+      transition: null,
+      clock: 0,
+      media: null,
+      background: null,
+      // the brightness cap applies; nothing in a loop changes fast enough for the flash limiter
+      safety: s.on ? { soften: s.soften, gain: s.gain, alpha: 1, measure: null, chain: 1 } : null,
+      type: null,
+      finish: null,
+    });
+    return ok && r.monumentState === "drawn";
   }
 
   private lyricEstimate(frame: OfflineSceneFrame): LyricEstimate | null {

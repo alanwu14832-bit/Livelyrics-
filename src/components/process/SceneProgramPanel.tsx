@@ -18,6 +18,7 @@ import { formatTimeShort } from "@/lib/timeline";
 import type { Project, SceneProgram, TypeRelation } from "@/lib/types";
 import { reviewLine } from "@/lib/visual-review";
 import { saveThumb, useKeyStill } from "./key-still";
+import { MonumentPanel } from "./MonumentPanel";
 import { SculpturePanel } from "./SculpturePanel";
 import { reviewPhaseLine, useVisualReview } from "./visual-review";
 
@@ -151,7 +152,8 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
               accessory={<Switch checked={program.enabled !== false} disabled={saving || actions?.disabled} onChange={(v) => void setEnabled(v)} aria-label="使用專屬畫面" data-testid="scene-toggle" />}
             />
           </InsetGroup>
-          {actions && <SculpturePanel project={project} disabled={actions.disabled || saving} onProject={actions.onProject} onRegenerate={actions.onRegenerate} />}
+          {actions && <MonumentPanel project={project} disabled={actions.disabled || saving} offline={actions.offline} onProject={actions.onProject} onRegenerate={actions.onRegenerate} />}
+          {actions && !program.monument && <SculpturePanel project={project} disabled={actions.disabled || saving} onProject={actions.onProject} onRegenerate={actions.onRegenerate} />}
           <details className="mt-4">
             <summary className="cursor-pointer px-1 text-[13px] leading-5 text-label-2">每一段的畫面與字</summary>
             <ul className="mt-2 space-y-1 px-1 text-[13px] leading-5 text-label-2">
@@ -167,7 +169,10 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
           </details>
         </>
       ) : (
-        <p className="mt-2 text-[15px] leading-[22px] text-label-2">這個方案用每一段的內建場景。產生一個這首歌專屬的畫面，字會排進它的留白裡。</p>
+        <>
+          <p className="mt-2 text-[15px] leading-[22px] text-label-2">這個方案用每一段的內建場景。產生一個這首歌專屬的畫面，字會排進它的留白裡。</p>
+          {actions && <MonumentPanel project={project} disabled={actions.disabled} offline={actions.offline} onProject={actions.onProject} onRegenerate={actions.onRegenerate} />}
+        </>
       )}
       {error && <p className="mt-3 text-[13px] text-red-text">{error}</p>}
       {actions && (

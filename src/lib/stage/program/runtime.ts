@@ -6,6 +6,8 @@ import type { ProgramDraw } from "../gl/renderer";
 import type { StageLook } from "../resolve";
 import type { Project } from "../../types";
 import { RELATION_CODE, SECTION_KIND_CODE } from "./contract";
+import { storedMonument } from "../monument/spec";
+import { monumentPose, monumentSeed, type MonumentPose } from "../monument/state";
 import { storedSculpture } from "../sculpture/stored";
 import { activeProgram, canvasZone, planSection, programCode } from "./model";
 
@@ -79,8 +81,21 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
     typeAmt: clamp01(f.typeAmt),
     turn: s.mode === 3 ? 1 : 0,
     sculpture: storedSculpture(program.sculpture),
+    monument: monumentOf(f, program, plan),
   };
 }
+
+/** 雕塑畫面 (round 42): the piece and where the song has it now (null = the program's own picture). */
+function monumentOf(f: ProgramFrameInput, program: NonNullable<ReturnType<typeof activeProgram>>, plan: NonNullable<Project["plan"]>): ProgramDraw["monument"] {
+  const piece = storedMonument(program.monument);
+  if (!piece) return null;
+  const bpm = f.project.analysis?.bpm;
+  // the beats of the song's grid; without one, its tempo (or 100 a minute) on the song clock
+  const beats = f.project.analysis?.beats?.length ? f.beatIndex + clamp01(f.beat) : (f.t * (typeof bpm === "number" && bpm > 0 ? bpm : 100)) / 60;
+  return { piece, pose: monumentPose(plan, f.look.sectionIndex ?? null, f.t), beats, seed: monumentSeed(f.project.id ?? "") };
+}
+
+const blendPose = (a: MonumentPose, b: MonumentPose, t: number): MonumentPose => ({ open: lerp(a.open, b.open, t), lit: lerp(a.lit, b.lit, t), back: lerp(a.back, b.back, t) });
 
 /** The lookKey of a slot drawn with a program (the mode and parameters are part of the look). */
 export function programLookKey(base: string, pd: ProgramDraw | null): string {
@@ -114,6 +129,8 @@ export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: 
     palette: cur.palette.map((c, i) => lerpRgb(prev.palette[i] ?? c, c, e)) as ProgramDraw["palette"],
     zone: lerp4(prev.zone, cur.zone, e),
     turn: prev.turn === cur.turn ? cur.turn : lerp(prev.turn ?? 0, cur.turn ?? 0, e),
+    // the piece's curve is one over the whole song; only a cue out of song order has something to blend
+    ...(prev.monument && cur.monument ? { monument: { ...cur.monument, pose: blendPose(prev.monument.pose, cur.monument.pose, e) } } : {}),
   };
 }
 
@@ -128,7 +145,7 @@ function changesRoom(a: readonly number[], b: readonly number[]): boolean {
 /** Both slots of a transition draw the same program (the case `blendProgramDraw` merges). */
 export function sameProgram(prev: { program?: ProgramDraw | null } | null | undefined, cur: { program?: ProgramDraw | null }): boolean {
   if (prev?.program?.sculpture && cur.program?.sculpture && changesRoom(prev.program.zone, cur.program.zone)) return false;
-  return !!prev?.program && !!cur.program && prev.program.key === cur.program.key && (prev.program.sculpture ?? null) === (cur.program.sculpture ?? null);
+  return !!prev?.program && !!cur.program && prev.program.key === cur.program.key && (prev.program.sculpture ?? null) === (cur.program.sculpture ?? null) && (prev.program.monument?.piece ?? null) === (cur.program.monument?.piece ?? null);
 }
 
 /** The colours of a merged slot: the scene uniforms tween like the program's. */
