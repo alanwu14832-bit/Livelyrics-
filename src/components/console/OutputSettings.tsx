@@ -10,6 +10,7 @@ import { Button, SegmentedControl, Stepper, Switch, TextField, cx } from "@/comp
 import { ExportIcon } from "@/components/ui/Icon";
 import type { ConsoleController, OutputStatus } from "@/lib/console/controller";
 import { CUSTOM_PRESET, DEFAULT_OUTPUT, OUTPUT_MAX_PX, OUTPUT_MIN_PX, OUTPUT_PRESETS, SAFE_MAX, aspectLabel } from "@/lib/output";
+import { activePoster } from "@/lib/poster/view";
 import { titleCardEnabled, titleCardNote } from "@/lib/type/title-card";
 import type { LyricSafeArea, Project } from "@/lib/types";
 import { Footnote, Group, GroupTitle, PopupSelect } from "./ui";
@@ -151,6 +152,7 @@ export function OutputSettings({ controller, project, output }: { controller: Co
         <label htmlFor={finishId} className="flex min-w-0 flex-col">
           <span className="text-c-body text-label">畫面後製</span>
           <span className="text-c-footnote text-label-2">替每一格加上柔光與統一的色調，歌詞不受影響。關掉就是原本的畫面。</span>
+          {activePoster(project.plan) && <span className="text-c-footnote text-label-2" data-output-finish-note="">這是電影感的設定：這首歌正在用音樂祭看板，現在開關都不影響牆上的畫面。</span>}
         </label>
         <Switch id={finishId} checked={o.finish !== false} onChange={(on) => controller.updateOutput({ finish: on })} data-output-finish="" />
       </div>

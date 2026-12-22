@@ -385,6 +385,32 @@ describe("ConsoleController", () => {
     c.detach();
   });
 
+  it("a poster picked on the design overview reaches the projection at once, and this console's own saves keep it", async () => {
+    const c = await ready();
+    const plan = c.getSnapshot().project!.plan!;
+    const poster = { on: true, style: "print" as const, inks: "ember", subject: "padlock", glyph: "", vary: 0 };
+    // an edit made here, not saved yet
+    c.updateSection(0, { scene: "tunnel" });
+    received = [];
+    fetchMock.mockClear();
+    const overview = new BroadcastChannel(channelName("ctrltest"));
+    overview.postMessage({ type: "plan", projectId: "ctrltest", plan: { ...plan, poster } });
+    await flush(60);
+    expect(c.getSnapshot().project!.plan!.poster).toEqual(poster);
+    expect(received.some((m) => m.type === "project" && m.project.plan?.poster?.style === "print" && m.project.plan.sections[0].scene === "tunnel")).toBe(true);
+    await c.flushSave();
+    const patch = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "PATCH");
+    const saved = JSON.parse(String((patch![1] as RequestInit).body)).plan;
+    expect(saved.poster).toEqual(poster);
+    expect(saved.sections[0].scene).toBe("tunnel");
+    // switched back to 電影感
+    overview.postMessage({ type: "plan", projectId: "ctrltest", plan: { ...plan, poster: { ...poster, on: false } } });
+    await flush(60);
+    expect(received.some((m) => m.type === "project" && m.project.plan?.poster?.on === false)).toBe(true);
+    overview.close();
+    c.detach();
+  });
+
   it("AI 背景圖 on / off reaches the projection at once, then saves each still; a failed save puts back the server's list", async () => {
     const still = (id: string) => ({ id, kind: "image" as const, name: id, mimeType: "image/jpeg", file: `${id}.jpg`, width: 1536, height: 864, bytes: 10, createdAt: "2026-01-01T00:00:00.000Z", origin: "ai-background" as const, tags: ["AI 生成"] });
     const upload = { id: "up1", kind: "image" as const, name: "封面", mimeType: "image/png", file: "up1.png", width: 10, height: 10, bytes: 10, createdAt: "2026-01-01T00:00:00.000Z" };

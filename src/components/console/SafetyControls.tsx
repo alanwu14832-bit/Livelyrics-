@@ -192,7 +192,7 @@ export function SafetySettings({ project, onChange, output }: { project: Project
         <SwitchRow id="led-safe-flash" label="閃爍限制" hint="任何一秒內最多 3 次大面積閃爍（WCAG 2.3.1）" checked={safety.flashLimit} onChange={(flashLimit) => onChange({ flashLimit })} disabled={!on} />
         {stills && (
           <p className={cx("-mt-1.5 text-c-footnote", stillsHidden ? "text-orange-text" : "text-label-2")} data-ai-safety-note={stillsHidden ? "hidden" : "shown"}>
-            {gate === "piece" ? stillsGateNote(project)!.note : stillsHidden ? `${STILLS_NEED_FLASH_LIMIT}現在不會顯示。` : STILLS_NEED_FLASH_LIMIT}
+            {gate === "piece" || gate === "poster" ? stillsGateNote(project)!.note : stillsHidden ? `${STILLS_NEED_FLASH_LIMIT}現在不會顯示。` : STILLS_NEED_FLASH_LIMIT}
           </p>
         )}
         <SwitchRow id="led-safe-red" label="紅閃保護" hint="飽和紅色的明暗變化另外計數並減弱" checked={safety.redProtect} onChange={(redProtect) => onChange({ redProtect })} disabled={!on} />

@@ -10,6 +10,7 @@ import { memo, useMemo } from "react";
 import { AssetLibrary } from "@/components/assets/AssetLibrary";
 import { stageAssets } from "@/lib/asset-scope";
 import { Button, Disclosure, Slider, Tag, Tooltip, cx } from "@/components/ui";
+import { posterFacts, type PosterFacts } from "@/components/process/poster-model";
 import { SparkleIcon, TextAaIcon } from "@/components/ui/Icon";
 import { Markdown } from "@/components/ui/Markdown";
 import type { ConsoleController } from "@/lib/console/controller";
@@ -18,6 +19,7 @@ import { selectSectionIndex, useStageValue } from "@/lib/console/hooks";
 import { LYRIC_STYLE_HINTS, LYRIC_STYLE_LABELS, MEDIA_TREATMENT_HINTS, MEDIA_TREATMENT_LABELS, PLACEMENT_LABELS, SCENE_HINTS, SCENE_LABELS, TRANSITION_LABELS } from "@/lib/console/labels";
 import { LYRIC_SCALE_MAX, LYRIC_SCALE_MIN, offeredLyricStyles } from "@/lib/console/plan-edit";
 import { FONTS, fontStack } from "@/lib/fonts";
+import { INK_STATES } from "@/lib/poster/inks";
 import { LYRIC_PLACEMENTS, LYRIC_STYLE_IDS, MEDIA_TREATMENTS, SCENE_IDS } from "@/lib/schema";
 import { formatTimeShort } from "@/lib/timeline";
 import type { Asset, DesignPlan, LyricPlacement, LyricStyleId, MediaTreatment, Project, SceneId, SectionDesign, SectionMedia } from "@/lib/types";
@@ -35,6 +37,37 @@ const TYPE_LYRIC_OPTIONS: ReadonlyArray<{ value: "show" | "hidden"; label: strin
   { value: "show", label: "構圖（字體藝術）" },
   { value: "hidden", label: "不顯示" },
 ];
+
+/** 音樂祭看板 on the wall: its style and inks in place of the 字體語言, which only sets 電影感. */
+function PosterCard({ controller, facts }: { controller: ConsoleController; facts: PosterFacts }) {
+  return (
+    <section aria-labelledby="kv-poster">
+      <GroupTitle id="kv-poster">音樂祭看板</GroupTitle>
+      <Group className="mt-1">
+        <div className="flex flex-col gap-2 px-3 py-3" data-testid="design-poster">
+          <p className="text-c-body font-semibold text-label">{facts.style}</p>
+          <p className="text-c-footnote text-label-2">{facts.description}</p>
+          <span className="flex h-5 overflow-hidden rounded-sm ring-hairline" aria-hidden="true">
+            {INK_STATES.map((s) => (
+              <span key={s} className="flex-1" style={{ background: facts.set[s].ground }} />
+            ))}
+          </span>
+          <KeyValues
+            items={[
+              { key: "墨色", value: facts.inks },
+              { key: "主角", value: facts.subject || "不放" },
+              { key: "字體", value: `${FONTS[facts.fonts.cjk].label}＋${FONTS[facts.fonts.latin].label}` },
+            ]}
+          />
+          <p className="text-c-footnote text-label-2">風格與墨色在設計總覽更換，這裡和投影會跟著換。</p>
+          <Button variant="gray" icon={TextAaIcon} onClick={() => controller.openTypeEditor()} className="self-start" data-testid="design-open-type-editor">
+            開啟排版
+          </Button>
+        </div>
+      </Group>
+    </section>
+  );
+}
 
 /** The song's 字體語言 in the design tab, with the way into the 排版 editor. */
 function TypeCard({ controller, plan }: { controller: ConsoleController; plan: DesignPlan }) {
@@ -389,6 +422,7 @@ function SectionGroup({
 
 function DesignTabImpl({ controller, project, redesigning, onRedesign }: { controller: ConsoleController; project: Project; redesigning: boolean; onRedesign: () => void }) {
   const plan = project.plan;
+  const poster = posterFacts(plan);
   const sectionIndex = useStageValue(controller.store, selectSectionIndex);
   const sampleText = useMemo(() => {
     const lines = project.lyrics?.lines ?? [];
@@ -442,7 +476,7 @@ function DesignTabImpl({ controller, project, redesigning, onRedesign }: { contr
           <Footnote className="mt-0">{reviewLine(plan.sceneProgram.review)}</Footnote>
         </div>
       )}
-      <TypeCard controller={controller} plan={plan} />
+      {poster ? <PosterCard controller={controller} facts={poster} /> : <TypeCard controller={controller} plan={plan} />}
       {/* LED 安全模式 pre-show check: what safe mode changes in this song */}
       <SafetyCheck project={project} />
       {library}

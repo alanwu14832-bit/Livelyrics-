@@ -33,7 +33,7 @@ export interface LinkHandlers {
   onHello: () => void;
   /** the output status or the other-console flag changed */
   onStatus: (output: OutputStatus, otherConsole: boolean) => void;
-  /** 字體藝術: the 排版 editor (another window) changed and saved this song's plan */
+  /** another window changed this song's plan and saves it: the 排版 editor, or a poster picked on the design overview */
   onPlan?: (projectId: string, plan: DesignPlan) => void;
   /** a key pressed in a projection window (a presentation clicker), once per press per console window */
   onRemoteKey?: (key: RemoteKey) => void;

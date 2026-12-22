@@ -10,7 +10,7 @@
 // (at most 12), the swatches open from the centre, the strip grows from the left.
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { InsetGroup, ListRow, Tag, cx } from "@/components/ui";
+import { Disclosure, InsetGroup, ListRow, Tag, cx } from "@/components/ui";
 import { CheckIcon } from "@/components/ui/Icon";
 import { Markdown } from "@/components/ui/Markdown";
 import { FONTS, fontStack } from "@/lib/fonts";
@@ -21,6 +21,8 @@ import { shownEmphasis } from "@/lib/type/resolve";
 import { sectionWall } from "@/lib/stage/program/wall";
 import type { DesignPlan, Project, SectionDesign } from "@/lib/types";
 import { CUE_KIND_LABEL, LYRIC_STYLE_LABEL, PLACEMENT_LABEL, SCENE_LABEL, SECTION_KIND_LABEL } from "./labels";
+import { lookOf } from "./poster-model";
+import { PosterPanel } from "./PosterPanel";
 import { SectionPreview } from "./SectionPreview";
 import { SceneProgramPanel, type SceneProgramActions } from "./SceneProgramPanel";
 
@@ -68,7 +70,21 @@ function revealAt(on: boolean, i: number): { className?: string; style?: CSSProp
   };
 }
 
-export function KeyVisualSummary({ project, reveal = false, scene }: { project: Project; reveal?: boolean; scene?: SceneProgramActions }) {
+export function KeyVisualSummary({
+  project,
+  reveal = false,
+  scene,
+  onPoster,
+  cinema,
+}: {
+  project: Project;
+  reveal?: boolean;
+  scene?: SceneProgramActions;
+  /** a poster pick, shown before it is saved and again once it is (音樂祭看板) */
+  onPoster?: (project: Project) => void;
+  /** with the poster on: the page's other panels that only matter to 電影感, shown under 「電影感的設定」 */
+  cinema?: ReactNode;
+}) {
   const plan = project.plan;
   const [selected, setSelected] = useState(() => (plan ? featuredSection(plan) : 0));
   const duration = useMemo(() => {
@@ -88,6 +104,7 @@ export function KeyVisualSummary({ project, reveal = false, scene }: { project: 
   const current = plan.sections[Math.min(selected, plan.sections.length - 1)];
   const cjk = FONTS[typo.cjkFont]?.label ?? typo.cjkFont;
   const latin = FONTS[typo.latinFont]?.label ?? typo.latinFont;
+  const posterOn = lookOf(plan) === "poster";
   let block = 0;
   const next = () => revealAt(reveal, block++);
 
@@ -117,8 +134,21 @@ export function KeyVisualSummary({ project, reveal = false, scene }: { project: 
         )}
       </div>
 
+      {onPoster && (
+        <Reveal {...next()}>
+          <PosterPanel project={project} disabled={scene?.disabled} onProject={onPoster} />
+        </Reveal>
+      )}
+
       <Reveal {...next()}>
-        <SceneProgramPanel project={project} actions={scene} />
+        {posterOn ? (
+          <CinemaSettings titleCard={cinema != null}>
+            <SceneProgramPanel project={project} actions={scene} />
+            {cinema}
+          </CinemaSettings>
+        ) : (
+          <SceneProgramPanel project={project} actions={scene} />
+        )}
       </Reveal>
 
       {palette.length > 0 && (
@@ -209,6 +239,31 @@ export function KeyVisualSummary({ project, reveal = false, scene }: { project: 
         </Reveal>
       )}
     </section>
+  );
+}
+
+/**
+ * With a poster on the wall: the panels of the design underneath, behind one disclosure. They are built
+ * when it is first opened (their previews render) and stay from then on (a picture may be in the making).
+ */
+function CinemaSettings({ titleCard, children }: { /** 歌名字卡 is switched in here too, and a poster shows it */ titleCard: boolean; children: ReactNode }) {
+  const [seen, setSeen] = useState(false);
+  return (
+    <div data-testid="cinema-settings">
+      <Disclosure
+        onToggle={(open) => open && setSeen(true)}
+        summaryClassName="min-h-11! rounded-lg! bg-surface px-4 text-[15px]! hover:bg-fill-4"
+        summary={
+          <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 py-2">
+            電影感的設定
+            <span className="text-[13px] leading-5 font-normal text-label-2">專屬畫面、立體主角、雕塑畫面、AI 背景圖</span>
+          </span>
+        }
+      >
+        <p className="px-4 pt-3 text-[13px] leading-5 text-label-2">這些都屬於電影感，現在不在牆上。改了會留著，畫面風格切回電影感就看得到。{titleCard && "只有「歌名字卡」例外：開著的話，看板也會顯示。"}</p>
+        {seen && <div className="space-y-8 pt-6">{children}</div>}
+      </Disclosure>
+    </div>
   );
 }
 

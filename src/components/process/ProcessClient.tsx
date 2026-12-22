@@ -41,6 +41,8 @@ import {
   type RunState,
 } from "./pipeline-state";
 import { RedesignBox } from "./RedesignBox";
+import { usePlanLink } from "./plan-link";
+import { lookOf } from "./poster-model";
 import { ResearchPanel } from "./ResearchPanel";
 import { CollectedVisuals } from "./CollectedVisuals";
 import { StepTimeline } from "./StepTimeline";
@@ -114,6 +116,15 @@ export function ProcessClient({
       return { ...p, ...(sameAssets ? {} : { assets }), ...(nextPlan !== undefined ? { plan: nextPlan } : {}) };
     });
   }, []);
+  // 音樂祭看板: a pick goes to an open console and its projection as it is made
+  const sendPlan = usePlanLink(id, setProject);
+  const applyPoster = useCallback(
+    (p: Project) => {
+      setProject(p);
+      sendPlan(p.plan);
+    },
+    [sendPlan],
+  );
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [runState, setRunState] = useState<RunState>(initialRunState);
   const [lastRequest, setLastRequest] = useState<ProcessRequest | null>(null);
@@ -395,6 +406,20 @@ export function ProcessClient({
   // 設計方向 (phase 4): the comparison spans the page once directions exist; before that a compact block in the main column
   const hasDirections = !!project.directions?.directions.length;
   const hasAiStills = aiStills(project.assets).length > 0;
+  const cinemaIsUnder = showSummary && lookOf(plan) === "poster";
+  // AI 背景圖: offered with a key once there is a design; without a key only to manage stills already kept
+  const backgroundsPanel =
+    !running && ((aiBackgroundsEnabled && plan) || hasAiStills || titleMaterialOf(project.assets) != null) ? (
+      <AiBackgrounds
+        projectId={project.id}
+        assets={project.assets}
+        gate={stillsGateNote(project)}
+        onAssets={applyAssets}
+        references={referenceThumbs(project)}
+        role={<BackdropRole project={project} onProject={setProject} stills={project.assets.filter(isAiStill).length} />}
+        material={{ project, onProject: setProject }}
+      />
+    ) : null;
   const directions = !running ? (
     <DirectionsSection project={project} onProject={setProject} disabled={running} offline={offline} wide={hasDirections} />
   ) : null;
@@ -603,22 +628,14 @@ export function ProcessClient({
               key={`${plan.keyVisual.title}|${plan.sections.map((x) => x.id).join()}`}
               project={project}
               reveal={showDone}
+              onPoster={applyPoster}
+              cinema={cinemaIsUnder ? backgroundsPanel : undefined}
               scene={{ disabled: running, offline, onRegenerate: (instruction) => execute({ steps: ["scene"], instruction: instruction || undefined }), onProject: setProject }}
             />
           )}
 
-          {/* AI 背景圖: offered with a key once there is a design; without a key only to manage stills already kept */}
-          {!running && ((aiBackgroundsEnabled && plan) || hasAiStills || titleMaterialOf(project.assets) != null) && (
-            <AiBackgrounds
-              projectId={project.id}
-              assets={project.assets}
-              gate={stillsGateNote(project)}
-              onAssets={applyAssets}
-              references={referenceThumbs(project)}
-              role={<BackdropRole project={project} onProject={setProject} stills={project.assets.filter(isAiStill).length} />}
-              material={{ project, onProject: setProject }}
-            />
-          )}
+          {/* (with a 音樂祭看板 on the wall it is among 「電影感的設定」 above) */}
+          {!cinemaIsUnder && backgroundsPanel}
 
           {!hasDirections && showSummary && directions}
 
