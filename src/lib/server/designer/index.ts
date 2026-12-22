@@ -32,12 +32,18 @@ import { describeError, modelRefused } from "./messages";
 import { backupModelName, withRetries, type RetryOptions } from "./retry";
 import { hasApiKey, storedApiKey } from "@/lib/server/api-key";
 import { normalizePlan } from "./normalize";
+import { posterFromDraft, printsPicture, withPoster } from "./poster-choice";
+import { buildPosterReviewPrompt, buildPosterScenePrompt, ownModelProgram, POSTER_REVIEW_SYSTEM, POSTER_SCENE_SYSTEM, PosterReviewDraftSchema, PosterSceneDraftSchema, type PosterReviewDraft } from "./poster-scene";
+import { INK_SETS } from "@/lib/poster/inks";
+import { normalizePoster, POSTER_STYLE_INFO, type Poster } from "@/lib/poster/spec";
+import { activePoster } from "@/lib/poster/view";
+import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import { isNearlySilent, SILENT_TITLE } from "@/lib/silence";
 import { offlineDesign } from "./offline";
 import { freeResearch, type FreeResearchOptions } from "./free-research";
 import type { FetchLike } from "@/lib/server/research/http";
 import { safeCallbacks, type DesignerCallbacks, type DesignerInput, type DesignRequest } from "./types";
-import { buildScenePrompt, ensureSceneProgram, offlineSceneProgram, redrawSalt, programFromDraft, SCENE_SYSTEM, SceneProgramDraftSchema, SceneReviewDraftSchema, type SceneReviewDraft } from "./scene-program";
+import { buildScenePrompt, ensureSceneProgram, offlineSceneProgram, redrawSalt, programFromDraft, SCENE_SYSTEM, SceneProgramDraftSchema, SceneReviewDraftSchema, sculptureFromDraft, type SceneReviewDraft } from "./scene-program";
 import { reviewBlock, reviewContent, type SceneReviewFrame } from "./scene-review";
 import { buildPickPrompt, parsePickAnswer, PICK_SYSTEM, pickAnswerSchema, pickContent, type PickAnswer, type PickBrief, type PickStill } from "./background-pick";
 
@@ -227,15 +233,21 @@ function planSummary(plan: DesignPlan): string {
  * on top of the previous plan (a Claude-made plan is kept, not replaced). With a previous
  * plan after a Claude failure, the previous plan is kept.
  */
-function offlinePath(req: DesignRequest, cb: SafeCallbacks, claudeFailed: boolean): DesignPlan {
-  const plan = offlinePlan(req, cb, claudeFailed);
-  if (!req.arc) return plan;
-  const shifted = applyArc(plan, req.arc, req);
+function offlinePath(req: DesignRequest, cb: SafeCallbacks, claudeFailed: boolean): OfflineResult {
+  const made = offlinePlan(req, cb, claudeFailed);
+  if (!req.arc) return made;
+  const plan = applyArc(made.plan, req.arc, req);
   cb.onLog(`依整場弧線調整：第 ${req.arc.position + 1} 首，目標能量 ${req.arc.energy.toFixed(2)}`);
-  return shifted;
+  return { ...made, plan };
 }
 
-function offlinePlan(req: DesignRequest, cb: SafeCallbacks, claudeFailed: boolean): DesignPlan {
+/**
+ * What became of the plan, for its poster (round 43): "new" designs get one of their own, an "edit" keeps the
+ * one it had, and a plan that was only kept is not touched (an older one stays without).
+ */
+type OfflineResult = { plan: DesignPlan; made: "new" | "edit" | "kept" };
+
+function offlinePlan(req: DesignRequest, cb: SafeCallbacks, claudeFailed: boolean): OfflineResult {
   const instruction = req.instruction?.trim();
   const previous = req.previous ? normalizePlan(req.previous, req, { typeSystem: "keep" }) : null;
 
@@ -245,7 +257,7 @@ function offlinePlan(req: DesignRequest, cb: SafeCallbacks, claudeFailed: boolea
     const fresh = offlineDesign({ ...req, recentLooks: [lookOfPlan(previous), lookOfPlan(previous), ...(req.recentLooks ?? [])], takenTitles: [...(req.takenTitles ?? []), previous.keyVisual.title] });
     cb.onLog(`換一個新方向：主視覺「${fresh.keyVisual.title}」（原本是「${previous.keyVisual.title}」）。`);
     cb.onDelta(planSummary(fresh));
-    return fresh;
+    return { plan: fresh, made: "new" };
   }
 
   if (previous && (instruction || (claudeFailed && !req.arc))) {
@@ -254,14 +266,14 @@ function offlinePlan(req: DesignRequest, cb: SafeCallbacks, claudeFailed: boolea
       if (changes.length) {
         cb.onLog(`離線設計師依指示調整目前的方案：${changes.join("；")}`);
         cb.onDelta(planSummary(plan));
-        return plan;
+        return { plan, made: "edit" };
       }
       cb.onLog("離線設計師看不懂這個指示，保留目前的設計。在首頁的「設定」加入 Anthropic API 金鑰後，就能用一句話重新設計。");
     } else {
       cb.onLog("保留目前的設計方案（已重新對齊歌曲長度與歌詞）。");
     }
     cb.onDelta(planSummary(previous));
-    return previous;
+    return { plan: previous, made: "kept" };
   }
 
   let plan = offlineDesign(req);
@@ -277,7 +289,7 @@ function offlinePlan(req: DesignRequest, cb: SafeCallbacks, claudeFailed: boolea
   const chorus = plan.sections.filter((s) => s.kind === "chorus").length;
   cb.onLog(`離線設計完成：主視覺「${plan.keyVisual.title}」，${plan.sections.length} 個段落${chorus ? `（${chorus} 段副歌）` : ""}、${plan.cues.length} 個操作提示`);
   cb.onDelta(planSummary(plan));
-  return plan;
+  return { plan, made: "new" };
 }
 
 /** Produce a validated, normalized DesignPlan. Never throws for Claude failures: falls back to offline. */
@@ -295,9 +307,32 @@ export async function designSong(
     // round 20 (m9): the world stays; the operator asks for another one in words
     const plan = await designFresh({ ...req, keepWorld: false }, cb, d, cbs);
     cbs.onLog("保留目前的世界觀（主視覺、配色、字體與專屬畫面），只依新的研究更新段落、歌詞呈現與提示。想換一個方向，請在指示寫「換一個新方向」。");
-    return ensureSceneProgram(req, normalizePlan(keepWorld(plan, previous), req, { typeSystem: "keep" }));
+    // the poster is part of that world: kept as it is, or chosen now for a design from before there were any
+    return posterFor(req, ensureSceneProgram(req, normalizePlan(keepWorld(plan, previous), req, { typeSystem: "keep" })), cbs, { keep: true, proposed: previous.poster ? undefined : plan.poster });
   }
   return designFresh(req, cb, d, cbs);
+}
+
+/** The finished design with its 音樂祭看板 (poster-choice.ts), said in the log. Last of all: what is printed depends on the program. */
+function posterFor(req: DesignRequest, plan: DesignPlan, cbs: SafeCallbacks, opts: { proposed?: unknown; keep?: boolean } = {}): DesignPlan {
+  // a new direction is another poster too: as if the look it replaces were the library's latest song
+  const away = req.previous && !opts.keep && asksNewDirection(req.instruction) ? { looks: [lookOfPlan(req.previous), ...(req.recentLooks ?? [])] } : {};
+  const out = withPoster(req, plan, { ...opts, ...away });
+  const poster = normalizePoster(out.poster);
+  const reason = (opts.proposed as { reason?: unknown } | null | undefined)?.reason;
+  if (poster) {
+    cbs.onLog(
+      `音樂祭看板：「${POSTER_STYLE_INFO[poster.style].label}」配「${INK_SETS[poster.inks].label}」${poster.on ? "" : "（目前關閉，牆上是電影感的設計）"}${typeof reason === "string" && reason.trim() ? `。${reason.trim().slice(0, 80)}` : ""}`,
+    );
+  }
+  return out;
+}
+
+/** The offline designer's plan, finished. */
+function finishOffline(req: DesignRequest, cbs: SafeCallbacks, claudeFailed: boolean): DesignPlan {
+  const { plan, made } = offlinePath(req, cbs, claudeFailed);
+  const done = ensureSceneProgram(req, plan);
+  return made === "kept" ? done : posterFor(req, done, cbs, { keep: made === "edit" });
 }
 
 async function designFresh(req: DesignRequest, cb: DesignerCallbacks, d: ReturnType<typeof resolveDeps>, cbs: SafeCallbacks): Promise<DesignPlan> {
@@ -305,25 +340,27 @@ async function designFresh(req: DesignRequest, cb: DesignerCallbacks, d: ReturnT
   if (isNearlySilent(req.analysis)) {
     // round 19: nothing to hear, nothing for Claude to design to — one quiet picture, no invented sections
     cbs.onLog(`${SILENT_TITLE}：不分段、不設高潮，只設計一個安靜的單一畫面。`);
-    return ensureSceneProgram(req, offlinePath(req, cbs, false));
+    return finishOffline(req, cbs, false);
   }
   if (!d.configured) {
     cbs.onLog(
       `${d.optedOut ? "這次不呼叫 Claude API" : "沒有 Anthropic API 金鑰"}，使用離線設計師：依免費研究的發現（曲風的視覺語法、歌詞意象與情緒、音訊情緒）、段落結構與能量產生方案。`,
     );
-    return ensureSceneProgram(req, offlinePath(req, cbs, false));
+    return finishOffline(req, cbs, false);
   }
   try {
     cbs.onLog(`Claude（${d.model}）開始${req.instruction?.trim() ? "依指示重新" : ""}設計主視覺與段落…`);
-    const { plan, repairs, model } = await claudeDesign(req, cbs, { transport: d.transport(cbs.onLog), model: d.model, now: d.now });
+    const { plan, repairs, poster, model } = await claudeDesign(req, cbs, { transport: d.transport(cbs.onLog), model: d.model, now: d.now });
     if (repairs.length) cbs.onLog(`已自動修正方案：${repairs.slice(0, 5).join("；")}${repairs.length > 5 ? "…" : ""}`);
     cbs.onLog(`設計完成（${model}）：主視覺「${plan.keyVisual.title}」，${plan.sections.length} 個段落、${plan.cues.length} 個操作提示`);
-    return ensureSceneProgram(req, plan);
+    // an edit starts from the poster the song had; a new design, or one asked to be another world, from its own
+    const keep = !!req.previous && !!req.instruction?.trim() && !asksNewDirection(req.instruction);
+    return posterFor(req, ensureSceneProgram(req, plan), cbs, { proposed: poster, keep });
   } catch (err) {
     if (isCancellation(err, cb.signal)) throw cb.signal?.aborted ? abortReason(cb.signal) : err;
     const why = describeError(err);
     cbs.onLog(`Claude 設計失敗：${why}。改用離線設計師。`);
-    return ensureSceneProgram(req, offlinePath(req, cbs, true));
+    return finishOffline(req, cbs, true);
   }
 }
 
@@ -516,6 +553,10 @@ export interface SceneProgramResult {
   program: SceneProgram;
   engine: "claude" | "offline";
   model?: string;
+  /** round 43: the song's 音樂祭看板 after this step (absent = the song shows its design) */
+  poster?: Poster;
+  /** nothing was made, and why (繁中): the poster is complete without a picture */
+  skipped?: string;
 }
 
 /**
@@ -539,10 +580,12 @@ async function onSceneModel<T>(d: ReturnType<typeof resolveDeps>, onLog: (messag
  * else — or on any failure — the offline composer (`salt` draws another composition). Never throws
  * for Claude problems; only cancellation propagates.
  */
-export async function designSceneProgram(req: DesignRequest, plan: DesignPlan, cb: DesignerCallbacks = {}, deps: DesignerDeps = {}, opts: { salt?: number } = {}): Promise<SceneProgramResult> {
+export async function designSceneProgram(req: DesignRequest, plan: DesignPlan, cb: DesignerCallbacks = {}, deps: DesignerDeps = {}, opts: { salt?: number; redraw?: boolean } = {}): Promise<SceneProgramResult> {
   const cbs = safeCallbacks(cb);
   throwIfAborted(cb.signal);
   const d = resolveDeps(deps);
+  const poster = activePoster(plan);
+  if (poster) return designPosterScene(req, plan, poster, cbs, d, opts);
   const previous = plan.sceneProgram ?? null;
   const offline = (why: string): SceneProgramResult => {
     const program = offlineSceneProgram(req, plan, redrawSalt(req, plan, opts.salt ?? 0));
@@ -592,6 +635,78 @@ export async function designSceneProgram(req: DesignRequest, plan: DesignPlan, c
   } catch (err) {
     if (isCancellation(err, cb.signal)) throw cb.signal?.aborted ? abortReason(cb.signal) : err;
     return offline(`Claude 無法寫專屬畫面：${describeError(err)}。改用`);
+  }
+}
+
+/**
+ * The scene step of a poster song (round 43): Claude builds the song's own 3D model for the halftone print
+ * and may correct the poster's style, inks and character; the picture underneath becomes that model on one of
+ * the stage's backdrops. Not asked when the style prints no picture (unless the operator wrote an
+ * instruction). `redraw` is 「重新產生畫面」 on its own: without a new model the sheets are at least arranged anew.
+ */
+async function designPosterScene(req: DesignRequest, plan: DesignPlan, poster: Poster, cbs: SafeCallbacks, d: ReturnType<typeof resolveDeps>, opts: { salt?: number; redraw?: boolean }): Promise<SceneProgramResult> {
+  const current = plan.sceneProgram ?? null;
+  const instruction = req.instruction?.trim() || undefined;
+  /** What is left without Claude: the composer's program (a written one is never thrown away for it) and the library's models. */
+  const without = (why: string, redrawProgram: boolean): SceneProgramResult => {
+    const program = !current ? offlineSceneProgram(req, plan, 0) : redrawProgram && current.engine === "offline" ? { ...offlineSceneProgram(req, plan, redrawSalt(req, plan, opts.salt ?? 0)), enabled: current.enabled } : current;
+    const next = withPoster({ ...req, previous: plan }, { ...plan, sceneProgram: program }, { keep: true }).poster as Poster;
+    if (opts.redraw) next.vary = (next.vary + 1) % 1000;
+    // the redrawn picture brought a model of its own: that is the new thing to print
+    if (program !== current && storedSculpture(program.sculpture)) next.subject = "own";
+    cbs.onLog(`${why}${opts.redraw ? "看板換了一個排法。" : "看板用目前的樣子。"}`);
+    return { program, engine: "offline", poster: next };
+  };
+  if (!d.configured) return without(`${d.optedOut ? "這次不呼叫 Claude API" : "未設定 Claude"}，`, !!opts.redraw);
+  if (!printsPicture(poster) && !instruction) {
+    const why = `「${POSTER_STYLE_INFO[poster.style].label}」只有字和形狀，不需要另外做畫面`;
+    return { ...without(`${why}；`, false), ...(opts.redraw || !current ? {} : { skipped: why }) };
+  }
+  const now = d.now?.() ?? new Date();
+  try {
+    cbs.onLog(`Claude（${d.sceneModel}）開始替這首歌的看板做 3D 主角${instruction ? "（依指示）" : ""}…`);
+    const images = [...visionContent(req.moodboard, req.moodboardImages), ...collectedVisionContent(req.collected, req.collectedImages)];
+    const run = (errors?: string[]) =>
+      onSceneModel(d, cbs.onLog, (sceneModel) =>
+        claudeStructured(
+          {
+            system: POSTER_SCENE_SYSTEM,
+            prompt: buildPosterScenePrompt(req, plan, poster, { errors }),
+            schema: PosterSceneDraftSchema,
+            label: "看板主角",
+            effort: sceneEffort(sceneModel),
+            maxTokens: SCENE_MAX_TOKENS,
+            ...(images.length ? { before: images } : {}),
+          },
+          cbs,
+          { transport: d.transport(), model: sceneModel, now: d.now },
+        ),
+      );
+    const read = (raw: unknown) => {
+      const draft = (raw && typeof raw === "object" ? raw : {}) as { sculpture?: unknown; concept?: unknown; poster?: unknown };
+      const made = sculptureFromDraft(draft.sculpture);
+      const errors = made.errors.length ? made.errors : made.sculpture ? [] : ["sculpture：要有一個模型（JSON），或 \"library:<id>\"；雕塑畫面（piece）不能印成看板"];
+      return { draft, sculpture: made.sculpture, errors };
+    };
+    let { raw, model } = await run();
+    let got = read(raw);
+    if (!got.sculpture) {
+      cbs.onLog(`Claude 的模型沒有通過檢查（${got.errors.slice(0, 3).join("；")}），請它修正一次…`);
+      ({ raw, model } = await run(got.errors));
+      got = read(raw);
+    }
+    if (!got.sculpture) return without(`Claude 的模型仍然沒有通過檢查（${got.errors.slice(0, 2).join("；")}），`, false);
+    const library = got.sculpture.library;
+    const program = library ? (current ?? offlineSceneProgram(req, plan, 0)) : ownModelProgram(req, plan, got.sculpture, { model, concept: typeof got.draft.concept === "string" ? got.draft.concept : undefined, now });
+    if (!program) return without("Claude 的模型畫不出來，", false);
+    const next: Poster = { ...posterFromDraft(got.draft.poster, poster, { sceneProgram: program }, req.meta?.title), subject: library ?? "own" };
+    const name = storedSculpture(got.sculpture)?.name ?? "";
+    cbs.onDelta(`### 看板主角「${name}」\n\n${typeof got.draft.concept === "string" ? got.draft.concept.trim() : ""}\n`);
+    cbs.onLog(`看板主角完成（${model}）：「${name}」，印在「${POSTER_STYLE_INFO[next.style].label}」配「${INK_SETS[next.inks].label}」上`);
+    return { program, engine: "claude", model, poster: next };
+  } catch (err) {
+    if (isCancellation(err, cbs.signal)) throw cbs.signal?.aborted ? abortReason(cbs.signal) : err;
+    return without(`Claude 無法做看板主角：${describeError(err)}。`, false);
   }
 }
 
@@ -697,6 +812,50 @@ export async function reviewSceneProgram(
     const why = describeError(err);
     cbs.onLog(`看成品沒有完成：${why}`);
     return { ...current, review: stamp("failed", `看成品沒有完成：${why}`.slice(0, 200)) };
+  }
+}
+
+/**
+ * 看成品 of a poster song (round 43): Claude looks at the printed sheets and keeps them, or changes the
+ * poster's style, inks, subject and arrangement once. The program is never rewritten here; it only carries the
+ * `review`, like any looked-at picture. Never throws for Claude problems; only cancellation propagates.
+ */
+export async function reviewPoster(req: DesignRequest, plan: DesignPlan, frames: readonly SceneReviewFrame[], cb: DesignerCallbacks = {}, deps: DesignerDeps = {}): Promise<{ program: SceneProgram; poster: Poster }> {
+  const cbs = safeCallbacks(cb);
+  throwIfAborted(cb.signal);
+  const program = plan.sceneProgram;
+  const poster = activePoster(plan);
+  if (!program || !poster) throw new Error("這個方案沒有看板");
+  const d = resolveDeps(deps);
+  const at = (d.now?.() ?? new Date()).toISOString();
+  const done = (verdict: SceneProgramReview["verdict"], notes: string, model?: string, next = poster) => ({ program: { ...program, review: { verdict, notes, frames: frames.length, ...(model ? { model } : {}), at } }, poster: next });
+  if (!d.configured) return done("failed", "沒有連接 Claude，無法看成品。");
+  try {
+    cbs.onLog(`Claude（${d.sceneModel}）正在看 ${frames.length} 張看板成品…`);
+    const { raw, model } = await onSceneModel(d, cbs.onLog, (sceneModel) =>
+      claudeStructured(
+        { system: POSTER_REVIEW_SYSTEM, prompt: buildPosterReviewPrompt(req, plan, poster, frames), schema: PosterReviewDraftSchema, label: "看成品", effort: "medium", maxTokens: 8000, before: reviewContent(frames, plan) },
+        cbs,
+        { transport: d.transport(cbs.onLog), model: sceneModel, now: d.now },
+      ),
+    );
+    const draft: Partial<PosterReviewDraft> = raw && typeof raw === "object" ? (raw as Partial<PosterReviewDraft>) : {};
+    // (the character is not Claude's to change here; an unknown value keeps what is on the wall)
+    const next = draft.verdict === "revise" && draft.poster ? posterFromDraft({ ...draft.poster, glyph: undefined }, poster, plan) : poster;
+    const changed = (["style", "inks", "subject", "vary"] as const).some((k) => next[k] !== poster[k]);
+    if (!changed) {
+      const notes = reviewNotes(draft.notes || draft.seen, "看過成品，看板成立，不需要修改。");
+      cbs.onLog(`看成品：保留目前的看板。${notes}`);
+      return done("keep", notes, model);
+    }
+    const notes = reviewNotes(draft.notes, "依成品調整了看板。");
+    cbs.onLog(`看成品：看板改為「${POSTER_STYLE_INFO[next.style].label}」配「${INK_SETS[next.inks].label}」。${notes}`);
+    return done("revised", notes, model, next);
+  } catch (err) {
+    if (isCancellation(err, cb.signal)) throw cb.signal?.aborted ? abortReason(cb.signal) : err;
+    const why = describeError(err);
+    cbs.onLog(`看成品沒有完成：${why}`);
+    return done("failed", `看成品沒有完成：${why}`.slice(0, 200));
   }
 }
 

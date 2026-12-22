@@ -6,6 +6,7 @@
 // of optional), numeric ranges live in .describe() text, and enums are closed.
 
 import { z } from "zod";
+import { INK_SET_IDS } from "./poster/inks";
 
 // ---------------------------------------------------------------------------
 // Closed vocabularies the renderer implements
@@ -566,6 +567,16 @@ export type DesignPlan = z.infer<typeof DesignPlanSchema>;
 export const AUTO_LYRIC_STYLE_IDS = LYRIC_STYLE_IDS.filter((id) => id !== "karaoke" && id !== "subtitle") as Exclude<LyricStyleId, "karaoke" | "subtitle">[];
 export const AutoLyricStyleIdSchema = z.enum(AUTO_LYRIC_STYLE_IDS as [Exclude<LyricStyleId, "karaoke" | "subtitle">, ...Exclude<LyricStyleId, "karaoke" | "subtitle">[]]);
 
+/** The poster a designer proposes; whether it is on and its arrangement are the site's (poster-choice.ts fills what is missing). */
+export const PosterDraftSchema = z.object({
+  style: z.enum(POSTER_STYLES).describe("看板樣式 id"),
+  inks: z.enum(INK_SET_IDS).describe("油墨組 id"),
+  subject: z.string().describe('印在字旁邊的東西："own"（下一步替這首歌做的 3D 主角）、模型庫的 id，或 "none"（只有字和形狀）'),
+  glyph: z.string().describe("沒有人唱的時候撐滿整面牆的一個字：歌名或 hook 裡最有畫面的一個中文字，不用虛字（的、了、是、在、我、你）；歌名沒有中文字就空字串"),
+  reason: z.string().describe("為什麼是這個樣式配這組油墨（繁體中文，一句，40 字以內）"),
+});
+export type PosterDraft = z.infer<typeof PosterDraftSchema>;
+
 /** The DesignPlan Claude writes: the type system for every line, no karaoke / subtitle styles. */
 export const DesignPlanDraftSchema = DesignPlanSchema.omit({ sceneProgram: true, transitionCharacter: true, poster: true }).extend({
   sections: z
@@ -575,4 +586,5 @@ export const DesignPlanDraftSchema = DesignPlanSchema.omit({ sceneProgram: true,
     .array(LineDesignSchema.extend({ styleOverride: AutoLyricStyleIdSchema.nullable().describe("null = use section style") }))
     .describe("only lines that need special treatment; may be empty"),
   typeSystem: TypeSystemDraftSchema.describe("這首歌的字體語言與每一行歌詞的構圖（字體藝術）"),
+  poster: PosterDraftSchema.nullable().optional().describe("音樂祭看板：這首歌在牆上的樣子；null = 由系統挑"),
 });

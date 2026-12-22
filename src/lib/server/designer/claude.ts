@@ -430,6 +430,8 @@ export function designParams(req: DesignRequest, model: string): BetaMessageStre
 export interface ClaudeDesignResult {
   plan: DesignPlan;
   repairs: string[];
+  /** the poster Claude proposed, unchecked (PosterDraftSchema) */
+  poster?: unknown;
   model: string;
 }
 
@@ -465,9 +467,11 @@ export async function claudeDesign(req: DesignRequest, cb: Callbacks, opts: Clau
   cb.onLog(`設計方案完成。${usageLine(result.usage)}`);
   const raw = parsePlanJson(textOf(result.content)) ?? parsePlanJson(textAfterLastFallback(result.content));
   if (raw == null) throw new ClaudeFailure("Claude 回傳的設計方案不是有效的 JSON");
-  const checked = DesignPlanSchema.safeParse(raw);
-  if (!checked.success && !isUsablePlan(raw)) throw new ClaudeFailure("設計方案缺少主視覺或段落");
-  const { plan, repairs } = normalizePlanWithReport(checked.success ? checked.data : raw, req);
+  // the poster is a proposal of its own shape (poster-choice.ts completes it), not a stored one
+  const { poster, ...body } = raw as Record<string, unknown>;
+  const checked = DesignPlanSchema.safeParse(body);
+  if (!checked.success && !isUsablePlan(body)) throw new ClaudeFailure("設計方案缺少主視覺或段落");
+  const { plan, repairs } = normalizePlanWithReport(checked.success ? checked.data : body, req);
   if (!checked.success) repairs.unshift(`有 ${checked.error.issues.length} 處欄位不符合規格`);
-  return { plan, repairs, model: String(result.message.model || opts.model) };
+  return { plan, repairs, poster, model: String(result.message.model || opts.model) };
 }

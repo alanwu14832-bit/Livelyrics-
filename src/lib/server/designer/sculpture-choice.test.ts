@@ -112,7 +112,8 @@ describe("the offline designer", () => {
 
 describe("Claude writes one", () => {
   const req = { ...song("ballad"), research: null };
-  const plan = offlineDesign(req);
+  // round 43: the song shows its design (電影感); a poster song's own request is poster-designer.test.ts's
+  const plan = { ...offlineDesign(req), poster: undefined };
   const lighthouse = { name: "燈塔", materials: { wall: { color: "ink", kind: "matte", tone: 0.6 }, lamp: { color: "acc", kind: "glow", tone: 1, glow: 1.5 } }, parts: [{ shape: "cylinder", mat: "wall", r: 0.5, top: 0.34, h: 2.2 }, { shape: "sphere", mat: "lamp", r: 0.24, at: [0, 2.4, 0], move: { kind: "open", from: 0.6, scale: 1.2 } }] };
   const draft = (sculpture: unknown, source = setSource("sea")) => JSON.stringify({ title: "燈塔", concept: "一座燈塔。", rationale: "等人。", sculpture, source, keyMoment: null, sections: plan.sections.map((s) => ({ sectionId: s.id, mode: s.kind === "chorus" ? 2 : 0, params: s.kind === "chorus" ? [0.85, 0.7, 0.8, 0.7] : [0.3, 0.3, 0.4, 0.4], zone: { x: 0.07, y: 0.18, w: 0.42, h: 0.56 }, relation: "plain", note: "燈塔" })) });
   const deps = (t: ReturnType<typeof fakeTransport>) => ({ transport: t, configured: true, model: "claude-opus-5-6" });

@@ -786,7 +786,7 @@ function sectionsBlock(plan: DesignPlan): string {
     .join("\n");
 }
 
-function lyricsBySection(req: DesignRequest, plan: DesignPlan): string {
+export function lyricsBySection(req: DesignRequest, plan: DesignPlan): string {
   const lines = (req.lyrics?.lines ?? []).filter((l) => l.text?.trim());
   if (!lines.length) return "（這首歌沒有歌詞：文字區仍要留，操作員可能會打上歌名或口號）";
   const out: string[] = [];

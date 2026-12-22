@@ -173,7 +173,8 @@ function discDraft(plan: ReturnType<typeof offlineDesign>, verse: number, source
 
 describe("render → metrics → one critique turn", () => {
   const input = { ...auditInput(AUDIT_SONGS[0]), research: null } as never;
-  const plan = offlineDesign(auditInput(AUDIT_SONGS[0]));
+  // round 43: the song shows its design (電影感), whose GLSL is what is measured here
+  const plan = { ...offlineDesign(auditInput(AUDIT_SONGS[0])), poster: undefined };
   const deps = (t: ReturnType<typeof fakeTransport>) => ({ transport: t, configured: true, model: "m1" });
 
   it("the critique measures a good and a bad program in the four arc states", () => {
@@ -268,7 +269,8 @@ describe("m2 · a real picture on every library card", () => {
   it("the server renders a frame of each song's program as a small PNG at the key moment", { timeout: 60_000 }, () => {
     const ms: number[] = [];
     for (const s of auditEight()) {
-      const plan = offlineDesign(s.input);
+      // (round 43: a poster song's card wears its inks instead, poster-designer.test.ts)
+      const plan = { ...offlineDesign(s.input), poster: undefined };
       const project = { plan, meta: s.input.meta, analysis: s.input.analysis, lyrics: s.input.lyrics } as never;
       const t0 = Date.now();
       const thumb = frameThumb(project)!;

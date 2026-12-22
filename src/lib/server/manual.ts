@@ -6,6 +6,7 @@
 
 import type { ManualApplyResult, ManualPromptResult, ManualTarget } from "@/lib/api-client";
 import { ensureSceneProgram } from "@/lib/server/designer/scene-program";
+import { withPoster } from "@/lib/server/designer/poster-choice";
 import { buildManualPrompt } from "@/lib/server/designer/manual";
 import { extractBrief, MAX_BRIEF_CHARS, readManualReply } from "@/lib/server/designer/manual-reply";
 import { DesignPlanSchema } from "@/lib/schema";
@@ -57,7 +58,10 @@ export async function manualApplyForProject(id: string, input: { target: ManualT
       if (p.plan) p.previousPlan = { plan: p.plan, at: now, reason: "套用 claude.ai 的設計方案", ...(p.planSource ? { source: p.planSource } : {}) };
       else delete p.previousPlan;
       // 專屬畫面: the song keeps its program (a Claude one adapts to the pasted sections), else the composer's
-      p.plan = ensureSceneProgram({ ...req, previous: p.plan }, plan);
+      const before = { ...req, previous: p.plan };
+      const next = ensureSceneProgram(before, plan);
+      // the poster again, now that the program is known: what it prints, and whether this song shows posters
+      p.plan = withPoster(before, next, { proposed: plan.poster });
       delete p.timingChange;
       p.planSource = { engine: "manual-claude", at: now };
       // the pasted plan replaces an adopted direction

@@ -22,6 +22,7 @@ import { splitVisuals } from "./visual-candidates";
 import { buildDirections, DirectionDraftSchema, normalizeDirectionDrafts, offlineDirectionSpecs } from "./directions";
 import { PLACEHOLDER_RE, type ManualTarget } from "./manual";
 import { normalizePlanWithReport } from "./normalize";
+import { withPoster } from "./poster-choice";
 import { RESEARCH_HEADINGS } from "./prompts";
 import { analyzeStructure } from "./structure";
 import type { DesignRequest } from "./types";
@@ -621,7 +622,8 @@ export function checkPlan(value: unknown, req: DesignRequest): PlanCheck {
   }
   const issues: ReplyIssue[] = [];
   // the plan without its type system decides whether the reply is usable
-  const { typeSystem: rawType, ...planPart } = raw;
+  // (and without its poster: a proposal of its own shape, every field of which can be filled in)
+  const { typeSystem: rawType, poster: rawPoster, ...planPart } = raw;
   const checked = DesignPlanSchema.safeParse(planPart);
   const warnings = checked.success ? [] : schemaIssues(checked.error, raw);
   const typeChecked = rawType == null ? null : TypeSystemSchema.safeParse(rawType);
@@ -641,8 +643,9 @@ export function checkPlan(value: unknown, req: DesignRequest): PlanCheck {
   if (warnings.length > MAX_TOLERATED_ISSUES) issues.push({ message: `有 ${warnings.length} 處不符合 DesignPlan 的規格，看起來是另一種格式的 JSON。`, severity: "error" });
   if (issues.length) return { ok: false, issues: [...issues, ...warnings.slice(0, 20)] };
 
-  const source = checked.success ? { ...checked.data, ...(rawType != null ? { typeSystem: typeChecked?.success ? typeChecked.data : rawType } : {}) } : raw;
-  const { plan, repairs } = normalizePlanWithReport(source, req);
+  const source = checked.success ? { ...checked.data, ...(rawType != null ? { typeSystem: typeChecked?.success ? typeChecked.data : rawType } : {}) } : { ...raw, poster: undefined };
+  const { plan: normalized, repairs } = normalizePlanWithReport(source, req);
+  const plan = withPoster(req, normalized, { proposed: rawPoster });
   const notes = [
     ...warnings.slice(0, 12).map((w) => `${w.message}（已自動修正）`),
     ...(warnings.length > 12 ? [`另外 ${warnings.length - 12} 處不符合規格的欄位也已自動修正`] : []),

@@ -9,6 +9,7 @@ import { applyComment, applySelection, applyStatus, applyUndo, findDirection, re
 import { mergedMoodboard } from "@/lib/moodboard";
 import * as designer from "@/lib/server/designer";
 import type { DesignerCallbacks, DesignerDeps, DesignRequest, VisionImage } from "@/lib/server/designer";
+import { withPoster } from "@/lib/server/designer/poster-choice";
 import { isVisionMediaType, MAX_VISION_IMAGE_BYTES, MAX_VISION_TOTAL_BYTES } from "@/lib/server/designer/moodboard";
 import { DesignPlanSchema } from "@/lib/schema";
 import type { DesignDirection, DirectionEngine, DirectionSet, MoodImage, Project } from "@/lib/types";
@@ -147,7 +148,8 @@ export async function selectForProject(id: string, directionId: string): Promise
   const direction = findDirection(project, directionId);
   if (!direction) throw new HttpError(404, "找不到這個設計方向");
   const req = await designRequestFor(project, { vision: false });
-  const plan = designer.normalizePlan(direction.plan, req);
+  // its poster comes with it (one from before there were posters gets its own); a song whose poster is switched off stays so
+  const plan = withPoster(req, designer.normalizePlan(direction.plan, req), { proposed: direction.plan.poster });
   const now = new Date().toISOString();
   return updateProject(id, (p) => {
     try {
