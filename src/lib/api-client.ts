@@ -224,6 +224,14 @@ export const api = {
       body: JSON.stringify(patch),
     }).then((r) => json<Project>(r)),
 
+  /** 音樂祭看板 (round 43): the server picks a poster for this song and lays it on the plan (no Claude, no charge); `salt` asks for another one */
+  suggestPoster: (id: string, salt?: number) =>
+    fetch(`/api/projects/${id}/poster`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(salt === undefined ? {} : { salt }),
+    }).then((r) => json<Project>(r)),
+
   deleteProject: (id: string) => fetch(`/api/projects/${id}`, { method: "DELETE" }).then((r) => json<{ ok: true }>(r)),
 
   audioUrl: (id: string) => `/api/projects/${id}/audio`,

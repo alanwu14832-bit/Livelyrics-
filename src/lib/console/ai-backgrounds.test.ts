@@ -53,6 +53,15 @@ describe("AI 背景圖 on the operator's side", () => {
     expect(stillsGateNote({ output: output({ flashLimit: false }) })!.until).toContain("LED");
   });
 
+  it("a 音樂祭看板 on the wall hides them, over a 雕塑畫面 too", () => {
+    const plan = (on: boolean) => ({ sections: [], poster: { on, style: "print", inks: "ember", subject: "own", glyph: "", vary: 0 }, sceneProgram: { source: "x", sections: [], enabled: true, monument: { form: "ribbon" } } }) as unknown as DesignPlan;
+    const song = { output: defaultOutput(), plan: plan(true), assets: [still("a")] };
+    expect(stillsGate(song)).toBe("poster");
+    expect(stillsTileSub(song)).toBe("音樂祭看板開著時不顯示");
+    expect(stillsGateNote(song)!.until).toContain("電影感");
+    expect(stillsGate({ ...song, plan: plan(false) })).toBe("piece");
+  });
+
   it("switches every still on or off and leaves other assets alone", () => {
     const up = asset("x");
     const assets = [still("a"), up, still("b", { stageOff: true })];

@@ -14,6 +14,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AppHeader, Button, EmptyState, Spinner, cx } from "@/components/ui";
 import { PrinterIcon, SwatchesIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { useStyleFrames } from "@/components/directions/style-frames";
+import { posterFacts } from "@/components/process/poster-model";
 import { api } from "@/lib/api-client";
 import { proposalSheet, type ProposalDirection } from "@/lib/directions";
 import { FONTS, fontStack } from "@/lib/fonts";
@@ -33,9 +34,15 @@ function DirectionColumn({ project, direction, view, onReady }: { project: Proje
   const kvt = direction.plan.keyVisual.typography;
   // 字體藝術: the lyrics are set in the type system's fonts
   const ts = direction.plan.typeSystem;
-  const t = ts ? { cjkFont: ts.fonts.cjk, latinFont: ts.fonts.latin, weight: ts.weight, letterSpacing: kvt.letterSpacing } : kvt;
-  const bg = direction.plan.keyVisual.palette[0]?.hex ?? "#000";
-  const fg = direction.plan.sections.find((s) => s.kind === "chorus")?.lyricColor ?? direction.plan.sections[0]?.lyricColor ?? "#fff";
+  // 音樂祭看板: the poster's faces, on its chorus sheet
+  const poster = posterFacts(direction.plan);
+  const t = poster
+    ? { cjkFont: poster.fonts.cjk, latinFont: poster.fonts.latin, weight: poster.fonts.weight, letterSpacing: 0 }
+    : ts
+      ? { cjkFont: ts.fonts.cjk, latinFont: ts.fonts.latin, weight: ts.weight, letterSpacing: kvt.letterSpacing }
+      : kvt;
+  const bg = poster?.set.loud.ground ?? direction.plan.keyVisual.palette[0]?.hex ?? "#000";
+  const fg = poster?.set.loud.ink ?? direction.plan.sections.find((s) => s.kind === "chorus")?.lyricColor ?? direction.plan.sections[0]?.lyricColor ?? "#fff";
   const selected = view.status === "selected";
   return (
     <section className={cx("flex min-h-0 min-w-0 flex-col gap-[1.6mm] overflow-hidden rounded-[2mm] p-[2mm]", selected ? "bg-[#eef4ff] shadow-[0_0_0_0.5mm_#0071e3]" : "bg-[#f5f5f7]")} data-testid="proposal-direction">
@@ -82,7 +89,7 @@ function DirectionColumn({ project, direction, view, onReady }: { project: Proje
           {view.fonts.sample}
         </p>
         <p className="truncate text-[5.5pt] leading-[1.3] opacity-75">
-          {view.fonts.cjk}＋{view.fonts.latin}，字重 {view.fonts.weight}
+          {poster ? FONTS[poster.fonts.cjk].label : view.fonts.cjk}＋{poster ? FONTS[poster.fonts.latin].label : view.fonts.latin}，字重 {poster ? poster.fonts.weight : view.fonts.weight}
         </p>
       </div>
       <p className="line-clamp-2 shrink-0 text-[8pt] leading-[1.35] font-semibold">{view.pitch}</p>
@@ -91,7 +98,7 @@ function DirectionColumn({ project, direction, view, onReady }: { project: Proje
         <dt className="font-semibold text-[#6e6e73]">場景</dt>
         <dd className="line-clamp-1 min-w-0">{view.sceneTendency}</dd>
         <dt className="font-semibold text-[#6e6e73]">歌詞</dt>
-        <dd className="line-clamp-1 min-w-0">{view.typeVoice ? `${view.typeVoice}｜` : ""}{view.lyricTreatment}</dd>
+        <dd className="line-clamp-1 min-w-0">{poster ? `音樂祭看板 ${poster.style}・${poster.inks}｜` : view.typeVoice ? `${view.typeVoice}｜` : ""}{view.lyricTreatment}</dd>
         {view.references.length > 0 && (
           <>
             <dt className="font-semibold text-[#6e6e73]">參考</dt>

@@ -19,6 +19,7 @@ import type { Project, SceneProgram, TypeRelation } from "@/lib/types";
 import { reviewLine } from "@/lib/visual-review";
 import { saveThumb, useKeyStill } from "./key-still";
 import { MonumentPanel } from "./MonumentPanel";
+import { cinemaProject, lookOf } from "./poster-model";
 import { SculpturePanel } from "./SculpturePanel";
 import { reviewPhaseLine, useVisualReview } from "./visual-review";
 
@@ -47,15 +48,19 @@ export interface SceneProgramActions {
 export function SceneProgramPanel({ project, actions }: { project: Project; actions?: SceneProgramActions }) {
   const plan = project.plan;
   const program = plan?.sceneProgram ?? null;
-  const still = useKeyStill(program ? project : null);
+  // with a 音樂祭看板 on the wall this panel still shows the design underneath (電影感)
+  const poster = lookOf(plan) === "poster";
+  const still = useKeyStill(program ? cinemaProject(project) : null);
   // the rendered key still also becomes the song's picture in the library
   const readyStill = still.status === "ready" && still.still.program.state !== "failed" ? still.still : null;
   useEffect(() => {
-    if (readyStill) void saveThumb(project, readyStill);
-  }, [project, readyStill]);
-  // 看成品: only where the page can act on it (the design overview, Claude connected, no run in progress)
+    // (the library shows the wall: with a poster on, PosterPanel saves its own)
+    if (readyStill && !poster) void saveThumb(project, readyStill);
+  }, [project, readyStill, poster]);
+  // 看成品: only where the page can act on it (the design overview, Claude connected, no run in progress),
+  // and never over a poster: the frames would show the poster, not Claude's program
   const review = useVisualReview(project, {
-    active: !!actions && !actions.offline && !actions.disabled && !!program && program.enabled !== false && (program.engine === "claude" || program.engine === "manual"),
+    active: !!actions && !poster && !actions.offline && !actions.disabled && !!program && program.enabled !== false && (program.engine === "claude" || program.engine === "manual"),
     ready: readyStill != null && readyStill.program.state === "ready",
     onProject: actions?.onProject,
   });

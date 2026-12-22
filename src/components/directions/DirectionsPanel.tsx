@@ -21,6 +21,7 @@ import { mergedMoodboard } from "@/lib/moodboard";
 import type { DesignDirection, MoodImage, Project } from "@/lib/types";
 import { useStyleFrames, type FramesState, type StyleFrame } from "./style-frames";
 import { LYRIC_STYLE_LABEL, SCENE_LABEL } from "@/components/process/labels";
+import { posterFacts } from "@/components/process/poster-model";
 import { RECIPES, VOICES } from "@/lib/type/vocab";
 
 const REVISE_SUGGESTIONS = ["顏色再暖一點", "副歌更有爆發力", "歌詞少一點", "更貼近參考圖", "字體更粗"];
@@ -217,9 +218,15 @@ function Specimen({ project, direction }: { project: Project; direction: DesignD
   const kvt = direction.plan.keyVisual.typography;
   // 字體藝術: the lyrics are set in the type system's fonts
   const ts = direction.plan.typeSystem;
-  const t = ts ? { cjkFont: ts.fonts.cjk, latinFont: ts.fonts.latin, weight: ts.weight, letterSpacing: kvt.letterSpacing } : kvt;
-  const bg = direction.plan.keyVisual.palette[0]?.hex ?? "#000";
-  const fg = direction.plan.sections.find((s) => s.kind === "chorus")?.lyricColor ?? direction.plan.sections[0]?.lyricColor ?? "#fff";
+  // 音樂祭看板: the poster's faces, on its chorus sheet
+  const poster = posterFacts(direction.plan);
+  const t = poster
+    ? { cjkFont: poster.fonts.cjk, latinFont: poster.fonts.latin, weight: poster.fonts.weight, letterSpacing: 0 }
+    : ts
+      ? { cjkFont: ts.fonts.cjk, latinFont: ts.fonts.latin, weight: ts.weight, letterSpacing: kvt.letterSpacing }
+      : kvt;
+  const bg = poster?.set.loud.ground ?? direction.plan.keyVisual.palette[0]?.hex ?? "#000";
+  const fg = poster?.set.loud.ink ?? direction.plan.sections.find((s) => s.kind === "chorus")?.lyricColor ?? direction.plan.sections[0]?.lyricColor ?? "#fff";
   return (
     <div className="overflow-hidden rounded-md px-3 py-2.5 shadow-[0_0_0_var(--hairline)_var(--separator)]" style={{ background: bg, color: fg }}>
       <p className="truncate text-[22px] leading-[30px]" style={{ fontFamily: fontStack(t.cjkFont, t.latinFont), fontWeight: t.weight, letterSpacing: `${t.letterSpacing}em` }}>
@@ -261,6 +268,7 @@ function DirectionCard({
   const styles = [...new Set(plan.sections.filter((s) => s.lyricStyle !== "hidden").map((s) => s.lyricStyle))].slice(0, 4);
   // 字體藝術: the voice and the recipes the compositions use most
   const ts = plan.typeSystem;
+  const poster = posterFacts(plan);
   const recipes = ts ? [...ts.lines.reduce((m, l) => m.set(l.recipe, (m.get(l.recipe) ?? 0) + 1), new Map<string, number>()).entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id]) => RECIPES[id as keyof typeof RECIPES]?.label ?? id) : [];
   const imageIndex = new Map(moodboard.map((m, i) => [m.id, i + 1]));
   const selected = direction.status === "selected";
@@ -340,7 +348,14 @@ function DirectionCard({
         <dd className="min-w-0 text-label">
           {direction.lyricTreatment}
           <span className="mt-1 flex flex-wrap gap-1">
-            {ts ? (
+            {poster ? (
+              <>
+                <Tag tone="tint" data-testid="direction-poster" data-poster={poster.poster.style}>
+                  音樂祭看板：{poster.style}
+                </Tag>
+                <Tag>{poster.inks}</Tag>
+              </>
+            ) : ts ? (
               <>
                 <Tag tone="tint" data-testid="direction-voice" data-voice={ts.voice}>
                   {VOICES[ts.voice]?.label ?? ts.voice}

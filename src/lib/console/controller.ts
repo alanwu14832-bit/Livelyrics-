@@ -62,7 +62,7 @@ import {
   trackPrevLine,
 } from "./navigation";
 import { computeWaveformPeaks } from "./peaks";
-import { patchSection, sceneBank, type SectionPatch } from "./plan-edit";
+import { adoptShared, patchSection, sceneBank, type SectionPatch } from "./plan-edit";
 import { loadSession, saveSession } from "./session";
 import { clampOffset, defaultSettings, hasStoredSettings, loadPreferredMode, loadSettings, PLAYBACK_RATES, savePreferredMode, saveSettings, type ConsoleSettings } from "./settings";
 import { TapClock } from "./tap";
@@ -366,7 +366,7 @@ export class ConsoleController {
         if (this.preloadProject) this.link.post({ type: "preload", project: this.preloadProject });
       },
       onStatus: (output, otherConsole) => this.set({ output, otherConsole }),
-      onPlan: (projectId, plan) => this.adoptTypeSystem(projectId, plan),
+      onPlan: (projectId, plan) => this.adoptPlan(projectId, plan),
       onRemoteKey: (key) => {
         for (const l of this.remoteKeyListeners) l(key);
       },
@@ -606,7 +606,10 @@ export class ConsoleController {
   /** Replace the project (load, reload, re-design) and resync everything. */
   private applyProject(project: Project, opts: { keepPlan?: boolean } = {}): void {
     const current = this.snapshot.project;
-    let next = opts.keepPlan && current?.plan ? { ...project, plan: current.plan } : project;
+    // (the poster is never edited here: the server's copy is the newer one)
+    const edited = opts.keepPlan && current?.plan ? adoptShared(current.plan, { typeSystem: current.plan.typeSystem, poster: project.plan ? project.plan.poster : current.plan.poster }) : null;
+    if (edited && this.pendingPlan) this.pendingPlan = adoptShared(this.pendingPlan, edited);
+    let next = edited ? { ...project, plan: edited } : project;
     // an output edit still waiting to be saved wins over the server's copy
     if (this.pendingOutput && current) next = { ...next, output: current.output };
     const first = !current;
@@ -2021,11 +2024,6 @@ export class ConsoleController {
   }
 
   /**
-   * 字體藝術: the 排版 editor (another window) changed this song's type system and saved it. The
-   * console takes the type system (keeping its own section edits, saved or not) and shows it on the
-   * projection at once; it does not save it again (the editor did).
-   */
-  /**
    * Keys pressed in this console's projection window (a presentation clicker aimed at the projector,
    * or the projecting computer's keyboard while the output is fullscreen). The console view maps them
    * with the same hotkey table as its own keyboard. Returns the unsubscribe function.
@@ -2035,19 +2033,19 @@ export class ConsoleController {
     return () => this.remoteKeyListeners.delete(listener);
   }
 
-  adoptTypeSystem(projectId: string, plan: DesignPlan): void {
+  /**
+   * Another window changed this song's plan and saves it itself: the 排版 editor its type system (字體藝術),
+   * the design overview its poster (音樂祭看板). The console takes those two (keeping its own section
+   * edits, saved or not) and shows them on the projection at once; it does not save them again.
+   */
+  adoptPlan(projectId: string, plan: DesignPlan): void {
     const project = this.snapshot.project;
     if (!project?.plan || project.id !== projectId || this.snapshot.redesign.running) return;
-    const typeSystem = plan.typeSystem ?? null;
-    if (JSON.stringify(project.plan.typeSystem ?? null) === JSON.stringify(typeSystem)) return;
-    const withType = (p: DesignPlan): DesignPlan => {
-      const next: DesignPlan = { ...p };
-      if (typeSystem) next.typeSystem = typeSystem;
-      else delete next.typeSystem;
-      return next;
-    };
-    this.set({ project: { ...project, plan: withType(project.plan) } });
-    if (this.pendingPlan) this.pendingPlan = withType(this.pendingPlan);
+    const next = adoptShared(project.plan, plan);
+    if (next === project.plan) return;
+    this.set({ project: { ...project, plan: next } });
+    // the edit waiting to be saved carries them too: it would write the old ones back
+    if (this.pendingPlan) this.pendingPlan = adoptShared(this.pendingPlan, plan);
     this.broadcastProject(true);
     this.publish();
   }

@@ -25,9 +25,11 @@ import { channelName, parseStageMessage } from "@/lib/stage/protocol";
 import { formatTimeShort, lineIndexAt, sectionIndexForLine } from "@/lib/timeline";
 import * as E from "@/lib/type/edit";
 import { resolveLine } from "@/lib/type/resolve";
-import { VOICES } from "@/lib/type/vocab";
+import { RECIPES, VOICES } from "@/lib/type/vocab";
 import type { DesignPlan, Project, TypeSystem, TypeVoiceId } from "@/lib/types";
-import { LineList, LinePanel, SectionPanel, SongPanel, type LineActions, type LineRow, type SongActions } from "./panels";
+import { posterFacts } from "@/components/process/poster-model";
+import { LineList, LinePanel, PosterNote, SectionPanel, SongPanel, type LineActions, type LineRow, type SongActions } from "./panels";
+import { POSTER_RECIPES, posterPlan, posterRecipe } from "./poster-lines";
 import { TypePreview } from "./TypePreview";
 
 type Load = { kind: "loading" } | { kind: "ok"; project: Project } | { kind: "error"; message: string; notFound: boolean };
@@ -165,6 +167,10 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
   }, [plan, shownSystem]);
   const previewProject: Project = useMemo(() => ({ ...base, plan: previewPlan }), [base, previewPlan]);
 
+  // 音樂祭看板: the lines are asked of the plan as the wall shows it (no section overrides, the poster's faces)
+  const facts = useMemo(() => posterFacts(plan), [plan]);
+  const wall = useMemo(() => (system ? (posterPlan(base, system) ?? { ...plan, typeSystem: system }) : null), [base, plan, system]);
+
   // ---- saving and the live link ---------------------------------------------
   const baseRef = useRef(base);
   const systemRef = useRef(system);
@@ -182,6 +188,12 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
     channel.current = ch;
     ch.onmessage = (ev: MessageEvent<unknown>) => {
       const msg = parseStageMessage(ev.data);
+      if (msg?.type === "plan" && msg.projectId === id) {
+        // the poster was picked, or switched, on the design overview: the next save here must carry it
+        const poster = msg.plan.poster ?? null;
+        setBase((b) => (!b.plan || JSON.stringify(b.plan.poster ?? null) === JSON.stringify(poster) ? b : { ...b, plan: { ...b.plan, poster } }));
+        return;
+      }
       if (!msg || msg.type !== "project" || msg.project.id !== id || !msg.project.plan) return;
       // a console's edit (sections, colours) or a re-design
       const incoming = msg.project;
@@ -284,7 +296,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
   );
 
   const line = selected != null ? lines[selected] : null;
-  const res = useMemo(() => (system && selected != null ? resolveLine({ ...plan, typeSystem: system }, lines, selected, { duration, songTitle: base.meta.title }) : null), [system, plan, lines, selected, duration, base.meta.title]);
+  const res = useMemo(() => (wall && selected != null ? resolveLine(wall, lines, selected, { duration, songTitle: base.meta.title }) : null), [wall, lines, selected, duration, base.meta.title]);
   const lineId = line?.id ?? "";
 
   const songActions: SongActions = {
@@ -393,15 +405,15 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
   };
 
   const rows: LineRow[] = useMemo(() => {
-    if (!system) return [];
+    if (!system || !wall) return [];
     return sung.map((i) => {
       const l = lines[i];
-      const r = resolveLine({ ...plan, typeSystem: system }, lines, i, { duration });
+      const r = resolveLine(wall, lines, i, { duration });
       const si = sectionIndexForLine(plan, lines, i, duration);
       const own = system.lines.find((x) => x.lineId === l.id);
-      return { index: i, id: l.id, text: l.text, start: l.start, recipe: r?.hint.recipe ?? "title-card", locked: !!own?.locked, edited: !!own?.edit && Object.keys(own.edit).length > 0, section: si != null ? (plan.sections[si]?.label ?? null) : null };
+      return { index: i, id: l.id, text: l.text, start: l.start, layout: facts && r ? POSTER_RECIPES[posterRecipe(wall, i, r)].label : RECIPES[r?.hint.recipe ?? "title-card"].label, locked: !!own?.locked, edited: !!own?.edit && Object.keys(own.edit).length > 0, section: si != null ? (plan.sections[si]?.label ?? null) : null };
     });
-  }, [system, sung, lines, plan, duration]);
+  }, [system, wall, facts, sung, lines, plan, duration]);
 
   const firstIdx = selected != null ? E.firstOccurrence(lines, selected) : null;
   const repeats = selected != null ? E.repeatCount(lines, selected) : 1;
@@ -419,7 +431,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
         <ProjectHeading
           id={id}
           title={base.meta.title || base.meta.fileName || "排版"}
-          subtitle={<span>排版{system ? `・${VOICES[system.voice].label}` : ""}</span>}
+          subtitle={<span>排版{facts ? `・${facts.style}` : system ? `・${VOICES[system.voice].label}` : ""}</span>}
           palette={plan.keyVisual.palette.map((c) => c.hex)}
           accessory={<span className="hidden shrink-0 text-[12px] leading-4 text-label-2 sm:inline" data-testid="save-status" data-status={status}>{saveLabel}</span>}
         />
@@ -526,7 +538,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
 
   const linePanel =
     line && res ? (
-      <LinePanel project={previewProject} system={system} ctx={ctx} lineIndex={selected!} res={res} locked={!!own?.locked} edited={!!own?.edit && Object.keys(own.edit).length > 0} repeats={repeats} isFirst={firstIdx === selected} actions={lineActions} />
+      <LinePanel project={previewProject} system={system} ctx={ctx} lineIndex={selected!} res={res} locked={!!own?.locked} edited={!!own?.edit && Object.keys(own.edit).length > 0} repeats={repeats} isFirst={firstIdx === selected} poster={facts && wall ? posterRecipe(wall, selected!, res) : null} actions={lineActions} />
     ) : (
       <EmptyState icon={TextAaIcon} title="這首歌沒有歌詞" description="在歌詞編輯器加入歌詞後，每一句都會排成一張構圖。" />
     );
@@ -534,6 +546,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
   // 專屬畫面: the section's text zone and relation (the program's, with this editor's override)
   const composition = system && sectionIndex >= 0 ? sectionComposition({ ...plan, typeSystem: system }, sectionIndex) : null;
   const sectionPanel = <SectionPanel sections={plan.sections} selected={sectionId} onSelect={setSectionId} override={sectionOverride} onChange={onSection} composition={composition} />;
+  const note = facts ? <PosterNote poster={facts} href={processHref(id)} /> : null;
   const songPanel = <SongPanel system={system} actions={songActions} />;
 
   return (
@@ -573,7 +586,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
             {lineHeader}
           </div>
           {transport}
-          <div className="lg:hidden">
+          <div className={facts ? "hidden" : "lg:hidden"}>
             <SegmentedControl<Tab>
               touch
               kind="tabs"
@@ -588,14 +601,24 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
               ]}
             />
           </div>
-          <div className={tab === "line" ? "" : "hidden lg:block"}>{linePanel}</div>
-          <div className={tab === "section" ? "lg:hidden" : "hidden"}>{sectionPanel}</div>
-          <div className={tab === "song" ? "lg:hidden" : "hidden"}>{songPanel}</div>
+          <div className={facts || tab === "line" ? "" : "hidden lg:block"}>{linePanel}</div>
+          {note ? (
+            <div className="lg:hidden">{note}</div>
+          ) : (
+            <>
+              <div className={tab === "section" ? "lg:hidden" : "hidden"}>{sectionPanel}</div>
+              <div className={tab === "song" ? "lg:hidden" : "hidden"}>{songPanel}</div>
+            </>
+          )}
         </section>
 
         <aside className="hidden min-h-0 flex-col gap-6 overflow-y-auto pb-6 lg:flex" aria-label="整首與段落">
-          {songPanel}
-          {sectionPanel}
+          {note ?? (
+            <>
+              {songPanel}
+              {sectionPanel}
+            </>
+          )}
         </aside>
       </main>
 

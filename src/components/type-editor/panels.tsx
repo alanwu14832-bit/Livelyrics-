@@ -28,6 +28,8 @@ import type { LineResolution } from "@/lib/type/resolve";
 import { findMotionWord, motionKindOf } from "@/lib/type/motion-words";
 import { COLOR_ROLES, COLOR_TREATMENTS, ENTERS, EXITS, MOTION_LABELS, ORNAMENTS, PARAM_INFO, RECIPES, VOICES } from "@/lib/type/vocab";
 import type { FontId, Project, SectionDesign, TypeColorRole, TypeColorTreatment, TypeEnterId, TypeExitId, TypeOrientation, TypeParams, TypeRecipeId, TypeRelation, TypeSection, TypeSystem, TypeVoiceId, Zone } from "@/lib/types";
+import type { PosterFacts } from "@/components/process/poster-model";
+import { POSTER_RECIPES, type PosterRecipe } from "./poster-lines";
 import { RecipeThumbs } from "./RecipeThumbs";
 
 const PARAM_KEYS = Object.keys(PARAM_INFO) as Array<keyof TypeParams>;
@@ -192,6 +194,23 @@ export function SongPanel({ system, actions }: { system: TypeSystem; actions: So
   );
 }
 
+/** With a 音樂祭看板 on the wall, in place of 整首 and 段落: those controls only set 電影感. */
+export function PosterNote({ poster, href }: { poster: PosterFacts; href: string }) {
+  return (
+    <Group title="整首與段落" className="max-lg:-mt-1">
+      <div data-testid="poster-note">
+        <p className="text-[15px] leading-5 font-semibold text-label lg:text-[13px]">
+          音樂祭看板：{poster.style}，{poster.inks}
+        </p>
+        <p className="mt-1 text-[13px] leading-5 text-label-2">字體、配色和版面都由看板決定。字體語言、參數、配色處理、裝飾和段落覆寫只用在電影感，切回去才會出現。</p>
+      </div>
+      <Button variant="gray" href={href} className="min-h-11 lg:min-h-8">
+        到設計總覽換看板
+      </Button>
+    </Group>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // 段落
 // ---------------------------------------------------------------------------
@@ -326,7 +345,8 @@ export function SectionPanel({
 // ---------------------------------------------------------------------------
 
 export interface LineActions {
-  recipe: (r: TypeRecipeId) => void;
+  /** null = back to the layout the poster gives the line */
+  recipe: (r: TypeRecipeId | null) => void;
   reroll: () => void;
   emphasis: (unitIndex: number) => void;
   orientation: (o: TypeOrientation | null) => void;
@@ -371,6 +391,7 @@ export function LinePanel({
   edited,
   repeats,
   isFirst,
+  poster = null,
   actions,
 }: {
   project: Project;
@@ -382,6 +403,8 @@ export function LinePanel({
   edited: boolean;
   repeats: number;
   isFirst: boolean;
+  /** 音樂祭看板: the layout the line shows on the wall; only what a poster draws is offered */
+  poster?: PosterRecipe | null;
   actions: LineActions;
 }) {
   const line = project.lyrics.lines[lineIndex];
@@ -408,14 +431,20 @@ export function LinePanel({
         {repeats > 1 && <Tag>{isFirst ? `重複 ${repeats} 次：其他次會跟著這一句` : `重複 ${repeats} 次：這裡只改這一次`}</Tag>}
       </div>
 
-      <Group title="構圖" footer={RECIPES[h.recipe].description}>
-        <RecipeThumbs project={project} system={system} lineIndex={lineIndex} current={h.recipe} ctx={ctx} onPick={actions.recipe} />
-        <Button variant="tinted" icon={ShuffleIcon} onClick={actions.reroll} className="min-h-11 lg:min-h-8" data-testid="reroll">
-          換一個構圖
-        </Button>
+      <Group title={poster ? "版面" : "構圖"} footer={poster ? POSTER_RECIPES[poster].description : RECIPES[h.recipe].description}>
+        <RecipeThumbs project={project} system={system} lineIndex={lineIndex} current={poster ?? h.recipe} ctx={ctx} onPick={actions.recipe} />
+        {poster ? (
+          <Button variant="gray" icon={ArrowCounterClockwiseIcon} onClick={() => actions.recipe(null)} disabled={!h.recipeFixed} className="min-h-11 lg:min-h-8" data-testid="poster-auto">
+            {h.recipeFixed ? "讓看板決定版面" : "版面由看板決定"}
+          </Button>
+        ) : (
+          <Button variant="tinted" icon={ShuffleIcon} onClick={actions.reroll} className="min-h-11 lg:min-h-8" data-testid="reroll">
+            換一個構圖
+          </Button>
+        )}
       </Group>
 
-      <Group title="強調字" footer="點字切換強調：強調字會放大或換成點綴色。相鄰的字會連成一個詞。">
+      <Group title="強調字" footer={poster ? "點字切換強調：強調字會換成點綴色，一字頂天也會先挑它。相鄰的字會連成一個詞。" : "點字切換強調：強調字會放大或換成點綴色。相鄰的字會連成一個詞。"}>
         <div className="flex flex-wrap gap-1.5" data-testid="emphasis-units">
           {units.map((u, i) => (
             <button
@@ -435,59 +464,63 @@ export function LinePanel({
         </div>
       </Group>
 
-      <Group title="排列" footer={own?.edit?.orientation ? undefined : autoOrientationNote(h, cjk, project)}>
-        <SegmentedControl
-          touch
-          label="排列"
-          value={own?.edit?.orientation ?? "auto"}
-          onChange={(v) => actions.orientation(v === "auto" ? null : (v as TypeOrientation))}
-          options={[
-            { value: "auto", label: "自動" },
-            ...(["h", "v", "mixed"] as const).map((o) => ({ value: o, label: ORIENT_LABEL[o], disabled: !cjk && o !== "h" })),
-          ]}
-          fullWidth
-        />
-      </Group>
+      {!poster && (
+        <>
+          <Group title="排列" footer={own?.edit?.orientation ? undefined : autoOrientationNote(h, cjk, project)}>
+            <SegmentedControl
+              touch
+              label="排列"
+              value={own?.edit?.orientation ?? "auto"}
+              onChange={(v) => actions.orientation(v === "auto" ? null : (v as TypeOrientation))}
+              options={[
+                { value: "auto", label: "自動" },
+                ...(["h", "v", "mixed"] as const).map((o) => ({ value: o, label: ORIENT_LABEL[o], disabled: !cjk && o !== "h" })),
+              ]}
+              fullWidth
+            />
+          </Group>
 
-      <Group title="動態意象" footer={h.motionWord ? `「${h.motionWord}」：${MOTION_LABELS[motionKindOf(h.motionWord)]}` : "這一句靜止（只有進出場）"}>
-        <div className="flex flex-wrap gap-2">
-          <Chip on={motionMode === "auto"} onClick={() => actions.motion(null)} testId="motion-chip">
-            自動
-          </Chip>
-          <Chip on={motionMode === "none"} onClick={() => actions.motion("")} testId="motion-chip">
-            不要動態
-          </Chip>
-          {candidates.map((w) => (
-            <Chip key={w} on={motionMode === w} onClick={() => actions.motion(w)} testId="motion-chip" title={MOTION_LABELS[motionKindOf(w)]}>
-              {w}
-              <span className="text-[12px] opacity-70">{MOTION_LABELS[motionKindOf(w)]}</span>
-            </Chip>
-          ))}
-        </div>
-      </Group>
+          <Group title="動態意象" footer={h.motionWord ? `「${h.motionWord}」：${MOTION_LABELS[motionKindOf(h.motionWord)]}` : "這一句靜止（只有進出場）"}>
+            <div className="flex flex-wrap gap-2">
+              <Chip on={motionMode === "auto"} onClick={() => actions.motion(null)} testId="motion-chip">
+                自動
+              </Chip>
+              <Chip on={motionMode === "none"} onClick={() => actions.motion("")} testId="motion-chip">
+                不要動態
+              </Chip>
+              {candidates.map((w) => (
+                <Chip key={w} on={motionMode === w} onClick={() => actions.motion(w)} testId="motion-chip" title={MOTION_LABELS[motionKindOf(w)]}>
+                  {w}
+                  <span className="text-[12px] opacity-70">{MOTION_LABELS[motionKindOf(w)]}</span>
+                </Chip>
+              ))}
+            </div>
+          </Group>
 
-      <Group title="進場與出場">
-        <label className="flex items-center justify-between gap-3 text-[15px] leading-5 lg:text-[13px]">
-          <span className="shrink-0 text-label-2">進場</span>
-          <Select value={own?.edit?.enter ?? "auto"} onChange={(e) => actions.enter(e.target.value as TypeEnterId)} className="w-44" aria-label="進場" size="lg">
-            {TYPE_ENTER_IDS.map((id) => (
-              <option key={id} value={id}>
-                {ENTERS[id]}
-              </option>
-            ))}
-          </Select>
-        </label>
-        <label className="flex items-center justify-between gap-3 text-[15px] leading-5 lg:text-[13px]">
-          <span className="shrink-0 text-label-2">出場</span>
-          <Select value={own?.edit?.exit ?? "auto"} onChange={(e) => actions.exit(e.target.value as TypeExitId)} className="w-44" aria-label="出場" size="lg">
-            {TYPE_EXIT_IDS.map((id) => (
-              <option key={id} value={id}>
-                {EXITS[id]}
-              </option>
-            ))}
-          </Select>
-        </label>
-      </Group>
+          <Group title="進場與出場">
+            <label className="flex items-center justify-between gap-3 text-[15px] leading-5 lg:text-[13px]">
+              <span className="shrink-0 text-label-2">進場</span>
+              <Select value={own?.edit?.enter ?? "auto"} onChange={(e) => actions.enter(e.target.value as TypeEnterId)} className="w-44" aria-label="進場" size="lg">
+                {TYPE_ENTER_IDS.map((id) => (
+                  <option key={id} value={id}>
+                    {ENTERS[id]}
+                  </option>
+                ))}
+              </Select>
+            </label>
+            <label className="flex items-center justify-between gap-3 text-[15px] leading-5 lg:text-[13px]">
+              <span className="shrink-0 text-label-2">出場</span>
+              <Select value={own?.edit?.exit ?? "auto"} onChange={(e) => actions.exit(e.target.value as TypeExitId)} className="w-44" aria-label="出場" size="lg">
+                {TYPE_EXIT_IDS.map((id) => (
+                  <option key={id} value={id}>
+                    {EXITS[id]}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          </Group>
+        </>
+      )}
 
       <Group title="位置、大小與角度" footer="電腦上可以直接拖曳預覽移動這一句。">
         <div className="flex items-center gap-4">
@@ -513,16 +546,18 @@ export function LinePanel({
         <Slider touch label="角度" value={h.rotate} min={-30} max={30} step={0.5} onChange={(v) => actions.rotate(v, false)} format={(v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}°`} resetValue={0} onReset={() => actions.rotate(0, true)} />
       </Group>
 
-      <Group title="顏色" footer={COLOR_ROLES[h.color].description}>
-        <SegmentedControl<TypeColorRole | "auto">
-          touch
-          label="顏色"
-          value={h.color}
-          onChange={actions.color}
-          options={(["auto", ...TYPE_COLOR_ROLES] as const).map((id) => ({ value: id, label: COLOR_ROLES[id].label }))}
-          fullWidth
-        />
-      </Group>
+      {!poster && (
+        <Group title="顏色" footer={COLOR_ROLES[h.color].description}>
+          <SegmentedControl<TypeColorRole | "auto">
+            touch
+            label="顏色"
+            value={h.color}
+            onChange={actions.color}
+            options={(["auto", ...TYPE_COLOR_ROLES] as const).map((id) => ({ value: id, label: COLOR_ROLES[id].label }))}
+            fullWidth
+          />
+        </Group>
+      )}
     </div>
   );
 }
@@ -536,7 +571,8 @@ export interface LineRow {
   id: string;
   text: string;
   start: number | null;
-  recipe: TypeRecipeId;
+  /** the 構圖's name (on a poster, the layout's) */
+  layout: string;
   locked: boolean;
   edited: boolean;
   section: string | null;
@@ -562,7 +598,7 @@ export function LineList({ rows, selected, onSelect }: { rows: readonly LineRow[
               <span className="w-10 shrink-0 text-[12px] leading-4 text-label-2 tabular-nums">{r.start != null ? formatTimeShort(r.start) : "—"}</span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[15px] leading-5 text-label lg:text-[13px] lg:leading-[18px]">{r.text}</span>
-                <span className="block truncate text-[12px] leading-4 text-label-2">{RECIPES[r.recipe].label}</span>
+                <span className="block truncate text-[12px] leading-4 text-label-2">{r.layout}</span>
               </span>
               {r.edited && <span className="size-1.5 shrink-0 rounded-full bg-tint" aria-label="已調整" />}
               {r.locked && <LockSimpleIcon size={14} className="shrink-0 text-label-2" aria-label="已鎖定" />}

@@ -74,6 +74,28 @@ export function patchSection(plan: DesignPlan, index: number, patch: SectionPatc
   return { ...plan, sections };
 }
 
+/**
+ * What another window changed in this song's plan and saved itself: the type system (the 排版 editor) and
+ * the poster (the design overview). The rest of `plan` stays, so section edits made here, saved or not,
+ * survive. The same plan object when nothing changed.
+ */
+export function adoptShared(plan: DesignPlan, from: Pick<DesignPlan, "typeSystem" | "poster">): DesignPlan {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const type = !same(plan.typeSystem, from.typeSystem);
+  const poster = !same(plan.poster, from.poster);
+  if (!type && !poster) return plan;
+  const next: DesignPlan = { ...plan };
+  if (type) {
+    if (from.typeSystem) next.typeSystem = from.typeSystem;
+    else delete next.typeSystem;
+  }
+  if (poster) {
+    if (from.poster) next.poster = from.poster;
+    else delete next.poster;
+  }
+  return next;
+}
+
 /** Scenes that fill the bank after the song's own scenes, most useful first. */
 const BANK_FILL: SceneId[] = ["motif", "gradient", "nebula", "particles", "waves", "bokeh", "rain", "ink", "shards", "grid", "tunnel"];
 

@@ -4,6 +4,7 @@
 // (src/lib/stage/media/background.ts); this file only describes it to the operator.
 
 import { isAiStill } from "@/lib/ai-background";
+import { activePoster } from "@/lib/poster/view";
 import { backgroundsCanShow } from "@/lib/stage/media/background";
 import { activeProgram } from "@/lib/stage/program/model";
 import { projectSafety } from "@/lib/stage/safety";
@@ -21,17 +22,19 @@ const pieceIsOn = (project: Gated | null | undefined) => !!activeProgram(project
 
 /**
  * Whether the stage, the preview and the export can show stills for this song: only through the LED
- * safety pass with its flash limiter, and not behind a 雕塑畫面. The stage's own checks, so the operator
+ * safety pass with its flash limiter, and not behind a 雕塑畫面 or a 音樂祭看板. The stage's own checks, so the operator
  * is told exactly what the projection does.
  */
 export function stillsCanShow(project: Gated | null | undefined): boolean {
   return stillsGate(project) === "open";
 }
 
-/** Why the stills cannot show right now: LED safety off, only its flash limiter off, or a 雕塑畫面 in front. */
-export function stillsGate(project: Gated | null | undefined): "open" | "safety-off" | "flash-off" | "piece" {
+/** Why the stills cannot show right now: LED safety off, only its flash limiter off, a 音樂祭看板 on the wall, or a 雕塑畫面 in front. */
+export function stillsGate(project: Gated | null | undefined): "open" | "safety-off" | "flash-off" | "poster" | "piece" {
   const safety = projectSafety(project);
   if (!backgroundsCanShow(safety)) return safety.on ? "flash-off" : "safety-off";
+  // (the poster lies over the piece, too: it is the reason to give first)
+  if (activePoster(project?.plan)) return "poster";
   return pieceIsOn(project) ? "piece" : "open";
 }
 
@@ -39,6 +42,7 @@ export function stillsGate(project: Gated | null | undefined): "open" | "safety-
 export function stillsGateNote(project: Gated | null | undefined): { note: string; until: string } | null {
   const gate = stillsGate(project);
   if (gate === "open") return null;
+  if (gate === "poster") return { note: "這首歌正在用音樂祭看板，AI 背景圖不會出現在舞台、預覽與匯出影片。", until: "畫面風格切回電影感後才會顯示。" };
   if (gate === "piece") return { note: "這首歌正在用雕塑畫面，AI 背景圖不會出現在舞台、預覽與匯出影片。", until: "換掉雕塑畫面後才會顯示。" };
   return { note: "LED 安全模式或閃爍限制關閉時，AI 背景圖不會出現在舞台、預覽與匯出影片。", until: "重新開啟 LED 安全模式與閃爍限制後才會顯示。" };
 }
@@ -51,6 +55,7 @@ export function stillsTileSub(project: Gated & Pick<Project, "assets">): string 
   const gate = stillsGate(project);
   if (gate === "safety-off") return "LED 安全關閉時不顯示";
   if (gate === "flash-off") return "閃爍限制關閉時不顯示";
+  if (gate === "poster") return "音樂祭看板開著時不顯示";
   if (gate === "piece") return "雕塑畫面開著時不顯示";
   const on = aiStills(project.assets).filter((a) => a.stageOff !== true).length;
   return on > 0 ? `已開啟・${on} 張` : "已關閉";
