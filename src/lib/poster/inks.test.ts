@@ -39,20 +39,14 @@ describe("ink sets", () => {
   it("no ground, ink, paper or accent is a saturated red", () => {
     for (const { at, p } of PAIRS) for (const c of LARGE) expect(saturatedRed(p[c]), `${at}.${c} ${p[c]}`).toBe(false);
   });
-  // its own comment says no ink here is one: #ff4b2b has 0.91 of its light in red, and the dots cover up to half of the picture
-  it.fails("BUG sky.loud.dark #ff4b2b: the picture's dots are not a saturated red either", () => {
+  it("nor are the picture's dots", () => {
     expect(PAIRS.filter(({ p }) => saturatedRed(p.dark)).map(({ at, p }) => `${at} ${p.dark}`)).toEqual([]);
   });
 
   /** Too close to the rule: red over 0.79 of the light, unless the colour is far too dark to flash (the rule asks for 20 here). */
   const close = (hex: string) => redShare(hex) >= 0.79 && redLight(hex) > 15;
-  const CLOSE = ["concrete.rise.accent", "blush.calm.ink", "blush.rise.ink", "show.rise.ink"];
-  it("and none comes close to one (red under 0.79 of its light, or hardly any light at all), but for the four below", () => {
-    for (const { at, p } of PAIRS) for (const c of LARGE) if (!CLOSE.includes(`${at}.${c}`)) expect(close(p[c]), `${at}.${c} ${p[c]} ${redShare(p[c]).toFixed(3)}`).toBe(false);
-  });
-  // concrete.rise.accent #ff7a4a is at 0.792; the wine reds #4a0612 and #4a0610 are 0.9 red and kept out only by their darkness, 19.4 and 19.7 of the 20 allowed
-  it.fails("BUG margin: concrete.rise.accent and the wine reds of blush and show keep the same distance", () => {
-    expect(PAIRS.flatMap(({ at, p }) => LARGE.filter((c) => close(p[c])).map((c) => `${at}.${c} ${p[c]}`))).toEqual([]);
+  it("and none comes close to one (red under 0.79 of its light, or hardly any light at all)", () => {
+    for (const { at, p } of PAIRS) for (const c of LARGE) expect(close(p[c]), `${at}.${c} ${p[c]} ${redShare(p[c]).toFixed(3)}`).toBe(false);
   });
 
   it("saturatedRed knows one", () => {
@@ -74,25 +68,21 @@ describe("ink sets", () => {
 
   // 標籤貼紙 prints its words on labels of the accent and of the picture's paper, in the ink or the ground's colour
   const onLabel = (p: Pair, c: "accent" | "light") => Math.max(contrast(p[c], p.ground), contrast(p[c], p.ink));
-  const PALE = ["cobalt.calm", "concrete.calm", "show.rise", "show.loud", "peach.flip"];
-  it("labels: the ink or the ground's colour reads on the accent (4.5 : 1), and on the picture's paper but for the five below", () => {
+  it("labels: the ink or the ground's colour reads on the accent (4.5 : 1), and on the picture's paper in all sets but the grey one", () => {
     for (const { at, p } of PAIRS) {
       expect(onLabel(p, "accent"), `${at}.accent ${p.accent}`).toBeGreaterThanOrEqual(4.5);
-      if (!PALE.includes(at)) expect(onLabel(p, "light"), `${at}.light ${p.light}`).toBeGreaterThanOrEqual(4.5);
+      // (concrete.calm: grey on grey; the layout leaves a paper out that neither reads on)
+      if (at !== "concrete.calm") expect(onLabel(p, "light"), `${at}.light ${p.light}`).toBeGreaterThanOrEqual(4.5);
     }
   });
-  // cobalt.calm 4.15, concrete.calm 3.03, show.rise 3.61, show.loud 4.41, peach.flip 4.05
-  it.fails("BUG labels: words read on a label in the picture's paper colour in every set", () => {
-    expect(PAIRS.filter(({ p }) => onLabel(p, "light") < 4.5).map(({ at, p }) => `${at} ${p.light} ${onLabel(p, "light").toFixed(2)}`)).toEqual([]);
-  });
 
-  // 秀場招牌 stripes its ground with the same colour at 0.8 (shader.ts), under the words
-  const deep = (hex: string) => `#${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.8).toString(16).padStart(2, "0")).join("")}`;
-  it("the words nearly read on 秀場招牌's darker stripes too (4.2 : 1 in every set)", () => {
-    for (const { at, p } of PAIRS) expect(contrast(p.ink, deep(p.ground)), at).toBeGreaterThanOrEqual(4.2);
-  });
-  // magenta.loud 4.22, moss.loud 4.42, blush.loud 4.45, teal.flip 4.45: dark words on a ground that gets darker
-  it.fails("BUG showtime stripes: 4.5 : 1 on them as on the ground", () => {
-    expect(PAIRS.filter(({ p }) => contrast(p.ink, deep(p.ground)) < 4.5).map(({ at }) => at)).toEqual([]);
+  // 秀場招牌 stripes its ground under the words: deeper under light ones, paler under dark ones (shader.ts)
+  const lum = (hex: string) => linear(hex).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const stripe = (p: Pair) => {
+    const to = lum(p.ink) > lum(p.ground) ? (v: number) => v * 0.8 : (v: number) => v + (255 - v) * 0.24;
+    return `#${[1, 3, 5].map((i) => Math.round(to(parseInt(p.ground.slice(i, i + 2), 16))).toString(16).padStart(2, "0")).join("")}`;
+  };
+  it("the words read on 秀場招牌's stripes as on the ground (4.5 : 1)", () => {
+    for (const { at, p } of PAIRS) expect(contrast(p.ink, stripe(p)), at).toBeGreaterThanOrEqual(4.5);
   });
 });

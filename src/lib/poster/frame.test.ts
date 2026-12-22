@@ -7,7 +7,7 @@ import type { RGB } from "../stage/color";
 import { LIBRARY_IDS } from "../stage/sculpture/library";
 import { beatPhaseAt, lineIndexAt, sectionIndexAt } from "../timeline";
 import type { LyricLine, Project } from "../types";
-import { posterFrame, PRINT_FPS, printedModel, WIPE_SECONDS, type PosterDraw } from "./frame";
+import { posterFrame, PRINT_FPS, printedModel, WIPE_SECONDS, type PosterDraw, posterRoom } from "./frame";
 import { INK_SET_IDS } from "./inks";
 import { POSTER_STYLES, type Poster } from "./spec";
 import { posterProject, posterViewOf } from "./view";
@@ -44,7 +44,7 @@ describe("posterFrame", () => {
           const f = frameAt(p, t)!;
           const at = `${style} ${s.key} ${t}`;
           if (!f) throw new Error(`no frame: ${at}`);
-          const numbers = [...f.ground, ...f.from, ...f.ink, ...f.light, ...f.dark, ...f.accent, ...f.shape, ...f.vary, ...f.zone, f.wipe, f.coarse, f.open, f.songProgress, f.beat];
+          const numbers = [...f.ground, ...f.from, ...f.ink, ...f.light, ...f.dark, ...f.accent, ...f.shape, ...f.vary, f.wipe, f.coarse, f.open, f.songProgress, f.beat];
           // (one check a frame: half a million expects would take a minute)
           if (!numbers.every((x) => x >= 0 && x <= 1)) throw new Error(`out of range: ${at} ${JSON.stringify(f)}`);
           const ticks = f.time * PRINT_FPS;
@@ -103,10 +103,16 @@ describe("posterFrame", () => {
     for (let t = 0; t < T; t += 0.5) {
       const f = frameAt(p, t)!;
       if (f.words) sides.add(f.side);
-      if (f.side < 0) expect(f.zone[2]).toBeLessThanOrEqual(0.5);
-      if (f.side > 0) expect(f.zone[0]).toBeGreaterThanOrEqual(0.5);
-      expect(f.zone[0]).toBeLessThan(f.zone[2]);
-      expect(f.zone[1]).toBeLessThan(f.zone[3]);
+      // beside each other on a wide wall, over each other on a tall one: the picture's room and the words' never meet
+      for (const aspect of [32 / 9, 16 / 9, 4 / 3, 9 / 16]) {
+        const { words, free } = posterRoom(f.side, aspect);
+        for (const r of [words, free]) {
+          expect(r[0]).toBeLessThan(r[2]);
+          expect(r[1]).toBeLessThan(r[3]);
+        }
+        if (f.side === 0) expect(free).toEqual([0, 0, 1, 1]);
+        else expect(Math.min(words[2], free[2]) <= Math.max(words[0], free[0]) + 0.001 || Math.min(words[3], free[3]) <= Math.max(words[1], free[1]) + 0.001).toBe(true);
+      }
     }
     expect(sides.has(-1) || sides.has(1)).toBe(true);
     const alone = frameAt(shown([], { style: "print" }), 43)!;

@@ -1,7 +1,6 @@
 // 音樂祭看板 (round 43): the poster layouts, held to what a wall needs — every sung word there once, inside
 // the safe area, rows apart, letters near their own shape, words whole — for every style, every line of the
-// audit songs, three canvases and three safe areas. `it.fails` marks what does not hold yet: the line above
-// each says what goes wrong, and the test turns red when it is fixed (then drop the `.fails`).
+// audit songs, three canvases and three safe areas.
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { POSTER_STYLES, type Poster, type PosterStyle } from "../poster/spec";
@@ -176,13 +175,11 @@ describe("composePosterLine: every line of the audit songs on every style", () =
     expect(lean.score, lean.at).toBeLessThanOrEqual(0.015);
   });
 
-  // layStrip never asks whether its rows fit the field's height, and centres them on it: three rows of 0.15 of the
-  // reference with their leading are 0.58 high in a field of 0.33–0.43, so a strip that hangs from the top starts above the safe area
-  it.fails("BUG strip: a line of two or three rows stays inside the safe area", () => {
+  it("strip: a line of two or three rows stays inside the safe area", () => {
     const w = worst(strips(), (m) => outside(m));
     expect(w.score, w.at).toBeLessThanOrEqual(0.0005);
   });
-  it.fails("BUG strip: … or at least on the wall (the first row of 「So the wind wouldn't take me when you left」 is cut by the top edge)", () => {
+  it("strip: … with even margins too (「So the wind wouldn't take me when you left」 was cut by the top edge)", () => {
     const w = worst(
       strips().filter((m) => m.canvas.safe === EVEN && m.canvas.width === 1920),
       (m) => outside(m) - 0.05,
@@ -207,9 +204,7 @@ describe("composePosterLine: every line of the audit songs on every style", () =
     expect(w.score, w.at).toBeLessThanOrEqual(0.001);
   });
 
-  // the labels' step down (0.97 of a label) ignores the lean: a wide label's end hangs up to 0.45 of a letter over the one before,
-  // and the painter lays a later label over an earlier one like paper
-  it.fails("BUG labels: a later label never covers the letters of an earlier one (a tenth of their height at most)", () => {
+  it("labels: a later label never covers the letters of an earlier one (a tenth of their height at most)", () => {
     const w = worst(labels(), covered);
     expect(w.score, w.at).toBeLessThanOrEqual(0.1);
   });
@@ -227,16 +222,14 @@ describe("composePosterLine: every line of the audit songs on every style", () =
     );
     expect(w.score, w.at).toBeLessThanOrEqual(1 + 1e-6);
   });
-  // layLabels squeezes a row to the field whatever it costs and never uses STRETCH: at most four labels, each as tall as its share
-  it.fails("BUG labels: on a portrait wall letters are squeezed to a third of their width", () => {
+  it("labels: on a portrait wall letters are squeezed no further than rows are", () => {
     const w = worst(
       labels().filter((m) => m.canvas.height > m.canvas.width),
       (m) => Math.max(...letters(m.comp).map((g) => 1 / (g.sx ?? 1))),
     );
     expect(w.score, w.at).toBeLessThanOrEqual(1.85 + 1e-6);
   });
-  // …and the least width of a label (0.34 of the field) pulls a short one flat on a very wide wall
-  it.fails("BUG labels: on a 32:9 wall a short label is pulled 1.86 times wider than drawn", () => {
+  it("labels: on a 32:9 wall a short label is pulled no wider than rows are", () => {
     const w = worst(
       labels().filter((m) => m.canvas.width === 3840),
       (m) => Math.max(...letters(m.comp).map((g) => g.sx ?? 1)),
@@ -250,8 +243,7 @@ describe("composePosterLine: every line of the audit songs on every style", () =
     expect(-w.score, w.at).toBeGreaterThanOrEqual(0.04);
     for (const m of short) expect(m.comp.minReadable).toBeCloseTo(Math.min(...letters(m.comp).map((g) => g.h)), 5);
   });
-  // the giant character's cell is placed by the canvas, not by the safe area: with margins this wide the column beside it is all but gone
-  it.fails("BUG giant: with the widest margins allowed (0.3) the line beside the giant character is still 2 % of the short side", () => {
+  it("giant: with the widest margins allowed (0.3) the line is still 2 % of the short side", () => {
     const giants = sheets(SONGS, [WIDEST], ["monolith"]).filter((m) => m.comp.recipe === "giant-word" && [...m.line.text].length <= 24);
     const w = worst(giants, (m) => -Math.min(...letters(m.comp).map((g) => g.h)) / m.frame.short);
     expect(-w.score, w.at).toBeGreaterThanOrEqual(0.02);
@@ -265,11 +257,10 @@ describe("composePosterLine: every line of the audit songs on every style", () =
   it("a row never starts with 的, 了 or 著 (rows that fill, columns, the giant character)", () => {
     expect(leaning(others())).toEqual([]);
   });
-  // breakCost asks 5 for a row that starts on a particle; times 0.42 that is less than what one uneven row costs
-  it.fails("BUG rows: 「夜色慢慢落在城市｜的邊緣」 in labels and strips", () => {
+  it("… nor in labels and strips (「夜色慢慢落在城市｜的邊緣」)", () => {
     expect(leaning([...labels(), ...strips()])).toEqual([]);
   });
-  it.fails("BUG rows: 「你聽見｜了嗎？」, on every layout", () => {
+  it("… nor when the line is short (「你聽見｜了嗎？」), on every layout", () => {
     const lines = timed(["你聽見了嗎？"]);
     const list = POSTER_STYLES.flatMap((style) => posterTable(PLAN, lines, DEMO_DURATION, posterOf(style)).lines.map((look) => make(style, lines, 0, look!, SIZES[0], EVEN)));
     expect(leaning(list)).toEqual([]);
@@ -338,8 +329,7 @@ describe("composePosterLine: accent, translation, mixed scripts", () => {
     expect(marked.length).toBeGreaterThan(10);
     for (const m of marked) expect(misfit(m, "cjk"), m.at).toBeLessThanOrEqual(0.005);
   });
-  // the block is drawn around glyphBox, the em box; a Latin capital stands 0.06 of a row higher
-  it.fails("BUG accent block: it hangs too low behind a Latin word (its capitals stick out at the top)", () => {
+  it("and a Latin word's capitals, which stand higher", () => {
     const marked = sheets(SONGS, [EVEN], ["print", "billboard", "collage"], ["blush"]);
     const w = worst(marked, (m) => misfit(m, "latin"));
     expect(w.score, w.at).toBeLessThanOrEqual(0.005);
@@ -366,14 +356,12 @@ describe("composePosterLine: accent, translation, mixed scripts", () => {
     );
     expect(w.score, w.at).toBeLessThanOrEqual(0.0005);
   });
-  // translationRow is given the width of the whole safe area, but starts at the words' left edge
-  it.fails("BUG translation: beside words on the right half it runs out of the safe area (「把心跳交給這個晚上」, monolith: off the wall)", () => {
+  it("… and under words on the right half, however long it is", () => {
     const w = worst(second(), (m) => outside(m, (p) => p.role === "translation"));
     expect(w.score, w.at).toBeLessThanOrEqual(0.0005);
   });
 
-  // layColumns gives a Latin word one cell of a column, whatever its length, and draws it upright and unsqueezed
-  it.fails("BUG columns: a Latin word in an upright line keeps to its column (「在 California 的海邊等你回來」)", () => {
+  it("a Latin word in an upright line lies along its column (「在 California 的海邊等你回來」)", () => {
     const m = make("concrete", timed(["在 California 的海邊等你回來"]), 0, sheetOf("concrete", { layout: "columns", side: 0 }), SIZES[0], EVEN);
     expect(m.comp.orientation).toBe("v");
     const gs = letters(m.comp).map((g) => (g.font === "latin" ? { ...g, w: Math.max(g.w, approxMeasure(g.ch, "latin", 900) * g.size * (g.sx ?? 1)) } : g));
@@ -526,7 +514,7 @@ describe("posterEdges: how the rows move", () => {
     expect(changes).toBeGreaterThan(100);
   });
 
-  it("a short line, a quiet sheet, an unknown beat or one row alone: nothing moves", () => {
+  it("a short line, a quiet sheet or one row alone: nothing moves", () => {
     const still = (comp: Composition, known = true, span = 8) => {
       for (let since = 0; since <= span; since += 0.05) {
         const n = since / 0.5;
@@ -536,11 +524,22 @@ describe("posterEdges: how the rows move", () => {
     };
     still(rows("print", 1), true, 2);
     still(rows("print", 0));
-    still(rows("print", 1), false);
     still(rows("print", 1, "走"));
+    still(rows("print", 1, "走"), false);
     // sheets without rows have nothing to warp
     const label = make("labels", timed(["我們把名字寫進風裡面"]), 0, sheetOf("labels"), SIZES[0], EVEN).comp;
     expect(posterEdges(label, { since: 1, t: 1, beat: { phase: 0, index: 2, known: true } })).toBeNull();
+  });
+
+  it("a song without a beat grid moves too, on a plain clock of its own", () => {
+    const comp = rows("print", 1);
+    const at = (since: number) => posterEdges(comp, { since, t: 40 + since, beat: { phase: 0, index: 0, known: false }, left: 20 })!.shown.join();
+    const seen = Array.from({ length: 80 }, (_, k) => at(k / 10));
+    expect(seen[5]).toBe(at(0));
+    expect(new Set(seen).size).toBeGreaterThanOrEqual(3);
+    // never twice within a second
+    const cuts = seen.flatMap((v, k) => (k && v !== seen[k - 1] ? [k / 10] : []));
+    cuts.forEach((c, k) => expect(k ? c - cuts[k - 1] : c).toBeGreaterThanOrEqual(1));
   });
 
   it("the wave runs along the inner edges only, and never lets two rows touch", () => {

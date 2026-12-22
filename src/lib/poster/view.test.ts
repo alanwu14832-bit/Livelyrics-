@@ -143,11 +143,13 @@ describe("posterProject", () => {
     }
   });
 
-  it("the character is the poster's, else the first Han character of the title, else none", () => {
+  it("the character is the poster's, else the first Han character of the title, else its first letter as a capital", () => {
     const glyph = (g: string, title: string) => posterViewOf(posterProject(project({ ...PRINT, glyph: g }, (p) => (p.meta.title = title))).plan)!.glyph;
     expect(glyph("風", "示範之歌")).toBe("風");
     expect(glyph("", "The 夜 Song")).toBe("夜");
-    expect(glyph("", "River Stones")).toBe("");
+    expect(glyph("", "River Stones")).toBe("R");
+    expect(glyph("", "«ánimo»")).toBe("Á");
+    expect(glyph("", "…")).toBe("");
   });
 
   it("what is printed: a library model by its id, nothing when asked for nothing or the song has no model", () => {
