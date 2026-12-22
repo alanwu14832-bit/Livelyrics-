@@ -29,7 +29,7 @@ import {
   SAFETY_PRESENT_UNIFORMS,
 } from "../scenes/safety";
 import { TYPE_FRAGMENT, TYPE_TARGETS, TYPE_UNIFORMS } from "../scenes/type";
-import { FINISH_BLUR_FRAGMENT, FINISH_BLUR_UNIFORMS, FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DOWN_FRAGMENT, FINISH_DOWN_UNIFORMS } from "../scenes/finish";
+import { FINISH_BLUR_FRAGMENT, FINISH_BLUR_UNIFORMS, FINISH_CENTER_FRAGMENT, FINISH_CENTER_UNIFORMS, FINISH_SHAFT_FRAGMENT, FINISH_SHAFT_UNIFORMS, FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DOWN_FRAGMENT, FINISH_DOWN_UNIFORMS } from "../scenes/finish";
 import type { FinishDraw } from "../finish";
 import { UNIFORM_NAMES, buildFragmentWithHeader, buildSceneFragment, buildVertex } from "../scenes/common";
 import { SCENE_SHADERS } from "../scenes";
@@ -258,7 +258,7 @@ interface PendingRead {
 }
 
 const SAFETY_PROGRAMS = ["safety-lowpass", "safety-present", "safety-down1", "safety-down2"] as const;
-const FINISH_PROGRAMS = ["finish-down", "finish-blur", "finish-compose"] as const;
+const FINISH_PROGRAMS = ["finish-down", "finish-blur", "finish-center", "finish-shaft", "finish-compose"] as const;
 /** The glow is blurred at a quarter of the frame, the mist at a sixteenth. */
 const FINISH_GLOW_DIV = 4;
 const FINISH_MIST_DIV = 16;
@@ -321,7 +321,7 @@ export class StageRenderer {
    */
   private targets: Array<Target | null> = [null, null, null, null, null, null, null, null, null, null, null];
   /** 後製: the small targets the spread light is blurred in (two a quarter of the frame, two a sixteenth) */
-  private finishTargets: Array<Target | null> = [null, null, null, null];
+  private finishTargets: Array<Target | null> = [null, null, null, null, null, null];
   private typeTex: WebGLTexture | null = null;
   /** 1 × 1 transparent texture bound as a program's type mask when no lyric is on screen */
   private emptyTex: WebGLTexture | null = null;
@@ -416,7 +416,7 @@ export class StageRenderer {
     this.lost = true;
     this.programs.clear();
     this.targets = [null, null, null, null, null, null, null, null, null, null, null];
-    this.finishTargets = [null, null, null, null];
+    this.finishTargets = [null, null, null, null, null, null];
     this.typeTex = null;
     this.emptyTex = null;
     this.typeTexState = { source: null, version: Number.NaN, w: 0, h: 0 };
@@ -552,6 +552,8 @@ export class StageRenderer {
     const src: Record<(typeof FINISH_PROGRAMS)[number], [string, readonly string[]]> = {
       "finish-down": [FINISH_DOWN_FRAGMENT, FINISH_DOWN_UNIFORMS],
       "finish-blur": [FINISH_BLUR_FRAGMENT, FINISH_BLUR_UNIFORMS],
+      "finish-center": [FINISH_CENTER_FRAGMENT, FINISH_CENTER_UNIFORMS],
+      "finish-shaft": [FINISH_SHAFT_FRAGMENT, FINISH_SHAFT_UNIFORMS],
       "finish-compose": [FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS],
     };
     const [frag, names] = src[key];
@@ -936,10 +938,11 @@ export class StageRenderer {
   }
 
   /** 後製: a small target at its size for the current frame (reallocated when the frame's size changes). */
-  private finishTarget(i: 0 | 1 | 2 | 3): Target | null {
-    const div = i < 2 ? FINISH_GLOW_DIV : FINISH_MIST_DIV;
-    const w = Math.max(2, Math.ceil(this.width / div));
-    const h = Math.max(2, Math.ceil(this.height / div));
+  private finishTarget(i: 0 | 1 | 2 | 3 | 4 | 5): Target | null {
+    // 0, 1 and 4: a quarter of the frame; 2 and 3: a sixteenth; 5: the light's centre (2 × 1)
+    const div = i < 2 || i === 4 ? FINISH_GLOW_DIV : FINISH_MIST_DIV;
+    const w = i === 5 ? 2 : Math.max(2, Math.ceil(this.width / div));
+    const h = i === 5 ? 1 : Math.max(2, Math.ceil(this.height / div));
     const existing = this.finishTargets[i];
     if (existing && existing.w === w && existing.h === h) return existing;
     if (existing) this.deleteTarget(existing);
@@ -951,7 +954,7 @@ export class StageRenderer {
   private freeTargets() {
     for (const t of this.targets) if (t) this.deleteTarget(t);
     for (const t of this.finishTargets) if (t) this.deleteTarget(t);
-    this.finishTargets = [null, null, null, null];
+    this.finishTargets = [null, null, null, null, null, null];
     this.targets = [null, null, null, null, null, null, null, null, null, null, null];
     this.feedbackValid = [false, false];
   }
@@ -1161,23 +1164,27 @@ export class StageRenderer {
     return true;
   }
 
-  /** 後製: the three passes and the four small targets, or null while any of them is missing. */
-  private finishPasses(): { down: ProgramEntry; blur: ProgramEntry; compose: ProgramEntry; small: [Target, Target, Target, Target] } | null {
+  /** 後製: the passes and the small targets, or null while any of them is missing. */
+  private finishPasses(): { down: ProgramEntry; blur: ProgramEntry; center: ProgramEntry; shaft: ProgramEntry; compose: ProgramEntry; small: [Target, Target, Target, Target, Target, Target] } | null {
     const down = this.finishProgram("finish-down");
     const blur = this.finishProgram("finish-blur");
     const compose = this.finishProgram("finish-compose");
-    if (!down?.program || !blur?.program || !compose?.program) return null;
+    const center = this.finishProgram("finish-center");
+    const shaft = this.finishProgram("finish-shaft");
+    if (!down?.program || !blur?.program || !compose?.program || !center?.program || !shaft?.program) return null;
     const a = this.finishTarget(0);
     const b = this.finishTarget(1);
     const c = this.finishTarget(2);
     const d = this.finishTarget(3);
-    return a && b && c && d ? { down, blur, compose, small: [a, b, c, d] } : null;
+    const e = this.finishTarget(4);
+    const m = this.finishTarget(5);
+    return a && b && c && d && e && m ? { down, blur, center, shaft, compose, small: [a, b, c, d, e, m] } : null;
   }
 
   /** 後製: `picture` + its spread light, graded, into `dest` (null = the screen). See src/lib/stage/scenes/finish.ts. */
   private drawFinish(p: NonNullable<ReturnType<StageRenderer["finishPasses"]>>, picture: Target, f: FinishDraw, dest: Target | null) {
     const gl = this.gl;
-    const [qa, qb, sa, sb] = p.small;
+    const [qa, qb, sa, sb, qs, mid] = p.small;
     gl.activeTexture(gl.TEXTURE1);
     const pass = (entry: ProgramEntry, src: Target, dst: Target, set: (L: Map<string, WebGLUniformLocation | null>) => void) => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
@@ -1212,12 +1219,30 @@ export class StageRenderer {
         blur(b, a, 0, 1 / a.h);
       }
     };
-    // the glow: the picture's light at a quarter of the frame
-    down(picture, qa, 1);
-    soften(qa, qb);
+    // the light at a quarter of the frame, kept sharp for the shafts (qs)
+    down(picture, qs, 1);
+    // the glow: that light, blurred
+    blur(qs, qb, 1 / qs.w, 0);
+    blur(qb, qa, 0, 1 / qs.h);
+    blur(qa, qb, 1 / qa.w, 0);
+    blur(qb, qa, 0, 1 / qa.h);
     // the mist: that glow again at a sixteenth
     down(qa, sa, 0);
     soften(sa, sb);
+    // the shafts (round 40): where the light gathers, then the walk toward it, then the grain taken out
+    pass(p.center, sa, mid, (L) => {
+      const ud = L.get("uDst");
+      if (ud) gl.uniform2f(ud, this.width / Math.max(1, this.height), 1);
+    });
+    pass(p.shaft, qs, qb, (L) => {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, mid.tex);
+      const uc = L.get("uCenterTex");
+      if (uc) gl.uniform1i(uc, 2);
+      gl.activeTexture(gl.TEXTURE1);
+    });
+    blur(qb, qs, 1 / qb.w, 0);
+    blur(qs, qb, 0, 1 / qb.h);
     // compose
     gl.bindFramebuffer(gl.FRAMEBUFFER, dest ? dest.fbo : null);
     gl.viewport(0, 0, this.width, this.height);
@@ -1235,12 +1260,15 @@ export class StageRenderer {
     gl.bindTexture(gl.TEXTURE_2D, qa.tex);
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, sa.tex);
-    for (const [name, unit] of [["uSrc", 1], ["uGlowTex", 2], ["uMistTex", 3]] as const) {
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, qb.tex);
+    for (const [name, unit] of [["uSrc", 1], ["uGlowTex", 2], ["uMistTex", 3], ["uShaftTex", 4]] as const) {
       const l = L.get(name);
       if (l) gl.uniform1i(l, unit);
     }
     f1("uGlow", f.glow);
     f1("uMist", f.mist);
+    f1("uShaft", f.shaft);
     f1("uGrade", f.grade);
     const ut = L.get("uTint");
     if (ut) gl.uniform3f(ut, f.tint[0], f.tint[1], f.tint[2]);
@@ -1250,7 +1278,7 @@ export class StageRenderer {
     if (ub) gl.uniform4f(ub, f.lyricBox[0], f.lyricBox[1], f.lyricBox[2], f.lyricBox[3]);
     f1("uBoxAmt", f.lyricAmount);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    for (const unit of [gl.TEXTURE3, gl.TEXTURE2, gl.TEXTURE1]) {
+    for (const unit of [gl.TEXTURE4, gl.TEXTURE3, gl.TEXTURE2, gl.TEXTURE1]) {
       gl.activeTexture(unit);
       gl.bindTexture(gl.TEXTURE_2D, null);
     }

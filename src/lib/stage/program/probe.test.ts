@@ -133,7 +133,7 @@ describe("the luminance probe", () => {
     expect(odd.warnings[0]).toMatch(/無法評估/);
   });
 
-  it("the audit's instrumental white-out is the thing the pillars fix removes: every form, every state, stays under the cap", { timeout: 90_000 }, () => {
+  it("the audit's instrumental white-out is the thing the pillars fix removes: every form, every state, stays under the cap", { timeout: 300_000 }, () => {
     for (const form of FORM_IDS) {
       for (const seed of [11, 23]) {
         for (const lyrics of [true, false]) {

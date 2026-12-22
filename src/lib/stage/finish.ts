@@ -3,7 +3,7 @@
 // src/lib/stage/scenes/finish.ts.
 
 import type { ProjectOutput } from "@/lib/types";
-import { FINISH_DENSITY, FINISH_FEATHER, FINISH_FLOOR, FINISH_KNEE, FINISH_TINT_MIX } from "./scenes/finish";
+import { FINISH_CORE, FINISH_DENSITY, FINISH_FEATHER, FINISH_FLOOR, FINISH_KNEE, FINISH_TINT_MIX } from "./scenes/finish";
 
 type RGB = readonly [number, number, number];
 
@@ -12,6 +12,8 @@ export interface FinishDraw {
   glow: number;
   /** 0..1 wide soft light across the frame */
   mist: number;
+  /** 0..1 light carried by the air, away from where the frame's light gathers (round 40) */
+  shaft: number;
   /** 0..1 the tone curve, the shadows' lean and the saturation */
   grade: number;
   /** the spread light's lean (the look's accent), scaled to luma 1 */
@@ -83,6 +85,7 @@ export function finishFor(opts: {
   return {
     glow: 0.85 + 0.3 * e,
     mist: 0.3 + 0.1 * e,
+    shaft: 0.35 + 0.35 * e,
     grade: 1,
     tint: leanOf(opts.colorway[2]),
     shadow: leanOf(opts.colorway[0]),
@@ -106,14 +109,19 @@ export function clearanceAt(f: Pick<FinishDraw, "lyricBox" | "lyricAmount">, u: 
 
 /**
  * The compose pass for one pixel (without the dither): `base` is the picture (display sRGB),
- * `glow` and `mist` the blurred light there (linear), `clear` the words' clearance (clearanceAt).
+ * `glow`, `mist` and `shaft` the blurred and carried light there (linear), `clear` the words' clearance (clearanceAt).
  */
-export function finishPixel(base: RGB, glow: RGB, mist: RGB, f: Pick<FinishDraw, "glow" | "mist" | "grade" | "tint" | "shadow">, clear = 1): [number, number, number] {
+export function finishPixel(base: RGB, glow: RGB, mist: RGB, f: Pick<FinishDraw, "glow" | "mist" | "shaft" | "grade" | "tint" | "shadow">, clear = 1, shaft: RGB = [0, 0, 0]): [number, number, number] {
+  // a thin light burns hotter in its core
+  const own0 = base.map((v) => v * v) as [number, number, number];
+  const core = smoothstep(0.08, 0.5, luma(own0) - 1.6 * luma(mist)) * FINISH_CORE * f.grade;
+  const top = Math.max(...own0);
+  const lin0 = own0.map((v) => v + (top - v) * core);
   // only the light the pixel does not already have (a flat field gains nothing)
   let spread: number[] = [0, 1, 2].map((i) => {
-    const own = base[i] * base[i];
+    const own = lin0[i];
     // busy light backs off (the wide blur's luma): with a lot of light around, the spread lifts the dark less
-    return ((Math.max(glow[i] - own, 0) * f.glow + Math.max(mist[i] - own, 0) * f.mist) * clear) / (1 + FINISH_DENSITY * luma(mist));
+    return ((Math.max(glow[i] - own, 0) * f.glow + Math.max(mist[i] - own, 0) * f.mist + Math.max(shaft[i] - own, 0) * f.shaft) * clear) / (1 + FINISH_DENSITY * luma(mist));
   });
   // faint tails fade to nothing: black stays black away from the lit shapes
   const gate = smoothstep(0, FINISH_FLOOR, luma(spread as unknown as RGB));
@@ -121,7 +129,7 @@ export function finishPixel(base: RGB, glow: RGB, mist: RGB, f: Pick<FinishDraw,
   const sl = luma(spread as unknown as RGB);
   spread = spread.map((s, i) => s + (sl * f.tint[i] - s) * FINISH_TINT_MIX);
   let col = [0, 1, 2].map((i) => {
-    const lin = base[i] * base[i];
+    const lin = lin0[i];
     return Math.sqrt(clamp01(lin + spread[i] * (1 - lin)));
   });
   let l = luma(col as unknown as RGB);

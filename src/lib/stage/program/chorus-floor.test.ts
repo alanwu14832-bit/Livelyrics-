@@ -26,7 +26,7 @@ describe("the chorus luminance floor", () => {
     expect(r.ok, r.errors.join("\n")).toBe(true);
   });
 
-  it("every form passes on every audit song", { timeout: 120_000 }, () => {
+  it("every form passes on every audit song", { timeout: 400_000 }, () => {
     const failures: string[] = [];
     for (const { song, plan } of plans) {
       for (const form of FORM_IDS) {

@@ -15,6 +15,7 @@
 // as a failure of the program): structs, arrays, matrices of other sizes, unknown functions.
 
 import { PRELUDE_NAMES } from "./contract";
+import { withSpaceKit } from "./space";
 
 // ---------------------------------------------------------------------------
 // values
@@ -1215,7 +1216,8 @@ export function compileForCpu(code: string, uniforms: Uniforms): CompiledProgram
   // the natives close over `u`: a rebind swaps the whole table through this indirection
   const table: Record<string, Builtin> = {};
   for (const k of Object.keys(natives)) table[k] = (args) => natives[k](args);
-  const c = new Compiler(code, table);
+  // round 40: the space kit's helpers the program calls, as the GPU build adds them
+  const c = new Compiler(withSpaceKit(code), table);
   const slots = new Map<string, number>();
   const G = c.globals;
   const put = (name: string, v: Value) => slots.set(name, c.global(name, v));

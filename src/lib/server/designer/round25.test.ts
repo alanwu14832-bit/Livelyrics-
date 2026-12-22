@@ -34,15 +34,16 @@ export function auditEight(): Array<{ key: string; input: DesignerInput }> {
 
 /** What each audit song's genre may wear (written out by hand, independent of the weight tables). */
 const GENRE_SET: Record<string, string[]> = {
+  // (round 40: the places — hall, gate, blocks — join too)
   // (round 29: the five new families join the sets of the genres that wear them)
-  demo: ["bars", "horizon", "pillars", "threads", "orbits", "crowd", "skyline", "beams"],
-  longlines: ["bars", "horizon", "pillars", "threads", "orbits", "crowd", "skyline", "beams"],
+  demo: ["bars", "horizon", "pillars", "threads", "orbits", "crowd", "skyline", "beams", "hall", "gate", "blocks"],
+  longlines: ["bars", "horizon", "pillars", "threads", "orbits", "crowd", "skyline", "beams", "hall", "gate", "blocks"],
   ballad: ["horizon", "strata"],
-  punk: ["bars", "brush", "crowd", "beams"],
-  citypop: ["horizon", "ribbons", "bars", "skyline", "beams"],
+  punk: ["bars", "brush", "crowd", "beams", "blocks"],
+  citypop: ["horizon", "ribbons", "bars", "skyline", "beams", "hall", "blocks"],
   folk: ["strata", "brush", "dust", "crowd"],
-  instrumental: ["strata", "horizon", "ribbons", "threads", "beams", "dust"],
-  emo: ["threads", "pillars", "brush", "crowd", "skyline", "dust"],
+  instrumental: ["strata", "horizon", "ribbons", "threads", "beams", "dust", "hall", "gate", "blocks"],
+  emo: ["threads", "pillars", "brush", "crowd", "skyline", "dust", "hall"],
 };
 
 const lyricsOf = (input: DesignerInput) => input.lyrics.lines.some((l) => l.text.trim());

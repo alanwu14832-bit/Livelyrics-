@@ -197,8 +197,8 @@ describe("an instrumental uses the full frame and travels (round 18)", () => {
     return s / w;
   };
 
-  it("every form ignores the zone and every section names the same caption band", () => {
-    for (const form of ["horizon", "pillars", "orbits", "strata", "bars", "brush", "ribbons", "threads", "beams", "crowd", "skyline", "dust", "burst"] as FormId[]) {
+  it("every form ignores the zone and every section names the same caption band", { timeout: 30_000 }, () => {
+    for (const form of ["horizon", "pillars", "orbits", "strata", "bars", "brush", "ribbons", "threads", "beams", "crowd", "skyline", "dust", "burst", "hall", "gate", "spheres", "blocks"] as FormId[]) {
       const { code, program: p } = instrumental(form);
       expect(new Set(p.sections.map((s) => JSON.stringify(s.zone))).size).toBe(1);
       const left = render(code, draw({ zone: [0.08, 0.3, 0.46, 0.8] }));

@@ -8,6 +8,7 @@ import { parseLyricsText } from "@/lib/lyrics/lrc";
 import { composeSceneProgram, FORM_IDS, FORM_LABELS, INSTRUMENTAL_TITLES, LAYOUTS, type FormId } from "@/lib/stage/program/composer";
 import { critiqueProgram } from "@/lib/stage/program/critique";
 import { probePlanProgram } from "@/lib/stage/program/probe";
+import { isSpatialForm } from "@/lib/stage/program/spatial-forms";
 import { selfCheck } from "@/lib/stage/program/self-check";
 import { sectionWall } from "@/lib/stage/program/wall";
 import { wallThing } from "./concept";
@@ -25,7 +26,7 @@ const failed = (c: NonNullable<ReturnType<typeof critiqueProgram>>) => c.check.c
 
 describe("N5: the library has thirteen forms", () => {
   it("five new families join the eight, each with a Traditional Chinese wall name, an instrumental title and a concept noun", () => {
-    expect(FORM_IDS.length).toBe(13);
+    expect(FORM_IDS.filter((f) => !isSpatialForm(f)).length).toBe(13);
     for (const f of NEW_FORMS) expect(FORM_IDS).toContain(f);
     for (const f of FORM_IDS) {
       expect(FORM_LABELS[f], f).toMatch(/^[一-鿿]+$/);

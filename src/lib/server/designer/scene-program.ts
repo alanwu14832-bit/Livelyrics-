@@ -14,6 +14,8 @@ import { z } from "zod";
 import { formatTimeShort } from "@/lib/timeline";
 import { TYPE_RELATIONS, type TransitionCharacter } from "@/lib/schema";
 import { PROGRAM_CONTRACT_DOC } from "@/lib/stage/program/contract";
+import { SPACE_KIT_DOC } from "@/lib/stage/program/space";
+import { isSpatialForm } from "@/lib/stage/program/spatial-forms";
 import { composeSceneProgram, FORM_IDS, FORM_LABELS, MOTION_LABELS, TEXTURE_IDS, TEXTURE_LABELS, type ComposerPair, type FormId, type MotionId, type TextureId } from "@/lib/stage/program/composer";
 import { EXAMPLE_PROGRAMS, type ExampleProgram } from "@/lib/stage/program/examples";
 import { normalizeSceneProgram } from "@/lib/stage/program/model";
@@ -59,31 +61,31 @@ const FORMS_BY_SCENE: Record<SceneId, FormId[]> = {
  * shape bends it, and an instrumental leans to shapes that hold a frame without words.
  */
 const FORM_WEIGHTS_BY_GENRE: Record<string, Partial<Record<FormId, number>>> = {
-  "post-rock": { pillars: 3.2, strata: 2, horizon: 1.2, orbits: 1, threads: 0.8, ribbons: 0.5, bars: 0.4, brush: 0.3, beams: 1.9, dust: 1.8, burst: 0.9, skyline: 0.6, crowd: 0.5 },
-  shoegaze: { ribbons: 3, threads: 2, orbits: 1.2, horizon: 1, strata: 0.8, brush: 0.5, pillars: 0.4, bars: 0.2, dust: 2.8, beams: 1.6, burst: 0.8, crowd: 0.4, skyline: 0.3 },
-  "dream-pop": { ribbons: 3, horizon: 2, orbits: 1.5, threads: 1, strata: 0.6, brush: 0.5, pillars: 0.3, bars: 0.15, dust: 2.4, burst: 1.6, beams: 1, skyline: 0.3, crowd: 0.3 },
-  "city-pop": { horizon: 3, ribbons: 2, bars: 1.5, orbits: 1.2, threads: 0.6, pillars: 0.5, strata: 0.5, brush: 0.2, skyline: 2.6, beams: 1.5, burst: 0.6, dust: 0.5, crowd: 0.4 },
-  "indie-rock": { bars: 2.2, horizon: 1.6, pillars: 1.4, threads: 1.2, orbits: 1.2, strata: 1, ribbons: 0.8, brush: 0.6, crowd: 1.8, skyline: 1.5, beams: 1.3, burst: 0.7, dust: 0.6 },
-  "indie-pop": { ribbons: 2.5, horizon: 2, orbits: 1.5, threads: 1, bars: 0.8, strata: 0.6, brush: 0.6, pillars: 0.3, burst: 1.5, dust: 1.4, skyline: 1, crowd: 1, beams: 0.8 },
-  folk: { strata: 3.2, brush: 2.2, horizon: 1.5, threads: 0.9, ribbons: 0.8, orbits: 0.6, pillars: 0.5, bars: 0.25, dust: 1.8, crowd: 1.3, burst: 0.6, skyline: 0.2, beams: 0.2 },
-  metal: { pillars: 3, bars: 2.2, threads: 1, strata: 0.8, orbits: 0.5, horizon: 0.4, brush: 0.15, ribbons: 0.15, beams: 2.4, crowd: 2.2, burst: 1.2, skyline: 0.6, dust: 0.3 },
+  "post-rock": { pillars: 3.2, strata: 2, horizon: 1.2, orbits: 1, threads: 0.8, ribbons: 0.5, bars: 0.4, brush: 0.3, beams: 1.9, dust: 1.8, burst: 0.9, skyline: 0.6, crowd: 0.5, hall: 2.4, gate: 1.6, spheres: 1, blocks: 1.8 },
+  shoegaze: { ribbons: 3, threads: 2, orbits: 1.2, horizon: 1, strata: 0.8, brush: 0.5, pillars: 0.4, bars: 0.2, dust: 2.8, beams: 1.6, burst: 0.8, crowd: 0.4, skyline: 0.3, hall: 1.4, gate: 2.2, spheres: 1.6, blocks: 0.5 },
+  "dream-pop": { ribbons: 3, horizon: 2, orbits: 1.5, threads: 1, strata: 0.6, brush: 0.5, pillars: 0.3, bars: 0.15, dust: 2.4, burst: 1.6, beams: 1, skyline: 0.3, crowd: 0.3, hall: 1, gate: 2.4, spheres: 2.4, blocks: 0.6 },
+  "city-pop": { horizon: 3, ribbons: 2, bars: 1.5, orbits: 1.2, threads: 0.6, pillars: 0.5, strata: 0.5, brush: 0.2, skyline: 2.6, beams: 1.5, burst: 0.6, dust: 0.5, crowd: 0.4, hall: 2.4, gate: 1.2, spheres: 1.4, blocks: 1.6 },
+  "indie-rock": { bars: 2.2, horizon: 1.6, pillars: 1.4, threads: 1.2, orbits: 1.2, strata: 1, ribbons: 0.8, brush: 0.6, crowd: 1.8, skyline: 1.5, beams: 1.3, burst: 0.7, dust: 0.6, hall: 1.8, gate: 1.2, spheres: 0.9, blocks: 1.6 },
+  "indie-pop": { ribbons: 2.5, horizon: 2, orbits: 1.5, threads: 1, bars: 0.8, strata: 0.6, brush: 0.6, pillars: 0.3, burst: 1.5, dust: 1.4, skyline: 1, crowd: 1, beams: 0.8, hall: 1.2, gate: 1.6, spheres: 2, blocks: 1.4 },
+  folk: { strata: 3.2, brush: 2.2, horizon: 1.5, threads: 0.9, ribbons: 0.8, orbits: 0.6, pillars: 0.5, bars: 0.25, dust: 1.8, crowd: 1.3, burst: 0.6, skyline: 0.2, beams: 0.2, hall: 0.3, gate: 0.8, spheres: 0.6, blocks: 0.5 },
+  metal: { pillars: 3, bars: 2.2, threads: 1, strata: 0.8, orbits: 0.5, horizon: 0.4, brush: 0.15, ribbons: 0.15, beams: 2.4, crowd: 2.2, burst: 1.2, skyline: 0.6, dust: 0.3, hall: 2.2, gate: 1.2, spheres: 0.5, blocks: 2.2 },
   // round 18: a shout song is printed and torn — slashed bars, one hard brush stroke — not a monument
-  punk: { bars: 3.2, brush: 2.8, threads: 1.2, pillars: 0.35, orbits: 0.5, strata: 0.4, horizon: 0.35, ribbons: 0.2, crowd: 3, beams: 1.8, skyline: 1.2, burst: 1.1, dust: 0.3 },
-  "post-punk": { bars: 2.5, brush: 1.8, pillars: 1.6, threads: 1.2, orbits: 1, strata: 0.6, horizon: 0.5, ribbons: 0.3, skyline: 2, beams: 1.5, crowd: 1.3, burst: 0.5, dust: 0.5 },
-  electronic: { orbits: 2.5, bars: 2, threads: 1.2, ribbons: 1, horizon: 0.9, pillars: 0.8, strata: 0.4, brush: 0.2, beams: 2.4, burst: 1.6, skyline: 1, dust: 1.2, crowd: 1 },
-  "hip-hop": { bars: 2.5, pillars: 2, orbits: 1, threads: 0.8, horizon: 0.6, ribbons: 0.5, brush: 0.5, strata: 0.4, skyline: 2.6, crowd: 1.5, beams: 1.2, burst: 0.8, dust: 0.3 },
-  rnb: { ribbons: 2.5, orbits: 2, horizon: 1.5, threads: 0.8, brush: 0.6, pillars: 0.5, strata: 0.4, bars: 0.4, skyline: 1.5, dust: 1.4, beams: 1, burst: 0.8, crowd: 0.6 },
-  jazz: { ribbons: 2.5, horizon: 1.8, brush: 1.5, orbits: 1.2, strata: 0.6, threads: 0.5, pillars: 0.5, bars: 0.4, skyline: 1.6, dust: 1.3, crowd: 0.8, beams: 0.7, burst: 0.3 },
-  "math-rock": { bars: 2.5, orbits: 2.2, threads: 1, pillars: 0.8, ribbons: 0.6, strata: 0.4, horizon: 0.4, brush: 0.3, skyline: 1.5, burst: 1.5, beams: 1.2, dust: 0.6, crowd: 0.4 },
-  emo: { threads: 2.5, pillars: 1.8, bars: 1.2, horizon: 1, orbits: 0.8, ribbons: 0.6, strata: 0.5, brush: 0.4, crowd: 2.2, skyline: 1.4, dust: 1.3, beams: 0.8, burst: 0.3 },
-  psychedelic: { orbits: 3, ribbons: 2.2, brush: 1, horizon: 1, threads: 0.6, strata: 0.6, bars: 0.5, pillars: 0.4, burst: 2.4, dust: 2.2, beams: 1, crowd: 0.5, skyline: 0.3 },
-  "alt-rock": { pillars: 2.4, bars: 2, horizon: 1.2, threads: 1, orbits: 0.9, strata: 0.8, ribbons: 0.5, brush: 0.4, crowd: 1.6, beams: 1.5, skyline: 1.2, burst: 0.8, dust: 0.6 },
-  ambient: { strata: 2.5, orbits: 2, horizon: 1.5, ribbons: 1.2, threads: 0.8, brush: 0.6, pillars: 0.6, bars: 0.1, dust: 2.6, burst: 0.8, beams: 0.6, skyline: 0.3, crowd: 0.1 },
-  pop: { horizon: 2.5, ribbons: 2, orbits: 1.4, threads: 0.9, bars: 0.8, strata: 0.7, brush: 0.5, pillars: 0.5, beams: 1.6, burst: 1.5, crowd: 1.4, skyline: 1.1, dust: 0.9 },
+  punk: { bars: 3.2, brush: 2.8, threads: 1.2, pillars: 0.35, orbits: 0.5, strata: 0.4, horizon: 0.35, ribbons: 0.2, crowd: 3, beams: 1.8, skyline: 1.2, burst: 1.1, dust: 0.3, hall: 1.2, gate: 0.4, spheres: 0.3, blocks: 1.6 },
+  "post-punk": { bars: 2.5, brush: 1.8, pillars: 1.6, threads: 1.2, orbits: 1, strata: 0.6, horizon: 0.5, ribbons: 0.3, skyline: 2, beams: 1.5, crowd: 1.3, burst: 0.5, dust: 0.5, hall: 2.4, gate: 0.9, spheres: 0.5, blocks: 2 },
+  electronic: { orbits: 2.5, bars: 2, threads: 1.2, ribbons: 1, horizon: 0.9, pillars: 0.8, strata: 0.4, brush: 0.2, beams: 2.4, burst: 1.6, skyline: 1, dust: 1.2, crowd: 1, hall: 2.8, gate: 2.4, spheres: 2, blocks: 2 },
+  "hip-hop": { bars: 2.5, pillars: 2, orbits: 1, threads: 0.8, horizon: 0.6, ribbons: 0.5, brush: 0.5, strata: 0.4, skyline: 2.6, crowd: 1.5, beams: 1.2, burst: 0.8, dust: 0.3, hall: 2.2, gate: 0.8, spheres: 1, blocks: 2.4 },
+  rnb: { ribbons: 2.5, orbits: 2, horizon: 1.5, threads: 0.8, brush: 0.6, pillars: 0.5, strata: 0.4, bars: 0.4, skyline: 1.5, dust: 1.4, beams: 1, burst: 0.8, crowd: 0.6, hall: 1.6, gate: 1.4, spheres: 2.2, blocks: 0.8 },
+  jazz: { ribbons: 2.5, horizon: 1.8, brush: 1.5, orbits: 1.2, strata: 0.6, threads: 0.5, pillars: 0.5, bars: 0.4, skyline: 1.6, dust: 1.3, crowd: 0.8, beams: 0.7, burst: 0.3, hall: 1, gate: 0.7, spheres: 1.6, blocks: 0.9 },
+  "math-rock": { bars: 2.5, orbits: 2.2, threads: 1, pillars: 0.8, ribbons: 0.6, strata: 0.4, horizon: 0.4, brush: 0.3, skyline: 1.5, burst: 1.5, beams: 1.2, dust: 0.6, crowd: 0.4, hall: 1.6, gate: 1.2, spheres: 1.4, blocks: 2.5 },
+  emo: { threads: 2.5, pillars: 1.8, bars: 1.2, horizon: 1, orbits: 0.8, ribbons: 0.6, strata: 0.5, brush: 0.4, crowd: 2.2, skyline: 1.4, dust: 1.3, beams: 0.8, burst: 0.3, hall: 1.6, gate: 1, spheres: 0.6, blocks: 1 },
+  psychedelic: { orbits: 3, ribbons: 2.2, brush: 1, horizon: 1, threads: 0.6, strata: 0.6, bars: 0.5, pillars: 0.4, burst: 2.4, dust: 2.2, beams: 1, crowd: 0.5, skyline: 0.3, hall: 1.4, gate: 2.6, spheres: 2.2, blocks: 1 },
+  "alt-rock": { pillars: 2.4, bars: 2, horizon: 1.2, threads: 1, orbits: 0.9, strata: 0.8, ribbons: 0.5, brush: 0.4, crowd: 1.6, beams: 1.5, skyline: 1.2, burst: 0.8, dust: 0.6, hall: 1.8, gate: 1.3, spheres: 0.8, blocks: 1.7 },
+  ambient: { strata: 2.5, orbits: 2, horizon: 1.5, ribbons: 1.2, threads: 0.8, brush: 0.6, pillars: 0.6, bars: 0.1, dust: 2.6, burst: 0.8, beams: 0.6, skyline: 0.3, crowd: 0.1, hall: 1.2, gate: 2, spheres: 1.9, blocks: 0.6 },
+  pop: { horizon: 2.5, ribbons: 2, orbits: 1.4, threads: 0.9, bars: 0.8, strata: 0.7, brush: 0.5, pillars: 0.5, beams: 1.6, burst: 1.5, crowd: 1.4, skyline: 1.1, dust: 0.9, hall: 1.7, gate: 1.8, spheres: 1.9, blocks: 1.2 },
 };
 
 /** Round 18: a ballad (抒情／情歌) is a wide, slow picture — a sun over the horizon, layered ridges. */
-const BALLAD_FORMS: Partial<Record<FormId, number>> = { horizon: 3.2, strata: 2.8, ribbons: 1.2, threads: 0.4, orbits: 0.6, brush: 0.6, pillars: 0.3, bars: 0.15, dust: 1.5, crowd: 0.8, skyline: 0.8, beams: 0.4, burst: 0.3 };
+const BALLAD_FORMS: Partial<Record<FormId, number>> = { horizon: 3.2, strata: 2.8, ribbons: 1.2, threads: 0.4, orbits: 0.6, brush: 0.6, pillars: 0.3, bars: 0.15, dust: 1.5, crowd: 0.8, skyline: 0.8, beams: 0.4, burst: 0.3, hall: 0.9, gate: 1.5, spheres: 1.4, blocks: 0.4 };
 const BALLAD_RE = /ballad|抒情|情歌|慢歌/i;
 
 const SHOUT_RE = /hardcore|screamo|grindcore|shout|吶喊|嘶吼/i;
@@ -143,15 +145,15 @@ const FORMS_BY_IMAGERY: Record<string, FormId[]> = {
   sea: ["horizon", "ribbons"],
   river: ["ribbons", "strata"],
   wind: ["ribbons", "threads"],
-  road: ["ribbons", "horizon"],
+  road: ["ribbons", "hall"],
   harbor: ["horizon", "ribbons"],
   wings: ["ribbons", "burst"],
   freedom: ["ribbons", "orbits"],
   dream: ["dust", "ribbons"],
   smoke: ["dust", "ribbons"],
   breath: ["ribbons", "brush"],
-  wall: ["pillars", "strata"],
-  door: ["pillars", "horizon"],
+  wall: ["pillars", "blocks"],
+  door: ["gate", "pillars"],
   window: ["skyline", "horizon"],
   home: ["strata", "horizon"],
   light: ["beams", "orbits"],
@@ -159,26 +161,26 @@ const FORMS_BY_IMAGERY: Record<string, FormId[]> = {
   dawn: ["horizon", "burst"],
   dusk: ["horizon", "strata"],
   summer: ["horizon", "orbits"],
-  heaven: ["burst", "orbits"],
+  heaven: ["burst", "gate"],
   stars: ["dust", "orbits"],
-  universe: ["orbits", "horizon"],
+  universe: ["orbits", "spheres"],
   night: ["skyline", "orbits"],
   writing: ["brush", "strata"],
   memory: ["brush", "strata"],
   autumn: ["brush", "threads"],
   flower: ["brush", "orbits"],
   spring: ["brush", "ribbons"],
-  city: ["skyline", "bars"],
-  neon: ["skyline", "beams"],
-  train: ["bars", "ribbons"],
+  city: ["skyline", "blocks"],
+  neon: ["skyline", "hall"],
+  train: ["hall", "bars"],
   signal: ["beams", "bars"],
   screen: ["beams", "bars"],
   dance: ["crowd", "beams"],
   metal: ["bars", "pillars"],
-  glass: ["bars", "pillars"],
+  glass: ["spheres", "bars"],
   forest: ["strata", "pillars"],
   desert: ["strata", "horizon"],
-  world: ["strata", "horizon"],
+  world: ["strata", "spheres"],
   wither: ["threads", "brush"],
   chains: ["bars", "pillars"],
   candle: ["orbits", "ribbons"],
@@ -191,7 +193,7 @@ const FORMS_BY_IMAGERY: Record<string, FormId[]> = {
   youth: ["crowd", "bars"],
   dark: ["pillars", "strata"],
   ash: ["dust", "threads"],
-  mirror: ["pillars", "horizon"],
+  mirror: ["spheres", "pillars"],
 };
 
 /** What the strongest image adds to its first and second form (the genre family sets 2–3.2 for its own). */
@@ -506,21 +508,42 @@ export function songSeed(req: Pick<DesignerInput, "meta" | "songId">): number {
 /** Round 28: the self-checked programs of this process, by what they were composed from (the CPU render is the cost). */
 const CHECKED = new Map<string, SceneProgram>();
 
+const SPACE_RE = /立體|空間感|縱深|景深|透視|[3３]\s*[dDｄＤ]|三維/;
+const FLAT_RE = /平面(?!圖)|(?:不要|不用|別|不需要|太)[^，。；,.;]{0,6}(?:立體|空間感|[3３]\s*[dDｄＤ]|三維)/;
+
+/** Round 40: what an instruction says about depth: the places ("spatial"), no places ("flat"), or nothing. */
+export function depthWish(instruction: string | null | undefined): "spatial" | "flat" | null {
+  const t = instruction ?? "";
+  if (FLAT_RE.test(t)) return "flat";
+  return SPACE_RE.test(t) ? "spatial" : null;
+}
+
+/**
+ * Round 40: 「立體空間」 in the instruction keeps the draw among the composer's places (hall, gate,
+ * spheres, blocks), 「平面」 keeps them out; the genre, the images and the rotation still order what is left.
+ */
+export function spatialChoice(instruction: string | null | undefined, weights: Record<FormId, number>, fit: FormId[]): { weights: Partial<Record<FormId, number>>; fit: FormId[] } {
+  const wish = depthWish(instruction);
+  if (!wish) return { weights, fit };
+  const keep = (f: FormId) => isSpatialForm(f) === (wish === "spatial");
+  const kept = fit.filter(keep);
+  return { weights: Object.fromEntries(FORM_IDS.filter(keep).map((f) => [f, weights[f]])), fit: kept.length ? kept : FORM_IDS.filter(keep) };
+}
+
 /**
  * The offline composer's program for a request (salt: 「重新產生畫面」 without Claude draws another).
  * Round 28 (N3): unless `check` is false (default: on in production, off in the unit tests) the program is rendered on the CPU and measured by the same
  * critique Claude's programs get (stage/program/self-check.ts); the composer's knobs are walked
  * deterministically until it passes, and the result is recorded as `program.check` (the console line).
  */
-export function offlineSceneProgram(req: DesignerInput, plan: DesignPlan, salt = 0, findings?: Findings, opts: { check?: boolean } = {}): SceneProgram {
+export function offlineSceneProgram(req: DesignerInput & { instruction?: string | null }, plan: DesignPlan, salt = 0, findings?: Findings, opts: { check?: boolean } = {}): SceneProgram {
   const f = findings ?? analyzeFindings(req);
   const lyrics = (req.lyrics?.lines ?? []).some((l) => typeof l?.text === "string" && l.text.trim());
   const wopts: FormWeightOptions = { lyrics, recentForms: req.recentForms };
   const input = {
     seed: songSeed(req),
     forms: sceneForms(f, wopts),
-    weights: formWeights(f, wopts),
-    fit: genreFitForms(f, wopts),
+    ...spatialChoice(req.instruction, formWeights(f, wopts), genreFitForms(f, wopts)),
     avoid: bandPairs(req),
     surface: surfaceWeights(f, req.recentLooks),
     motionBias: motionBias(f),
@@ -661,7 +684,7 @@ export const SCENE_SYSTEM = `你是這個樂團的專職舞台視覺總監，也
    - 亮的面積（亮度 > 0.2）：主歌 < 10%，副歌 25–45%，副歌至少是主歌兩倍，最後一次副歌最大；用形狀變大、層數變多打開，不是整個畫面調亮。
    - 字後面要暗而安靜：副歌的主角長大越過字的位置時，用 col = mix(col, uBg, wordsMask(uv, 0.05)) 把它在字周圍羽化淡出；字的方塊裡亮部 ≤ 6%，不要有細條紋、圓環或邊緣穿過字。
    - 顏色在感知空間裡走：同色相改明度與彩度，換段走鄰近色相、不經過灰；暗部帶一點主色。
-12. 主角不必是山、日、柱：探照燈光束、從舞台看出去的人群剪影、城市天際線與窗格、漂浮的塵、放射的光芒都可以，依這首歌選；主歌不一定把小物件放在中央，可以貼著邊、站在高處一角或橫跨一帶，副歌才打開成大畫面。
+12. 主角不必是山、日、柱：探照燈光束、從舞台看出去的人群剪影、城市天際線與窗格、漂浮的塵、放射的光芒都可以，依這首歌選；也可以是有鏡頭的立體空間（燈管長廊、光之門、被側光照亮的球體、斜光下的方塊），用下面的 sp 工具：先有一盞主燈和暗面，再有地面倒影與霧，用線性光算、最後 spShow 一次；主歌不一定把小物件放在中央，可以貼著邊、站在高處一角或橫跨一帶，副歌才打開成大畫面。
 
 用繁體中文寫 title、concept、rationale 與每段的 note；程式碼只用 ASCII（註解可以中文）。`;
 
@@ -814,7 +837,7 @@ export function buildScenePrompt(req: DesignRequest, plan: DesignPlan, opts: { e
   const lyrics = (req.lyrics?.lines ?? []).some((l) => typeof l?.text === "string" && l.text.trim());
   const look = genreLookBlock(findings, lyrics);
   if (look) parts.push("", "# 曲風的畫面語言（優先於和其他歌不同）", look);
-  parts.push("", "# uniform 合約（逐字）", PROGRAM_CONTRACT_DOC, "", "# 參考", exampleBlock(findings, songSeed(req)));
+  parts.push("", "# uniform 合約（逐字）", PROGRAM_CONTRACT_DOC, "", SPACE_KIT_DOC, "", "# 參考", exampleBlock(findings, songSeed(req)));
   if (opts.previous) parts.push("", "# 目前的專屬畫面（要修改它，不是從頭再做，除非指示要求）", `「${opts.previous.title}」：${opts.previous.concept}`, "```glsl", opts.previous.source.slice(0, 9000), "```");
   const instruction = req.instruction?.trim();
   if (instruction) parts.push("", "# 這次的指示（最優先）", instruction);

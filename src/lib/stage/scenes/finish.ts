@@ -7,10 +7,17 @@
 //   blur      a separable 9-tap Gaussian (5 bilinear fetches), run on the quarter-size target (the
 //             glow: tight, around the lit shapes) and again on a sixteenth-size copy (the mist:
 //             wide, soft light across the frame)
-//   compose   picture + glow + mist as a screen (never past white). Only the light that is not
+//   center    (round 40) where the frame's light is: the light-weighted centre of the mist and how
+//             gathered it is around it, in a 2 × 1 target (16 bits a coordinate)
+//   shaft     (round 40) light carried by the air: from every pixel a walk toward that centre through
+//             the un-blurred quarter-size light, so the light streams away from its source and a dark
+//             shape in the way cuts its shadow into it. Nothing when the light is spread all over the
+//             frame (a city's windows have no one source)
+//   compose   picture + glow + mist + shafts as a screen (never past white). Only the light that is not
 //             already there is added (blurred light minus the pixel's own): a halo off a lit
 //             shape into the dark beside it, nothing on a flat field, so an evenly lit frame is
 //             left as it was. Where light is already dense the spread backs off (FINISH_DENSITY).
+//             A thin bright thing (a tube, a rim) gets a hotter core, a wide field does not.
 //             The spread light leans to the look's accent; then the grade: a toe that
 //             deepens the low tones, the shadows leaning to the look's ground colour, a little
 //             more saturation in the mids, and a dither against banding in the soft light
@@ -40,6 +47,15 @@ export const FINISH_DENSITY = 6;
  * the frame; an LED wall's black is its best asset, and a projector's is already grey.
  */
 export const FINISH_FLOOR = 0.02;
+
+/** The shafts: how many steps the walk takes, how far of the way it goes, and what is left at its end. */
+export const FINISH_SHAFT_STEPS = 24;
+export const FINISH_SHAFT_REACH = 0.92;
+export const FINISH_SHAFT_DECAY = 0.93;
+/** How gathered the light must be (the spread of its weight round the centre, in frame heights): full shafts at the first, none at the second. */
+export const FINISH_SHAFT_SPREAD: readonly [number, number] = [0.14, 0.38];
+/** How far a thin light's core goes toward its own white. */
+export const FINISH_CORE = 0.28;
 
 export const FINISH_DOWN_UNIFORMS = ["uSrc", "uDst", "uTexel", "uBright"] as const;
 
@@ -83,13 +99,78 @@ void main() {
 }
 `;
 
-export const FINISH_COMPOSE_UNIFORMS = ["uRes", "uSrc", "uGlowTex", "uMistTex", "uGlow", "uMist", "uGrade", "uTint", "uShadow", "uBox", "uBoxAmt"] as const;
+export const FINISH_CENTER_UNIFORMS = ["uSrc", "uDst"] as const;
+
+/** Into a 2 × 1 target: left the centre (x in rg, y in ba, 16 bits each), right how gathered the light is (r). uDst = the frame's (width, height) / height. */
+export const FINISH_CENTER_FRAGMENT = /* glsl */ `
+uniform sampler2D uSrc;
+uniform vec2 uDst;
+vec2 pack16(float v) { v = clamp(v, 0.0, 1.0) * 255.0; float a = floor(v); return vec2(a / 255.0, v - a); }
+void main() {
+  vec3 acc = vec3(0.0);
+  float sq = 0.0;
+  for (int j = 0; j < 9; j++) {
+    for (int i = 0; i < 16; i++) {
+      vec2 uv = (vec2(float(i), float(j)) + 0.5) / vec2(16.0, 9.0);
+      vec3 c = TEX(uSrc, uv).rgb;
+      // the brightest light leads: weight = its linear luma squared
+      float w = dot(c * c, vec3(0.2126, 0.7152, 0.0722));
+      w *= w;
+      vec2 q = uv * uDst;
+      acc += vec3(q * w, w);
+      sq += dot(q, q) * w;
+    }
+  }
+  vec2 m = acc.z > 0.0000001 ? acc.xy / acc.z : 0.5 * uDst;
+  float spread = acc.z > 0.0000001 ? sqrt(max(sq / acc.z - dot(m, m), 0.0)) : 9.0;
+  float gathered = 1.0 - smoothstep(${FINISH_SHAFT_SPREAD[0].toFixed(3)}, ${FINISH_SHAFT_SPREAD[1].toFixed(3)}, spread);
+  vec2 c = m / uDst;
+  FRAG = gl_FragCoord.x < 1.0 ? vec4(pack16(c.x), pack16(c.y)) : vec4(gathered, 0.0, 0.0, 1.0);
+}
+`;
+
+export const FINISH_SHAFT_UNIFORMS = ["uSrc", "uDst", "uCenterTex"] as const;
+
+/** The walk toward the light; the start of each pixel's walk is dithered, and the two blurs after it take the grain out. */
+export const FINISH_SHAFT_FRAGMENT = /* glsl */ `
+uniform sampler2D uSrc;
+uniform sampler2D uCenterTex;
+uniform vec2 uDst;
+void main() {
+  vec2 uv = gl_FragCoord.xy / uDst;
+  vec4 c = TEX(uCenterTex, vec2(0.25, 0.5));
+  float gathered = TEX(uCenterTex, vec2(0.75, 0.5)).r;
+  vec2 at = vec2(c.r * 255.0 + c.g, c.b * 255.0 + c.a) / 255.0;
+  vec2 step1 = (at - uv) * ${(FINISH_SHAFT_REACH / FINISH_SHAFT_STEPS).toFixed(5)};
+  float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  vec3 acc = vec3(0.0);
+  float w = 1.0;
+  float sum = 0.0;
+  for (int i = 0; i < ${FINISH_SHAFT_STEPS}; i++) {
+    vec3 s = TEX(uSrc, uv + step1 * (float(i) + ign)).rgb;
+    acc += s * s * w;
+    sum += w;
+    w *= ${FINISH_SHAFT_DECAY.toFixed(3)};
+  }
+  // streaks, not haze: only what stands out of the walk's own faint average is kept; nothing at the
+  // source itself (a lit thing keeps its dark side), and it thins out with the distance
+  acc /= sum;
+  float l = dot(acc, vec3(0.2126, 0.7152, 0.0722));
+  acc *= smoothstep(0.012, 0.16, l);
+  float far = length((at - uv) * vec2(uDst.x / uDst.y, 1.0));
+  FRAG = vec4(sqrt(acc * gathered * smoothstep(0.14, 0.42, far) / (1.0 + 1.6 * far * far)), 1.0);
+}
+`;
+
+export const FINISH_COMPOSE_UNIFORMS = ["uRes", "uSrc", "uGlowTex", "uMistTex", "uShaftTex", "uShaft", "uGlow", "uMist", "uGrade", "uTint", "uShadow", "uBox", "uBoxAmt"] as const;
 
 export const FINISH_COMPOSE_FRAGMENT = /* glsl */ `
 uniform vec2 uRes;
 uniform sampler2D uSrc;
 uniform sampler2D uGlowTex;
 uniform sampler2D uMistTex;
+uniform sampler2D uShaftTex;
+uniform float uShaft;
 uniform float uGlow;
 uniform float uMist;
 uniform float uGrade;
@@ -103,9 +184,13 @@ void main() {
   vec3 base = TEX(uSrc, uv).rgb;
   vec3 a = TEX(uGlowTex, uv).rgb;
   vec3 b = TEX(uMistTex, uv).rgb;
+  vec3 s = TEX(uShaftTex, uv).rgb;
   vec3 lin = base * base;
+  // a thin light (much brighter than what surrounds it) burns hotter in its core
+  float core = smoothstep(0.08, 0.5, dot(lin, W) - 1.6 * dot(b * b, W));
+  lin = mix(lin, vec3(max(lin.r, max(lin.g, lin.b))), ${FINISH_CORE.toFixed(2)} * uGrade * core);
   // only the light this pixel does not already have: a flat field gains nothing
-  vec3 spread = max(a * a - lin, 0.0) * uGlow + max(b * b - lin, 0.0) * uMist;
+  vec3 spread = max(a * a - lin, 0.0) * uGlow + max(b * b - lin, 0.0) * uMist + max(s * s - lin, 0.0) * uShaft;
   // busy light backs off: with a lot of light around, the spread lifts the dark less
   spread /= 1.0 + ${FINISH_DENSITY.toFixed(1)} * dot(b * b, W);
   // faint tails fade to nothing: black stays black away from the lit shapes

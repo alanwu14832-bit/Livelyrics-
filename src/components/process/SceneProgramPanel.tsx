@@ -29,7 +29,7 @@ export function programAuthor(program: Pick<SceneProgram, "engine" | "model">): 
   return model ? `Claude（${model}）` : "Claude";
 }
 const RELATION_LABEL: Record<TypeRelation, string> = { plain: "字在留白裡", knockout: "字切開畫面", behind: "字從形狀後面經過", lit: "畫面照亮字" };
-const SUGGESTIONS = ["更安靜、留白更多", "主角形狀再小一點", "副歌的光再打開一些", "更貼近專輯封面的質感", "橋段換一個完全不同的規則"];
+const SUGGESTIONS = ["要有立體空間感", "更安靜、留白更多", "主角形狀再小一點", "副歌的光再打開一些", "更貼近專輯封面的質感", "橋段換一個完全不同的規則"];
 
 export interface SceneProgramActions {
   /** a pipeline run is in progress: the actions wait */
@@ -199,7 +199,7 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
       >
         <div className="space-y-3 p-4">
           <p className="text-[13px] leading-5 text-label-2">
-            {actions?.offline ? "沒有連接 Claude：離線作曲器會換一個構圖（形狀、質地與動態）。" : "Claude 會依這首歌、目前的設計方案與你的指示重寫畫面程式；指示可以留空。"}
+            {actions?.offline ? "沒有連接 Claude：離線作曲器會換一個構圖（形狀、質地與動態）。指示裡寫「立體」會從長廊、光之門、球體、方塊這幾種有空間的畫面裡挑，寫「平面」則避開它們。" : "Claude 會依這首歌、目前的設計方案與你的指示重寫畫面程式；指示可以留空。"}
           </p>
           <TextArea value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder="例如：更安靜、留白更多；副歌的光再打開一些" aria-label="畫面指示" />
           <div className="flex flex-wrap gap-2">
