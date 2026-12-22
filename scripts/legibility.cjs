@@ -23,8 +23,8 @@
 //
 //   BASE=http://localhost:3100 [SHOTS=/tmp/shots] node scripts/legibility.cjs [projectId ...]
 //
-// Each project's program is swapped for the flat-grey probe while the probe frames are taken and
-// restored afterwards. Exit code 1 when any line fails.
+// Each project's program is swapped for the flat-grey probe while the probe frames are taken (its 立體主角
+// left out, round 41: a white letter in the probe was taken for glyphs) and restored afterwards. Exit code 1 when any line fails.
 
 /** A scene program that draws flat mid-grey (the probe's picture). */
 const PROBE_PROGRAM = "vec3 scene(vec2 fc) {\n  return vec3(0.5);\n}\n";
@@ -399,7 +399,7 @@ if (require.main === module) {
         swapped = { id, plan };
         if (program) await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { ...program, source: PROBE_PROGRAM, title: "灰階探針" } } });
         else await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { version: 1, engine: "manual", title: "灰階探針", concept: "", source: PROBE_PROGRAM, sections: [], enabled: true } } });
-        for (const l of lines) probes.set(l.index, await grab(id, momentOf(l), "&background=0"));
+        for (const l of lines) probes.set(l.index, await grab(id, momentOf(l), "&background=0&model=0"));
       } finally {
         await restore();
       }

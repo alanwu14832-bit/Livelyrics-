@@ -137,7 +137,7 @@ const mirrorBall: LibraryEntry = {
   name: "鏡球",
   note: "一顆掛著的鏡球慢慢轉，每一小片鏡子輪流亮。",
   imagery: ["dance", "mirror", "glass", "neon"],
-  set: "rays",
+  set: "spots",
   model: {
     materials: {
       tile: { color: "ink", kind: "metal", tone: 0.9, rough: 0.07 },

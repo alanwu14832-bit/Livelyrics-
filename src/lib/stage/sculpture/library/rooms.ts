@@ -1,5 +1,6 @@
 // 立體主角的模型庫: rooms, journeys, things kept.
 
+import { draw } from "../math";
 import { curve, r3, range, type LibraryEntry, type P } from "./kit";
 
 const door: LibraryEntry = {
@@ -140,45 +141,97 @@ const snowGlobe: LibraryEntry = {
   })(),
 };
 
+/** The letter's paper was folded in three: each panel leans its own way and curls a little toward its edges. */
+const pageZ = (x: number, y: number) => {
+  const panel = Math.min(2, Math.max(0, Math.floor(y / 0.44)));
+  const t = y / 0.44 - panel;
+  return [t, 1 - t, t][panel] * 0.06 + 0.03 * (x / 0.93) ** 2 - 0.032;
+};
+/** One line of handwriting on the page, from x0 to x1: a few words of loops that rise, fall and never repeat. */
+const written = (y: number, x0: number, x1: number, seed: number) => {
+  const hand = draw(seed);
+  const words: Record<string, unknown>[] = [];
+  for (let x = x0; x < x1 - 0.12; ) {
+    const len = Math.min(x1 - x, 0.3 + 0.26 * hand());
+    const loops = Math.max(2, Math.round(len / 0.052));
+    const tall = range(loops + 1).map(() => 0.45 + 0.95 * hand() ** 2);
+    const from = x;
+    words.push({ shape: "tube", mat: "ink", group: "page", r: 0.0075, end: 0.0045, path: curve(loops * 4, (t) => {
+      const turn = t * loops * Math.PI * 2;
+      const px = from + len * t + 0.009 * Math.cos(turn);
+      const py = y + 0.024 * Math.sin(turn) * tall[Math.min(loops, Math.floor(t * loops))];
+      return [px, py, pageZ(px, py) + 0.009];
+    }) });
+    x += len + 0.06 + 0.03 * hand();
+  }
+  return words;
+};
+/** The envelope is full: its front swells between the seams. */
+const pocketZ = (x: number, y: number) => 0.012 + 0.15 * Math.max(0, 1 - (x / 1.05) ** 2) ** 0.35 * Math.max(0, Math.sin(Math.PI * Math.min(1, Math.max(0, 0.06 + y / 1.55)))) ** 0.5;
+/** One fold of the front, from its seam to its point. */
+const fold = (a: P, b: P, c: P, d: P, lift: number) => ({
+  shape: "sheet", mat: "paper", group: "env",
+  rows: range(7).map((i) => range(7).map((j) => {
+    const [u, v] = [i / 6, j / 6];
+    const p = [0, 1].map((k) => (a[k] * (1 - v) + b[k] * v) * (1 - u) + (c[k] * (1 - v) + d[k] * v) * u);
+    return [p[0], p[1], pocketZ(p[0], p[1]) + lift + 0.012 * u].map(r3);
+  })),
+});
+
 const letter: LibraryEntry = {
   id: "letter",
   name: "一封信",
-  note: "一封封著蠟的信；副歌時信封打開，信紙升起來。",
+  note: "一封封著蠟的信；副歌時信封打開，光從裡面透出來，信紙升起、花瓣飛出。",
   imagery: ["writing", "memory", "embrace", "tears"],
   set: "bloom",
-  size: 0.9,
+  size: 0.95,
   model: {
     materials: {
-      paper: { color: "ink", tip: "ink", kind: "paper", tone: 0.5, tipTone: 0.6 },
-      flap: { color: "ink", tip: "pri", kind: "paper", tone: 0.62, tipTone: 0.55 },
-      inside: { color: "pri", kind: "paper", tone: 0.36 },
-      sheet: { color: "ink", kind: "paper", tone: 0.8 },
-      ink: { color: "pri", kind: "matte", tone: 0.16 },
+      paper: { color: "ink", tip: "pri", kind: "paper", tone: 0.36, tipTone: 0.36 },
+      flap: { color: "ink", tip: "pri", kind: "paper", tone: 0.42, tipTone: 0.4 },
+      lining: { color: "acc", tip: "pri", kind: "paper", tone: 0.42, tipTone: 0.3 },
+      sheet: { color: "ink", kind: "paper", tone: 0.62 },
+      ink: { color: "bg", tip: "pri", kind: "matte", tone: 0.1, tipTone: 0.18 },
       wax: { color: "acc", kind: "gloss", tone: 0.5, rough: 0.28 },
+      stripe: { color: "pri", kind: "paper", tone: 0.4 },
+      petal: { color: "acc", tip: "ink", kind: "paper", tone: 0.8, tipTone: 0.7 },
     },
     groups: [
-      { id: "env", at: [0, 0.62, 0], rot: [-13, 0, 7], move: [{ kind: "bob", at: [0, 0.07, 0], period: 8 }, { kind: "sway", axis: [0, 0, 1], amount: 2, period: 11 }] },
-      { id: "page", parent: "env", at: [0, 0.66, -0.02], move: [{ kind: "open", at: [0, 0.78, 0] }] },
-      { id: "flap", parent: "env", at: [0, 1.4, -0.024], rot: [-9, 0, 0], move: [{ kind: "open", rot: [-184, 0, 0] }] },
+      { id: "env", at: [0, 0.5, 0], rot: [-12, 0, 6], move: [{ kind: "bob", at: [0, 0.07, 0], period: 8 }, { kind: "sway", axis: [0, 0, 1], amount: 2, period: 11 }] },
+      { id: "page", parent: "env", at: [0, 0.04, -0.004], move: [{ kind: "open", at: [0, 1.06, 0], begin: 0.25 }] },
+      { id: "flap", parent: "env", at: [0, 1.4, 0.03], rot: [-24, 0, 0], move: [{ kind: "open", at: [0, 0, -0.08], rot: [-164, 0, 0], end: 0.34 }] },
+      { id: "air", parent: "env", at: [0, 1.7, 0.42], move: [{ kind: "open", at: [0, 0.3, 0] }] },
     ],
     parts: [
-      { shape: "box", mat: "inside", group: "env", at: [0, 0.7, -0.038], size: [2.1, 1.4, 0.014], bevel: 0.004 },
-      // the pocket: two sides and the bottom fold over each other
-      { shape: "extrude", mat: "paper", group: "env", at: [0, 0, 0.032], outline: [[-1.05, 0], [-1.05, 1.4], [-0.06, 0.66]], depth: 0.01, bevel: 0.003 },
-      { shape: "extrude", mat: "paper", group: "env", at: [0, 0, 0.032], outline: [[1.05, 0], [0.06, 0.66], [1.05, 1.4]], depth: 0.01, bevel: 0.003 },
-      { shape: "extrude", mat: "paper", group: "env", at: [0, 0, 0.044], outline: [[-1.05, 0], [1.05, 0], [0.07, 0.76], [-0.07, 0.76]], depth: 0.012, bevel: 0.004 },
+      { shape: "box", mat: "lining", group: "env", at: [0, 0.7, -0.055], size: [2.1, 1.4, 0.016], bevel: 0.005 },
+      { shape: "box", mat: "flap", group: "env", at: [0, 0.7, -0.07], size: [2.12, 1.42, 0.014], bevel: 0.005 },
+      // the front: two sides and the foot fold over each other
+      fold([-1.05, 0], [-1.05, 1.4], [-0.02, 0.62], [-0.02, 0.7], 0),
+      fold([1.05, 1.4], [1.05, 0], [0.02, 0.7], [0.02, 0.62], 0),
+      fold([1.05, 0], [-1.05, 0], [0.09, 0.8], [-0.09, 0.8], 0.012),
       // an airmail border along the foot
-      { shape: "extrude", mat: "wax", group: "env", at: [-0.98, 0.035, 0.052], outline: [[0, 0], [0.13, 0], [0.17, 0.07], [0.04, 0.07]], depth: 0.004, bevel: 0, repeat: { kind: "line", n: 6, step: [0.34, 0, 0] } },
-      { shape: "extrude", mat: "inside", group: "env", at: [-0.81, 0.035, 0.052], outline: [[0, 0], [0.13, 0], [0.17, 0.07], [0.04, 0.07]], depth: 0.004, bevel: 0, repeat: { kind: "line", n: 5, step: [0.34, 0, 0] } },
-      // the letter and its lines
-      { shape: "box", mat: "sheet", group: "page", at: [0, 0, 0], size: [1.86, 1.22, 0.01], bevel: 0.003 },
-      { shape: "box", mat: "ink", group: "page", at: [-0.08, 0.38, 0.008], size: [1.42, 0.018, 0.003], bevel: 0, repeat: { kind: "line", n: 5, step: [0, -0.13, 0], grow: 0.985 } },
-      { shape: "box", mat: "ink", group: "page", at: [0.45, -0.32, 0.008], size: [0.5, 0.018, 0.003], bevel: 0 },
-      { shape: "extrude", mat: "flap", group: "flap", at: [0, 0, 0], outline: [[-1.05, 0], [-0.08, -0.82], [0.08, -0.82], [1.05, 0]], depth: 0.012, bevel: 0.004 },
-      { shape: "lathe", mat: "wax", group: "flap", at: [0, -0.72, 0.006], rot: [90, 0, 0], profile: [[0, 0], [0.17, 0], [0.19, 0.02], [0.17, 0.045], [0.13, 0.04], [0.12, 0.028], [0, 0.03]] },
-      { shape: "sphere", mat: "wax", group: "flap", at: [0, -0.72, 0.036], r: 0.05, scale: [1, 1, 0.35] },
+      ...range(11).map((i) => {
+        const x = -0.93 + i * 0.176;
+        return { shape: "extrude", mat: i % 2 ? "stripe" : "wax", group: "env", at: [r3(x), 0.045, r3(pocketZ(x + 0.07, 0.08) + 0.02)], outline: [[0, 0], [0.09, 0], [0.12, 0.055], [0.03, 0.055]], depth: 0.004, bevel: 0 };
+      }),
+      // the page, folded in three, and what is written on it
+      ...range(3).map((k) => ({ shape: "sheet", mat: "sheet", group: "page", rows: range(4).map((i) => range(9).map((j) => {
+        const [x, y] = [-0.93 + (1.86 * j) / 8, 0.44 * (k + i / 3) * 0.9999 + (i === 0 ? 0.0002 : 0)];
+        return [x, y, pageZ(x, y)].map(r3);
+      })) })),
+      ...written(1.15, -0.76, -0.2, 3),
+      ...range(6).flatMap((i) => written(0.98 - 0.13 * i - (i > 1 ? 0.012 : 0), -0.76, [0.74, 0.6, 0.78, 0.7, 0.76, 0.3][i], 11 + i * 5)),
+      // the flap: paper outside, the lining inside, a seal at its point
+      { shape: "extrude", mat: "flap", group: "flap", at: [0, 0, 0.012], outline: [[-1.05, 0], [-0.09, -0.8], [0.09, -0.8], [1.05, 0]], depth: 0.012, bevel: 0.004 },
+      { shape: "extrude", mat: "lining", group: "flap", at: [0, -0.02, 0], outline: [[-0.95, 0], [-0.08, -0.72], [0.08, -0.72], [0.95, 0]], depth: 0.006, bevel: 0.002 },
+      { shape: "lathe", mat: "wax", group: "flap", at: [0, -0.68, 0.03], rot: [90, 0, 0], profile: [[0, 0], [0.15, 0], [0.172, 0.018], [0.155, 0.042], [0.115, 0.038], [0.105, 0.026], [0, 0.028]] },
+      { shape: "sphere", mat: "wax", group: "flap", at: [0, -0.68, 0.058], r: 0.045, scale: [1, 1, 0.35] },
+      // what was pressed between the pages
+      { shape: "petal", mat: "petal", group: "air", length: 0.16, width: 0.11, bend: 50, cup: 0.4, aside: true, repeat: { kind: "scatter", n: 26, box: [2.9, 1.9, 0.8], seed: 5, size: [0.5, 1.25], spin: true }, move: [{ kind: "open", from: 0, scale: 1, stagger: 0.6, begin: 0.4 }, { kind: "bob", at: [0.05, 0.1, 0], period: 7, stagger: 1 }] },
     ],
-    camera: { yaw: 16, pitch: 8, focal: 3 },
+    lights: [{ at: [0, 0.86, 0.02], color: "acc", power: 1.5, group: "env" }],
+    light: { key: 0.72, rim: 1.1 },
+    camera: { yaw: 22, pitch: 9, focal: 2.8 },
     floor: "mirror",
   },
 };
@@ -252,10 +305,10 @@ const padlock: LibraryEntry = {
         spark: { color: "acc", kind: "glow", tone: 1, glow: 1.4 },
       },
       groups: [
-        { id: "lock", at: [0, 0.95, 0], move: [{ kind: "sway", axis: [0, 0, 1], amount: 2, period: 8 }] },
+        { id: "lock", at: [0, 0.95, 0], move: [{ kind: "sway", axis: [0, 0, 1], amount: 2, period: 8 }, { kind: "open", at: [0, -0.16, 0], rot: [0, 0, -7] }] },
         { id: "bow", parent: "lock", at: [0.29, 0.42, 0], move: [{ kind: "open", at: [0, 0.24, 0], rot: [0, 52, 0] }] },
-        { id: "l", at: [-0.09, 2.02, 0], rot: [0, 0, 40], move: [{ kind: "open", at: [-0.5, 0.3, 0], rot: [0, 0, 16] }] },
-        { id: "r", at: [0.09, 2.02, 0], rot: [0, 0, -40], move: [{ kind: "open", at: [0.5, 0.3, 0], rot: [0, 0, -16] }] },
+        { id: "l", at: [-0.09, 2.02, 0], rot: [0, 0, 24], move: [{ kind: "open", at: [-0.3, 0.16, 0], rot: [0, 0, 8] }, { kind: "sway", axis: [0, 0, 1], amount: 1.2, period: 9 }] },
+        { id: "r", at: [0.09, 2.02, 0], rot: [0, 0, -24], move: [{ kind: "open", at: [0.3, 0.16, 0], rot: [0, 0, -8] }, { kind: "sway", axis: [0, 0, 1], amount: 1.2, period: 7.5 }] },
       ],
       parts: [
         { shape: "box", mat: "brass", group: "lock", size: [0.98, 0.86, 0.36], bevel: 0.1 },
@@ -266,7 +319,11 @@ const padlock: LibraryEntry = {
         { shape: "extrude", mat: "hole", group: "lock", at: [0, 0, 0.21], outline: [[-0.022, 0.05], [-0.04, -0.07], [0.04, -0.07], [0.022, 0.05]], depth: 0.02, bevel: 0.001 },
         { shape: "cylinder", mat: "steel", group: "lock", at: [-0.29, 0.4, 0], r: 0.1, h: 0.05, repeat: { kind: "mirror", axis: "x" } },
         { shape: "tube", mat: "steel", group: "bow", r: 0.075, path: [[0, -0.2, 0], [0, 0.32, 0], [-0.07, 0.52, 0], [-0.29, 0.63, 0], [-0.51, 0.52, 0], [-0.58, 0.32, 0], [-0.58, 0.02, 0]] },
-        ...["l", "r"].map((g) => ({ shape: "tube", mat: "steel", group: g, r: 0.047, closed: true, path: link, repeat: { kind: "line", n: 7, step: [0, 0.42, 0], turn: [0, 90, 0] } })),
+        // the chains: the first links belong to the lock's picture, the rest run up and out of it
+        ...["l", "r"].flatMap((g) => [
+          { shape: "tube", mat: "steel", group: g, r: 0.047, closed: true, path: link, repeat: { kind: "line", n: 3, step: [0, 0.42, 0], turn: [0, 90, 0] } },
+          { shape: "tube", mat: "steel", group: g, at: [0, 1.26, 0], rot: [0, 270, 0], r: 0.047, closed: true, path: link, aside: true, repeat: { kind: "line", n: 16, step: [0, 0.42, 0], turn: [0, 90, 0] } },
+        ]),
       ],
       light: { key: 1.1, rim: 1.2 },
       camera: { yaw: 24, pitch: 4, focal: 3 },

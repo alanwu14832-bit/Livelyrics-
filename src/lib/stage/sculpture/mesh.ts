@@ -486,20 +486,28 @@ export function slots(r: SculptureRepeat): M4[] {
 
 const VOX = 36;
 
-/** How open each vertex is to the light around it (1 = nothing near), from a voxel grid of the mesh and the floor under it. */
-function occlusion(v: Float32Array, idx: Uint32Array, min: V3, max: V3, floor: boolean): void {
+/**
+ * How open each vertex is to the light around it (1 = nothing near), from a voxel grid of the mesh and
+ * the floor under it. Glass keeps no light away, and the subject's company (petals in the air, birds)
+ * leaves no stain on the subject: its place at rest is not where it will be.
+ */
+function occlusion(v: Float32Array, idx: Uint32Array, nodes: readonly SculptureNode[], min: V3, max: V3, floor: boolean): void {
   const size = Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2], 0.01) * 1.02;
   const cell = size / VOX;
   const o = [(min[0] + max[0] - size) / 2, (min[1] + max[1] - size) / 2, (min[2] + max[2] - size) / 2];
   const grid = new Uint8Array(VOX * VOX * VOX);
-  const put = (x: number, y: number, z: number) => {
+  const put = (x: number, y: number, z: number, bit: number) => {
     const i = Math.floor((x - o[0]) / cell);
     const j = Math.floor((y - o[1]) / cell);
     const k = Math.floor((z - o[2]) / cell);
-    if (i >= 0 && j >= 0 && k >= 0 && i < VOX && j < VOX && k < VOX) grid[(k * VOX + j) * VOX + i] = 1;
+    if (i >= 0 && j >= 0 && k >= 0 && i < VOX && j < VOX && k < VOX) grid[(k * VOX + j) * VOX + i] |= bit;
   };
   const F = VERTEX_FLOATS;
-  for (let t = 0; t < idx.length; t += 3) {
+  // what each vertex is shaded by: 1 = the subject, 2 = its company
+  const by = new Uint8Array(v.length / F).fill(1);
+  for (const node of nodes) for (let t = node.first; t < node.first + node.count; t += 3) {
+    if (node.aside) by[idx[t]] = by[idx[t + 1]] = by[idx[t + 2]] = 3;
+    if (node.glass) continue;
     const [a, b, c] = [idx[t] * F, idx[t + 1] * F, idx[t + 2] * F];
     const len = Math.max(Math.hypot(v[b] - v[a], v[b + 1] - v[a + 1], v[b + 2] - v[a + 2]), Math.hypot(v[c] - v[a], v[c + 1] - v[a + 1], v[c + 2] - v[a + 2]));
     const n = Math.min(48, Math.max(1, Math.ceil(len / (cell * 0.8))));
@@ -508,7 +516,7 @@ function occlusion(v: Float32Array, idx: Uint32Array, min: V3, max: V3, floor: b
         const u = i / n;
         const w = j / n;
         const s = 1 - u - w;
-        put(v[a] * s + v[b] * u + v[c] * w, v[a + 1] * s + v[b + 1] * u + v[c + 1] * w, v[a + 2] * s + v[b + 2] * u + v[c + 2] * w);
+        put(v[a] * s + v[b] * u + v[c] * w, v[a + 1] * s + v[b + 1] * u + v[c + 1] * w, v[a + 2] * s + v[b + 2] * u + v[c + 2] * w, node.aside ? 2 : 1);
       }
   }
   // sixteen directions over the whole sphere (Fibonacci); each vertex uses the ones in front of it
@@ -540,7 +548,7 @@ function occlusion(v: Float32Array, idx: Uint32Array, min: V3, max: V3, floor: b
         const gj = Math.floor((y - o[1]) / cell);
         const gk = Math.floor((v[i + 2] + d[2] * q - o[2]) / cell);
         if (gi < 0 || gj < 0 || gk < 0 || gi >= VOX || gj >= VOX || gk >= VOX) break;
-        if (grid[(gk * VOX + gj) * VOX + gi]) {
+        if (grid[(gk * VOX + gj) * VOX + gi] & by[i / F]) {
           block = 1 - s * 0.14;
           break;
         }
@@ -629,7 +637,7 @@ function build(s: Sculpture): SculptureMesh {
     first += b.idx.length;
   }
   nodes.sort((a, b) => Number(a.glass) - Number(b.glass));
-  occlusion(vertices, indices, min, max, s.floor !== "none");
+  occlusion(vertices, indices, nodes, min, max, s.floor !== "none");
   return { vertices, indices, nodes, groups, materials, min, max, triangles };
 }
 

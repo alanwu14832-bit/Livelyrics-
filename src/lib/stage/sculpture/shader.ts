@@ -196,7 +196,7 @@ void main() {
     base *= 0.82 + 0.18 * sin(g.x * 260.0) * sin(g.y * 260.0 + g.z * 180.0) + 0.16 * (noise3(g * 40.0) - 0.5);
   } else if (kind > 4.5 && kind < 5.5) {
     // paper and petals: fibres
-    base *= 0.9 + 0.2 * noise3(vec3(g.x * 60.0, g.y * 14.0, g.z * 60.0));
+    base *= 0.9 + 0.13 * noise3(vec3(g.x * 150.0, g.y * 44.0, g.z * 150.0)) + 0.07 * noise3(g * 11.0);
   } else if (metal > 0.5) {
     // brushed: the light smears along one way
     rough = clamp(rough + 0.12 * (noise3(vec3(g.x * 8.0, g.y * 220.0, g.z * 8.0)) - 0.5), 0.04, 1.0);
@@ -304,6 +304,65 @@ export const FLOOR_UNIFORMS = [
   "uView", "uDisc", "uFloor", "uTime", "uKeyMap", "uTopMap", "uKeyLight", "uTopLight", "uKeyDir", "uRimDir", "uKeyCol", "uRimCol", "uFillCol", "uBgLin",
   "uEye", "uLampA", "uLampB", "uLampColA", "uLampColB", "uGlowK", "uSize", "uAmt",
 ] as const;
+
+/** How many motes hang in the air round a model. */
+export const MOTES = 220;
+
+/**
+ * Dust in the lamps' light. Each mote has its place in the room round the model (the slow camera moves
+ * past them, which is what makes the air read as space), rises and wanders a little, and is seen
+ * through a lens focused on the model: a point there, a soft disc nearer or farther. None over the words.
+ */
+export const moteShader = (gl2: boolean) => ({
+  vs: `${io(gl2).vs}
+ATTR vec3 aP;
+ATTR vec3 aN;
+uniform mat4 uView;
+uniform vec3 uEye;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec4 uBall;
+uniform vec4 uZone;
+uniform float uAspect;
+uniform float uTime;
+uniform float uAmt;
+uniform vec3 uKeyCol;
+uniform vec3 uRimCol;
+VARY vec2 vC;
+VARY vec3 vL;
+VARY float vSoft;
+void main() {
+  float w = aN.z;
+  float rise = fract(aN.x + uTime * mix(0.003, 0.011, w));
+  vec3 q = vec3(aP.z + 0.02 * sin(uTime * 0.13 + aN.x * 6.3), rise, aN.y + 0.02 * cos(uTime * 0.11 + aP.z * 6.3)) - 0.5;
+  vec3 p = uBall.xyz + uBall.w * q * vec3(3.9, 2.7, 4.4);
+  vec3 back = normalize(uEye - uBall.xyz);
+  float focus = dot(uEye - uBall.xyz, back);
+  float d = max(dot(uEye - p, back), 0.05 * uBall.w);
+  float point = uBall.w * (0.0042 + 0.0055 * w * w * w);
+  float size = point + uBall.w * 0.03 * max(abs(d / focus - 1.0) - 0.06, 0.0);
+  vC = aP.xy;
+  gl_Position = uView * vec4(p + (uRight * aP.x + uUp * aP.y) * size, 1.0);
+  vec4 c = uView * vec4(p, 1.0);
+  vec2 uv = c.xy / max(c.w, 0.001) * 0.5 + 0.5;
+  vec2 o = max(max(uZone.xy - uv, uv - uZone.zw), 0.0) * vec2(uAspect, 1.0);
+  float keep = smoothstep(0.02, 0.2, length(o)) * smoothstep(0.0, 0.14, rise) * smoothstep(1.0, 0.8, rise) * smoothstep(0.0, 0.12, p.y / uBall.w) * smoothstep(0.25, 0.6, d / focus);
+  float near = exp(-dot(q.xz, q.xz) * 4.2);
+  vSoft = smoothstep(1.6, 4.0, size / point);
+  vL = mix(uKeyCol, uRimCol, step(0.6, fract(w * 7.0))) * keep * near * pow(point / size, 1.1) * (0.25 + 0.95 * pow(fract(w * 13.0), 2.0)) * uAmt;
+}`,
+  fs: `${io(gl2).fs}
+VARY vec2 vC;
+VARY vec3 vL;
+VARY float vSoft;
+void main() {
+  float r = length(vC);
+  float a = mix(exp(-r * r * 4.5) * smoothstep(1.0, 0.7, r), smoothstep(1.0, 0.84, r) * (0.72 + 0.4 * r * r), vSoft);
+  FRAG = vec4(vL * a, 0.0);
+}`,
+});
+
+export const MOTE_UNIFORMS = ["uView", "uEye", "uRight", "uUp", "uBall", "uZone", "uAspect", "uTime", "uAmt", "uKeyCol", "uRimCol"] as const;
 
 /** The finished model over the picture: out of the words' way, dithered, the picture's alpha untouched (blendFuncSeparate). */
 export const LAY_FRAGMENT = `

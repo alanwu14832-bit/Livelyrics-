@@ -58,6 +58,7 @@ export interface StageLabInitial {
   /** 專屬畫面: plan (as designed), off (the built-in scenes), or an example program's id */
   program?: string;
   background?: string;
+  model?: string;
 }
 
 /** 專屬畫面 for the lab: the plan's program, none, or a hand-written example laid onto the plan. */
@@ -346,6 +347,7 @@ export function StageLab({ initial }: { initial: StageLabInitial }) {
       store={store}
       showGuides={guides}
       forceWebGL1={forceWebGL1}
+      hideModel={initial.model === "0"}
       adaptiveQuality={adaptive}
       transitionScale={slowmo}
       inspect

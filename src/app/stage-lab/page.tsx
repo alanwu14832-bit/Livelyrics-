@@ -27,6 +27,7 @@ function one(sp: SearchParams, key: string): string | undefined {
  *   &gl=1 (force WebGL1) &aq=0 (no adaptive resolution) &intensity=&scale=&blackout=1&freeze=1&lyrics=0
  *   &slowmo=<1..20> (slow-motion section transitions for inspection)
  *   &background=0 (hide generated background stills for comparison and the grey legibility probe)
+ *   &model=0 (leave the 立體主角 out, the words laid out as if it stood there: the grey legibility probe)
  *   &safe=0 (LED 安全模式 off: the designed flash / bloom transitions, full brightness)
  *   &finish=0 (後製 off: the picture without glow, mist and grade, for comparing)
  *   &plate=1|0 (AI 背景圖 as the main picture, or as the dim texture, whatever the project stores)
@@ -60,6 +61,7 @@ export default async function StageLabPage({ searchParams }: { searchParams: Pro
     plate: one(sp, "plate"),
     titlecard: one(sp, "titlecard"),
     background: one(sp, "background"),
+    model: one(sp, "model"),
     project: one(sp, "project"),
     voice: one(sp, "voice"),
     aspect: one(sp, "aspect"),

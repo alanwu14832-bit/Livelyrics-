@@ -73,8 +73,10 @@ function moved(moves: readonly SculptureMove[], copy: number, p: PoseInput, open
       const k = 1 + v.amount * p.pulse * (0.3 + 0.7 * open);
       a = scaling([k, k, k]);
     } else {
-      // open: later copies follow the first ones; song: once through, evenly
-      const k = (v.kind === "song" ? clamp(p.songProgress * (1 + v.stagger) - copy * v.stagger, 0, 1) : ease(clamp(open * (1 + v.stagger) - copy * v.stagger, 0, 1))) * v.amount;
+      // open: each move in its own stretch of the opening, later copies after the first ones; song: once through, evenly
+      const way = clamp(((v.kind === "song" ? p.songProgress : open) - v.begin) / (v.end - v.begin), 0, 1);
+      const own = clamp(way * (1 + v.stagger) - copy * v.stagger, 0, 1);
+      const k = (v.kind === "song" ? own : ease(own)) * v.amount;
       const s = lerp(v.from, v.scale, Math.abs(k));
       a = mul(mul(translate(v.at.map((x) => x * k)), euler(v.rot.map((x) => x * k))), scaling([Math.max(s, 0.001), Math.max(s, 0.001), Math.max(s, 0.001)]));
     }
@@ -92,12 +94,13 @@ export function stageRoom(zone: readonly number[], aspect: number): { x0: number
     if (1 - zy1 >= zy0) return { x0: 0.04, y0: Math.min(zy1 + 0.02, 0.8), x1: 0.96, y1: 0.96, side: 0 };
     return { x0: 0.04, y0: 0.05, x1: 0.96, y1: Math.max(zy0 - 0.02, 0.2), side: 0 };
   }
-  if ((zx0 + zx1) / 2 < 0.5) return { x0: Math.min(zx1 + 0.02, 0.7), y0: 0.05, x1: 0.97, y1: 0.95, side: 1 };
-  return { x0: 0.03, y0: 0.05, x1: Math.max(zx0 - 0.02, 0.3), y1: 0.95, side: -1 };
+  // clear air between the words and the model, and round it: neither touches the other, nor the frame
+  if ((zx0 + zx1) / 2 < 0.5) return { x0: Math.min(zx1 + 0.045, 0.7), y0: 0.07, x1: 0.965, y1: 0.93, side: 1 };
+  return { x0: 0.035, y0: 0.07, x1: Math.max(zx0 - 0.045, 0.3), y1: 0.93, side: -1 };
 }
 
 /** How much of its room the model's height takes: withdrawn in a verse, tall in a chorus, tallest at the end. */
-export const FILL = { verse: 0.66, chorus: 1.0, last: 0.1 } as const;
+export const FILL = { verse: 0.68, chorus: 1.0, last: 0.08 } as const;
 
 export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   const mesh = sculptureMesh(s);
@@ -168,9 +171,10 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   const share = (lerp(FILL.verse, FILL.chorus, open) + FILL.last * late) * s.size;
   // over or under the words there is nowhere to grow into: the whole room is the most it gets
   const want = room.side === 0 ? Math.min(share, 1) : share;
-  // as tall as its share of the room; a wide model may run off the frame's far edge (never into the words)
-  const bleed = room.side === 0 ? 1.04 : lerp(1.0, s.camera.bleed, open);
-  const size = Math.min((want * roomH) / h, (bleed * roomW * lerp(0.9, 1, open)) / w);
+  // as tall as its share of the room; a wide model is held by the room's width instead (withdrawn in a
+  // verse like the others), or runs off the frame's far edge when it asks to (never into the words)
+  const bleed = room.side === 0 ? 1.04 * Math.min(s.size, 1) : lerp(1.0, s.camera.bleed, open) * s.size;
+  const size = Math.min((want * roomH) / h, (bleed * roomW * lerp(0.78, 1, open)) / w);
   const over = Math.max(0, size * w - roomW);
   const cx = ((room.x0 + room.x1) / 2) * p.aspect + (room.side * over) / 2;
   // stands on its floor: a little below the room's middle in a verse

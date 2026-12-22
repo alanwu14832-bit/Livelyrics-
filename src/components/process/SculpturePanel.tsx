@@ -6,7 +6,7 @@
 // 主角」 brings it back exactly; without one (the song was designed with a model) the picture is drawn
 // again. The size is the model's height beside the words.
 
-import { useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 import { Button, InsetGroup, ListRow, Sheet, Slider } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { api } from "@/lib/api-client";
@@ -37,20 +37,44 @@ export function withModel(project: Project, id: string): SceneProgram | null {
   return { ...next, enabled: now?.enabled !== false, ...(before ? { replaced: before } : {}) };
 }
 
+const SAVE_MS = 350;
+
+/**
+ * 主角大小: saved a moment after the last change, one save at a time. The slider stays usable meanwhile
+ * (arrow keys, 「重設」); what changed during a save goes out with the next one.
+ */
+function SizeSlider({ stored, disabled, onSave }: { stored: number; disabled?: boolean; onSave: (size: number) => Promise<boolean> }) {
+  const [size, setSize] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const send = useEffectEvent(async (v: number) => {
+    if (v !== stored) {
+      setSaving(true);
+      await onSave(v);
+      setSaving(false);
+    }
+    // saved, or refused with a message: the stored size rules again, unless the slider has moved on
+    setSize((now) => (now === v ? null : now));
+  });
+  useEffect(() => {
+    if (size == null || saving || disabled) return;
+    const t = setTimeout(() => void send(size), SAVE_MS);
+    return () => clearTimeout(t);
+  }, [size, saving, disabled]);
+  return <Slider label="主角大小" value={size ?? stored} min={SIZE_RANGE[0]} max={SIZE_RANGE[1]} step={0.05} onChange={setSize} format={(v) => `${Math.round(v * 100)}%`} resetValue={1} disabled={disabled} />;
+}
+
 export function SculpturePanel({ project, disabled, onProject, onRegenerate }: { project: Project; disabled?: boolean; onProject?: (project: Project) => void; onRegenerate?: (instruction: string) => void }) {
   const plan = project.plan;
   const program = plan?.sceneProgram ?? null;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [size, setSize] = useState<number | null>(null);
   const footId = useId();
   if (!plan || !program) return null;
 
   const stored = program.sculpture as StoredSculpture | null | undefined;
   const name = sculptureName(program);
   const current = stored?.library ?? null;
-  const shown = size ?? stored?.size ?? 1;
 
   const save = async (next: SceneProgram, what: string): Promise<boolean> => {
     setBusy(what);
@@ -67,10 +91,7 @@ export function SculpturePanel({ project, disabled, onProject, onRegenerate }: {
   };
   const choose = async (id: string) => {
     const next = withModel(project, id);
-    if (next && (await save(next, id))) {
-      setSize(null);
-      setOpen(false);
-    }
+    if (next && (await save(next, id))) setOpen(false);
   };
   const remove = async () => {
     if (program.replaced) {
@@ -79,13 +100,6 @@ export function SculpturePanel({ project, disabled, onProject, onRegenerate }: {
       setOpen(false);
       onRegenerate?.(NO_MODEL_INSTRUCTION);
     }
-  };
-  const resize = (v: number) => {
-    setSize(v);
-  };
-  const keepSize = async () => {
-    if (size == null || size === (stored?.size ?? 1) || !stored) return;
-    await save({ ...program, sculpture: { ...stored, size } }, "size");
   };
 
   return (
@@ -101,8 +115,8 @@ export function SculpturePanel({ project, disabled, onProject, onRegenerate }: {
           }
         />
         {name && (
-          <div className="px-4 py-3" onPointerUp={() => void keepSize()} onKeyUp={() => void keepSize()} data-testid="sculpture-size">
-            <Slider label="主角大小" value={shown} min={SIZE_RANGE[0]} max={SIZE_RANGE[1]} step={0.05} onChange={resize} format={(v) => `${Math.round(v * 100)}%`} resetValue={1} disabled={disabled || !!busy} />
+          <div className="px-4 py-3" data-testid="sculpture-size">
+            <SizeSlider key={current ?? "own"} stored={stored?.size ?? 1} disabled={disabled || (!!busy && busy !== "size")} onSave={(size) => save({ ...program, sculpture: { ...stored, size } }, "size")} />
           </div>
         )}
       </InsetGroup>

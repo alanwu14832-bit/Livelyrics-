@@ -259,6 +259,7 @@ const SET_PLACE: Record<SetId, string> = {
   rays: "shafts of light falling through dusty air into a large empty hall",
   rain: "an empty wet street at night, distant lights blurred by rain",
   bloom: "large soft out-of-focus circles of light in darkness",
+  spots: "the bare dark walls of an empty dance hall, scattered with small soft spots of light",
 };
 
 function modelPlace(project: Project): string | null {

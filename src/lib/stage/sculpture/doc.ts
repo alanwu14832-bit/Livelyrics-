@@ -41,8 +41,8 @@ JSON 格式（單位約等於公尺；整個模型高約 2–3；x 向右、y �
   extrude { outline:[[x,y],…], depth, bevel, smooth? }：把平面輪廓擠出厚度（厚度沿 z，置中）；吉他琴身、星星、招牌、屋頂
   petal { length, width, bend, cup, point }：從原點往上長的花瓣／葉子／羽毛，+z 是外側；bend 尖端往外彎幾度，cup 兩側往內收，point 尖的程度
   sheet { rows:[[[x,y,z],…],…] }：一張由點陣定義的曲面（布、帆、翅膀）；只有兩列兩點就是一片平面
-- repeat（最多三層，內層先寫）：ring { n, r, axis?, start?, arc? }（每一份的 +z 朝外；axis "z" 是面向觀眾的一圈，+y 朝外）｜line { n, step, turn?, grow? }｜scatter { n, box, seed, size:[小,大] }（散在橢球裡）｜spiral { n, r, dome?, tilt? }（向日葵的排法）｜mirror { axis:"x" 或 "z" }。零件連同複製最多 ${LIMITS.copies} 個，自己會動的複製最多 ${LIMITS.movers} 個。
-- move（零件或群組都可以有）：spin { axis, amount 每分鐘幾圈 }｜sway { axis, amount 幾度, period 秒 }｜bob { at, period }｜open { at?, rot?, scale?, from?, stagger? }：副歌打開時走到的位置、角度、大小（門打開、花綻放、蓋子掀起）｜song {同 open}：整首歌只走一次，從第一秒到最後一秒（沙漏、蠟燭燒短）｜beat { amount ≤ 0.1 }。動作要慢，繞著零件自己的原點轉，所以鉸鏈要放在原點。
+- repeat（最多三層，內層先寫）：ring { n, r, axis?, start?, arc? }（每一份的 +z 朝外；axis "z" 是面向觀眾的一圈，+y 朝外）｜line { n, step, turn?, grow? }｜scatter { n, box, seed, size:[小,大] }（散在橢球裡）｜spiral { n, r, dome?, tilt? }（向日葵的排法）｜mirror { axis:"x" 或 "z" }。repeat 先擺好每一份的位置和方向，零件自己的 at／rot 再在那一份裡面算（ring 的 at:[0,h,0] 是把整圈抬高；scatter 每一份方向不同，要把整群移到別處請放進 group）。零件連同複製最多 ${LIMITS.copies} 個，自己會動的複製最多 ${LIMITS.movers} 個。
+- move（零件或群組都可以有）：spin { axis, amount 每分鐘幾圈 }｜sway { axis, amount 幾度, period 秒 }｜bob { at, period }｜open { at?, rot?, scale?, from?, stagger?, begin?, end? }：副歌打開時走到的位置、角度、大小（門打開、花綻放、蓋子掀起）；begin／end（0–1）排先後：蓋子 end 0.35 先開，裡面的東西 begin 0.3 再出來｜song {同 open}：整首歌只走一次，從第一秒到最後一秒（沙漏、蠟燭燒短）｜beat { amount ≤ 0.1 }。動作要慢，繞著零件自己的原點轉，所以鉸鏈要放在原點。
 - groups：{ id, parent?, at, rot?, move? }，最多 ${LIMITS.groups} 個；群組裡的零件座標從群組的 at 算起。
 - lights：模型裡的燈，最多 ${LIMITS.lights} 盞 { at, color, power 0–4, group? }。light：{ key, rim, fill } 舞台燈的倍率；自己會發光的東西把 key 調到 0.5 左右。
 - camera：{ yaw, pitch, focal 2–3.5 }。floor："mirror" "water" "matte" "none"（飄在空中）。aside: true 的零件是陪襯，不算進取景。

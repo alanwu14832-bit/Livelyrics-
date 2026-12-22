@@ -48,6 +48,9 @@ export interface SculptureMove {
   from: number;
   /** 0–1: how much later each copy of a repeated part moves */
   stagger: number;
+  /** open / song: the stretch of the opening this move takes (a flap 0–0.35, the page it frees 0.2–1) */
+  begin: number;
+  end: number;
 }
 
 export type SculptureRepeat =
@@ -166,6 +169,7 @@ function moves(raw: unknown): SculptureMove[] {
     .map((m) => {
       const kind = m.kind as MoveKind;
       const cap = { spin: 20, sway: 45, bob: 1, open: 1, song: 1, beat: 0.3 }[kind];
+      const begin = num(m.begin, 0, 0.9, 0);
       return {
         kind,
         amount: num(m.amount, -cap, cap, { spin: 1, sway: 4, bob: 1, open: 1, song: 1, beat: 0.04 }[kind]),
@@ -176,6 +180,8 @@ function moves(raw: unknown): SculptureMove[] {
         scale: num(m.scale, 0, 4, 1),
         from: num(m.from, 0, 4, 1),
         stagger: num(m.stagger, 0, 1, 0),
+        begin,
+        end: Math.max(begin + 0.1, num(m.end, 0.1, 1, 1)),
       };
     });
 }
@@ -326,7 +332,7 @@ export function parseSculpture(raw: unknown): { ok: true; sculpture: Sculpture }
       groups,
       parts,
       lights,
-      camera: { yaw: num(c.yaw, -180, 180, 20), pitch: num(c.pitch, -20, 70, 8), focal: num(c.focal, 1.2, 5, 2.4), keep: c.keep === true, bleed: num(c.bleed, 1, 1.5, 1.14) },
+      camera: { yaw: num(c.yaw, -180, 180, 20), pitch: num(c.pitch, -20, 70, 8), focal: num(c.focal, 1.2, 5, 2.4), keep: c.keep === true, bleed: num(c.bleed, 1, 1.5, 1) },
       light: { key: num(li.key, 0.1, 1.6, 1), rim: num(li.rim, 0, 1.8, 1), fill: num(li.fill, 0.2, 2, 1) },
       floor: pick(r.floor, FLOORS, "mirror"),
       size: 1,

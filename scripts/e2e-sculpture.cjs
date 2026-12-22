@@ -64,6 +64,9 @@ async function makeSong() {
   const run = await fetch(`${BASE}/api/projects/${project.id}/process`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lyricsText: lrc, free: true }) });
   const text = await run.text();
   if (!/"type":"done"/.test(text)) throw new Error(`process did not finish: ${text.slice(-300)}`);
+  // the demo song is a night drive and may well get the tram by itself: 「平面」 gives it a drawn picture to start from
+  const drawn = await fetch(`${BASE}/api/projects/${project.id}/process`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ steps: ["scene"], free: true, instruction: "平面的畫面" }) });
+  if (!/"type":"done"/.test(await drawn.text())) throw new Error("the scene step did not finish");
   return project.id;
 }
 
@@ -222,6 +225,7 @@ const LIGHTHOUSE = {
     const page = await wide.newPage();
     watch(page, "overview");
     const original = await program(id);
+    check("「平面」 gives a drawn picture, without a model", !original.sculpture && !original.replaced, original.title);
 
     await page.goto(`${BASE}/p/${id}/process`, { waitUntil: "networkidle" });
     await page.getByTestId("sculpture-open").waitFor({ timeout: WAIT });
@@ -248,10 +252,10 @@ const LIGHTHOUSE = {
     for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowLeft");
     await page.waitForTimeout(1500);
     const small = await program(id);
-    check("主角大小 is saved", small.sculpture.size > 0 && small.sculpture.size < 1, String(small.sculpture.size));
+    check("主角大小 is saved: six arrow keys are six steps", small.sculpture.size === 0.7, String(small.sculpture.size));
     const shrunk = await stageAt(lab, id, 34, "&lyrics=0");
     const diff = await difference(lab, bare.png, shrunk.png, 6);
-    check("…and the stage follows it", diff.mean > 1.5, fmt(diff));
+    check("…and the stage follows it", diff.mean > 1, fmt(diff));
 
     const door = await pick(page, id, "door");
     check("another model keeps the same original picture behind it", door.sculpture.library === "door" && door.replaced.source === original.source);

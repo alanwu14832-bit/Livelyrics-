@@ -96,6 +96,8 @@ export interface SafetyStats {
 
 export interface StageEngineOptions {
   forceWebGL1?: boolean;
+  /** leave the song's 立體主角 out of the picture, the words laid out as if it stood there (the grey legibility probe) */
+  hideModel?: boolean;
 }
 
 /**
@@ -231,7 +233,7 @@ export class StageEngine {
 
   constructor(
     private readonly root: HTMLElement,
-    opts: StageEngineOptions = {},
+    private readonly opts: StageEngineOptions = {},
   ) {
     this.fallback = document.createElement("div");
     Object.assign(this.fallback.style, { position: "absolute", inset: "0", transition: "background 1s ease", display: "none" });
@@ -723,7 +725,7 @@ export class StageEngine {
   /** 專屬畫面: this frame's program values (null = the built-in scene). */
   private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame): ProgramDraw | null {
     if (!activeProgram(project.plan)) return null;
-    return programFrame({
+    const draw = programFrame({
       project,
       look,
       t,
@@ -735,6 +737,7 @@ export class StageEngine {
       disabled: this.programOffKeys,
       color: (hex) => this.color(hex),
     });
+    return draw && this.opts.hideModel ? { ...draw, sculpture: null } : draw;
   }
 
   /** After a render: a program that failed to compile, or runs over budget, is switched off here. */

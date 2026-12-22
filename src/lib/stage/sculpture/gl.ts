@@ -1,5 +1,5 @@
 // 立體主角: the renderer's 3D pass. Draws one model into its own multisampled target (premultiplied
-// colour over nothing) in five steps — two shadow maps, the mirrored model, the floor, the model —
+// colour over nothing) in six steps — two shadow maps, the mirrored model, the floor, the model, dust —
 // and hands the texture back; StageRenderer lays it over the picture. WebGL1 has no multisampling:
 // the edges are harder there, everything else is the same.
 
@@ -7,7 +7,8 @@ import type { RGB } from "../color";
 import { lampColors, roleColor, type SculptureColors } from "./colors";
 import { sculptureMesh, VERTEX_FLOATS, type SculptureMesh } from "./mesh";
 import { poseSculpture, type PoseInput, type SculpturePose } from "./pose";
-import { DEPTH_UNIFORMS, FLOOR_UNIFORMS, MAX_MATERIALS, SCULPTURE_UNIFORMS, depthShader, floorShader, sculptureShader } from "./shader";
+import { draw } from "./math";
+import { DEPTH_UNIFORMS, FLOOR_UNIFORMS, MAX_MATERIALS, MOTES, MOTE_UNIFORMS, SCULPTURE_UNIFORMS, depthShader, floorShader, moteShader, sculptureShader } from "./shader";
 import { FLOORS, MATERIAL_KINDS, type Sculpture, type V3 } from "./spec";
 
 type GL = WebGL2RenderingContext | WebGLRenderingContext;
@@ -47,11 +48,12 @@ interface ShadowMap {
 }
 
 export class SculpturePass {
-  private progs: { depth: Prog; body: Prog; floor: Prog } | null | undefined;
+  private progs: { depth: Prog; body: Prog; floor: Prog; motes: Prog } | null | undefined;
   private loaded = new Map<SculptureMesh, Loaded>();
   private surface: Surface | null = null;
   private maps: [ShadowMap, ShadowMap] | null = null;
   private disc: WebGLBuffer | null = null;
+  private dust: WebGLBuffer | null = null;
   /** the last pose drawn (the stage lab and tests read it) */
   pose: SculpturePose | null = null;
   failed: string | null = null;
@@ -96,6 +98,7 @@ export class SculpturePass {
         depth: this.program(depthShader(this.gl2), DEPTH_UNIFORMS, ["aP"]),
         body: this.program(sculptureShader(this.gl2), SCULPTURE_UNIFORMS, ["aP", "aN", "aX"]),
         floor: this.program(floorShader(this.gl2), FLOOR_UNIFORMS, ["aP"]),
+        motes: this.program(moteShader(this.gl2), MOTE_UNIFORMS, ["aP", "aN"]),
       };
     } catch (e) {
       this.failed = e instanceof Error ? e.message : String(e);
@@ -263,9 +266,11 @@ export class SculpturePass {
     gl.disable(gl.BLEND);
     gl.useProgram(progs.depth.program);
     this.attributes(l, false);
-    const drawNodes = (loc: WebGLUniformLocation | null, glass: boolean | null) => {
+    const drawNodes = (loc: WebGLUniformLocation | null, glass: boolean | null, casts = false) => {
       mesh.nodes.forEach((n, i) => {
         if (glass != null && n.glass !== glass) return;
+        // petals in the air throw no shadow on the subject: small soft ones read as stains
+        if (casts && n.aside && n.moves.length) return;
         gl.uniformMatrix4fv(loc, false, nodes[i]);
         gl.drawElements(gl.TRIANGLES, n.count, gl.UNSIGNED_INT, n.first * 4);
       });
@@ -276,7 +281,7 @@ export class SculpturePass {
       gl.clearColor(1, 1, 1, 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.uniformMatrix4fv(progs.depth.loc.get("uLight")!, false, view);
-      drawNodes(progs.depth.loc.get("uNode")!, false);
+      drawNodes(progs.depth.loc.get("uNode")!, false, true);
     }
 
     // ---- the picture
@@ -387,6 +392,7 @@ export class SculpturePass {
       drawNodes(node, true);
       gl.depthMask(true);
     }
+    this.motes(progs.motes, d, pose, viewProj, lamps, amount);
     this.disableExtra();
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
@@ -404,6 +410,50 @@ export class SculpturePass {
     }
     gl.activeTexture(gl.TEXTURE0);
     return surface.tex;
+  }
+
+  /** Dust round the model: light only (added, no cover), hidden by what stands in front of it. */
+  private motes(prog: Prog, d: SculptureDraw, pose: SculpturePose, view: Float32Array, lamps: ReturnType<typeof lampColors>, amount: number) {
+    const gl = this.gl;
+    if (!this.dust) {
+      const next = draw(41);
+      const v: number[] = [];
+      for (let i = 0; i < MOTES; i++) {
+        const s = [next(), next(), next(), next()];
+        for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) v.push(x, y, ...s);
+      }
+      this.dust = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.dust);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+    }
+    const b = [0, 1, 2].map((k) => pose.eye[k] - pose.centre[k]);
+    const flat = Math.hypot(b[0], b[2]) || 1;
+    const right: V3 = [b[2] / flat, 0, -b[0] / flat];
+    const l = Math.hypot(...b) || 1;
+    const up: V3 = [(b[1] * right[2]) / l, (b[2] * right[0] - b[0] * right[2]) / l, (-b[1] * right[0]) / l];
+    const u = (n: (typeof MOTE_UNIFORMS)[number]) => prog.loc.get(n)!;
+    gl.useProgram(prog.program);
+    gl.uniformMatrix4fv(u("uView"), false, view);
+    gl.uniform3f(u("uEye"), ...pose.eye);
+    gl.uniform3f(u("uRight"), ...right);
+    gl.uniform3f(u("uUp"), ...up);
+    gl.uniform4f(u("uBall"), ...pose.centre, pose.radius);
+    gl.uniform4f(u("uZone"), d.pose.zone[0], d.pose.zone[1], d.pose.zone[2], d.pose.zone[3]);
+    gl.uniform1f(u("uAspect"), d.pose.aspect);
+    gl.uniform1f(u("uTime"), d.pose.time);
+    gl.uniform1f(u("uAmt"), amount * (0.3 + 0.7 * pose.open));
+    gl.uniform3f(u("uKeyCol"), ...lamps.key);
+    gl.uniform3f(u("uRimCol"), ...lamps.rim);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.dust);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.disableVertexAttribArray(2);
+    gl.depthMask(false);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.drawArrays(gl.TRIANGLES, 0, MOTES * 6);
+    gl.depthMask(true);
   }
 
   private disableExtra() {
@@ -426,7 +476,8 @@ export class SculpturePass {
     }
     this.maps = null;
     if (this.disc) gl.deleteBuffer(this.disc);
-    this.disc = null;
+    if (this.dust) gl.deleteBuffer(this.dust);
+    this.disc = this.dust = null;
     if (this.progs) for (const p of Object.values(this.progs)) gl.deleteProgram(p.program);
     this.progs = undefined;
   }

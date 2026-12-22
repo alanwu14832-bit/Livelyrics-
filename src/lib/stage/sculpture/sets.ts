@@ -2,7 +2,7 @@
 // validator, probe and renderer), but its job is only to give the model a place: a dark air, one soft
 // light behind it, and something of the song's weather. The model casts its own floor.
 
-export const SETS = ["studio", "night", "mist", "sea", "rays", "rain", "bloom"] as const;
+export const SETS = ["studio", "night", "mist", "sea", "rays", "rain", "bloom", "spots"] as const;
 export type SetId = (typeof SETS)[number];
 
 export const SET_LABEL: Record<SetId, string> = {
@@ -13,6 +13,7 @@ export const SET_LABEL: Record<SetId, string> = {
   rays: "從高處灑下的光束",
   rain: "細雨",
   bloom: "一圈圈化開的光暈",
+  spots: "鏡球灑在牆上的光點",
 };
 
 const COMMON = `
@@ -57,9 +58,10 @@ vec3 air(vec2 uv, vec2 at, float r, float open, float light) {
   vec2 q = uv * vec2(aspect(), 1.0);
   float n = fbm3(q * vec2(1.5, 3.2) + vec2(uTime * 0.03, uTime * 0.012));
   float m = fbm3(q * vec2(2.6, 5.4) + vec2(-uTime * 0.022, n * 1.4));
-  float bank = smoothstep(0.25, 0.85, n * 0.6 + m * 0.6);
+  float bank = smoothstep(0.1, 0.95, n * 0.6 + m * 0.6);
   float lamp = exp(-r * r * mix(8.0, 3.0, open));
-  return mix(uPri, uAcc, 0.35 * m) * (bank * (0.03 + 0.06 * open) * exp(-r * 1.1) + lamp * bank * (0.18 + 0.6 * open)) * (0.55 + 0.6 * light);
+  // the light fills the air between the banks: thin places are darker, never holes
+  return mix(uPri, uAcc, 0.35 * m) * (bank * (0.03 + 0.06 * open) * exp(-r * 1.1) + lamp * (0.42 + 0.58 * bank) * (0.15 + 0.46 * open)) * (0.55 + 0.6 * light);
 }`,
   sea: `
 vec3 air(vec2 uv, vec2 at, float r, float open, float light) {
@@ -114,6 +116,25 @@ vec3 air(vec2 uv, vec2 at, float r, float open, float light) {
     c += mix(uPri, uAcc, k) * smoothstep(edge, edge - 0.3, r) * (1.0 - k) * k * 1.9;
   }
   return (c * (0.1 + 0.38 * open) + uPri * exp(-r * r * mix(11.0, 5.0, open)) * (0.1 + 0.26 * open)) * (0.55 + 0.6 * light);
+}`,
+  spots: `
+vec3 air(vec2 uv, vec2 at, float r, float open, float light) {
+  vec2 d = (uv - at) * vec2(aspect(), 1.0);
+  vec3 c = uPri * exp(-r * r * mix(9.0, 3.4, open)) * (0.13 + 0.36 * open);
+  // each tile throws one soft spot: rows of them wheel slowly round the ball, one row against the next
+  float a = atan(d.y, d.x + 0.0001) / 6.2831853;
+  for (int i = 0; i < 6; i++) {
+    float f = float(i);
+    float n = 10.0 + 5.0 * f;
+    float w = a * n + uTime * (0.045 + 0.012 * f) * mix(1.0, -0.8, mod(f, 2.0)) + f * 0.37;
+    float h = hash12(vec2(mod(floor(w), n), f + 3.0));
+    float ring = 0.36 + 0.19 * f + (h - 0.5) * 0.11;
+    vec2 e = vec2((fract(w) - 0.5) / n * 6.2831853 * ring, (length(d) - ring) * 0.66);
+    float size = mix(0.011, 0.026, fract(h * 7.3)) * (1.0 + 0.3 * f);
+    float spot = smoothstep(size, size * 0.3, length(e));
+    c += mix(uPri, uAcc, step(0.5, fract(h * 3.7))) * spot * step(0.5 - 0.3 * open, h) * (0.12 + 0.46 * open) * exp(-0.2 * f);
+  }
+  return c * (0.55 + 0.6 * light);
 }`,
 };
 

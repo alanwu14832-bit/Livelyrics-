@@ -118,6 +118,20 @@ describe("the meshes", () => {
     expect(high - low).toBeGreaterThan(0.3);
   });
 
+  it("neither glass nor what drifts beside the subject leaves a stain of shade on it", () => {
+    const table = { shape: "box", size: [2, 0.2, 2], at: [0, 1, 0] };
+    const shade = (over: Record<string, unknown>[]) => {
+      const m = sculptureMesh(parse([table, ...over], { floor: "none", materials: { a: { color: "pri", kind: "satin", tone: 0.5 }, pane: { color: "pri", kind: "glass", tone: 0.5 } } }));
+      const first = m.nodes.find((n) => !n.aside && !n.glass)!;
+      return Math.min(...Array.from(m.indices.slice(first.first, first.first + first.count), (v) => m.vertices[v * VERTEX_FLOATS + 6]));
+    };
+    const over = { shape: "box", size: [1.8, 0.1, 1.8], at: [0, 1.25, 0] };
+    const alone = shade([]);
+    expect(shade([over])).toBeLessThan(alone - 0.2);
+    expect(shade([{ ...over, aside: true }])).toBe(alone);
+    expect(shade([{ ...over, mat: "pane" }])).toBeGreaterThan(shade([over]) + 0.2);
+  });
+
   it("a concave outline is filled exactly (no triangle spills into the bay)", () => {
     const L: [number, number][] = [[0, 0], [3, 0], [3, 1], [1, 1], [1, 3], [0, 3]];
     const t = triangulate(L);
@@ -175,6 +189,17 @@ describe("the library", () => {
 });
 
 describe("the pose", () => {
+  it("opening moves take their turns: the lid first, then what it frees", () => {
+    const s = parse([{ shape: "box", group: "lid" }, { shape: "box", group: "page" }], {
+      groups: [{ id: "lid", at: [0, 1, 0], move: { kind: "open", at: [0, 1, 0], end: 0.4 } }, { id: "page", at: [2, 1, 0], move: { kind: "open", at: [0, 1, 0], begin: 0.4 } }],
+    });
+    const lift = (open: number) => poseSculpture(s, pose({ open })).nodes.map((m) => Math.round(m[13] * 100) / 100);
+    expect(lift(0.3)).toEqual([0, 0]);
+    // 0.516 is where the section is 40 % open
+    expect(lift(0.516)).toEqual([1, 0]);
+    expect(lift(0.85)).toEqual([1, 1]);
+  });
+
   it("is a pure function of the moment, and nothing jumps between two frames or at a section's edge", () => {
     const s = libraryModel("armillary")!.sculpture;
     expect(poseSculpture(s, pose())).toEqual(poseSculpture(s, pose()));
@@ -211,6 +236,12 @@ describe("the pose", () => {
     const s = libraryModel("microphone")!.sculpture;
     const h = (size: number) => { const b = poseSculpture({ ...s, size }, pose({ open: 0.3 })).box; return b[3] - b[1]; };
     expect(h(0.7) / h(1)).toBeCloseTo(0.7, 2);
+    // a wide one too, though the width of its room is what holds it; larger than the room, it grows away from the words
+    const wide = libraryModel("turntable")!.sculpture;
+    const box = (size: number) => poseSculpture({ ...wide, size }, pose()).box;
+    expect((box(0.7)[2] - box(0.7)[0]) / (box(1)[2] - box(1)[0])).toBeCloseTo(0.7, 2);
+    expect(box(1.3)[2]).toBeGreaterThan(1);
+    expect(box(1.3)[0]).toBeCloseTo(box(1)[0], 2);
     expect(openOf(0.3)).toBe(0);
     expect(openOf(0.85)).toBe(1);
   });
