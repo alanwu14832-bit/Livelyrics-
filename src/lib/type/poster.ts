@@ -903,7 +903,8 @@ export function posterEdges(comp: Composition, c: { since: number; t: number; be
   const out = [top];
   for (let i = 0; i < n; i++) out.push(out[i] + shown[i]);
   const open = height.map((_, i) => clamp((c.since - i * UNCOVER_STEP) / UNCOVER, 0, 1));
-  const waveK = m.move === "wave" ? clamp(c.since / 0.5, 0, 1) : 0;
+  // (at its full height from the first frame: letters that swell into place change the wall over and over)
+  const waveK = m.move === "wave" ? 1 : 0;
   const least = Math.min(...height);
   return { base: [...base], shown: out, open, x0: m.rows.x0, x1: m.rows.x1, wave: [waveK * least * 0.3, 1.05 + 0.25 * mixUnit(`wl|${m.look.seed}`), (c.t * 0.11 + mixUnit(`wp|${m.look.seed}`)) % 1] };
 }
