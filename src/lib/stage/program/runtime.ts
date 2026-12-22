@@ -113,7 +113,7 @@ export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: 
     ink: lerpRgb(prev.ink, cur.ink, e),
     palette: cur.palette.map((c, i) => lerpRgb(prev.palette[i] ?? c, c, e)) as ProgramDraw["palette"],
     zone: lerp4(prev.zone, cur.zone, e),
-    turn: lerp(prev.turn ?? 0, cur.turn ?? 0, e),
+    turn: prev.turn === cur.turn ? cur.turn : lerp(prev.turn ?? 0, cur.turn ?? 0, e),
   };
 }
 

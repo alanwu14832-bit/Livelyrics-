@@ -1104,6 +1104,7 @@ export class StageEngine {
       // did not (the frame goes out unfinished), "off" when the song turned it off
       const finishState = r && finishEnabled(project.output) ? r.finishState() : null;
       this.root.dataset.stageFinish = !finishState ? "off" : finishState === "ready" ? "on" : finishState === "failed" ? "failed" : "pending";
+      if (r) this.root.dataset.sceneSculpture = r.sculptureState;
       this.root.dataset.safety = safety.on ? String(Math.round(safety.brightness * 100)) : "off";
       this.root.dataset.transition = df.transition ? `${df.transition.kind}:${df.transition.progress.toFixed(2)}` : "none";
       this.root.dataset.limiter = damping ? "damping" : limiter ? "idle" : "off";

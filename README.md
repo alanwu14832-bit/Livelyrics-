@@ -32,6 +32,9 @@ ANTHROPIC_API_KEY=sk-ant-...
 # ANTHROPIC_WORKSPACE_ID=wrkspc_...
 # 選用：換模型（預設 claude-sonnet-5-5；要最好的品質可改 claude-opus-5-5，費用約兩倍）
 # LIVELYRICS_MODEL=claude-sonnet-5-5
+# 選用：只換「專屬畫面」與「看成品」這一步的模型（預設 claude-opus-5-6，擅長 3D 與程式畫面；單價是 claude-sonnet-5-5 的兩倍）。
+# 有設 LIVELYRICS_MODEL 時這一步也跟著用它
+# LIVELYRICS_SCENE_MODEL=claude-opus-5-6
 # 選用：Claude 暫時無法使用（503／過載）時，重試兩次後改用的備用模型（預設 claude-opus-5-5；off 關閉）
 # LIVELYRICS_BACKUP_MODEL=claude-opus-5-5
 # 選用：資料存放位置（預設 ./data）
@@ -72,6 +75,7 @@ node scripts/seed-demo.mjs
    | `ANTHROPIC_API_KEY` | 選用：啟用 Claude 研究與設計；沒有時使用基本模式（免費研究）。建立金鑰時把它綁定到一個 workspace（例如 Default）最簡單 |
    | `ANTHROPIC_WORKSPACE_ID` | 只有金鑰沒有綁定單一 workspace 時才需要：填 `wrkspc_` 開頭的 workspace ID（Claude Console 的 **Settings › Workspaces**）。沒填時 Claude 會回應 400「沒有綁定 workspace」 |
    | `LIVELYRICS_MODEL` | 選用：換模型（預設 `claude-sonnet-5-5`；要最好的品質可改 `claude-opus-5-5`，費用約兩倍） |
+   | `LIVELYRICS_SCENE_MODEL` | 選用：只換「專屬畫面」與「看成品」這一步的模型。預設 `claude-opus-5-6`（擅長 3D 與程式畫面，單價是 `claude-sonnet-5-5` 的兩倍，Anthropic 會保留請求 30 天）；有設 `LIVELYRICS_MODEL` 時這一步也跟著用它 |
    | `LIVELYRICS_BACKUP_MODEL` | 選用：Claude 暫時無法使用（503、529 過載）時，先等 3 秒、8 秒重試兩次，再改用這個備用模型試一次（預設 `claude-opus-5-5`，只在出錯時才用；填 `off` 關閉） |
    | `LIVELYRICS_BLOB_DELIVERY` | 選用：設成 `proxy` 時音檔與素材經由函式轉送，預設 `redirect` 直接從 Blob 讀取（見下方） |
    | `LIVELYRICS_STORAGE` | 選用：`cloud` 或 `local` 強制指定模式；一般不需要 |
@@ -303,6 +307,16 @@ node scripts/seed-demo.mjs
 - **既有的歌**：不會自動改變。到設計總覽按「重新產生畫面」，選「要有立體空間感」，會從這四種裡挑；再按一次會換另一種。寫「平面」則避開它們。
 - **連接 Claude 時**：Claude 寫專屬畫面也拿得到同一套鏡頭與光線工具。
 
+## 立體主角
+
+一首歌的畫面裡可以站一個真正的 3D 模型：紙船、牡丹、雨傘、街燈、一扇門、電車、吉他……有材質、有影子、有倒影，站在歌詞的另一側，主歌安靜，副歌變大、打開、亮起來。全部在顯示卡上即時計算，投影、場地模擬和匯出影片都一樣。
+
+- **內建 25 個模型**：不需要金鑰、不收費。顏色跟著這首歌的配色。
+- **新的歌**：歌詞的意象決定要不要有、用哪一個（唱到燈火就用燈籠）；沒有明確意象時，大約一半的歌會有一個適合曲風的主角。
+- **既有的歌**：不會自動改變。到設計總覽的「立體主角」按「加入…」就能挑一個；「主角大小」可以調整；「拿掉立體主角」會換回原本的畫面。
+- **用一句話指定**：在「重新產生畫面」寫「放一盞燈籠」「換成一扇門」，或選「替這首歌做一個立體主角」。寫「平面」則不要立體。
+- **連接 Claude 時**：Claude 可以替這首歌親手做一個內建庫沒有的模型。這一步（和「看成品」）預設使用 `claude-opus-5-6`，單價是其他步驟的兩倍；Anthropic 會保留這個模型的請求 30 天。要改用別的模型，設定 `LIVELYRICS_SCENE_MODEL`。
+
 ## 畫面後製
 
 舞台上的每一格畫面（預覽、投影視窗與匯出影片）在放上歌詞之前，會先經過一層後製，讓平塗的圖形看起來像被光打亮、被鏡頭拍下來的東西：
@@ -398,6 +412,8 @@ node scripts/stage-background-live-check.cjs                                 # A
 字卡質感的端對端測試是 `scripts/e2e-title-material.cjs`（完整指令寫在腳本開頭，用模擬的生圖服務，回傳一張很雜亂的圖當材質）：檢查送出的只有字形圖和不含歌名的描述、舞台與匯出影片確實套用、版面改變後改回原本的字卡、各種不該收費的請求都不計次。
 
 立體空間的端對端測試是 `scripts/e2e-space.cjs`（完整指令寫在腳本開頭，不需要任何 AI 服務）。
+
+立體主角的端對端測試是 `scripts/e2e-sculpture.cjs`（完整指令寫在腳本開頭，用模擬的 Claude）：檢查挑選、大小與拿掉都會存檔並反映在舞台上、匯出影片畫出同一格、Claude 做的模型會存檔並畫出來。
 
 畫面後製的端對端測試是 `scripts/e2e-finish.cjs`（完整指令寫在腳本開頭）：在真的瀏覽器裡檢查後製確實改變了畫面、整體亮度沒有變亮、全黑仍然是全黑，以及控制台的「畫面後製」開關會存檔並套用到預覽。
 

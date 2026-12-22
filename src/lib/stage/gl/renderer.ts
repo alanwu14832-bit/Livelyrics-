@@ -351,6 +351,8 @@ export class StageRenderer {
   private mediaTex = new Map<string, MediaTexture>();
   /** 立體主角: the 3D pass (made when a song first has a model) */
   private sculptures: SculpturePass | null = null;
+  /** 立體主角 in the last frame: none asked for, drawn, or this machine cannot draw it (the backdrop shows alone) */
+  sculptureState: "none" | "drawn" | "failed" = "none";
   /** models to build and upload while the programs compile (a mesh takes a moment on the main thread) */
   private waiting: Sculpture[] = [];
   private width = 1;
@@ -1143,7 +1145,10 @@ export class StageRenderer {
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     }
     if (!tex) {
-      if (pass.failed) this.report("sculpture", `立體主角無法繪製：${pass.failed}`);
+      if (pass.failed) {
+        this.sculptureState = "failed";
+        this.report("sculpture", `立體主角無法繪製：${pass.failed}`);
+      }
       return;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
@@ -1163,6 +1168,7 @@ export class StageRenderer {
     gl.disable(gl.BLEND);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0);
+    this.sculptureState = "drawn";
   }
 
   /** One slot: its picture and (unless the caller lays it later) the model that stands in it. */
@@ -1203,6 +1209,7 @@ export class StageRenderer {
     try {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
       this.serial++;
+      this.sculptureState = "none";
       this.pendingCompose = null;
       const safety = req.safety ?? null;
       // LED 安全模式: everything renders into S first; until the safety passes are compiled the

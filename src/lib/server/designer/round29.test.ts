@@ -53,7 +53,7 @@ describe("N5: the library has thirteen forms", () => {
   });
 
   it("the scene prompt offers them in one compact item (≲ 250 tokens)", () => {
-    const item = SCENE_SYSTEM.slice(SCENE_SYSTEM.indexOf("12. "), SCENE_SYSTEM.indexOf("用繁體中文寫"));
+    const item = SCENE_SYSTEM.slice(SCENE_SYSTEM.indexOf("12. "), SCENE_SYSTEM.indexOf("13. "));
     for (const w of ["探照燈", "人群", "天際線", "塵", "放射"]) expect(item).toContain(w);
     // the same estimate the earlier rounds used: CJK ≈ 1.25 tokens a character, other text ≈ 1 per 3.6
     let cjk = 0;

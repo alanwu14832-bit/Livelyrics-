@@ -2878,6 +2878,55 @@ Claude can write with them too.
   `legibility.cjs`: hall 14/14, gate 9/9, spheres 25/25, blocks 11/11 lines.
 - **Not done.** No depth for the AI still (a parallax needs a depth map), no reflections between blocks, one shadow lamp.
 
+### Round 41: 立體主角 (a real 3D model stands in the picture)
+
+Round 40 gave the pictures depth, but everything in them was still a formula: tubes, boxes, spheres. A professional
+stage visual usually has a **thing** in it, the paper boat or the door the song is about, modelled and lit. This round
+adds a small mesh engine for one such object, a library of 25 models built by hand for it, and lets Claude build a
+model of a song's own. No dependency, no asset files: a model is a few kilobytes of data.
+
+- **Where it is stored.** `plan.sceneProgram.sculpture` is `{ library: id }` or `{ data }`, with an optional `size` (0.6 to 1.3).
+  The GLSL program of such a song is only the model's backdrop (`sets.ts`: studio, night, mist, sea, rays, rain, bloom)
+  and passes the same validator, probe and self-check as before. `sceneProgram.replaced` keeps the picture a model picked by
+  hand took the place of. Everything about models is in `src/lib/stage/sculpture/`.
+- **The format** (`spec.ts`). Materials take a palette role (`pri`, `acc`, `ink`, `bg`, `pal0` to `pal5`), never a colour, and one of nine
+  kinds (matte, satin, gloss, metal, glass, paper, cloth, stone, glow). Nine shapes (box with a bevel, sphere, cylinder, torus, lathe,
+  tube along a path, extruded outline, petal, curved sheet); they repeat (ring, line, scatter, spiral, mirror), belong to
+  groups with a pivot, and move (spin, sway, bob, open, song, beat). Two lamps of its own, a camera, a floor (mirror, water,
+  matte or none). `parseSculpture(any)` returns a usable model or the reasons why not (`LIMITS`: 24 000 characters, 48 parts,
+  500 copies, 90 000 triangles).
+- **Mesh** (`mesh.ts`, pure). Smooth normals, a small rounded bevel on every edge, and how open each vertex is to the light around
+  it, measured once in a voxel grid. **Pose** (`pose.ts`, pure): the section state the scene program already gets
+  (open, light, turn, song progress, the soft beat) becomes the camera, two lamps and every part's matrix.
+- **Framing is automatic.** `stageRoom(zone, aspect)`: the model gets the room beside the words' zone (above or below it when the zone is
+  wide or the screen is tall), 66 % of its height in a verse, all of it in a chorus, a little more in the last one. The composer keeps the
+  words on one side from a verse through its chorus and changes sides after each chorus; a change of sides is two pictures under the
+  section's transition, not a slide. In a chorus with a model, big lines stay in their own zone instead of the whole wall
+  (`ctx.solid` in the type engine; `solid-zone.test.ts`).
+- **Drawing** (`gl.ts`, `shader.ts`). Its own multisampled target: two shadow maps (the key lamp and a wide one from straight above),
+  the mirrored model, the floor, the model; laid over the picture before the finish, so bloom, shafts, grade, type
+  and the LED-safety pass treat it like the rest. Linear light, one exposure (no channel reaches white). An AI 背景圖 lies behind the
+  model. WebGL1 draws the same without multisampling. The live stage and the export share the pass. A model that cannot be drawn
+  leaves the backdrop standing; `data-scene-sculpture` on the stage root says `none`, `drawn` or `failed`.
+- **The probe sees it** (`raster.ts`): the server's luminance check and self-check draw the model small on the CPU, so 「is anything lit behind the
+  words」 and 「is the chorus brighter」 are measured with the model in.
+- **The library** (`library/`, 25): paper boat, peony, umbrella, paper crane, tree, hot-air balloon, lantern, armillary sphere, street lamp, candles,
+  crescent moon, door, hourglass, snow globe, letter, tram, padlock, television, microphone, guitar, turntable, mirror ball, heart,
+  neon sign, piano keys. Every imagery family of the lyric reader has at least one. Thumbnails are `public/sculptures/<id>.webp`.
+- **Which song gets one** (`designer/sculpture-choice.ts`). The lyric's images decide: a song whose strongest image is one of
+  a model's first two gets that model. Without such an image, 55 songs in 100 get one that suits the genre and that the library's last
+  songs do not wear. Repeated 「重新產生畫面」 goes model, model, drawn. Naming a thing in the instruction gives it (「放一盞燈籠」),
+  「平面」 and 「立體空間」 give a drawn wall, a song about death or blood only gets a quiet one. Existing songs do not change.
+- **Claude's own models.** `SCULPTURE_DOC` is part of the scene prompt, the answer has a `sculpture` field, and a model with a fault goes back with
+  the reasons (the same repair round as a faulty shader). This step and 看成品 use `LIVELYRICS_SCENE_MODEL`, else
+  `LIVELYRICS_MODEL`, else `claude-opus-5-6` (built for this kind of work; $4/$20 per million tokens against $2/$10 for the
+  model every other step keeps using; Anthropic keeps its requests for 30 days). `schema_enforcement_failed` is handled as a failed answer.
+- **By hand.** 立體主角 on the design overview (`SculpturePanel.tsx`): 25 thumbnails, 主角大小, 「拿掉立體主角」 (the replaced picture comes back
+  unchanged). None of it asks Claude or costs anything.
+- **Checks.** @@CHECKS@@
+- **Not done.** No imported files (glTF) and no textures; one model per song; the frame rate on a real GPU was not measured (30 000 to
+  60 000 triangles, two 1024² shadow maps, 4× multisampling per frame).
+
 ## Modules
 
 ### SERVER — `src/lib/server/**` (except `designer/`), `src/lib/lyrics/**`, `src/app/api/**`
