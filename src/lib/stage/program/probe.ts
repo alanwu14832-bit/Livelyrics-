@@ -99,9 +99,10 @@ export const PROBE_SUBJECT_L_MAX = 0.9;
  * that cannot reach its floor becomes a poster across the readable width, type/compose.ts) the band
  * x 0.06–0.94 at the zone's height. uv, y up: [x0, y0, x1, y1].
  */
-export function textBoxes(zone: readonly number[], kind: string): Array<[number, number, number, number]> {
+export function textBoxes(zone: readonly number[], kind: string, solid = false): Array<[number, number, number, number]> {
   const z: [number, number, number, number] = [zone[0], zone[1], zone[2], zone[3]];
-  return kind === "chorus" ? [z, [0.06, zone[1], 0.94, zone[3]]] : [z];
+  // round 41: beside a 3D model the line keeps to its own side (type/compose.ts)
+  return kind === "chorus" && !solid ? [z, [0.06, zone[1], 0.94, zone[3]]] : [z];
 }
 /** Round 27: behind light ink, picture above this sRGB luma costs the line its contrast (≈ 4.5:1 against ink at 0.9). */
 export const PROBE_BOX_LIT = 0.4;
@@ -354,7 +355,7 @@ export function probeSceneProgram(program: SceneProgram, opts: ProbeOptions = {}
       // round 27: the text boxes with the words on screen — lit and busy picture behind the words
       let boxLit = 0;
       let boxEdge = 0;
-      for (const tb of textBoxes(u.uZone, kind)) {
+      for (const tb of textBoxes(u.uZone, kind, !!sculpture)) {
         compiled.setUniforms({ ...u, uTypeBox: tb, uTypeAmt: 1 });
         const [bc, br] = PROBE_BOX_GRID;
         const x0 = Math.max(0, tb[0] - PROBE_BOX_PAD);

@@ -628,7 +628,7 @@ export function composeKey(input: Omit<ComposeInput, "measure">): string {
     input.ctx.sectionLabel,
     input.ctx.songTitle,
     input.ctx.first ? 1 : 0,
-    input.ctx.zone ? `${input.ctx.zone.x},${input.ctx.zone.y},${input.ctx.zone.w},${input.ctx.zone.h}` : "",
+    input.ctx.zone ? `${input.ctx.zone.x},${input.ctx.zone.y},${input.ctx.zone.w},${input.ctx.zone.h}${input.ctx.solid ? "s" : ""}` : "",
   ].join("|");
 }
 
@@ -686,7 +686,11 @@ export function composeLine(given: ComposeInput): Composition {
   const ref = makeFrame(given.canvas, given.system.params).ref;
   const want = given.hint.floor ? ref * given.hint.floor : 0;
   if (!z || !want || given.canvas.width / given.canvas.height < 0.8 || z.w >= 0.8 || largestReadable(c.pieces) >= want * 0.97) return c;
-  const wide = composeIn({ ...given, ctx: { ...given.ctx, zone: { x: 0.06, y: z.y, w: 0.88, h: z.h } } });
+  // round 41: beside a 3D model there is no wall to spread over — the line takes the whole height of its
+  // own side, out to the frame's edge
+  const left = z.x + z.w / 2 < 0.5;
+  const room = given.ctx.solid ? { x: left ? Math.min(0.05, z.x) : z.x, y: Math.min(0.1, z.y), w: left ? z.x + z.w - Math.min(0.05, z.x) : Math.max(z.w, 0.95 - z.x), h: 0.78 } : { x: 0.06, y: z.y, w: 0.88, h: z.h };
+  const wide = composeIn({ ...given, ctx: { ...given.ctx, zone: room } });
   return largestReadable(wide.pieces) > largestReadable(c.pieces) * 1.05 ? wide : c;
 }
 

@@ -104,7 +104,7 @@ const streetlamp: LibraryEntry = {
     materials: {
       iron: { color: "pri", kind: "satin", tone: 0.1, rough: 0.38 },
       trim: { color: "acc", kind: "metal", tone: 0.5 },
-      flame: { color: "acc", kind: "glow", tone: 1, glow: 1.5 },
+      flame: { color: "ink", tip: "acc", kind: "glow", tone: 0.8, tipTone: 0.9, glow: 1.5 },
       glass: { color: "acc", kind: "glass", tone: 0.5 },
       wood: { color: "acc", kind: "satin", tone: 0.2, rough: 0.55 },
     },
@@ -154,7 +154,7 @@ const candles: LibraryEntry = {
       materials: {
         wax: { color: "ink", tip: "acc", kind: "paper", tone: 0.34, tipTone: 0.72, glow: 0.02 },
         wick: { color: "bg", kind: "matte", tone: 0.05 },
-        flame: { color: "acc", kind: "glow", tone: 1, glow: 1.7 },
+        flame: { color: "ink", tip: "acc", kind: "glow", tone: 0.8, tipTone: 0.9, glow: 1.7 },
         brass: { color: "acc", kind: "metal", tone: 0.6 },
       },
       groups: all.map(([x, z], i) => ({ id: `k${i}`, at: [x, 0.07, z], ...(i > 2 ? { move: { kind: "open", from: 0, scale: 1 } } : {}) })),
@@ -198,7 +198,7 @@ const crescent: LibraryEntry = {
     ];
     return {
       materials: {
-        moon: { color: "acc", tip: "acc", kind: "stone", tone: 0.55, tipTone: 0.7, glow: 0.22 },
+        moon: { color: "ink", tip: "acc", kind: "stone", tone: 0.5, tipTone: 0.42, glow: 0.2 },
         star: { color: "acc", kind: "glow", tone: 1, glow: 1.1 },
         gold: { color: "acc", kind: "metal", tone: 0.85, rough: 0.2 },
         thread: { color: "ink", kind: "matte", tone: 0.5 },

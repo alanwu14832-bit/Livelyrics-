@@ -165,7 +165,9 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   const h = Math.max(1e-3, y1 - y0);
   const roomH = room.y1 - room.y0;
   const roomW = (room.x1 - room.x0) * p.aspect;
-  const want = (lerp(FILL.verse, FILL.chorus, open) + FILL.last * late) * s.size;
+  const share = (lerp(FILL.verse, FILL.chorus, open) + FILL.last * late) * s.size;
+  // over or under the words there is nowhere to grow into: the whole room is the most it gets
+  const want = room.side === 0 ? Math.min(share, 1) : share;
   // as tall as its share of the room; a wide model may run off the frame's far edge (never into the words)
   const bleed = room.side === 0 ? 1.04 : lerp(1.0, s.camera.bleed, open);
   const size = Math.min((want * roomH) / h, (bleed * roomW * lerp(0.9, 1, open)) / w);

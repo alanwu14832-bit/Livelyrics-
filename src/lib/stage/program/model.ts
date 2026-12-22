@@ -7,7 +7,7 @@
 import { SCENE_PROGRAM_ENGINES, SceneProgramCheckSchema, SceneProgramReviewSchema, TYPE_RELATIONS } from "../../schema";
 import type { DesignPlan, LyricLine, SceneProgram, SceneProgramSection, SectionDesign, SectionKind, TypeRelation, Zone } from "../../types";
 import { hasDarkWord } from "../../type/sensitive";
-import { normalizeStored } from "../sculpture/stored";
+import { normalizeStored, storedSculpture } from "../sculpture/stored";
 import { programKey, validateProgram } from "./validate";
 
 const clamp = (x: unknown, lo: number, hi: number, fb: number) => (typeof x === "number" && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : fb);
@@ -197,13 +197,13 @@ export function programCode(program: SceneProgram): { code: string; key: string 
  * The text zone and relation of section `index` for the type engine (null without an active
  * program: the type uses the whole readable area, as before).
  */
-export function sectionComposition(plan: DesignPlan | null | undefined, index: number | null, aspect = 16 / 9): { zone: Zone; relation: TypeRelation } | null {
+export function sectionComposition(plan: DesignPlan | null | undefined, index: number | null, aspect = 16 / 9): { zone: Zone; relation: TypeRelation; solid: boolean } | null {
   const program = activeProgram(plan);
   if (!program || index == null) return null;
   const section = plan?.sections?.[index];
   if (!section) return null;
   const s = planSection(plan, program, section, index);
-  return { zone: canvasZone(s.zone, aspect), relation: s.relation };
+  return { zone: canvasZone(s.zone, aspect), relation: s.relation, solid: !!storedSculpture(program.sculpture) };
 }
 
 /** Round 20 (m7): the key still waits this long after a line starts (its entrance and the previous line's exit are done). */

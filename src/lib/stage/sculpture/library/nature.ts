@@ -240,7 +240,7 @@ const balloon: LibraryEntry = {
         band: { color: "ink", kind: "satin", tone: 0.6 },
         rope: { color: "ink", kind: "matte", tone: 0.4 },
         wicker: { color: "acc", kind: "cloth", tone: 0.3 },
-        flame: { color: "acc", kind: "glow", tone: 1, glow: 1.6 },
+        flame: { color: "ink", tip: "acc", kind: "glow", tone: 0.8, tipTone: 0.9, glow: 1.6 },
       },
       groups: [{ id: "all", at: [0, 0.75, 0], move: [{ kind: "bob", at: [0.05, 0.1, 0], period: 12 }, { kind: "sway", axis: [0, 0, 1], amount: 1.8, period: 14 }] }],
       parts: [

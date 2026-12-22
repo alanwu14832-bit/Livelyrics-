@@ -1,0 +1,303 @@
+// 立體主角 (round 41): the model format and its limits, the meshes (closed solids face outward, normals
+// are unit vectors), the framing (never into the words), what the CPU probe sees, and the program that
+// carries a model.
+
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { IMAGERY_FAMILIES } from "@/lib/server/designer/lexicon/imagery";
+import { normalizeSceneProgram } from "../program/model";
+import { probeSceneProgram } from "../program/probe";
+import { blendProgramDraw, sameProgram } from "../program/runtime";
+import { validateProgram } from "../program/validate";
+import type { ProgramDraw } from "../gl/renderer";
+import type { SectionKind } from "../../types";
+import { composeSculptureProgram, sculptureSections } from "./compose";
+import { SCULPTURE_DOC } from "./doc";
+import { LIBRARY_IDS, MODELS, libraryModel } from "./library";
+import { invert, mul, placed, point } from "./math";
+import { sculptureMesh, triangulate, VERTEX_FLOATS } from "./mesh";
+import { openOf, poseSculpture, stageRoom, type PoseInput } from "./pose";
+import { rasterSculpture } from "./raster";
+import { SETS, setSource } from "./sets";
+import { LIMITS, parseSculpture, type Sculpture } from "./spec";
+import { normalizeStored, sculptureKey, storedSculpture } from "./stored";
+
+const parse = (parts: unknown[], more: Record<string, unknown> = {}): Sculpture => {
+  const p = parseSculpture({ name: "測試", materials: { a: { color: "pri", kind: "satin", tone: 0.5 } }, parts, ...more });
+  if (!p.ok) throw new Error(p.errors.join("；"));
+  return p.sculpture;
+};
+const LEFT = [0.07, 0.26, 0.5, 0.86];
+const RIGHT = [0.5, 0.26, 0.93, 0.86];
+const pose = (more: Partial<PoseInput> = {}): PoseInput => ({ time: 12, open: 0.85, light: 0.8, turn: 0, songProgress: 0.4, pulse: 0, zone: LEFT, aspect: 16 / 9, ...more });
+const COLORS = { bg: [0.05, 0.04, 0.08] as [number, number, number], pri: [0.45, 0.35, 0.8] as [number, number, number], acc: [0.95, 0.6, 0.25] as [number, number, number], ink: [0.95, 0.95, 0.95] as [number, number, number], palette: [] };
+
+describe("the format", () => {
+  it("reads an object or its JSON text, fills the defaults and clamps the numbers", () => {
+    const text = JSON.stringify({ name: "球", parts: [{ shape: "sphere", r: 900, at: [0, 1e9, 0] }], camera: { yaw: 9999 } });
+    const p = parseSculpture(text);
+    expect(p.ok).toBe(true);
+    if (!p.ok) return;
+    expect(p.sculpture.parts[0]).toMatchObject({ shape: "sphere", r: 12, at: [0, 12, 0], mat: "main", repeat: [], move: [], aside: false });
+    expect(p.sculpture.camera.yaw).toBe(180);
+    expect(p.sculpture.floor).toBe("mirror");
+  });
+
+  it("refuses what it cannot build, and says what is wrong in words a designer can act on", () => {
+    const errors = (v: unknown) => { const p = parseSculpture(v); return p.ok ? [] : p.errors; };
+    expect(errors("{ not json")[0]).toContain("JSON");
+    expect(errors(null)[0]).toContain("物件");
+    expect(errors({ parts: [] })[0]).toContain("零件");
+    expect(errors({ parts: [{ shape: "teapot" }] })[0]).toContain("teapot");
+    expect(errors({ parts: [{ shape: "lathe", profile: [[1, 1]] }] })[0]).toContain("profile");
+    expect(errors({ materials: { a: {} }, parts: [{ shape: "box", mat: "gold" }] })[0]).toContain("gold");
+    expect(errors({ parts: [{ shape: "box", group: "arm" }] })[0]).toContain("arm");
+    expect(errors({ groups: [{ id: "a", parent: "b" }, { id: "b" }], parts: [{ shape: "box" }] })[0]).toContain("parent");
+    expect(errors({ parts: Array.from({ length: LIMITS.parts + 1 }, () => ({ shape: "box" })) })[0]).toContain(String(LIMITS.parts));
+    expect(errors({ parts: [{ shape: "box", repeat: [{ kind: "line", n: 200 }, { kind: "line", n: 200 }] }] })[0]).toContain(String(LIMITS.copies));
+    expect(errors({ parts: [{ shape: "box", repeat: { kind: "line", n: LIMITS.movers + 1 }, move: { kind: "bob" } }] })[0]).toContain(String(LIMITS.movers));
+    expect(errors(`{"parts":"${"x".repeat(LIMITS.chars)}"}`)[0]).toContain("太長");
+  });
+
+  it("numbers that are not numbers never reach the mesh", () => {
+    const s = parse([{ shape: "tube", path: [[0, 0, 0], ["x", 1, 2], [0, NaN, 0], [1, 1, 1]], r: "wide" }, { shape: "box", size: [null, 1, 1], rot: [Infinity, 0, 0] }]);
+    expect([...sculptureMesh(s).vertices].every(Number.isFinite)).toBe(true);
+  });
+
+  it("the sample Claude reads is a valid model", () => {
+    const line = SCULPTURE_DOC.split("\n").find((l) => l.startsWith("範例："))!;
+    const p = parseSculpture(line.slice(3));
+    expect(p.ok ? [] : p.errors).toEqual([]);
+  });
+});
+
+describe("the meshes", () => {
+  const solids: [string, Record<string, unknown>][] = [
+    ["box", { shape: "box", size: [1, 2, 0.5], bevel: 0.1 }],
+    ["sharp box", { shape: "box", size: [1, 2, 0.5], bevel: 0 }],
+    ["sphere", { shape: "sphere", r: 0.7 }],
+    ["cylinder", { shape: "cylinder", r: 0.5, h: 1.2 }],
+    ["cone", { shape: "cylinder", r: 0.5, top: 0, h: 1.2 }],
+    ["torus", { shape: "torus", r: 0.8, tube: 0.2 }],
+    ["lathe", { shape: "lathe", profile: [[0, 0], [0.5, 0], [0.7, 0.5], [0.3, 1], [0, 1.1]] }],
+    ["lathe written top down", { shape: "lathe", profile: [[0, 1.1], [0.3, 1], [0.7, 0.5], [0.5, 0], [0, 0]] }],
+    ["tube", { shape: "tube", path: [[0, 0, 0], [0.5, 0.5, 0], [0.5, 1, 0.5]], r: 0.1 }],
+    ["extrusion", { shape: "extrude", outline: [[0, 0], [2, 0], [2, 1], [1, 0.4], [0, 1]], depth: 0.4, bevel: 0.05 }],
+    ["mirrored copy", { shape: "cylinder", r: 0.5, h: 1, at: [1, 0, 0], repeat: { kind: "mirror", axis: "x" } }],
+  ];
+  it.each(solids)("a %s is closed and faces outward", (_, part) => {
+    const m = sculptureMesh(parse([part]));
+    const V = m.vertices;
+    // signed volume by the divergence theorem: positive only when the triangles wind outward all round
+    let volume = 0;
+    let against = 0;
+    for (let i = 0; i < m.indices.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => m.indices[i + k] * VERTEX_FLOATS).map((o) => [V[o], V[o + 1], V[o + 2]]);
+      const n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]), (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])];
+      volume += (a[0] * n[0] + a[1] * n[1] + a[2] * n[2]) / 6;
+      const o = m.indices[i] * VERTEX_FLOATS;
+      if (Math.hypot(n[0], n[1], n[2]) > 1e-7 && n[0] * V[o + 3] + n[1] * V[o + 4] + n[2] * V[o + 5] < -1e-9) against++;
+    }
+    expect(volume).toBeGreaterThan(0.005);
+    expect(against / (m.indices.length / 3)).toBeLessThan(0.02);
+  });
+
+  it("normals are unit vectors and ambient light stays between 0 and 1, creases darker than open faces", () => {
+    const m = sculptureMesh(parse([{ shape: "box", size: [2, 0.2, 2], at: [0, 0.1, 0] }, { shape: "box", size: [0.4, 1.4, 0.4], at: [0, 0.9, 0] }]));
+    const V = m.vertices;
+    let low = 1;
+    let high = 0;
+    for (let i = 0; i < V.length; i += VERTEX_FLOATS) {
+      expect(Math.hypot(V[i + 3], V[i + 4], V[i + 5])).toBeCloseTo(1, 4);
+      low = Math.min(low, V[i + 6]);
+      high = Math.max(high, V[i + 6]);
+    }
+    expect(low).toBeGreaterThanOrEqual(0);
+    expect(high).toBeLessThanOrEqual(1);
+    expect(high - low).toBeGreaterThan(0.3);
+  });
+
+  it("a concave outline is filled exactly (no triangle spills into the bay)", () => {
+    const L: [number, number][] = [[0, 0], [3, 0], [3, 1], [1, 1], [1, 3], [0, 3]];
+    const t = triangulate(L);
+    let area = 0;
+    for (let i = 0; i < t.length; i += 3) {
+      const [a, b, c] = [L[t[i]], L[t[i + 1]], L[t[i + 2]]];
+      area += ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2;
+    }
+    expect(area).toBeCloseTo(5, 9);
+  });
+
+  it("the matrix helpers invert what they place", () => {
+    const m = placed([1, 2, 3], [20, -40, 60], [2, 0.5, 1.5]);
+    const back = point(mul(invert(m), m), 0.3, -0.7, 1.9);
+    [0.3, -0.7, 1.9].forEach((x, i) => expect(back[i]).toBeCloseTo(x, 9));
+  });
+});
+
+describe("the library", () => {
+  it("has a name, a sentence, a thumbnail, known images and a backdrop for every model", () => {
+    const families = new Set(IMAGERY_FAMILIES.map((f) => f.id));
+    expect(new Set(MODELS.map((m) => m.name)).size).toBe(MODELS.length);
+    for (const m of MODELS) {
+      expect(m.note.length, m.id).toBeGreaterThan(10);
+      expect(m.imagery.filter((i) => !families.has(i)), m.id).toEqual([]);
+      expect(SETS as readonly string[]).toContain(m.set);
+      expect(existsSync(path.join(process.cwd(), "public", "sculptures", `${m.id}.webp`)), m.id).toBe(true);
+    }
+  });
+
+  it("answers most of the images a lyric can hold", () => {
+    const covered = new Set(MODELS.flatMap((m) => m.imagery));
+    expect(IMAGERY_FAMILIES.filter((f) => !covered.has(f.id)).map((f) => f.id)).toEqual([]);
+  });
+
+  it.each([...LIBRARY_IDS])("%s builds inside the limits, keeps clear of the words, and something opens or lights up in a chorus", (id) => {
+    const s = libraryModel(id)!.sculpture;
+    const mesh = sculptureMesh(s);
+    expect(mesh.triangles).toBeGreaterThan(20);
+    expect(mesh.triangles).toBeLessThan(LIMITS.triangles);
+    expect(mesh.vertices.every(Number.isFinite)).toBe(true);
+    expect(s.materials[mesh.materials[0]]).toBeTruthy();
+    for (const [zone, aspect] of [[LEFT, 16 / 9], [RIGHT, 16 / 9], [[0.07, 0.54, 0.93, 0.9], 9 / 16], [[0.07, 0.16, 0.93, 0.5], 9 / 16], [LEFT, 32 / 9]] as [number[], number][])
+      for (const [open, turn, songProgress] of [[0.3, 0, 0.1], [0.55, 0, 0.3], [0.85, 0, 0.5], [0.5, 1, 0.7], [1, 0, 1]]) {
+        const p = poseSculpture(s, pose({ zone, aspect, open, turn, songProgress }));
+        const [x0, y0, x1, y1] = p.box;
+        const beside = x1 <= zone[0] + 0.001 || x0 >= zone[2] - 0.001 || y1 <= zone[1] + 0.001 || y0 >= zone[3] - 0.001;
+        expect(beside, `${id} ${zone} open ${open}: ${p.box.map((v) => v.toFixed(3))}`).toBe(true);
+        expect(p.nodes.every((m) => [...m].every(Number.isFinite))).toBe(true);
+      }
+    const small = poseSculpture(s, pose({ open: 0.3 })).box;
+    const tall = poseSculpture(s, pose({ open: 0.85 })).box;
+    expect((tall[2] - tall[0]) * (tall[3] - tall[1])).toBeGreaterThan((small[2] - small[0]) * (small[3] - small[1]) * 1.2);
+  });
+});
+
+describe("the pose", () => {
+  it("is a pure function of the moment, and nothing jumps between two frames or at a section's edge", () => {
+    const s = libraryModel("armillary")!.sculpture;
+    expect(poseSculpture(s, pose())).toEqual(poseSculpture(s, pose()));
+    for (const t of [3, 40, 95.5]) {
+      const a = poseSculpture(s, pose({ time: t, songProgress: t / 200 }));
+      const b = poseSculpture(s, pose({ time: t + 1 / 60, songProgress: (t + 1 / 60) / 200 }));
+      a.box.forEach((v, i) => expect(Math.abs(v - b.box[i])).toBeLessThan(0.002));
+      a.eye.forEach((v, i) => expect(Math.abs(v - b.eye[i])).toBeLessThan(0.02));
+    }
+  });
+
+  it("the model stands on the other side of the words, or over / under a wide or tall layout's band", () => {
+    expect(stageRoom(LEFT, 16 / 9).side).toBe(1);
+    expect(stageRoom(RIGHT, 16 / 9).side).toBe(-1);
+    expect(stageRoom([0.19, 0.06, 0.81, 0.3], 16 / 9)).toMatchObject({ side: 0, y1: 0.96 });
+    expect(stageRoom([0.07, 0.54, 0.93, 0.9], 9 / 16).y1).toBeLessThan(0.54);
+  });
+
+  it("an hourglass runs once through the song: the sand above goes, the heap below grows", () => {
+    const s = libraryModel("hourglass")!.sculpture;
+    const mesh = sculptureMesh(s);
+    const falling = mesh.nodes.map((n, i) => ({ n, i })).filter(({ n }) => n.moves.some((m) => m.kind === "song"));
+    expect(falling).toHaveLength(2);
+    const size = (songProgress: number) => falling.map(({ i }) => { const m = poseSculpture(s, pose({ songProgress })).nodes[i]; return Math.hypot(m[0], m[1], m[2]); });
+    const [top0, heap0] = size(0);
+    const [top1, heap1] = size(1);
+    expect(top0).toBeCloseTo(1, 6);
+    expect(top1).toBeCloseTo(0.1, 6);
+    expect(heap0).toBeCloseTo(0.28, 6);
+    expect(heap1).toBeCloseTo(1, 6);
+  });
+
+  it("the size the operator sets scales the model beside the words", () => {
+    const s = libraryModel("microphone")!.sculpture;
+    const h = (size: number) => { const b = poseSculpture({ ...s, size }, pose({ open: 0.3 })).box; return b[3] - b[1]; };
+    expect(h(0.7) / h(1)).toBeCloseTo(0.7, 2);
+    expect(openOf(0.3)).toBe(0);
+    expect(openOf(0.85)).toBe(1);
+  });
+});
+
+describe("what the CPU probe sees", () => {
+  it("the model is lit in its own half and leaves the words' half dark", () => {
+    const r = rasterSculpture(libraryModel("lantern")!.sculpture, pose(), COLORS);
+    let model = 0;
+    let words = 0;
+    for (let i = 0; i < 40; i++) for (let j = 0; j < 24; j++) {
+      const s = r.at((i + 0.5) / 40, (j + 0.5) / 24);
+      const u = (i + 0.5) / 40;
+      if (u > 0.52) model = Math.max(model, s.a);
+      else if (u < 0.45) words = Math.max(words, s.a);
+    }
+    expect(model).toBe(1);
+    expect(words).toBe(0);
+  });
+});
+
+describe("the program that carries a model", () => {
+  const kinds: SectionKind[] = ["intro", "verse", "chorus", "verse", "chorus", "bridge", "chorus", "outro"];
+  const sections = kinds.map((kind, i) => ({ id: `s${i}`, kind, energy: 0.5 }));
+
+  it("every backdrop is a program the validator and the probe accept, whatever the knobs", () => {
+    for (const set of SETS) for (const k of [undefined, { verse: 0.15, chorus: 2.4 }, { verse: Number.NaN }]) {
+      const v = validateProgram(setSource(set, k));
+      expect(v.ok ? [] : v.errors, set).toEqual([]);
+    }
+    const p = probeSceneProgram(composeSculptureProgram({ model: "door", sections, seed: 3 })!, {});
+    expect(p.unsupported).toBeUndefined();
+    expect(p.errors).toEqual([]);
+  });
+
+  it("keeps its side from a verse through the chorus and changes it after each chorus", () => {
+    const sides = sculptureSections({ sections, seed: 5 }, "燈").map((s) => (s.zone.x + s.zone.w / 2 < 0.5 ? "L" : "R"));
+    expect(sides[1]).toBe(sides[2]);
+    expect(sides[3]).toBe(sides[4]);
+    expect(sides[2]).not.toBe(sides[3]);
+    expect(sides[4]).not.toBe(sides[5]);
+    expect(sides[6]).toBe(sides[7]);
+    const zones = sculptureSections({ sections, seed: 5 }, "燈");
+    expect(zones[1].zone).toEqual(zones[2].zone);
+  });
+
+  it("an instrumental gets a caption band under the model instead of a side", () => {
+    for (const s of sculptureSections({ sections, seed: 5, lyrics: false }, "燈")) expect(s.zone.w).toBeGreaterThan(0.6);
+    expect(composeSculptureProgram({ model: "nothing", sections, seed: 1 })).toBeNull();
+  });
+
+  it("a stored program keeps its model and the picture it replaced (one deep); a bad model is taken out and reported", () => {
+    const before = composeSculptureProgram({ model: "door", sections, seed: 3 })!;
+    const program = { ...composeSculptureProgram({ model: "tram", sections, seed: 3, size: 0.8 })!, replaced: { ...before, title: "原本的", replaced: before } };
+    const n = normalizeSceneProgram(JSON.parse(JSON.stringify(program)), { sections })!;
+    expect(n.sculpture).toEqual({ library: "tram", size: 0.8 });
+    expect((n.replaced as { title: string }).title).toBe("原本的");
+    expect((n.replaced as { replaced?: unknown }).replaced).toBeUndefined();
+    const repairs: string[] = [];
+    const bad = normalizeSceneProgram({ ...program, sculpture: { data: { parts: [] } } }, { sections, repairs })!;
+    expect(bad.sculpture).toBeUndefined();
+    expect(bad.replaced).toBeUndefined();
+    expect(repairs.join()).toContain("立體主角");
+    expect(normalizeStored({ library: "unicorn" })).toBeNull();
+  });
+
+  it("the same model is the same object every time the plan is copied (the renderer keeps its mesh)", () => {
+    const data = { name: "球", parts: [{ shape: "sphere", r: 1 }] };
+    const a = storedSculpture({ data });
+    expect(storedSculpture(JSON.parse(JSON.stringify({ data })))).toBe(a);
+    expect(storedSculpture({ library: "door" })).toBe(storedSculpture({ library: "door" }));
+    const big = storedSculpture({ library: "door", size: 1.2 })!;
+    expect(big.size).toBe(1.2);
+    expect(storedSculpture({ library: "door", size: 1.2 })).toBe(big);
+    expect(sculptureMesh(big)).toBe(sculptureMesh(storedSculpture({ library: "door" })!));
+    expect(sculptureKey({ library: "door" })).not.toBe(sculptureKey({ library: "door", size: 1.2 }));
+    expect(sculptureKey({ data })).not.toBe(sculptureKey({ data: { ...data, name: "方" } }));
+    expect(storedSculpture({ library: "nope" })).toBeNull();
+  });
+
+  it("two sections on one side are one tweened picture; a change of sides is two under the transition", () => {
+    const sculpture = libraryModel("door")!.sculpture;
+    const draw = (zone: number[], turn = 0, s: Sculpture | null = sculpture) => ({ key: "k", zone, params: [0.3, 0, 0, 0], palette: [], ink: [1, 1, 1], mode: 0, sectionEnergy: 0, sculpture: s, turn }) as unknown as ProgramDraw;
+    expect(sameProgram({ program: draw(LEFT) }, { program: draw(LEFT) })).toBe(true);
+    expect(sameProgram({ program: draw(LEFT) }, { program: draw(RIGHT) })).toBe(false);
+    expect(sameProgram({ program: draw(LEFT, 0, null) }, { program: draw(RIGHT, 0, null) })).toBe(true);
+    expect(sameProgram({ program: draw(LEFT) }, { program: draw(LEFT, 0, libraryModel("tram")!.sculpture) })).toBe(false);
+    expect(blendProgramDraw(draw(LEFT, 0), draw(LEFT, 1), 0.5).turn).toBeCloseTo(0.5, 9);
+  });
+});
