@@ -206,6 +206,8 @@ const STRIPES =
     const song = await makeSong("專屬畫面測試");
     const id = song.id;
     const program = song.plan?.sceneProgram;
+    // the test programs are drawn alone: the design may stand a 立體主角 in its picture, or be a 雕塑畫面
+    const bare = { ...program, sculpture: undefined, monument: undefined };
     check("the offline design carries a scene program for every section", !!program && program.sections.length === song.plan.sections.length && program.engine === "offline", program ? `${program.title} (${program.recipe})` : "none");
 
     // --- the projection window and the console preview draw it
@@ -231,13 +233,13 @@ const STRIPES =
     const refused = await fetch(`${BASE}/api/projects/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ plan: { ...plan, sceneProgram: { ...program, source: `#extension GL_OES_standard_derivatives : enable\n${BROKEN}` } } }),
+      body: JSON.stringify({ plan: { ...plan, sceneProgram: { ...bare, source: `#extension GL_OES_standard_derivatives : enable\n${BROKEN}` } } }),
     });
     const refusedText = await refused.text();
     check("PATCH refuses a program the validator rejects", refused.status === 400 && /前處理/.test(refusedText), `${refused.status} ${refusedText.slice(0, 80)}`);
 
     // --- a program that does not compile: the built-in scenes, and the operator is told
-    await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { ...program, source: BROKEN, title: "壞掉的畫面" } } });
+    await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { ...bare, source: BROKEN, title: "壞掉的畫面" } } });
     await consolePage.reload({ waitUntil: "networkidle" });
     const brokenPreview = await waitProgram(consolePage, "failed");
     check("the console preview falls back when the program does not compile", brokenPreview?.program === "failed", JSON.stringify(brokenPreview));
@@ -255,7 +257,7 @@ const STRIPES =
     await consolePage.goto("about:blank");
 
     // --- LED 安全模式 clamps a program that tries to strobe
-    const strobePlan = { ...plan, sceneProgram: { ...program, source: STROBE, title: "閃爍測試" } };
+    const strobePlan = { ...plan, sceneProgram: { ...bare, source: STROBE, title: "閃爍測試" } };
     await api("PATCH", `/api/projects/${id}`, { plan: strobePlan, output: { safety: { enabled: false } } });
     await output.reload({ waitUntil: "load" });
     await waitProgram(output, "ready");
@@ -302,10 +304,10 @@ const STRIPES =
     for (const relation of ["plain", "knockout"]) {
       const sections = program.sections.map((s) => ({ ...s, relation }));
       // the probe: the same moments over flat grey (where the glyphs are)
-      await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { ...program, source: PROBE_PROGRAM, title: "灰階探針", sections } } });
+      await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { ...bare, source: PROBE_PROGRAM, title: "灰階探針", sections } } });
       const probes = [];
       for (const t of times) probes.push(await grab(t));
-      await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { ...program, source: STRIPES, title: "條紋測試", sections } } });
+      await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { ...bare, source: STRIPES, title: "條紋測試", sections } } });
       for (let k = 0; k < times.length; k++) {
         const frame = await grab(times[k]);
         const m = await measureContrast(measurePage, frame, probes[k]);
