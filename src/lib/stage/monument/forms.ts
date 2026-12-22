@@ -176,7 +176,7 @@ vec3 mid(float s, float a) {
 const lily: Form = {
   id: "lily",
   name: "海芋",
-  note: "一片捲起來的花。主歌是合著的花苞，副歌一口氣綻開。",
+  note: "一片捲起來的花。主歌只微微張口，副歌一口氣綻開。",
   grid: [384, 192],
   closed: false,
   thick: 0.05,
@@ -195,10 +195,9 @@ vec3 mid(float s, float a) {
   float th = a * mix(3.9, 3.45, uE) + 0.35 * uV.y - 0.35;
   float over = 1.0 + 0.13 * a;
   float back = 0.5 + 0.5 * cos(th);        // 1 at the long petal behind, 0 where the edges meet in front
-  float bloom = pow(h, mix(5.0, 3.1, uE));
-  // the bud: full in the middle, closed at the tip
-  float bud = 0.15 + 0.80 * smoothstep(0.0, 0.70, h) * (1.0 - 0.52 * smoothstep(0.60, 1.0, h));
-  float r = mix(bud, 0.16 + 0.30 * h + 0.30 * h * h + bloom * (1.45 + 0.75 * back), smoothstep(0.0, 0.85, uE));
+  float bloom = pow(h, mix(4.4, 3.1, uE));
+  // at rest a slender trumpet with its lip just turned; it opens by the lip alone, the throat stays
+  float r = 0.16 + mix(0.36, 0.30, uE) * h + 0.30 * h * h + bloom * (mix(0.52, 1.45, uE) + mix(0.34, 0.75, uE) * back);
   r *= over * (1.0 + 0.045 * bloom * sin(3.0 * th + p));
   vec3 c = stalk(h);
   vec3 t = normalize(stalk(h + 0.002) - stalk(h - 0.002));
@@ -206,9 +205,9 @@ vec3 mid(float s, float a) {
   vec3 v = cross(u, t);
   // the petal behind runs up to a point, the front rolls down
   float point = exp(-abs(th - 0.25) * 2.1);
-  float up = bloom * (mix(0.25, 1.10, uE) * back + mix(0.45, 1.55, uE) * point - mix(0.10, 0.95, uE) * (1.0 - back)) - 0.45 * uE * pow(h, 10.0) * (0.4 + back);
+  float up = bloom * (mix(0.62, 1.10, uE) * back + mix(1.05, 1.55, uE) * point - mix(0.42, 0.95, uE) * (1.0 - back)) - mix(0.10, 0.45, uE) * pow(h, 10.0) * (0.4 + back);
   vec3 dir = u * sin(th) - v * cos(th);
-  r += uE * 0.55 * point * pow(h, 7.0);
+  r += mix(0.22, 0.55, uE) * point * pow(h, 7.0);
   return c + dir * (r + swell(s * 0.7, a) * bloom) + t * up;
 }`,
 };

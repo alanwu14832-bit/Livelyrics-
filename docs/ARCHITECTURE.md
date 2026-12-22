@@ -2968,6 +2968,11 @@ two light tones. It is not a video and not a GLSL scene; `src/lib/stage/monument
   mesh), a highlight gets rougher where the skin turns fast inside a pixel, a rim or horizon a pixel wide is held back, the last pass smooths along edges, and frames under
   1920 x 1080 (怡仁堂's projector shows 1024 x 576) are drawn finer than they are shown (`FINE_PIXELS`). 帷幕 and 羽翼 do not reflect themselves: their
   sheets lie so close that it is only noise.
+- **Words.** The camera composes the piece on one side and the words on the other (`compose.ts`), and the ground under the words is held quiet. A word that
+  would run off the wall (`bleed`) stays in its own zone as a `giant-word` beside a piece or a 3D model (`restrain(…, solid)` in `src/lib/type/compose.ts`, `solid-zone.test.ts`):
+  letters across a solid object made both unreadable.
+- **Opening a song.** A piece is a dozen and a half passes to compile. Until they are ready the live stage shows a dark room, then the piece comes up in 0.9 s;
+  the flat stand-in is only for a machine that can never draw it. An export waits for the piece (up to 60 s) before its first frame.
 - **Speed.** The live stage first lowers the piece's own size (100 % to 52 %), then the whole frame, then the existing budget probe switches to the
   built-in scene. Previews are drawn no finer than they are shown. Measured only on software GL (one 1280 x 720 frame about 0.46 s, the older 3D models
   about the same); **no figure from a real GPU yet**.

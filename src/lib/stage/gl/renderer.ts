@@ -64,6 +64,9 @@ export interface SceneUniformValues {
   seed: number;
 }
 
+/** 雕塑畫面: how long the piece takes to come up once it can be drawn (the live stage). */
+const PIECE_IN_MS = 900;
+
 /**
  * 專屬畫面 (phase 7): the song's scene program for this slot (see src/lib/stage/program/contract.ts).
  * Drawn instead of `scene` once compiled; while it compiles, or when it failed, `scene` is drawn.
@@ -368,6 +371,8 @@ export class StageRenderer {
   monumentState: "none" | "drawn" | "pending" | "failed" = "none";
   /** the piece to compile ahead */
   private monumentAhead: Monument["form"] | null = null;
+  /** when the piece was first drawn since it was last missing (performance.now; 0 = not there) */
+  private monumentSince = 0;
   private monumentScale = 1;
   private monumentUse: "exact" | "live" | "preview" = "live";
   private width = 1;
@@ -454,6 +459,7 @@ export class StageRenderer {
     this.mediaTex.clear();
     this.sculptures = null;
     this.monuments = undefined;
+    this.monumentSince = 0;
     this.quad = null;
     this.motifTex = null;
     this.opts.onContextChange?.(true);
@@ -615,7 +621,9 @@ export class StageRenderer {
   /** 雕塑畫面: compile the piece's passes ahead (null = the song has none: its memory goes back). */
   prewarmMonument(piece: Monument | null) {
     this.monumentAhead = piece?.form ?? null;
-    if (!piece) this.monuments?.rest();
+    if (piece) return;
+    this.monuments?.rest();
+    this.monumentSince = 0;
   }
 
   /** How the piece is drawn: its share of the full quality (the live stage's first saving), and whether for the export, the wall, or a small preview. */
@@ -649,12 +657,12 @@ export class StageRenderer {
     }
   }
 
-  /** The piece this request shows can be drawn now. */
+  /** This request's picture is its piece: drawn now, or (live) a dark room until its passes are compiled. */
   private monumentReady(draw: SceneDraw | null | undefined): boolean {
     const m = draw?.program?.monument;
     if (!m || draw!.scene === "blackout") return false;
     const pass = this.monumentPass();
-    return !!pass && !pass.failed && pass.ready(m.piece.form);
+    return !!pass && !pass.failed && (this.monumentUse !== "exact" || pass.ready(m.piece.form));
   }
 
   /** 雕塑畫面: the slot's piece as its whole picture. False = the program draws the flat one. */
@@ -667,13 +675,22 @@ export class StageRenderer {
       this.monumentState = "failed";
       return false;
     }
+    const gl = this.gl;
+    const u = draw.uniforms;
     if (!pass.ready(m.piece.form)) {
       this.monumentAhead = m.piece.form;
       this.monumentState = "pending";
-      return false;
+      this.monumentSince = 0;
+      if (this.monumentUse === "exact") return false;
+      // live: a dark room for the moment it takes, not the flat drawing and then a jump
+      gl.clearColor(u.bg[0] * 0.16, u.bg[1] * 0.16, u.bg[2] * 0.16, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      return true;
     }
-    const gl = this.gl;
-    const u = draw.uniforms;
+    // …and the piece comes up out of it
+    const now = performance.now();
+    if (!this.monumentSince) this.monumentSince = now;
+    const up = this.monumentUse === "exact" ? 1 : Math.min(1, (now - this.monumentSince) / PIECE_IN_MS);
     pass.scale = this.monumentScale;
     pass.uncapped = this.monumentUse === "exact";
     pass.finest = this.monumentUse === "preview" ? 0 : FINE_PIXELS[this.monumentUse];
@@ -683,7 +700,7 @@ export class StageRenderer {
         {
           draw: { form: m.piece.form, material: m.piece.material, tone: m.piece.tone, vary: m.piece.vary, mirror: m.piece.mirror, state: m.state ?? monumentState(m.pose, { clock: u.time, beats: m.beats, energy: u.energy, bass: u.bass, seed: m.seed }) },
           colors: { bg: u.bg, primary: u.primary, accent: u.accent },
-          master: Math.min(1.5, Math.max(0, pd.master)),
+          master: Math.min(1.5, Math.max(0, pd.master)) * up * up * (3 - 2 * up),
           typeBox: pd.typeBox,
           typeAmt: this.typeReady ? pd.typeAmt : 0,
         },
@@ -895,7 +912,8 @@ export class StageRenderer {
     this.prewarmFinish();
     if (safety) this.prewarmSafety();
     if (type) this.prewarmType();
-    const deadline = Date.now() + timeoutMs;
+    // (a piece is a dozen and a half passes: a slow machine still gets them all before the first frame)
+    const deadline = Date.now() + (program?.monument ? Math.max(timeoutMs, 60_000) : timeoutMs);
     for (;;) {
       if (this.lost || this.disposed) return [...this.warm];
       this.idle();
