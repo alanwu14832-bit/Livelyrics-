@@ -2904,7 +2904,7 @@ model of a song's own. No dependency, no asset files: a model is a few kilobytes
   (`camera.bleed`: the tram): a sliver cut by the frame looks like a mistake. The composer keeps the
   words on one side from a verse through its chorus and changes sides after each chorus; a change of sides is two pictures under the
   section's transition, not a slide. In a chorus with a model, big lines stay in their own zone instead of the whole wall
-  (`ctx.solid` in the type engine; `solid-zone.test.ts`).
+  (`ctx.solid` in the type engine; `solid-zone.test.ts`), and their quote marks stop in the clear air before the model.
 - **Drawing** (`gl.ts`, `shader.ts`). Its own multisampled target: two shadow maps (the key lamp and a wide one from straight above),
   the mirrored model, the floor, the model, and dust in the lamps' light (220 motes with their own places in the room, so the
   slow camera moves past them; points where the lens is focused, soft discs nearer and farther, none over the words); laid over the picture before the finish, so bloom, shafts, grade, type
