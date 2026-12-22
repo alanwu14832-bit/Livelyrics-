@@ -20,6 +20,10 @@ import { colourWord, familyFor, outOfFamily, PALETTE_FAMILIES, PALETTE_FAMILY_ID
 import { isDarkSong } from "./scene-program";
 import { AUDIT_SONGS, auditInput, EMO_LRC } from "./testing/audit-songs";
 import { demoAnalysis, demoInput, demoMeta } from "./testing/fixtures";
+import { isSpatialForm } from "@/lib/stage/program/spatial-forms";
+
+// round 40: the four places run the same audit in spatial-audit-*.test.ts (separate files, so they run in parallel)
+const DRAWN_FORMS = FORM_IDS.filter((f) => !isSpatialForm(f));
 
 const songs = [
   ...AUDIT_SONGS.map((s) => ({ key: s.key, input: auditInput(s) })),
@@ -132,7 +136,7 @@ describe("N3: the app's own pictures pass its own self-check", () => {
     for (const { key, input } of songs) {
       const plan = planOf(key);
       const dark = isDarkSong(input);
-      for (const form of FORM_IDS) {
+      for (const form of DRAWN_FORMS) {
         const { critique: c } = selfCheck((t) => composeSceneProgram({ seed: 7, forms: [form], sections: sectionsOf(key), dark, tune: t, reroll: t.reroll }), plan);
         const f = c ? failedChecks(c) : ["unsupported"];
         if (f.length > 1 || f.includes("no-white")) failures.push(`${key}/${form}: ${f.join(",")}`);
@@ -144,7 +148,7 @@ describe("N3: the app's own pictures pass its own self-check", () => {
   it("the instrumental composer (no words, no text zone) passes its checks too — every form", { timeout: 300_000 }, () => {
     const plan = planOf("instrumental");
     const failures: string[] = [];
-    for (const form of FORM_IDS) {
+    for (const form of DRAWN_FORMS) {
       const { critique: c } = selfCheck((t) => composeSceneProgram({ seed: 7, forms: [form], sections: sectionsOf("instrumental"), lyrics: false, tune: t, reroll: t.reroll }), plan);
       const f = c ? failedChecks(c) : ["unsupported"];
       if (f.length) failures.push(`${form}: ${f.join(",")}`);

@@ -796,7 +796,9 @@ function mainBlock(r: RecipeCtx, sizeK: number, maxRows: number, align: "left" |
 function echo(r: RecipeCtx): Piece[] | null {
   const block = mainBlock(r, lerp(1.0, 1.2, r.e), 2, r.zone.side === "right" ? "right" : "left");
   if (!block) return null;
-  const main = block.pieces[0];
+  // the echoes are the accent plate: a line whose own plate is the accent too (a later chorus) would drown in
+  // them (3.9 : 1 on a real frame), so the word itself is always the lyric colour here
+  const main: Piece = r.mainPlate === "ink" ? block.pieces[0] : { ...block.pieces[0], plate: "ink", glyphs: block.pieces[0].glyphs.map((g) => ({ ...g, plate: "ink" as PlateId })) };
   const n = 3 + Math.round(r.e * 2);
   const angle = r.rng.pick([-0.5, 0.5, Math.PI / 2, -Math.PI / 2 + 0.3]);
   const step = block.size * lerp(0.16, 0.28, r.c);

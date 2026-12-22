@@ -14,6 +14,10 @@ import { validateProgram } from "./validate";
 const luma = (c: readonly number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 import { offlineDesign } from "@/lib/server/designer/offline";
 import { AUDIT_SONGS, auditInput } from "@/lib/server/designer/testing/audit-songs";
+import { isSpatialForm } from "@/lib/stage/program/spatial-forms";
+
+// round 40: the four places run the same audit in spatial-audit-*.test.ts (separate files, so they run in parallel)
+const DRAWN_FORMS = FORM_IDS.filter((f) => !isSpatialForm(f));
 
 const songs = AUDIT_SONGS.filter((s) => ["demo", "citypop", "punk", "folk"].includes(s.key)).map((song) => ({ song, plan: offlineDesign(auditInput(song)) }));
 
@@ -22,7 +26,7 @@ describe("the chorus opens the wall (round 23)", () => {
     const failures: string[] = [];
     for (const { song, plan } of songs) {
       const sections = plan.sections.map((s) => ({ id: s.id, kind: s.kind, energy: s.energy }));
-      for (const form of FORM_IDS) {
+      for (const form of DRAWN_FORMS) {
         // round 28: the program the offline designer ships — the composer's output after its self-check
         const prog = selfCheck((t) => composeSceneProgram({ seed: 7, forms: [form], sections, tune: t, reroll: t.reroll }), plan).program;
         const r = probePlanProgram(prog, plan);

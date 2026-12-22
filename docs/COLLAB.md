@@ -27,6 +27,9 @@ Stack: Next.js 16 (webpack), React 19, TypeScript, zod v4, WebGL (GLSL), vitest,
   of its own, and do not let an image model draw words (ARCHITECTURE.md round 38 says why). A new face goes
   into `FONT_IDS`, `font-meta.ts`, `fonts.ts`, `FONT_CATALOG` and a voice's `fontsOk`; only OFL faces with
   full Big5 level-1 coverage.
+- 立體空間 (round 40): `src/lib/stage/program/space.ts` (the `sp*` helpers, injected only where a program calls them: add
+  one there and to `SPACE_KIT_DOC`, never to the prelude) and `spatial-forms.ts` (hall, gate, spheres, blocks). Light in linear
+  (`spLin`), expose once (`spShow`). No ray marching: the server renders every program on the CPU several times.
 - 字卡質感 (round 39): `src/lib/title-material.ts` (the contract), `src/lib/server/title-material-job.ts`,
   `TitleMaterialPanel.tsx`. The model's picture is only ever the colour of the ink plate
   (`materialInk` in `scenes/type.ts`, mirrored in `scenes/legibility.ts`): never let it into a coverage

@@ -797,7 +797,8 @@ function composeIn(given: ComposeInput): Composition {
   if (floorPx > 0 && repeat > 0 && biggest(pieces) < Math.max(wantPx, chantPx) * 0.98) {
     const mains = pieces.filter((p) => p.role === "main" && p.readable && p.glyphs.length);
     if (mains.length >= 2) mains[repeat % 2 === 1 ? 1 : 0].plate = "accent";
-    else if (mains.length === 1 && repeat % 2 === 1) mains[0].plate = "accent";
+    // round 40: never over the accent's own echo stack (疊影): the word and its trail in one colour read at 3.9 : 1
+    else if (mains.length === 1 && repeat % 2 === 1 && !pieces.some((p) => p.role === "echo")) mains[0].plate = "accent";
   }
   pieces = ornaments(r, pieces, input);
   pieces = placeTranslation(pieces, frame, r);

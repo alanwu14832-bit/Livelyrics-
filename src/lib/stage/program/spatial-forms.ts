@@ -386,7 +386,7 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float openT = gOpen;
   float zoom = (0.72 + 0.24 * SC()) * br();
   vec2 fu = focalUv();
-  float yaw = K_TURN + 0.22 * sin(T() * 0.05) + 0.25 * step(2.5, uMode) * uSectionProgress;
+  float yaw = K_TURN + 0.14 * sin(T() * 0.05) + 0.25 * step(2.5, uMode) * uSectionProgress;
   float pitch = -0.46 + 0.08 * openT;
   vec3 rd = spRay((p - toP(vec2(fu.x, mix(fu.y, 0.42, 0.5))) - mo()) / zoom, yaw, pitch, 1.7);
   // the camera looks at the middle of the field from 5 units away
@@ -432,7 +432,7 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
       lit += gB * smoothstep(0.016, 0.0, max(top, side)) * (0.08 + 0.25 * openT + 0.15 * light) * sh;
     }
     float far = length(hit.xz);
-    float keep = onFloor > 0.5 ? exp(-far * far * (0.3 - 0.17 * openT)) : 1.0;
+    float keep = onFloor > 0.5 ? exp(-far * far * (0.3 - (0.17 + 0.07 * ESC()) * openT)) : 1.0;
     col = mix(col, lit, keep * (1.0 - spFog(t - 4.2, 0.22)));
   }
   col += gB * min(spAir(ro, rd, lp, t > 0.0 ? t : 12.0), 3.0) * (0.004 + 0.012 * openT);
