@@ -4,6 +4,7 @@
 // keyboard HUD over its lower third, and the readout of what is on stage now and next.
 
 import { isReadableLabel } from "@/lib/section-names";
+import { sectionColors } from "@/lib/poster/colors";
 import { sectionWall } from "@/lib/stage/program/wall";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { StageView, type StageStats } from "@/components/stage/StageView";
@@ -233,7 +234,7 @@ function StageReadoutImpl({ controller, project, mode }: { controller: ConsoleCo
             <span className="shrink-0 font-semibold">現在</span>
             {section && name && (
               <span className="inline-flex min-w-0 items-center gap-1.5">
-                <Dot style={{ background: section.colorway[1] ?? "var(--label-3)" }} />
+                <Dot style={{ background: sectionColors(plan, section)[1] ?? "var(--label-3)" }} />
                 <span className="truncate">{name.label}</span>
                 {name.kind && <span className="shrink-0">{name.kind}</span>}
               </span>

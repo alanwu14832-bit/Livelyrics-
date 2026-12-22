@@ -12,6 +12,7 @@
 // open console adopts it and the projection shows it at once. A console's own edits (and a
 // re-design) arrive as `project` messages and are taken in when nothing here is unsaved.
 
+import { songColors } from "@/lib/poster/colors";
 import { activePoster } from "@/lib/poster/view";
 import { sectionComposition } from "@/lib/stage/program/model";
 import { useRouter } from "next/navigation";
@@ -434,7 +435,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
           id={id}
           title={base.meta.title || base.meta.fileName || "排版"}
           subtitle={<span>排版{facts ? `・${facts.style}` : system ? `・${VOICES[system.voice].label}` : ""}</span>}
-          palette={plan.keyVisual.palette.map((c) => c.hex)}
+          palette={songColors(plan)}
           accessory={<span className="hidden shrink-0 text-[12px] leading-4 text-label-2 sm:inline" data-testid="save-status" data-status={status}>{saveLabel}</span>}
         />
       }

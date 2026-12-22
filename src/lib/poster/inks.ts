@@ -4,11 +4,16 @@
 // `rise` what leads somewhere (a pre-chorus, a bridge, an interlude), `loud` the chorus, `flip` the
 // chorus' other side. Chosen by hand as sets; nothing here is computed from the design's palette.
 
+import type { SectionKind } from "../types";
+
 export const INK_SET_IDS = ["ember", "cobalt", "acid", "magenta", "sky", "blush", "moss", "violet", "taxi", "concrete", "teal", "mono", "lavender", "show", "night", "peach"] as const;
 export type InkSetId = (typeof INK_SET_IDS)[number];
 
 export const INK_STATES = ["calm", "rise", "loud", "flip"] as const;
 export type InkState = (typeof INK_STATES)[number];
+
+/** The state a section starts in (its chorus lines may turn it over). */
+export const SECTION_INK: Record<SectionKind, InkState> = { intro: "calm", verse: "calm", "pre-chorus": "rise", chorus: "loud", bridge: "rise", solo: "flip", breakdown: "calm", outro: "calm", interlude: "rise" };
 
 export interface Pair {
   ground: string;

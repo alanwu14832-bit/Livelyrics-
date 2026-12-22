@@ -18,11 +18,12 @@ import { STAGGER_MAX, staggerDelay } from "@/lib/motion";
 import { prepareMotifSvg, svgToDataUrl } from "@/lib/stage/motif";
 import { formatTimeShort } from "@/lib/timeline";
 import { shownEmphasis } from "@/lib/type/resolve";
-import { sectionWall } from "@/lib/stage/program/wall";
+import { sectionColors, sectionInks } from "@/lib/poster/colors";
+import { sectionWall, type SectionWall } from "@/lib/stage/program/wall";
 import type { DesignPlan, Project, SectionDesign } from "@/lib/types";
 import { CUE_KIND_LABEL, LYRIC_STYLE_LABEL, PLACEMENT_LABEL, SCENE_LABEL, SECTION_KIND_LABEL } from "./labels";
 import { useKeyStill } from "./key-still";
-import { lookOf } from "./poster-model";
+import { lookOf, posterFacts } from "./poster-model";
 import { PosterPanel } from "./PosterPanel";
 import { SectionPreview } from "./SectionPreview";
 import { SceneProgramPanel, type SceneProgramActions } from "./SceneProgramPanel";
@@ -117,60 +118,16 @@ export function KeyVisualSummary({
   const current = plan.sections[Math.min(selected, plan.sections.length - 1)];
   const cjk = FONTS[typo.cjkFont]?.label ?? typo.cjkFont;
   const latin = FONTS[typo.latinFont]?.label ?? typo.latinFont;
-  let block = 0;
-  const next = () => revealAt(reveal, block++);
-
-  return (
-    <section aria-labelledby="kv-title" className="min-w-0 space-y-12">
-      <Reveal {...next()}>
-        <h2 id="kv-title" className="text-large-title text-label">
-          {kv.title}
-        </h2>
-        <p className="mt-3 max-w-[60em] text-[17px] leading-[26px] text-label-2">{kv.concept}</p>
-        {kv.moodKeywords.length > 0 && <p className="mt-2 text-[15px] leading-[22px] text-label-2">情緒：{kv.moodKeywords.join("、")}</p>}
-      </Reveal>
-
-      <div className="min-w-0">
-        <Reveal {...next()}>
-          <div className="overflow-hidden rounded-2xl bg-black shadow-[0_0_0_var(--hairline)_var(--separator),0_24px_60px_-28px_rgba(0,0,0,0.5)]">
-            <SectionPreview project={project} sectionIndex={selected} className="w-full" />
-          </div>
-        </Reveal>
-        <Reveal {...next()} className="mt-4">
-          <SectionStrip plan={plan} duration={duration} selected={selected} onSelect={setSelected} grow={reveal} />
-        </Reveal>
-        {current && (
-          <Reveal {...next()} className="mt-6">
-            <SectionDetail project={project} section={current} />
-          </Reveal>
-        )}
-      </div>
-
-      {onPoster && (
-        <Reveal {...next()}>
-          <PosterPanel project={project} disabled={scene?.disabled} review={posterOn ? review : undefined} onProject={onPoster} />
-        </Reveal>
-      )}
-
-      <Reveal {...next()}>
-        {posterOn ? (
-          <CinemaSettings titleCard={cinema != null}>
-            <SceneProgramPanel project={project} actions={scene} />
-            {cinema}
-          </CinemaSettings>
-        ) : (
-          <SceneProgramPanel project={project} actions={scene} review={review} />
-        )}
-      </Reveal>
-
-      {palette.length > 0 && (
-        <Reveal {...next()}>
-          <h3 className="text-title-3 text-label">色票</h3>
-          <Palette colors={palette} reveal={reveal} />
-        </Reveal>
-      )}
-
-      <Reveal {...next()} className="grid min-w-0 gap-6 sm:grid-cols-2">
+  const facts = posterFacts(plan);
+  // the design's own colours, symbol and faces: with a 音樂祭看板 on they are not on the wall, and go under 「電影感的設定」
+  const colours = (
+    <div className="min-w-0">
+      <h3 className="text-title-3 text-label">色票</h3>
+      <Palette colors={palette} reveal={reveal} />
+    </div>
+  );
+  const marks = (
+    <div className="grid min-w-0 gap-6 sm:grid-cols-2">
         <figure className="min-w-0">
           <div
             className={cx("flex aspect-[4/3] items-center justify-center overflow-hidden rounded-2xl", reveal && "[clip-path:circle(75%_at_50%_50%)] transition-[clip-path] duration-[600ms] ease-out starting:[clip-path:circle(0%_at_50%_50%)] motion-reduce:transition-none")}
@@ -210,25 +167,81 @@ export function KeyVisualSummary({
             {typo.rationale && <p className="mt-1 text-[13px] leading-5 text-label-2">{typo.rationale}</p>}
           </figcaption>
         </figure>
+      </div>
+  );
+  const notes = plan.designerNotes ? (
+    <InsetGroup header="設計師筆記">
+      <div className="px-4 py-3">
+        <Markdown className="[&>:first-child]:mt-0 [&>:last-child]:mb-0">{plan.designerNotes}</Markdown>
+      </div>
+    </InsetGroup>
+  ) : null;
+  let block = 0;
+  const next = () => revealAt(reveal, block++);
+
+  return (
+    <section aria-labelledby="kv-title" className="min-w-0 space-y-12">
+      <Reveal {...next()}>
+        <h2 id="kv-title" className="text-large-title text-label">
+          {kv.title}
+        </h2>
+        <p className="mt-3 max-w-[60em] text-[17px] leading-[26px] text-label-2" data-testid="kv-concept">
+          {facts ? `牆上是「${facts.style}」：${facts.description}。墨色「${facts.inks}」${facts.subject ? `，主角是「${facts.subject}」` : ""}。` : kv.concept}
+        </p>
+        {kv.moodKeywords.length > 0 && <p className="mt-2 text-[15px] leading-[22px] text-label-2">情緒：{kv.moodKeywords.join("、")}</p>}
       </Reveal>
 
+      <div className="min-w-0">
+        <Reveal {...next()}>
+          <div className="overflow-hidden rounded-2xl bg-black shadow-[0_0_0_var(--hairline)_var(--separator),0_24px_60px_-28px_rgba(0,0,0,0.5)]">
+            <SectionPreview project={project} sectionIndex={selected} className="w-full" />
+          </div>
+        </Reveal>
+        <Reveal {...next()} className="mt-4">
+          <SectionStrip plan={plan} duration={duration} selected={selected} onSelect={setSelected} grow={reveal} />
+        </Reveal>
+        {current && (
+          <Reveal {...next()} className="mt-6">
+            <SectionDetail project={project} section={current} poster={posterOn} />
+          </Reveal>
+        )}
+      </div>
+
+      {onPoster && (
+        <Reveal {...next()}>
+          <PosterPanel project={project} disabled={scene?.disabled} review={posterOn ? review : undefined} onProject={onPoster} />
+        </Reveal>
+      )}
+
       <Reveal {...next()}>
-        <InsetGroup header="每段設計理由" footer={`${plan.sections.length} 個段落。點一列切換上方的預覽。`}>
+        {posterOn ? (
+          <CinemaSettings titleCard={cinema != null}>
+            <p className="max-w-[60em] px-4 text-[15px] leading-[22px] text-label-2">{kv.concept}</p>
+            <SceneProgramPanel project={project} actions={scene} />
+            {cinema}
+            {palette.length > 0 && colours}
+            {marks}
+            {notes}
+          </CinemaSettings>
+        ) : (
+          <SceneProgramPanel project={project} actions={scene} review={review} />
+        )}
+      </Reveal>
+
+      {!facts && palette.length > 0 && <Reveal {...next()}>{colours}</Reveal>}
+      {!facts && <Reveal {...next()}>{marks}</Reveal>}
+
+      <Reveal {...next()}>
+        <InsetGroup header={posterOn ? "每段在牆上做什麼" : "每段設計理由"} footer={`${plan.sections.length} 個段落。點一列切換上方的預覽。`}>
           {plan.sections.map((s, i) => (
-            <SectionRow key={s.id} section={s} wall={sectionWall(plan, i).name} selected={i === selected} onSelect={() => setSelected(i)} />
+            <SectionRow key={s.id} section={s} colors={sectionColors(plan, s)} wall={sectionWall(plan, i)} poster={posterOn} selected={i === selected} onSelect={() => setSelected(i)} />
           ))}
         </InsetGroup>
       </Reveal>
 
-      {(plan.designerNotes || plan.cues.length > 0) && (
+      {((notes && !posterOn) || plan.cues.length > 0) && (
         <Reveal {...next()} className="grid min-w-0 gap-8 lg:grid-cols-2">
-          {plan.designerNotes && (
-            <InsetGroup header="設計師筆記">
-              <div className="px-4 py-3">
-                <Markdown className="[&>:first-child]:mt-0 [&>:last-child]:mb-0">{plan.designerNotes}</Markdown>
-              </div>
-            </InsetGroup>
-          )}
+          {!posterOn && notes}
           {plan.cues.length > 0 && (
             <InsetGroup header="現場操作提示" footer={`${plan.cues.length} 個提示，控制台會在時間到之前倒數。`}>
               {plan.cues.map((c, i) => (
@@ -355,7 +368,7 @@ function Stat({ label, value }: { label: string; value: number }) {
   );
 }
 
-function SectionDetail({ project, section: s }: { project: Project; section: SectionDesign }) {
+function SectionDetail({ project, section: s, poster }: { project: Project; section: SectionDesign; /** a 音樂祭看板 is on the wall: it sets the words itself, and the scene's own numbers do nothing */ poster: boolean }) {
   const plan = project.plan;
   const all = project.lyrics.lines;
   const duration = project.meta.duration || project.analysis?.duration || plan?.sections[plan.sections.length - 1]?.end || 0;
@@ -383,19 +396,23 @@ function SectionDetail({ project, section: s }: { project: Project; section: Sec
           {s.label}
           {kind && <Tag>{kind}</Tag>}
         </h3>
-        <p className="mt-2 text-[15px] leading-[22px] text-label-2">{s.rationale}</p>
+        <p className="mt-2 text-[15px] leading-[22px] text-label-2">{poster ? `${wall.note}。` : s.rationale}</p>
         <dl className="mt-5 grid max-w-md grid-cols-4 gap-4">
           <Stat label="能量" value={s.energy} />
-          <Stat label="速度" value={s.sceneParams.speed} />
-          <Stat label="密度" value={s.sceneParams.density} />
-          <Stat label="音樂反應" value={s.sceneParams.audioReactivity} />
+          {!poster && (
+            <>
+              <Stat label="速度" value={s.sceneParams.speed} />
+              <Stat label="密度" value={s.sceneParams.density} />
+              <Stat label="音樂反應" value={s.sceneParams.audioReactivity} />
+            </>
+          )}
         </dl>
       </div>
       <div className="min-w-0 space-y-4">
         <InsetGroup>
           <ListRow title="畫面" value={wall.name} />
-          <ListRow title="歌詞" value={LYRIC_STYLE_LABEL[s.lyricStyle] ?? s.lyricStyle} />
-          <ListRow title="位置" value={s.lyricStyle === "hidden" ? "不顯示" : `${PLACEMENT_LABEL[s.lyricPlacement] ?? s.lyricPlacement}，${Math.round(s.lyricScale * 100)}%`} />
+          <ListRow title="歌詞" value={poster ? (s.lyricStyle === "hidden" ? "不顯示" : "由看板排版") : (LYRIC_STYLE_LABEL[s.lyricStyle] ?? s.lyricStyle)} />
+          {!poster && <ListRow title="位置" value={s.lyricStyle === "hidden" ? "不顯示" : `${PLACEMENT_LABEL[s.lyricPlacement] ?? s.lyricPlacement}，${Math.round(s.lyricScale * 100)}%`} />}
         </InsetGroup>
         <p className="px-4 text-[12px] leading-4 text-label-2">
           {lines.length > 0 ? `這段有 ${lines.length} 句歌詞` : "這段沒有歌詞"}
@@ -404,7 +421,7 @@ function SectionDetail({ project, section: s }: { project: Project; section: Sec
         </p>
         {wall.program && (
           <p className="px-4 text-[12px] leading-4 text-label-2">
-            {wall.note && `${wall.note}。`}備用內建場景：{SCENE_LABEL[s.scene] ?? s.scene}
+            {!poster && wall.note && `${wall.note}。`}備用內建場景：{SCENE_LABEL[s.scene] ?? s.scene}
           </p>
         )}
         {styled.length > 0 && (
@@ -445,7 +462,9 @@ function SectionStrip({ plan, duration, selected, onSelect, grow }: { plan: Desi
         aria-label="段落時間軸"
       >
         {plan.sections.map((s, i) => {
-          const [c0, c1, c2] = s.colorway;
+          const [c0, c1, c2] = sectionColors(plan, s);
+          // (a 音樂祭看板 is flat: its sheet's ground and ink)
+          const sheet = sectionInks(plan, s.kind);
           const len = Math.max(0.5, s.end - s.start);
           const wall = sectionWall(plan, i).name;
           return (
@@ -455,17 +474,17 @@ function SectionStrip({ plan, duration, selected, onSelect, grow }: { plan: Desi
               role="option"
               aria-selected={i === selected}
               onClick={() => onSelect(i)}
-              title={`${s.label}（${range(s)}）\n${wall}，${LYRIC_STYLE_LABEL[s.lyricStyle]}`}
+              title={`${s.label}（${range(s)}）\n${wall}${sheet ? "" : `，${LYRIC_STYLE_LABEL[s.lyricStyle]}`}`}
               className={cx(
                 "relative min-w-0 overflow-hidden px-2 text-left transition-[filter] duration-(--dur-fast) ease-[ease] focus-inset",
-                i === selected ? "z-[1] shadow-[inset_0_0_0_2px_white]" : "hover:brightness-110",
+                i === selected ? "z-[1] shadow-[inset_0_0_0_2px_var(--ring,white)]" : "hover:brightness-110",
               )}
-              style={{ flexGrow: len, flexBasis: 0, background: `linear-gradient(135deg, ${c0} 10%, ${c1} 75%, ${c2})` }}
+              style={{ flexGrow: len, flexBasis: 0, background: sheet ? sheet.ground : `linear-gradient(135deg, ${c0} 10%, ${c1} 75%, ${c2})`, ...(sheet && { "--ring": sheet.ink }) } as CSSProperties}
             >
-              <span className="block truncate text-[12px] leading-4 font-semibold" style={{ color: s.lyricColor, textShadow: "0 1px 3px rgba(0,0,0,.6)" }}>
+              <span className="block truncate text-[12px] leading-4 font-semibold" style={sheet ? { color: sheet.ink } : { color: s.lyricColor, textShadow: "0 1px 3px rgba(0,0,0,.6)" }}>
                 {s.label}
               </span>
-              <span className="block truncate text-[12px] leading-4 text-white/85" style={{ textShadow: "0 1px 2px rgba(0,0,0,.7)" }}>
+              <span className={cx("block truncate text-[12px] leading-4", !sheet && "text-white/85")} style={sheet ? { color: sheet.ink } : { textShadow: "0 1px 2px rgba(0,0,0,.7)" }}>
                 {wall}
               </span>
             </button>
@@ -490,9 +509,9 @@ function SectionStrip({ plan, duration, selected, onSelect, grow }: { plan: Desi
   );
 }
 
-function SectionRow({ section: s, wall, selected, onSelect }: { section: SectionDesign; wall: string; selected: boolean; onSelect: () => void }) {
+function SectionRow({ section: s, colors, wall, poster, selected, onSelect }: { section: SectionDesign; colors: readonly string[]; wall: SectionWall; poster: boolean; selected: boolean; onSelect: () => void }) {
   const kind = kindLabel(s);
-  const [c0, c1, c2] = s.colorway;
+  const [c0, c1, c2] = colors;
   return (
     <button
       type="button"
@@ -503,7 +522,7 @@ function SectionRow({ section: s, wall, selected, onSelect }: { section: Section
         "after:pointer-events-none after:absolute after:right-0 after:bottom-0 after:left-14 after:h-(--hairline) after:bg-separator last:after:hidden",
       )}
     >
-      <span aria-hidden="true" className="mt-0.5 size-7 shrink-0 rounded-[7px] shadow-[inset_0_0_0_var(--hairline)_var(--separator)]" style={{ background: `linear-gradient(135deg, ${c0}, ${c1} 70%, ${c2})` }} />
+      <span aria-hidden="true" className="mt-0.5 size-7 shrink-0 rounded-[7px] shadow-[inset_0_0_0_var(--hairline)_var(--separator)]" style={{ background: poster ? `linear-gradient(135deg, ${c0} 50%, ${c1} 50%)` : `linear-gradient(135deg, ${c0}, ${c1} 70%, ${c2})` }} />
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="min-w-0 truncate text-[15px] leading-5 font-medium text-label">{s.label}</span>
@@ -511,10 +530,11 @@ function SectionRow({ section: s, wall, selected, onSelect }: { section: Section
           <span className="ml-auto shrink-0 text-[13px] leading-5 text-label-2 tabular">{range(s)}</span>
         </span>
         <span className="mt-0.5 block text-[13px] leading-[18px] text-label">
-          {wall}，{LYRIC_STYLE_LABEL[s.lyricStyle] ?? s.lyricStyle}
-          {s.lyricStyle !== "hidden" && `，${PLACEMENT_LABEL[s.lyricPlacement] ?? s.lyricPlacement}`}
+          {wall.name}
+          {(!poster || s.lyricStyle === "hidden") && `，${LYRIC_STYLE_LABEL[s.lyricStyle] ?? s.lyricStyle}`}
+          {!poster && s.lyricStyle !== "hidden" && `，${PLACEMENT_LABEL[s.lyricPlacement] ?? s.lyricPlacement}`}
         </span>
-        <span className="mt-1 block text-[13px] leading-[18px] text-label-2">{s.rationale}</span>
+        <span className="mt-1 block text-[13px] leading-[18px] text-label-2">{poster ? wall.note : s.rationale}</span>
       </span>
       <span aria-hidden="true" className="flex h-5 w-4 shrink-0 items-center">
         {selected && <CheckIcon size={16} className="text-tint" />}

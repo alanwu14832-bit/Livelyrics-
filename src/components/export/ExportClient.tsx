@@ -35,6 +35,7 @@ import {
 } from "@/lib/export/settings";
 import { aspectLabel } from "@/lib/output";
 import { SafetyCheck, SafetyOffAlert, safetyOf } from "@/components/console/SafetyControls";
+import { songColors } from "@/lib/poster/colors";
 import { monumentName } from "@/lib/stage/monument/spec";
 import { loopLengths, type LoopKind } from "@/lib/stage/monument/state";
 import { safetySummary } from "@/lib/stage/safety";
@@ -386,7 +387,7 @@ export function ExportClient({ id, initial, initialTime }: { id: string; initial
       title={titleOverride}
       heading={
         titleOverride == null && (project || initial) ? (
-          <ProjectHeading id={id} title={project?.meta.title || initial?.title || "載入中…"} subtitle={(project?.meta.artist ?? initial?.artist) || undefined} palette={project ? (project.plan?.keyVisual.palette ?? []).map((c) => c.hex) : (initial?.palette ?? [])} />
+          <ProjectHeading id={id} title={project?.meta.title || initial?.title || "載入中…"} subtitle={(project?.meta.artist ?? initial?.artist) || undefined} palette={project ? songColors(project.plan) : (initial?.palette ?? [])} />
         ) : undefined
       }
       actions={actions}

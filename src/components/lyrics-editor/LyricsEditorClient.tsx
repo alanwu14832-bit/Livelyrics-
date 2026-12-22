@@ -40,6 +40,7 @@ import { useReducedMotion } from "@/components/ui/use-reduced-motion";
 import { api } from "@/lib/api-client";
 import { normalizeLyrics, toLrc } from "@/lib/lyrics/lrc";
 import { TIMING_CHANGE_TITLE, timingChangeDetail, timingChanged } from "@/lib/lyrics/timing-change";
+import { songColors } from "@/lib/poster/colors";
 import type { AudioAnalysis, Lyrics, Project } from "@/lib/types";
 import { formatRelativeTime } from "@/components/home/relative-time";
 import { LYRICS_SOURCE_LABEL } from "@/components/process/labels";
@@ -982,7 +983,7 @@ export function LyricsEditorClient({ id, initial = null }: { id: string; initial
             id={project.id}
             title={project.meta.title}
             subtitle={project.meta.artist || undefined}
-            palette={project.plan?.keyVisual.palette.map((c) => c.hex)}
+            palette={songColors(project.plan)}
             accessory={dirty ? <span className="shrink-0 text-[12px] leading-4 text-label-2">尚未儲存</span> : undefined}
           />
         }

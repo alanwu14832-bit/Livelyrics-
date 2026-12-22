@@ -14,6 +14,7 @@ import type { Asset, DesignPlan, PipelineEvent, Project } from "@/lib/types";
 import { isAiStill, referenceCandidates } from "@/lib/ai-background";
 import { titleMaterialOf } from "@/lib/title-material";
 import { aiStills, stillsGateNote } from "@/lib/console/ai-backgrounds";
+import { songColors } from "@/lib/poster/colors";
 import { validPalette } from "@/components/home/ProjectArt";
 import { ProjectHeading } from "@/components/home/ProjectHeading";
 import { NOT_FOUND_HEADER_TITLE, ProjectNotFound } from "@/components/home/ProjectNotFound";
@@ -311,7 +312,7 @@ export function ProcessClient({
   const exportHref = `/p/${encodeURIComponent(id)}/export`;
   const headerTitle = project?.meta.title || initial?.title || "";
   const headerArtist = project?.meta.artist ?? initial?.artist ?? "";
-  const headerPalette = project ? validPalette(project.plan?.keyVisual.palette.map((c) => c.hex)) : (initial?.palette ?? []);
+  const headerPalette = project ? validPalette(songColors(project.plan)) : (initial?.palette ?? []);
 
   const header = (actions?: ReactNode, titleOverride?: string) => (
     <AppHeader

@@ -4,6 +4,7 @@ import { PAGE_TRANSITION } from "@/components/home/transitions";
 import { ProcessClient, type ProcessHeaderInfo } from "@/components/process/ProcessClient";
 import { firstParam, parseRunParam, parseStepsParam } from "@/components/process/steps";
 import { aiBackgroundEnabled } from "@/lib/server/ai-background-provider";
+import { songColors } from "@/lib/poster/colors";
 import { getProject, isValidProjectId } from "@/lib/server/storage";
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -14,7 +15,7 @@ const loadHeader = cache(async (id: string): Promise<ProcessHeaderInfo | null> =
     if (!isValidProjectId(id)) return null;
     const p = await getProject(id);
     if (!p) return null;
-    const palette = (p.plan?.keyVisual.palette ?? []).map((c) => c.hex).filter((c) => typeof c === "string" && HEX.test(c)).slice(0, 4);
+    const palette = songColors(p.plan).filter((c) => HEX.test(c)).slice(0, 4);
     return { title: p.meta.title || p.meta.fileName || "", artist: p.meta.artist || "", palette };
   } catch {
     return null;

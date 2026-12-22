@@ -149,7 +149,7 @@ export function PosterPanel({
             disabled={disabled || suggesting}
           />
           <p className="mt-1 text-[12px] leading-4 text-label-2" aria-live="polite">
-            {suggesting ? "正在替這首歌選一張看板…" : "兩種都留著，隨時可以換。這裡的選擇都不用 Claude，也不花錢。"}
+            {suggesting ? "正在替這首歌選一張看板…" : "兩種都留著，隨時可以換。換風格、墨色、主角和排法都不用 Claude，也不花錢。"}
           </p>
           {error && (
             <p role="alert" className="mt-2 text-[13px] leading-5 text-red-text">
@@ -185,7 +185,7 @@ export function PosterPanel({
                 data-testid="poster-review-ask"
                 title="把這首歌的幾格實際畫面交給 Claude 看，需要時換一次風格、墨色或排法（會用一次 Claude API）"
               >
-                {plan.sceneProgram?.review ? "請設計師再看一次成品" : "請設計師看成品"}
+                {plan.sceneProgram?.review ? "請設計師再看一次成品" : "請設計師看成品"}（用一次 Claude）
               </Button>
             )}
           </figure>

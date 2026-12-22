@@ -7,7 +7,7 @@ import { sectionIndexForLine, lineSpan } from "../timeline";
 import { hash32 } from "../type/rng";
 import { hasDarkWord } from "../type/sensitive";
 import type { DesignPlan, LyricLine, SectionKind } from "../types";
-import { INK_SETS, type InkState, type Pair } from "./inks";
+import { INK_SETS, SECTION_INK, type InkState, type Pair } from "./inks";
 import type { Poster, PosterStyle } from "./spec";
 
 /** How a line is set: rows that fill their field, one spaced row, tilted labels, upright columns, a cropped giant character. */
@@ -44,8 +44,6 @@ export interface PosterTable {
   /** the section each line belongs to */
   sectionOf: (number | null)[];
 }
-
-const STATE_OF: Record<SectionKind, InkState> = { intro: "calm", verse: "calm", "pre-chorus": "rise", chorus: "loud", bridge: "rise", solo: "flip", breakdown: "calm", outro: "calm", interlude: "rise" };
 
 /** Styles that change their ground from line to line in a chorus (the others keep one ground for most of it). */
 const RESTLESS: ReadonlySet<PosterStyle> = new Set<PosterStyle>(["billboard", "labels", "matrix", "showtime"]);
@@ -123,7 +121,7 @@ export function posterTable(plan: Pick<DesignPlan, "sections">, lines: readonly 
   const own = hash32(`poster|${poster.vary}|${poster.style}`);
 
   const sectionLooks = sections.map((s, i): PosterLook => {
-    const state = STATE_OF[s.kind] ?? "calm";
+    const state = SECTION_INK[s.kind] ?? "calm";
     const alone = s.kind === "solo" || s.kind === "interlude" || s.kind === "breakdown";
     return { ...base(state, i * 7 + (own % 97)), coarse: alone ? 1 : s.kind === "chorus" ? 0.6 : 0.25, shape: alone ? 0 : (own + i) % 5, beat: state === "loud" || state === "flip" ? 0.7 : 0.2, turn: i * 3 };
   });
@@ -143,7 +141,7 @@ export function posterTable(plan: Pick<DesignPlan, "sections">, lines: readonly 
     // a line about death or blood is set quietly: small, on the calm ground, nothing jumps
     if (hasDarkWord(text)) return { ...base("calm", seed), layout: "strip", tall: 0.4, turn: (si ?? 0) * 3 };
     const last = si === lastChorus;
-    const state = kind === "chorus" ? chorusState(poster.style, ordinal, last) : (STATE_OF[kind] ?? "calm");
+    const state = kind === "chorus" ? chorusState(poster.style, ordinal, last) : (SECTION_INK[kind] ?? "calm");
     // the picture keeps its side for a few lines, then changes over
     const heat = inks.heat;
     const hold = heat > 0.65 ? 2 : 4;

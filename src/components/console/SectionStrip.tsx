@@ -13,6 +13,7 @@ import { Kbd, Tooltip, cx } from "@/components/ui";
 import { PushPinSimpleIcon, RepeatIcon, type UiIcon } from "@/components/ui/Icon";
 import type { ConsoleController } from "@/lib/console/controller";
 import { selectSectionIndex, useStageValue } from "@/lib/console/hooks";
+import { sectionColors } from "@/lib/poster/colors";
 import { sectionIndexAt, formatTimeShort } from "@/lib/timeline";
 import type { Project } from "@/lib/types";
 import { sectionName } from "./Preview";
@@ -139,7 +140,7 @@ function SectionStripImpl({ controller, project, hold, loop }: { controller: Con
           {sections.map((s, i) => {
             const name = sectionName(s);
             const onStage = i === current;
-            const [, primary, accent] = s.colorway;
+            const [, primary, accent] = sectionColors(plan, s);
             return (
               <button
                 key={s.id || i}

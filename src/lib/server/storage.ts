@@ -15,6 +15,7 @@ import { coerceDirectionSet, coercePlanSnapshot, coercePlanSource } from "@/lib/
 import { coerceMoodboard } from "@/lib/moodboard";
 import { coerceAuthorization, coerceCollected, coerceDismissed } from "@/lib/visuals";
 import { coerceTcString } from "@/lib/sync/timecode";
+import { songColors } from "@/lib/poster/colors";
 import { normalizeOutput } from "@/lib/output";
 import { coerceJob } from "@/lib/band";
 import type {
@@ -284,8 +285,8 @@ function fromDoc(doc: StoredDoc): Project {
 // ---------------------------------------------------------------------------
 
 function summarize(project: Project): ProjectSummary {
-  const palette = project.plan?.keyVisual?.palette;
-  const accent = [palette?.[1]?.hex, palette?.[0]?.hex].find((c): c is string => typeof c === "string" && HEX_COLOR_RE.test(c));
+  const palette = songColors(project.plan);
+  const accent = [palette[1], palette[0]].find((c) => HEX_COLOR_RE.test(c ?? ""));
   const summary: ProjectSummary = {
     id: project.id,
     title: project.meta.title || project.meta.fileName || "未命名歌曲",
@@ -299,10 +300,7 @@ function summarize(project: Project): ProjectSummary {
   summary.lyricLines = project.lyrics.lines.length;
   summary.lyricsSynced = project.lyrics.synced;
   summary.hasPlan = !!project.plan;
-  const colors = (palette ?? [])
-    .map((c) => c?.hex)
-    .filter((c): c is string => typeof c === "string" && HEX_COLOR_RE.test(c))
-    .slice(0, 4);
+  const colors = palette.filter((c) => HEX_COLOR_RE.test(c)).slice(0, 4);
   if (colors.length) summary.palette = colors;
   if (project.status === "error" && project.error) summary.error = project.error;
   const kvTitle = project.plan?.keyVisual?.title;

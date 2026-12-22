@@ -16,6 +16,7 @@ import { selectOverrides, useStageValue } from "@/lib/console/hooks";
 import { untimedCount } from "@/lib/console/navigation";
 import { estimatedCount } from "@/lib/lyrics/lrc";
 import Link from "next/link";
+import { songColors } from "@/lib/poster/colors";
 import { designStatusLabel } from "@/lib/research-labels";
 import { formatTime } from "@/lib/timeline";
 import { ProjectHeading } from "@/components/home/ProjectHeading";
@@ -207,7 +208,7 @@ export function TopBar({
   const held = live && snap.liveHeld;
   const ov = useStageValue(controller.store, selectOverrides);
   const capsules = capsuleItems(ov, snap);
-  const palette = (project?.plan?.keyVisual.palette ?? []).map((p) => p.hex);
+  const palette = songColors(project?.plan);
   // on air (a projection window answers): the preparation tools step back to icons so the top bar
   // is about the show — mode, transport, clock, safety, output and 黑場
   const prep = compact || snap.output.connected;

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { cx } from "@/components/ui";
 import { detectPhrases, type Phrase } from "@/lib/lyrics/align";
 import { formatTimeShort } from "@/lib/timeline";
+import { sectionColors } from "@/lib/poster/colors";
 import type { DesignPlan } from "@/lib/types";
 import { drawWaveform, fitCanvas } from "@/components/upload/waveform";
 import { readTokens, subscribeAppearance, tokenAlpha } from "@/lib/ui/canvas-tokens";
@@ -147,7 +148,7 @@ export function Timeline(props: TimelineProps) {
           const x0 = x(s.start);
           const x1 = x(s.end);
           if (x1 < 0 || x0 > W) continue;
-          ctx.fillStyle = s.colorway[1] ?? pal.marker;
+          ctx.fillStyle = sectionColors(p.plan, s)[1] ?? pal.marker;
           ctx.globalAlpha = 0.85;
           ctx.fillRect(x0, 0, Math.max(1, x1 - x0 - 1), bandH);
           ctx.globalAlpha = 1;

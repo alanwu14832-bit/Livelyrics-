@@ -15,6 +15,7 @@ import { useReducedMotion } from "@/components/ui/use-reduced-motion";
 import type { ConsoleController } from "@/lib/console/controller";
 import { selectLineIndex, useStageValue } from "@/lib/console/hooks";
 import { LYRIC_STYLE_LABELS } from "@/lib/console/labels";
+import { sectionColors } from "@/lib/poster/colors";
 import { sectionWall } from "@/lib/stage/program/wall";
 import { sectionOfLine, untimedCount } from "@/lib/console/navigation";
 import type { PlaybackMode } from "@/lib/stage/protocol";
@@ -91,8 +92,8 @@ function CurrentProgress({ controller, project, index, duration }: { controller:
   );
 }
 
-function SectionHeader({ section, wall, onJump }: { section: SectionDesign; wall: string; onJump: () => void }) {
-  const [, primary, accent] = section.colorway;
+function SectionHeader({ section, colors, wall, onJump }: { section: SectionDesign; colors: readonly string[]; wall: string; onJump: () => void }) {
+  const [, primary, accent] = colors;
   const name = sectionName(section);
   const hidden = section.lyricStyle === "hidden";
   return (
@@ -369,7 +370,7 @@ function LyricsListImpl({
           />
           {groups.map((g) => (
             <div key={g.key} role={g.section ? "group" : undefined} aria-label={g.section ? sectionName(g.section).label : undefined}>
-              {g.section && g.sectionIndex != null && <SectionHeader section={g.section} wall={sectionWall(project.plan, g.sectionIndex).name} onJump={() => controller.jumpToSection(g.sectionIndex!)} />}
+              {g.section && g.sectionIndex != null && <SectionHeader section={g.section} colors={sectionColors(project.plan, g.section)} wall={sectionWall(project.plan, g.sectionIndex).name} onJump={() => controller.jumpToSection(g.sectionIndex!)} />}
               {g.lines.map((i) => {
                 const line = lines[i];
                 const isCurrent = i === current;

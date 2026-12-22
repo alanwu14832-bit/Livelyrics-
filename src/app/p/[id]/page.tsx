@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { cache, ViewTransition } from "react";
 import { ConsoleApp, type ConsoleIntro } from "@/components/console/ConsoleApp";
+import { songColors } from "@/lib/poster/colors";
 import { getProject } from "@/lib/server/storage";
 
 // The console is always dark (a pro app for dark venues), whatever the system appearance.
@@ -21,7 +22,7 @@ const readIntro = cache(async (id: string): Promise<ConsoleIntro | null> => {
     return {
       title: project.meta.title || project.meta.fileName || "未命名歌曲",
       artist: project.meta.artist || "",
-      palette: (project.plan?.keyVisual?.palette ?? []).map((p) => p.hex).filter((h): h is string => typeof h === "string").slice(0, 3),
+      palette: songColors(project.plan).slice(0, 3),
     };
   } catch {
     return null;

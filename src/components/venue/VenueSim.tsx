@@ -15,6 +15,7 @@ import { Button, SegmentedControl, Slider, Spinner, Switch, cx } from "@/compone
 import { ArrowLeftIcon, PauseIcon, PlayIcon } from "@/components/ui/Icon";
 import { api } from "@/lib/api-client";
 import { outputAspect } from "@/lib/output";
+import { sectionColors } from "@/lib/poster/colors";
 import { DEFAULT_OVERRIDES, createStageStore, initialStageState, type StageState } from "@/lib/stage/protocol";
 import { lineIndexAt, sectionIndexAt } from "@/lib/timeline";
 import type { Project } from "@/lib/types";
@@ -349,7 +350,7 @@ function Simulator({ project, venue }: { project: Project; venue: VenueSpec }) {
       // the stage wash takes the section's own two colours
       const state = store.get();
       const section = project.plan?.sections[state.sectionIndex ?? 0];
-      const colorway = section?.colorway ?? [];
+      const colorway = section ? sectionColors(project.plan, section) : [];
       const s = setupRef.current;
       renderer.render({
         viewProj,

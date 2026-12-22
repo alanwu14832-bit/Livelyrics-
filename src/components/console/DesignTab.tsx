@@ -19,6 +19,7 @@ import { selectSectionIndex, useStageValue } from "@/lib/console/hooks";
 import { LYRIC_STYLE_HINTS, LYRIC_STYLE_LABELS, MEDIA_TREATMENT_HINTS, MEDIA_TREATMENT_LABELS, PLACEMENT_LABELS, SCENE_HINTS, SCENE_LABELS, TRANSITION_LABELS } from "@/lib/console/labels";
 import { LYRIC_SCALE_MAX, LYRIC_SCALE_MIN, offeredLyricStyles } from "@/lib/console/plan-edit";
 import { FONTS, fontStack } from "@/lib/fonts";
+import { sectionColors } from "@/lib/poster/colors";
 import { INK_STATES } from "@/lib/poster/inks";
 import { LYRIC_PLACEMENTS, LYRIC_STYLE_IDS, MEDIA_TREATMENTS, SCENE_IDS } from "@/lib/schema";
 import { formatTimeShort } from "@/lib/timeline";
@@ -111,8 +112,8 @@ function defaultMediaFor(asset: Asset, section: SectionDesign): SectionMedia {
   return { assetId: asset.id, treatment: lyrics ? "mask-lyrics" : "duotone", fit: "cover", opacity: lyrics ? 0.65 : 0.85, blend: "normal" };
 }
 
-/** 素材 quick edit: which asset, how it is treated, how strongly. */
-function MediaPicker({ controller, section, index, assets, disabled }: { controller: ConsoleController; section: SectionDesign; index: number; assets: Asset[]; disabled: boolean }) {
+/** 素材 quick edit: which asset, how it is treated, how strongly (`printed`: a 音樂祭看板 prints it in its own inks). */
+function MediaPicker({ controller, section, index, assets, disabled, printed }: { controller: ConsoleController; section: SectionDesign; index: number; assets: Asset[]; disabled: boolean; printed: boolean }) {
   const media = section.media ?? null;
   const known = media ? assets.find((a) => a.id === media.assetId) : undefined;
   const options = [{ value: NO_MEDIA, label: "不使用" }, ...assets.map((a) => ({ value: a.id, label: a.scope === "band" ? `樂團：${a.name}` : a.name }))];
@@ -131,7 +132,9 @@ function MediaPicker({ controller, section, index, assets, disabled }: { control
           set(media ? { ...media, assetId: asset.id, fit: asset.kind === "logo" ? "contain" : media.fit } : defaultMediaFor(asset, section));
         }}
       />
-      {known && media ? (
+      {known && media && printed ? (
+        <p className="self-end pb-1 text-c-footnote text-label-2">會用看板的墨色印出來，代替主角</p>
+      ) : known && media ? (
         <>
           <Tooltip content={MEDIA_TREATMENT_HINTS[media.treatment]}>
             <div className="min-w-0">
@@ -306,6 +309,8 @@ function SectionGroup({
   assets,
   typeMode = false,
   wall,
+  colors,
+  poster = false,
   styles = LYRIC_STYLE_IDS,
 }: {
   controller: ConsoleController;
@@ -318,10 +323,14 @@ function SectionGroup({
   typeMode?: boolean;
   /** round 24 (N4): what the wall shows in this section */
   wall: SectionWall;
+  /** [ground, main colour, accent] on the wall */
+  colors: readonly string[];
+  /** a 音樂祭看板 is on: it sets the words and prints a 素材 its own way, and the design's reasons are not about it */
+  poster?: boolean;
   /** round 25 (m8): the lyric styles the engine renders for this section's lines */
   styles?: readonly LyricStyleId[];
 }) {
-  const [bg, primary, accent] = section.colorway;
+  const [bg, primary, accent] = colors;
   const name = sectionName(section);
   const range = `${formatTimeShort(section.start)}-${formatTimeShort(section.end)}`;
   return (
@@ -352,12 +361,12 @@ function SectionGroup({
             {wall.note && <span className="text-label-2">　{wall.note}</span>}
           </p>
         )}
-        {section.rationale && <p className="text-c-footnote text-label-2">{section.rationale}</p>}
+        {section.rationale && !poster && <p className="text-c-footnote text-label-2">{section.rationale}</p>}
         <KeyValues
           className="mt-1.5"
           items={[
             { key: "能量", value: `${Math.round(section.energy * 100)}%` },
-            { key: "轉場", value: TRANSITION_LABELS[section.transitionIn] ?? section.transitionIn },
+            { key: "轉場", value: poster ? "直接切換" : (TRANSITION_LABELS[section.transitionIn] ?? section.transitionIn) },
           ]}
         />
         <div className="mt-2.5 grid grid-cols-2 gap-x-2 gap-y-2.5">
@@ -414,7 +423,7 @@ function SectionGroup({
           />
           )}
         </div>
-        <MediaPicker controller={controller} section={section} index={index} assets={assets} disabled={disabled} />
+        <MediaPicker controller={controller} section={section} index={index} assets={assets} disabled={disabled} printed={poster} />
       </div>
     </Group>
   );
@@ -463,7 +472,7 @@ function DesignTabImpl({ controller, project, redesigning, onRedesign }: { contr
 
   return (
     <div className="flex flex-col gap-5 px-3 pt-1 pb-4">
-      <KeyVisualCard controller={controller} plan={plan} sampleText={sampleText} />
+      {poster ? <PosterCard controller={controller} facts={poster} /> : <KeyVisualCard controller={controller} plan={plan} sampleText={sampleText} />}
       {/* round 25: Claude's program was rendered and checked (and maybe corrected once) */}
       {plan.sceneProgram?.check?.summary && (
         <div className="-mt-3 px-1" data-testid="design-scene-check">
@@ -476,7 +485,7 @@ function DesignTabImpl({ controller, project, redesigning, onRedesign }: { contr
           <Footnote className="mt-0">{reviewLine(plan.sceneProgram.review)}</Footnote>
         </div>
       )}
-      {poster ? <PosterCard controller={controller} facts={poster} /> : <TypeCard controller={controller} plan={plan} />}
+      {!poster && <TypeCard controller={controller} plan={plan} />}
       {/* LED 安全模式 pre-show check: what safe mode changes in this song */}
       <SafetyCheck project={project} />
       {library}
@@ -487,7 +496,7 @@ function DesignTabImpl({ controller, project, redesigning, onRedesign }: { contr
         {plan.sections.some((s) => s.rationale.includes("IMAG")) && <Footnote className="mt-0 mb-1.5">IMAG＝大螢幕上主唱的即時特寫畫面；歌詞會避開它所在的位置（畫面中央偏下）。</Footnote>}
         <div className="flex flex-col gap-2">
           {plan.sections.map((s, i) => (
-            <SectionGroup key={s.id || i} controller={controller} section={s} index={i} wall={sectionWall(plan, i)} active={i === sectionIndex} disabled={redesigning} assets={pickable} typeMode={hasTypeSystem(plan)} styles={offeredLyricStyles(project, { sectionIndex: i, current: s.lyricStyle })} />
+            <SectionGroup key={s.id || i} controller={controller} section={s} index={i} wall={sectionWall(plan, i)} colors={sectionColors(plan, s)} poster={poster != null} active={i === sectionIndex} disabled={redesigning} assets={pickable} typeMode={hasTypeSystem(plan)} styles={offeredLyricStyles(project, { sectionIndex: i, current: s.lyricStyle })} />
           ))}
         </div>
       </section>

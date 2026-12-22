@@ -11,6 +11,7 @@ import { AppHeader, BackLink, Button, EmptyState, Skeleton, SkeletonGroup, Spinn
 import { NOT_FOUND_HEADER_TITLE, ProjectNotFound } from "@/components/home/ProjectNotFound";
 import { MusicNotesIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { useStorageMode } from "@/components/home/use-storage-mode";
+import { songColors } from "@/lib/poster/colors";
 import type { Project } from "@/lib/types";
 import type { ConsoleIntro } from "./ConsoleApp";
 import { TitleBlock } from "./TopBar";
@@ -128,7 +129,7 @@ export function LoadErrorState({ message, onRetry }: { message: string; onRetry:
 
 export function NotReadyState({ project, onOpenAnyway }: { project: Project; onOpenAnyway: () => void }) {
   const processing = project.status === "processing";
-  const palette = (project.plan?.keyVisual.palette ?? []).map((p) => p.hex);
+  const palette = songColors(project.plan);
   return (
     <StateFrame heading={<TitleBlock id={project.id} title={project.meta?.title || "未命名歌曲"} palette={palette} subtitle={project.meta?.artist || undefined} />}>
       <EmptyState

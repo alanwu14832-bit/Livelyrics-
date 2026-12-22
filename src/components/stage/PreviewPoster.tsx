@@ -11,6 +11,7 @@ import { ProjectArt } from "@/components/home/ProjectArt";
 import { cx } from "@/components/ui";
 import { stageLive } from "@/lib/console/format";
 import { planHash } from "@/lib/plan-hash";
+import { songColors } from "@/lib/poster/colors";
 import type { Project } from "@/lib/types";
 
 /** How long the poster may cover a stage that never reports its program ready. */
@@ -46,7 +47,7 @@ export function PreviewPoster({ project, stats }: { project: Project; stats: Sta
       className="pointer-events-none absolute inset-0 transition-opacity duration-500 ease-out motion-reduce:transition-none"
       style={{ opacity: hidden ? 0 : 1 }}
     >
-      <ProjectArt id={project.id} palette={project.plan.keyVisual.palette.map((c) => c.hex)} thumb={thumb} placeholderIconSize={0} className="absolute inset-0 size-full" />
+      <ProjectArt id={project.id} palette={songColors(project.plan)} thumb={thumb} placeholderIconSize={0} className="absolute inset-0 size-full" />
       <FrameLabel className="absolute top-2 left-2">正在載入畫面…</FrameLabel>
     </div>
   );

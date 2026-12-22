@@ -21,6 +21,7 @@ import { formatCountdown, withAlpha } from "@/lib/console/format";
 import { selectTimeDecis, useStageValue } from "@/lib/console/hooks";
 import { CUE_KIND_LABELS, CUE_KIND_TOKENS, SCENE_LABELS, cueColor } from "@/lib/console/labels";
 import { CUE_ACTIVE_WINDOW, sortedCues } from "@/lib/console/navigation";
+import { sectionColors } from "@/lib/poster/colors";
 import { sectionWall } from "@/lib/stage/program/wall";
 import {
   followStart,
@@ -170,7 +171,7 @@ function TimelineImpl({
   const analysis = project.analysis;
   const lines = useMemo(() => project.lyrics?.lines ?? [], [project.lyrics]);
   const cues = useMemo(() => sortedCues(plan), [plan]);
-  const walls = useMemo(() => (plan?.sections ?? []).map((_, i) => sectionWall(plan, i).name), [plan]);
+  const walls = useMemo(() => (plan?.sections ?? []).map((s, i) => ({ name: sectionWall(plan, i).name, colors: sectionColors(plan, s) })), [plan]);
   const peaks = useMemo(() => (analysis?.peaks?.length ? analysis.peaks : (fallbackPeaks ?? null)), [analysis, fallbackPeaks]);
   const peaksDuration = analysis?.peaks?.length && analysis.duration > 0 ? analysis.duration : duration;
   const beats = analysis?.beats ?? [];
@@ -591,8 +592,8 @@ interface DrawInput {
   hover: Hover | null;
   dragging: boolean;
   sections: SectionDesign[];
-  /** round 24 (N4): what the wall shows per section (the program's form, else the built-in scene) */
-  walls: string[];
+  /** what the wall shows per section (the program's form, else the built-in scene), and its colours */
+  walls: { name: string; colors: readonly string[] }[];
   peaks: readonly number[] | null;
   peaksDuration: number;
   beats: readonly number[];
@@ -651,8 +652,9 @@ function drawTimeline(ctx: CanvasRenderingContext2D, d: DrawInput) {
     const x1 = Math.min(w, X(s.end));
     if (x1 <= 0 || x0 >= w || x1 - x0 < 1) return;
     const active = i === d.state.sectionIndex;
-    const primary = s.colorway[1] ?? s.colorway[0];
-    const accent = s.colorway[2] ?? primary;
+    const colors = walls[i]?.colors ?? s.colorway;
+    const primary = colors[1] ?? colors[0];
+    const accent = colors[2] ?? primary;
     ctx.fillStyle = primary ? withAlpha(primary, active ? 0.55 : 0.35) : tokenAlpha(pal.label3, active ? 1 : 0.6);
     roundRect(ctx, x0 + 1, SECTION_TOP, x1 - x0 - 2, SECTION_H, 5);
     ctx.fill();
@@ -678,7 +680,7 @@ function drawTimeline(ctx: CanvasRenderingContext2D, d: DrawInput) {
     ctx.fillStyle = pal.label;
     ctx.fillText(s.label, x0 + 8, SECTION_TOP + SECTION_H / 2 + 0.5);
     const nameW = ctx.measureText(s.label).width;
-    const scene = walls[i] ?? SCENE_LABELS[s.scene];
+    const scene = walls[i]?.name ?? SCENE_LABELS[s.scene];
     if (scene) {
       ctx.font = `400 12px ${pal.font}`;
       ctx.fillStyle = tokenAlpha(pal.label, 0.7);
