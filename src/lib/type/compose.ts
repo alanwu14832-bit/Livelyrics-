@@ -573,7 +573,7 @@ const EXIT_SECONDS: Record<Exclude<TypeExitId, "auto">, number> = { cut: 0.05, f
  * neither does any line over a 專屬畫面 get an automatic 鏤空窗.
  * A recipe the editor set is kept. Hints without the flag (older callers) are left as they are.
  */
-function restrain(hint: ResolvedHint, programZone: boolean, latinOnly = false): ResolvedHint {
+function restrain(hint: ResolvedHint, programZone: boolean, latinOnly = false, solid = false): ResolvedHint {
   if (hint.recipeFixed) return hint;
   // round 17: the crowd's line is never whispered, and a Latin chant is set whole (a poster), not as
   // one giant word torn from the rest (「lay」 + 「me down」)
@@ -581,6 +581,8 @@ function restrain(hint: ResolvedHint, programZone: boolean, latinOnly = false): 
   // round 17: under a 專屬畫面 (the section gives the words a zone) the picture is the protagonist —
   // an automatic 鏤空窗 never plates the stage over it (the editor may still ask for one)
   if (hint.recipe === "window" && programZone) return { ...hint, recipe: "giant-word" };
+  // round 42: a word that runs off the wall runs across the thing standing on it (a 3D model, a 雕塑畫面)
+  if (hint.recipe === "bleed" && solid) return { ...hint, recipe: "giant-word" };
   if (hint.key !== false) return hint;
   if (hint.recipe === "bleed" || hint.recipe === "window") return { ...hint, recipe: "giant-word" };
   return hint;
@@ -705,7 +707,7 @@ function composeIn(given: ComposeInput): Composition {
   const full = makeFrame(given.canvas, given.system.params);
   // 專屬畫面: the section's text zone (the image's negative space) narrows the readable area
   const zone = given.ctx.zone ? canvasZone(given.ctx.zone, full.aspect) : null;
-  const hint0: ResolvedHint = restrain(given.hint, !!zone, given.lt.latinOnly);
+  const hint0: ResolvedHint = restrain(given.hint, !!zone, given.lt.latinOnly, !!given.ctx.solid);
   const hint: ResolvedHint = { ...hint0, orientation: effectiveOrientation(hint0, given.lt.cjk, full.aspect) };
   const view = zone ? null : compositionView(given.canvas, hint);
   const input: ComposeInput = { ...given, hint, canvas: view ? view.canvas : given.canvas };

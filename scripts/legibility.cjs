@@ -343,6 +343,13 @@ if (require.main === module) {
       await p
         .waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-program") === "ready", null, { timeout: 60000 })
         .catch(() => {});
+      // round 42: a song with a 雕塑畫面 — its own passes compile after the flat stand-in is up
+      if (extra.includes("model=0") === false && wearsPiece.has(id)) {
+        await p
+          .waitForFunction(() => /drawn|failed/.test(document.querySelector("[data-scene-monument]")?.getAttribute("data-scene-monument") ?? ""), null, { timeout: 90000 })
+          .catch(() => {});
+        if ((await p.locator("[data-scene-monument]").first().getAttribute("data-scene-monument")) !== "drawn") console.warn(`  ! ${id} t=${t}: the 雕塑畫面 was not drawn; this frame shows its flat stand-in`);
+      }
       // round 30: a song with AI 背景圖 — wait until a frame has drawn the still (absent: no stills on stage)
       await p
         .waitForFunction(() => {
@@ -360,6 +367,7 @@ if (require.main === module) {
       return { png, ...info };
     };
     const rows = [];
+    const wearsPiece = new Set();
     let failures = 0;
     const list = ids.length ? ids : (await api("GET", "/api/projects")).map((p) => p.id);
     for (const id of list) {
@@ -367,6 +375,7 @@ if (require.main === module) {
       const plan = project.plan;
       const program = plan?.sceneProgram;
       const title = project.meta?.title ?? id;
+      if (program?.monument && program.enabled !== false) wearsPiece.add(id);
       if (!plan?.typeSystem) {
         console.log(`-- ${title}: no type system, skipped`);
         continue;

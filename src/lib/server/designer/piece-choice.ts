@@ -164,6 +164,6 @@ export function wallPiece(f: Findings, opts: PieceOptions & { turn: number; inst
 
 /** The list Claude chooses from (scene-program.ts puts it in the brief). */
 export const PIECE_DOC = `雕塑畫面：不寫 GLSL 主角，改用舞台內建的一件即時 3D 雕塑當整個畫面（真的反射、折射、自我倒影；主歌收著、快到副歌時展開、副歌一次打開，都由舞台照段落處理，字的位置也由它安排）。適合講心情、流動、距離、時間，說不出一樣具體東西的歌。
-要用它就把 sculpture 寫成 "piece:<造型>/<材質>"，例如 "piece:ribbon/silver"；這時 source 只要寫一段很短的暗背景（十行以內，是畫不動 3D 的電腦才會看到的備用畫面）。
+要用它就把 sculpture 寫成 "piece:<造型>/<材質>"，例如 "piece:ribbon/silver"；這時 source 不會用到，寫一個最短的 scene 就好；每段的 note 照樣寫，字的位置由舞台決定。
 造型：${FORM_IDS.map((id) => `${id}（${FORMS[id].name}：${FORMS[id].note}）`).join("；")}
 材質：${MATERIAL_IDS.map((id) => `${id}（${MATERIAL_LABEL[id]}）`).join("、")}`;

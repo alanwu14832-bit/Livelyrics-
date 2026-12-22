@@ -976,9 +976,10 @@ export function sculptureFromDraft(raw: unknown): { sculpture: StoredSculpture |
 /** Claude's draft → a stored program (null when the code is refused). */
 export function programFromDraft(raw: unknown, plan: DesignPlan, meta: { model: string; instruction?: string; now: Date }, repairs: string[] = []): { program: SceneProgram | null; errors: string[] } {
   const draft = raw && typeof raw === "object" ? (raw as Partial<SceneProgramDraft>) : {};
-  const checked = validateProgram(draft.source);
   const model = sculptureFromDraft(draft.sculpture);
-  if (!checked.ok || model.errors.length) return { program: null, errors: [...(checked.ok ? [] : checked.errors), ...model.errors] };
+  // 雕塑畫面: the stage draws it, and brings its own flat picture for a machine that cannot; the draft's source is not used
+  const wrong = model.monument ? [] : ((c) => (c.ok ? [] : c.errors))(validateProgram(draft.source));
+  if (wrong.length || model.errors.length) return { program: null, errors: [...wrong, ...model.errors] };
   // the piece's own composition decides where the words stand, and its variation is the song's
   const own = model.monument ? monumentDraw(hashString(plan.sections.map((s) => `${s.id}${s.start}`).join()), 0) : null;
   const composed = model.monument && own ? composeMonumentProgram({ ...model.monument, mirror: own.mirror, sections: plan.sections.map((s) => ({ id: s.id, kind: s.kind, energy: s.energy })), seed: hashString(draft.title ?? "") }) : null;
@@ -989,7 +990,7 @@ export function programFromDraft(raw: unknown, plan: DesignPlan, meta: { model: 
       model: meta.model,
       title: draft.title,
       concept: [draft.concept, draft.rationale].filter((s) => typeof s === "string" && s.trim()).join(" "),
-      source: draft.source,
+      source: composed?.source ?? draft.source,
       sections: composed?.sections.map((s) => ({ ...s, note: draft.sections?.find((d) => d?.sectionId === s.sectionId)?.note || s.note })) ?? draft.sections,
       keyMoment: draft.keyMoment,
       ...(model.sculpture ? { sculpture: model.sculpture } : {}),
@@ -1001,6 +1002,7 @@ export function programFromDraft(raw: unknown, plan: DesignPlan, meta: { model: 
     { sections: plan.sections, repairs },
   );
   if (!program) return { program: null, errors: ["程式沒有通過檢查"] };
+  if (composed) return { program, errors: [] };
   // the luminance probe: a program that whites out the wall is sent back like any other failure
   const probe: ProbeResult = probePlanProgram(program, plan);
   if (!probe.ok) return { program: null, errors: probe.errors };

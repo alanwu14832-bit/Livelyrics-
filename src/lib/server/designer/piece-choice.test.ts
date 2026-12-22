@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { FLAT_SOURCE } from "@/lib/stage/monument/compose";
 import { FORM_IDS } from "@/lib/stage/monument/forms";
 import { MATERIAL_IDS } from "@/lib/stage/monument/light";
 import type { Findings } from "./findings";
@@ -117,13 +118,15 @@ describe("雕塑畫面: Claude's draft", () => {
       concept: "一條慢慢翻身的緞帶",
       rationale: "",
       sculpture: "piece:ribbon/silver",
-      source: "vec3 scene(vec2 fc) { vec2 uv = fc / uRes; return mix(uBg * 0.3, uPri * 0.12, uv.y); }",
+      // not used for a piece, so whatever is in it (nothing here) is no reason to ask Claude again
+      source: "",
       keyMoment: null,
       sections: plan.sections.map((s) => ({ sectionId: s.id, mode: 2, params: [1, 1, 1, 1], zone: { x: 0.3, y: 0.3, w: 0.6, h: 0.6 }, relation: "behind", note: `這段 ${s.id}` })),
     };
     const { program, errors } = programFromDraft(draft, plan, { model: "m", now: new Date(0) });
     expect(errors).toEqual([]);
     expect(program!.engine).toBe("claude");
+    expect(program!.source).toBe(FLAT_SOURCE);
     expect((program!.monument as { form: string }).form).toBe("ribbon");
     for (const s of program!.sections) {
       expect(s.zone.w).toBeLessThan(0.45);

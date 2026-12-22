@@ -5,7 +5,7 @@
 //   LIVELYRICS_DATA_DIR=/tmp/livelyrics-e2e-piece LIVELYRICS_STORAGE=local LIVELYRICS_FREE_SOURCES=off \
 //   ANTHROPIC_API_KEY=test ANTHROPIC_BASE_URL=http://127.0.0.1:3468 \
 //   NEXT_DIST_DIR=.next-piece npx next start -p 3401
-//   BASE=http://localhost:3401 STUB_PORT=3468 SHOTS=/tmp/shots node scripts/e2e-piece.cjs
+//   BASE=http://localhost:3401 STUB_PORT=3468 SHOTS=/tmp/shots [PARTS=panel,export,claude] node scripts/e2e-piece.cjs
 //
 // Checks: a piece picked in 雕塑畫面 is the stage's picture, clear of the words; it rests, gathers, opens
 // once in the chorus, holds and comes back down; its material, light, side and pose follow the panel;
@@ -36,6 +36,8 @@ const STUB_PORT = Number(process.env.STUB_PORT || 3468);
 const REPO = path.resolve(__dirname, "..");
 const ARGS = ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--autoplay-policy=no-user-gesture-required"];
 const WAIT = 180_000;
+/** which parts to run (software GL is slow: they can also run one by one) */
+const PARTS = new Set((process.env.PARTS || "panel,export,claude").split(","));
 
 const results = [];
 const problems = [];
@@ -241,108 +243,115 @@ const BACKDROP = `vec3 scene(vec2 fc) {
     check("the song starts with a drawn picture", !original.monument && !original.sculpture, original.title);
 
     // --- picking one -------------------------------------------------------
-    await page.goto(`${BASE}/p/${id}/process`, { waitUntil: "networkidle" });
-    await page.getByTestId("piece-open").waitFor({ timeout: WAIT });
-    const asked = stub.log().length;
-    await page.getByTestId("piece-open").click();
-    const pictures = await page.evaluate(async () => {
-      const imgs = [...document.querySelectorAll('img[src^="/pieces/"]')];
-      await Promise.all(imgs.map((i) => i.decode().catch(() => {})));
-      return imgs.map((i) => i.naturalWidth);
-    });
-    check("the sheet shows a picture of every form", pictures.length === 7 && pictures.every((w) => w > 100), `${pictures.length} pictures`);
-    const ribbon = await press(page, id, "piece-ribbon", "ribbon/silver");
-    check("picking a form makes it the song's picture and keeps the picture it replaced", ribbon.monument.form === "ribbon" && ribbon.replaced?.source === original.source && ribbon.enabled === true, `${original.title} → ${ribbon.title}`);
-    if (SHOTS) {
-      fs.mkdirSync(SHOTS, { recursive: true });
-      await page.waitForTimeout(800);
-      await page.screenshot({ path: path.join(SHOTS, "piece-sheet.png") });
+    if (PARTS.has("panel")) {
+      await page.goto(`${BASE}/p/${id}/process`, { waitUntil: "networkidle" });
+      await page.getByTestId("piece-open").waitFor({ timeout: WAIT });
+      const asked = stub.log().length;
+      await page.getByTestId("piece-open").click();
+      const pictures = await page.evaluate(async () => {
+        const imgs = [...document.querySelectorAll('img[src^="/pieces/"]')];
+        await Promise.all(imgs.map((i) => i.decode().catch(() => {})));
+        return imgs.map((i) => i.naturalWidth);
+      });
+      check("the sheet shows a picture of every form", pictures.length === 7 && pictures.every((w) => w > 100), `${pictures.length} pictures`);
+      const ribbon = await press(page, id, "piece-ribbon", "ribbon/silver");
+      check("picking a form makes it the song's picture and keeps the picture it replaced", ribbon.monument.form === "ribbon" && ribbon.replaced?.source === original.source && ribbon.enabled === true, `${original.title} → ${ribbon.title}`);
+      if (SHOTS) {
+        fs.mkdirSync(SHOTS, { recursive: true });
+        await page.waitForTimeout(800);
+        await page.screenshot({ path: path.join(SHOTS, "piece-sheet.png") });
+      }
+      // the sheet stays open: material, light, side and pose are tuned while it shows
+      const obsidian = await press(page, id, "material-obsidian", "ribbon/obsidian");
+      check("another material keeps the pose", obsidian.monument.material === "obsidian" && JSON.stringify(obsidian.monument.vary) === JSON.stringify(ribbon.monument.vary));
+      await press(page, id, "material-silver", "ribbon/silver");
+
+      // --- on the stage ------------------------------------------------------
+      const side = ribbon.sections[0].zone.x < 0.3 ? "left" : "right"; // the words' side
+      const other = side === "left" ? "right" : "left";
+      const zone = ribbon.sections.find((s) => s.sectionId === original.sections[2].sectionId).zone;
+      const at = {};
+      for (const [name, t] of [["verse", 14], ["build", 22.8], ["open", 27], ["held", 42], ["last", 58], ["outro", 72.5]]) {
+        const f = await stageAt(lab, id, t, "&lyrics=0");
+        at[name] = { ...f, ...(await look(lab, f.png, zone)) };
+        if (SHOTS) fs.writeFileSync(path.join(SHOTS, `piece-${name}.png`), f.png);
+      }
+      const line = (k) => Object.entries(at).map(([n, v]) => `${n} ${v[k].toFixed(k === "lit" ? 3 : 1)}`).join(", ");
+      check("the stage draws the piece", Object.values(at).every((v) => v.piece === "drawn" && v.program === "ready"), `${at.open.backend} / ${at.open.piece}`);
+      check("it rests, gathers, opens in the chorus, holds, and comes back down", at.verse.lit < at.build.lit && at.build.lit < at.open.lit && at.held.lit > at.verse.lit * 1.3 && at.last.lit > at.verse.lit * 1.3 && at.outro.lit < at.verse.lit, `lit ${line("lit")}`);
+      // (just after the opening the air is lit for a few seconds)
+      check("the words' side stays dark through all of it", Object.entries(at).every(([n, v]) => v.box < (n === "open" ? 24 : 16)) && at.open[other] > at.open[side] * 2.5, `words ${line("box")}`);
+      const sung = await stageAt(lab, id, 27);
+      check("the lyric is on it", sung.text.length > 0 && sung.piece === "drawn", sung.text.slice(0, 20));
+      if (SHOTS) fs.writeFileSync(path.join(SHOTS, "piece-lyric.png"), sung.png);
+      const again = await stageAt(lab, id, 27, "&lyrics=0");
+      const same = await difference(lab, at.open.png, again.png);
+      check("the same moment is the same picture", same.changed < 0.002, fmt(same));
+      const old = await stageAt(lab, id, 27, "&gl=1&lyrics=0");
+      check("WebGL1 shows the flat picture instead, not nothing", old.backend === "webgl1" && old.piece !== "drawn" && old.program === "ready" && (await look(lab, old.png, zone)).all > 3, `${old.backend} / ${old.piece}`);
+
+      // --- tuning ------------------------------------------------------------
+      const flip = side === "left" ? "左邊" : "右邊"; // where the words are now, so the piece goes there
+      await page.getByRole("radio", { name: flip, exact: true }).or(page.getByRole("tab", { name: flip, exact: true })).or(page.getByRole("button", { name: flip, exact: true })).first().click();
+      await page.waitForTimeout(1500);
+      const flipped = await program(id);
+      const fl = await look(lab, (await stageAt(lab, id, 27, "&lyrics=0")).png, zone);
+      check("the other side: the piece and the words change places", flipped.sections[2].zone.x !== ribbon.sections[2].zone.x && fl[side] > fl[other] * 2.5, `left ${fl.left.toFixed(1)}, right ${fl.right.toFixed(1)}`);
+      await page.getByRole("radio", { name: "冰藍", exact: true }).or(page.getByRole("tab", { name: "冰藍", exact: true })).or(page.getByRole("button", { name: "冰藍", exact: true })).first().click();
+      await page.waitForTimeout(1500);
+      await page.getByTestId("piece-pose").click();
+      await page.waitForTimeout(1500);
+      const posed = await program(id);
+      check("冰藍 and 換一個姿態 are saved, the first picture still behind them", posed.monument.tone === "ice" && JSON.stringify(posed.monument.vary) !== JSON.stringify(ribbon.monument.vary) && posed.replaced?.source === original.source, JSON.stringify(posed.monument));
+      await closeSheet(page);
+
+      // --- a phone's width, and back again -----------------------------------
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByTestId("piece-open").click();
+      await page.getByTestId("piece-helix").waitFor();
+      await page.waitForTimeout(600);
+      const spill = await page.evaluate(() => {
+        const sheet = document.querySelector('[role="dialog"]');
+        const inside = [...(sheet?.querySelectorAll("button, img") ?? [])].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 0.5).length;
+        return { page: document.documentElement.scrollWidth - window.innerWidth, inside };
+      });
+      check("the sheet fits a 390 px screen", spill.page <= 0 && spill.inside === 0, JSON.stringify(spill));
+      if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "piece-sheet-390.png") });
+      await page.getByTestId("piece-remove").click();
+      await page.waitForFunction(() => document.querySelector("[data-testid=piece-panel]")?.getAttribute("data-piece") === "", null, { timeout: 60_000 });
+      const back = await program(id);
+      check("「換回原本的畫面」 brings the first picture back, unchanged", back.source === original.source && !back.monument && !back.replaced && JSON.stringify(back.sections) === JSON.stringify(original.sections), back.title);
+      await page.setViewportSize({ width: 1280, height: 900 });
+
+      // --- every song --------------------------------------------------------
+      await setProgram(id, { ...original, enabled: false });
+      await page.goto(`${BASE}/p/${id}/process`, { waitUntil: "networkidle" });
+      await page.getByTestId("piece-open").click();
+      const shown = await press(page, id, "piece-lily", "lily/silver");
+      await page.getByTestId("piece-remove").click();
+      await page.waitForFunction(() => document.querySelector("[data-testid=piece-panel]")?.getAttribute("data-piece") === "", null, { timeout: 60_000 });
+      const off = await program(id);
+      check("a picture that was switched off: the piece shows, and it is off again afterwards", shown.enabled === true && off.enabled === false && off.source === original.source);
+      await setProgram(id, null);
+      await page.goto(`${BASE}/p/${id}/process`, { waitUntil: "networkidle" });
+      await page.getByTestId("piece-open").click();
+      const first = await press(page, id, "piece-ring", "ring/silver");
+      await closeSheet(page);
+      const ring = await stageAt(lab, id, 34);
+      check("a song without a picture of its own can use a piece", first.monument.form === "ring" && !first.replaced && ring.piece === "drawn" && ring.program === "ready");
+      if (SHOTS) fs.writeFileSync(path.join(SHOTS, "piece-ring.png"), ring.png);
+      check("none of it asked Claude", stub.log().length === asked, `${stub.log().length - asked} requests`);
     }
-    // the sheet stays open: material, light, side and pose are tuned while it shows
-    const obsidian = await press(page, id, "material-obsidian", "ribbon/obsidian");
-    check("another material keeps the pose", obsidian.monument.material === "obsidian" && JSON.stringify(obsidian.monument.vary) === JSON.stringify(ribbon.monument.vary));
-    await press(page, id, "material-silver", "ribbon/silver");
-
-    // --- on the stage ------------------------------------------------------
-    const side = ribbon.sections[0].zone.x < 0.3 ? "left" : "right"; // the words' side
-    const other = side === "left" ? "right" : "left";
-    const zone = ribbon.sections.find((s) => s.sectionId === original.sections[2].sectionId).zone;
-    const at = {};
-    for (const [name, t] of [["verse", 14], ["build", 22.8], ["open", 27], ["held", 42], ["last", 58], ["outro", 72.5]]) {
-      const f = await stageAt(lab, id, t, "&lyrics=0");
-      at[name] = { ...f, ...(await look(lab, f.png, zone)) };
-      if (SHOTS) fs.writeFileSync(path.join(SHOTS, `piece-${name}.png`), f.png);
-    }
-    const line = (k) => Object.entries(at).map(([n, v]) => `${n} ${v[k].toFixed(k === "lit" ? 3 : 1)}`).join(", ");
-    check("the stage draws the piece", Object.values(at).every((v) => v.piece === "drawn" && v.program === "ready"), `${at.open.backend} / ${at.open.piece}`);
-    check("it rests, gathers, opens in the chorus, holds, and comes back down", at.verse.lit < at.build.lit && at.build.lit < at.open.lit && at.held.lit > at.verse.lit * 1.3 && at.last.lit > at.verse.lit * 1.3 && at.outro.lit < at.verse.lit, `lit ${line("lit")}`);
-    // (just after the opening the air is lit for a few seconds)
-    check("the words' side stays dark through all of it", Object.entries(at).every(([n, v]) => v.box < (n === "open" ? 24 : 16)) && at.open[other] > at.open[side] * 2.5, `words ${line("box")}`);
-    const sung = await stageAt(lab, id, 27);
-    check("the lyric is on it", sung.text.length > 0 && sung.piece === "drawn", sung.text.slice(0, 20));
-    if (SHOTS) fs.writeFileSync(path.join(SHOTS, "piece-lyric.png"), sung.png);
-    const again = await stageAt(lab, id, 27, "&lyrics=0");
-    const same = await difference(lab, at.open.png, again.png);
-    check("the same moment is the same picture", same.changed < 0.002, fmt(same));
-    const old = await stageAt(lab, id, 27, "&gl=1&lyrics=0");
-    check("WebGL1 shows the flat picture instead, not nothing", old.backend === "webgl1" && old.piece !== "drawn" && old.program === "ready" && (await look(lab, old.png, zone)).all > 3, `${old.backend} / ${old.piece}`);
-
-    // --- tuning ------------------------------------------------------------
-    const flip = side === "left" ? "左邊" : "右邊"; // where the words are now, so the piece goes there
-    await page.getByRole("radio", { name: flip, exact: true }).or(page.getByRole("tab", { name: flip, exact: true })).or(page.getByRole("button", { name: flip, exact: true })).first().click();
-    await page.waitForTimeout(1500);
-    const flipped = await program(id);
-    const fl = await look(lab, (await stageAt(lab, id, 27, "&lyrics=0")).png, zone);
-    check("the other side: the piece and the words change places", flipped.sections[2].zone.x !== ribbon.sections[2].zone.x && fl[side] > fl[other] * 2.5, `left ${fl.left.toFixed(1)}, right ${fl.right.toFixed(1)}`);
-    await page.getByRole("radio", { name: "冰藍", exact: true }).or(page.getByRole("tab", { name: "冰藍", exact: true })).or(page.getByRole("button", { name: "冰藍", exact: true })).first().click();
-    await page.waitForTimeout(1500);
-    await page.getByTestId("piece-pose").click();
-    await page.waitForTimeout(1500);
-    const posed = await program(id);
-    check("冰藍 and 換一個姿態 are saved, the first picture still behind them", posed.monument.tone === "ice" && JSON.stringify(posed.monument.vary) !== JSON.stringify(ribbon.monument.vary) && posed.replaced?.source === original.source, JSON.stringify(posed.monument));
-    await closeSheet(page);
-
-    // --- a phone's width, and back again -----------------------------------
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByTestId("piece-open").click();
-    await page.getByTestId("piece-helix").waitFor();
-    await page.waitForTimeout(600);
-    const spill = await page.evaluate(() => {
-      const sheet = document.querySelector('[role="dialog"]');
-      const inside = [...(sheet?.querySelectorAll("button, img") ?? [])].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 0.5).length;
-      return { page: document.documentElement.scrollWidth - window.innerWidth, inside };
-    });
-    check("the sheet fits a 390 px screen", spill.page <= 0 && spill.inside === 0, JSON.stringify(spill));
-    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "piece-sheet-390.png") });
-    await page.getByTestId("piece-remove").click();
-    await page.waitForFunction(() => document.querySelector("[data-testid=piece-panel]")?.getAttribute("data-piece") === "", null, { timeout: 60_000 });
-    const back = await program(id);
-    check("「換回原本的畫面」 brings the first picture back, unchanged", back.source === original.source && !back.monument && !back.replaced && JSON.stringify(back.sections) === JSON.stringify(original.sections), back.title);
-    await page.setViewportSize({ width: 1280, height: 900 });
-
-    // --- every song --------------------------------------------------------
-    await setProgram(id, { ...original, enabled: false });
-    await page.goto(`${BASE}/p/${id}/process`, { waitUntil: "networkidle" });
-    await page.getByTestId("piece-open").click();
-    const shown = await press(page, id, "piece-lily", "lily/silver");
-    await page.getByTestId("piece-remove").click();
-    await page.waitForFunction(() => document.querySelector("[data-testid=piece-panel]")?.getAttribute("data-piece") === "", null, { timeout: 60_000 });
-    const off = await program(id);
-    check("a picture that was switched off: the piece shows, and it is off again afterwards", shown.enabled === true && off.enabled === false && off.source === original.source);
-    await setProgram(id, null);
-    await page.goto(`${BASE}/p/${id}/process`, { waitUntil: "networkidle" });
-    await page.getByTestId("piece-open").click();
-    const first = await press(page, id, "piece-ring", "ring/silver");
-    await closeSheet(page);
-    const ring = await stageAt(lab, id, 34);
-    check("a song without a picture of its own can use a piece", first.monument.form === "ring" && !first.replaced && ring.piece === "drawn" && ring.program === "ready");
-    if (SHOTS) fs.writeFileSync(path.join(SHOTS, "piece-ring.png"), ring.png);
-    check("none of it asked Claude", stub.log().length === asked, `${stub.log().length - asked} requests`);
 
     // --- the export and the loop file --------------------------------------
-    if (process.env.SKIP_EXPORT !== "1") {
+    if (PARTS.has("export")) {
+      if ((await program(id)).monument?.form !== "ring") {
+        await page.goto(`${BASE}/p/${id}/process`, { waitUntil: "networkidle" });
+        await page.getByTestId("piece-open").click();
+        await press(page, id, "piece-ring", "ring/silver");
+      }
       const whole = await api("GET", `/api/projects/${id}`);
-      await api("PATCH", `/api/projects/${id}`, { output: { ...(whole.output ?? {}), width: 640, height: 360 } });
+      await api("PATCH", `/api/projects/${id}`, { output: { preset: "custom", width: 640, height: 360 } });
       for (const p of [...wide.pages(), ...context.pages()]) if (p !== page && p !== lab) await p.close();
       await lab.goto("about:blank");
       await page.goto("about:blank");
@@ -353,11 +362,14 @@ const BACKDROP = `vec3 scene(vec2 fc) {
       const a = await exportFrame(exp, "0:34.00");
       const b = await exportFrame(exp, "0:34.00");
       const twice = await difference(exp, a, b);
-      check("the export draws the piece, the same frame twice", twice.changed === 0 && (await look(exp, a, zone)).lit > 0.03, fmt(twice));
+      check("the export draws the piece, the same frame twice", twice.changed === 0 && (await look(exp, a, { x: 0, y: 0, w: 1, h: 1 })).lit > 0.03, fmt(twice));
       if (SHOTS) fs.writeFileSync(path.join(SHOTS, "piece-export.png"), a);
 
       const values = await exp.getByLabel("循環檔的長度").locator("option").evaluateAll((os) => os.map((o) => o.value));
       await exp.getByLabel("循環檔的長度").selectOption(values[0]);
+      // into memory, not a folder: the folder picker is the browser's own window
+      const folder = exp.getByRole("switch", { name: "直接存到資料夾" });
+      if ((await folder.count()) && (await folder.isChecked())) await folder.click();
       await exp.getByTestId("loop-start").click();
       const link = exp.locator("[data-export-file]").first();
       await link.waitFor({ timeout: 600_000 });
@@ -381,32 +393,34 @@ const BACKDROP = `vec3 scene(vec2 fc) {
     }
 
     // --- Claude chooses one ------------------------------------------------
-    const song = await api("GET", `/api/projects/${id}`);
-    const draft = (sculpture) =>
-      JSON.stringify({ title: "慢流", concept: "一朵慢慢打開的海芋。", rationale: "整首歌都在等一個動作。", sculpture, source: BACKDROP, keyMoment: 34, sections: song.plan.sections.map((s) => ({ sectionId: s.id, mode: 0, params: [0.5, 0.5, 0.5, 0.5], zone: { x: 0.1, y: 0.2, w: 0.5, h: 0.5 }, relation: "behind", note: `雕塑在${s.label}` })) });
-    const before = stub.log().length;
-    stub.queue({ text: draft("piece:cube/silver"), model: "claude-opus-5-6" }, { text: draft("piece:lily/pearl"), model: "claude-opus-5-6" });
-    const claudePage = await wide.newPage();
-    watch(claudePage, "claude");
-    await claudePage.goto(`${BASE}/p/${id}/process`, { waitUntil: "networkidle" });
-    await claudePage.getByTestId("scene-regenerate").click();
-    await claudePage.getByLabel("畫面指示").fill("一件會慢慢打開的東西");
-    await claudePage.getByTestId("scene-regenerate-go").click();
-    let own = null;
-    for (let i = 0; i < 240 && !own; i++) {
-      const p = await api("GET", `/api/projects/${id}`);
-      if (p.status === "ready" && p.plan.sceneProgram.engine === "claude") own = p.plan.sceneProgram;
-      else await claudePage.waitForTimeout(500);
+    if (PARTS.has("claude")) {
+      const song = await api("GET", `/api/projects/${id}`);
+      const draft = (sculpture) =>
+        JSON.stringify({ title: "慢流", concept: "一朵慢慢打開的海芋。", rationale: "整首歌都在等一個動作。", sculpture, source: BACKDROP, keyMoment: 34, sections: song.plan.sections.map((s) => ({ sectionId: s.id, mode: 0, params: [0.5, 0.5, 0.5, 0.5], zone: { x: 0.1, y: 0.2, w: 0.5, h: 0.5 }, relation: "behind", note: `雕塑在${s.label}` })) });
+      const before = stub.log().length;
+      stub.queue({ text: draft("piece:cube/silver"), model: "claude-opus-5-6" }, { text: draft("piece:lily/pearl"), model: "claude-opus-5-6" });
+      const claudePage = await wide.newPage();
+      watch(claudePage, "claude");
+      await claudePage.goto(`${BASE}/p/${id}/process`, { waitUntil: "networkidle" });
+      await claudePage.getByTestId("scene-regenerate").click();
+      await claudePage.getByLabel("畫面指示").fill("一件會慢慢打開的東西");
+      await claudePage.getByTestId("scene-regenerate-go").click();
+      let own = null;
+      for (let i = 0; i < 240 && !own; i++) {
+        const p = await api("GET", `/api/projects/${id}`);
+        if (p.status === "ready" && p.plan.sceneProgram.engine === "claude") own = p.plan.sceneProgram;
+        else await claudePage.waitForTimeout(500);
+      }
+      const calls = stub.log().slice(before);
+      check("the brief offers the pieces; a form that does not exist goes back with the reason", calls[0]?.prompt.includes("雕塑畫面：不寫 GLSL 主角") && calls[1]?.prompt.includes("cube") === true, `${calls.length} calls`);
+      check("Claude's piece is stored with its words, the composition is the stage's", own?.monument?.form === "lily" && own.monument.material === "pearl" && own.sections.every((s) => s.relation === "plain" && s.zone.w < 0.45 && s.note.startsWith("雕塑在")), own ? JSON.stringify(own.monument) : "none");
+      const lily = await stageAt(lab, id, 34);
+      check("…and drawn", lily.piece === "drawn" && lily.program === "ready", `${lily.program} / ${lily.piece}`);
+      if (SHOTS) fs.writeFileSync(path.join(SHOTS, "piece-claude.png"), lily.png);
+      await claudePage.getByTestId("scene-still").waitFor({ timeout: WAIT });
+      await claudePage.waitForTimeout(6000);
+      check("nothing asks Claude to measure or review it", stub.log().length === before + 2 && (await claudePage.getByTestId("scene-review-ask").count()) === 0, `${stub.log().length - before} calls`);
     }
-    const calls = stub.log().slice(before);
-    check("the brief offers the pieces; a form that does not exist goes back with the reason", calls[0]?.prompt.includes("雕塑畫面：不寫 GLSL 主角") && calls[1]?.prompt.includes("cube") === true, `${calls.length} calls`);
-    check("Claude's piece is stored with its words, the composition is the stage's", own?.monument?.form === "lily" && own.monument.material === "pearl" && own.sections.every((s) => s.relation === "plain" && s.zone.w < 0.45 && s.note.startsWith("雕塑在")), own ? JSON.stringify(own.monument) : "none");
-    const lily = await stageAt(lab, id, 34);
-    check("…and drawn", lily.piece === "drawn" && lily.program === "ready", `${lily.program} / ${lily.piece}`);
-    if (SHOTS) fs.writeFileSync(path.join(SHOTS, "piece-claude.png"), lily.png);
-    await claudePage.getByTestId("scene-still").waitFor({ timeout: WAIT });
-    await claudePage.waitForTimeout(6000);
-    check("nothing asks Claude to measure or review it", stub.log().length === before + 2 && (await claudePage.getByTestId("scene-review-ask").count()) === 0, `${stub.log().length - before} calls`);
 
     check("no browser error", problems.length === 0, problems.slice(0, 3).join(" | "));
   } catch (e) {

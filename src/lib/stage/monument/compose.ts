@@ -101,7 +101,7 @@ export const FLAT_SOURCE = `// 折起來的金屬帶，平面畫法（這台電�
 float lampAt(float n, float at, float w) { float d = (n - at) / w; return exp(-d * d); }
 vec4 band(vec2 p, float lift, float slope, float grow, float turn, float t) {
   float line = lift + slope * p.x + 0.055 * sin(2.6 * p.x + turn + t);
-  float w = mix(0.012, grow, smoothstep(-0.75, 0.65, p.x));
+  float w = mix(0.010, grow, smoothstep(-0.35, 0.72, p.x)); // a thread under the words, a band beside them
   float v = (p.y - line) / max(w, 0.004);
   float m = 1.0 - smoothstep(1.0 - 1.6 * px() / max(w, 0.004), 1.0, abs(v));
   float n = sin(1.9 * v + 2.4 * p.x + turn + 0.5 * sin(t + 3.0 * p.x));
@@ -121,7 +121,7 @@ vec3 scene(vec2 fc) {
   float lit = 0.42 + 0.58 * open;
   vec4 far = band(p * 1.25 + vec2(0.1, -0.10), 0.10, -0.24, 0.05, 1.3, t * 0.7);
   col = mix(col, col + far.rgb * 0.06 * lit, far.a);
-  vec4 near = band(p, -0.03, 0.36, 0.07 + 0.17 * open, 0.4 + 0.9 * open, t);
+  vec4 near = band(p, -0.11, 0.40, 0.08 + 0.19 * open, 0.4 + 0.9 * open, t);
   col = mix(col, near.rgb * lit * 0.86 + uBg * 0.12, near.a);
   col *= 1.0 - 0.6 * wordsMask(fc / uRes, 0.10);
   return col;

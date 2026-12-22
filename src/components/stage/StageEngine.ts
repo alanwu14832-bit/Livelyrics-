@@ -97,7 +97,7 @@ export interface SafetyStats {
 
 export interface StageEngineOptions {
   forceWebGL1?: boolean;
-  /** leave the song’s 立體主角 or 雕塑畫面 out of the picture, the words laid out as if it stood there (the grey legibility probe) */
+  /** leave the song's 立體主角 or 雕塑畫面 out of the picture, the words laid out as if it stood there (the grey legibility probe) */
   hideModel?: boolean;
 }
 

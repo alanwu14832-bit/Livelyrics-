@@ -2,6 +2,7 @@
 // poster that spreads across the readable width), and still grows toward its floor.
 
 import { describe, expect, it } from "vitest";
+import { composeMonumentProgram } from "@/lib/stage/monument/compose";
 import { composeSculptureProgram } from "@/lib/stage/sculpture/compose";
 import { sectionComposition } from "@/lib/stage/program/model";
 import { offlineDesign } from "@/lib/server/designer/offline";
@@ -52,5 +53,38 @@ describe("the words' side", () => {
       });
     }
     expect(marks).toBeGreaterThan(4);
+  });
+
+  it("keeps every word on its side of a 雕塑畫面, whichever side that is, also the words that would run off the wall", () => {
+    const canvas = { width: 1920, height: 1080, safe: { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 } };
+    let bled = 0;
+    let lines = 0;
+    for (const song of AUDIT_SONGS) {
+      const own = auditInput(song);
+      const designed = offlineDesign(own);
+      for (const mirror of [false, true]) {
+        // every line asks to run off the wall (the designer hands that layout to a few key lines)
+        const ts = designed.typeSystem!;
+        const typeSystem = { ...ts, lines: ts.lines.map((x) => ({ ...x, recipe: "bleed" as const })) };
+        const plan = { ...designed, typeSystem, sceneProgram: composeMonumentProgram({ form: "ribbon", mirror, sections: designed.sections, seed: 3 }) };
+        own.lyrics!.lines.forEach((l, i) => {
+          const c = composeProjectLine(plan, own.lyrics!.lines, i, canvas, approxMeasure, { duration: designed.sections.at(-1)!.end });
+          const k = plan.sections.findIndex((s) => l.start != null && l.start >= s.start && l.start < s.end);
+          const zone = k >= 0 ? sectionComposition(plan, k)?.zone : null;
+          if (!c || !zone) return;
+          lines++;
+          if (c.res.hint.recipe === "bleed" && c.res.hint.key) bled++;
+          for (const p of c.comp.pieces) {
+            if (p.role === "grid" || p.role === "bracket") continue;
+            const box = pieceBox(p);
+            const what = `${song.key} ${l.text} ${p.role}`;
+            if (mirror) expect(box.x, what).toBeGreaterThanOrEqual((zone.x - 0.05) * canvas.width);
+            else expect(box.x + box.w, what).toBeLessThanOrEqual((zone.x + zone.w + 0.05) * canvas.width);
+          }
+        });
+      }
+    }
+    expect(lines).toBeGreaterThan(100);
+    expect(bled).toBeGreaterThan(10);
   });
 });
