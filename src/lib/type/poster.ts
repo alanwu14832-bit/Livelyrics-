@@ -221,6 +221,11 @@ const STRETCH = [0.62, 1.85] as const;
 
 const clamp = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi : x);
 
+/** How far the show's bulbs reach in from the top and the bottom, with air (of the height; shader.ts showtime). */
+const BULBS = 0.055;
+/** The thickness under a show letter (of the reference height). */
+const EXTRUDE = 0.028;
+
 /** The field the words may take: a half of the wall or all of it, `tall` of the readable height. */
 function fieldOf(f: Frame, look: PosterLook, needH = 0): Box {
   const x0 = f.safe.x;
@@ -233,10 +238,17 @@ function fieldOf(f: Frame, look: PosterLook, needH = 0): Box {
   const area: Box = portrait && look.side !== 0 ? { x: x0, y: look.side < 0 ? f.read.y : f.read.y + f.read.h * 0.5, w, h: f.read.h * 0.48 } : { x, y: f.read.y, w: bw, h: f.read.h };
   // the loudest sheets use the whole safe height: letters this large are read over any head
   if (look.side === 0 && look.tall >= 1 && !portrait) area.h = f.safe.h;
+  // the show's chase of bulbs runs along both edges: the letters, and the thickness under them, stay clear of it
+  if (look.style === "showtime") {
+    const top = Math.max(area.y, BULBS * f.H);
+    area.h = Math.max(f.H * 0.2, Math.min(area.y + area.h, f.H * (1 - BULBS) - f.ref * EXTRUDE) - top);
+    area.y = top;
+  }
   const h = Math.max(needH, area.h * clamp(look.tall, 0.2, 1));
   // quiet sheets hang from the top or stand in the middle, never on the heads of the crowd
   const free = Math.max(0, area.h - h);
-  const at = [0, 0, 0.5, 0.35][Math.abs(look.seed) % 4];
+  // (a signboard has a frame of bulbs: its words stand in the middle of it)
+  const at = look.style === "showtime" ? 0.5 : [0, 0, 0.5, 0.35][Math.abs(look.seed) % 4];
   return { x: area.x, y: area.y + free * at, w: area.w, h };
 }
 
@@ -728,7 +740,7 @@ export function composePosterLine(inp: PosterInput): Composition {
   }
   // a thickness behind every letter (秀場)
   if (style === "showtime" && laid.recipe === "poster") {
-    for (const p of pieces) if (p.role === "main") p.extrude = { x: f.ref * 0.016, y: f.ref * 0.028 };
+    for (const p of pieces) if (p.role === "main") p.extrude = { x: f.ref * 0.016, y: f.ref * EXTRUDE };
   }
   // the marker has one thin weight: on a wall it needs a broader pen
   if (style === "collage") for (const p of pieces) for (const g of p.glyphs) if (g.font === "cjk") g.bold = 0.024;

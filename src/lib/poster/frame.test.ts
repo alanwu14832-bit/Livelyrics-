@@ -145,6 +145,16 @@ describe("posterFrame", () => {
     expect(frameAt(shown(auditLyrics(AUDIT_SONGS[0]).lines, { style: "print" }), 20)!.split[0]).toBeCloseTo(0.5, 6);
   });
 
+  it("behind one character as tall as the wall there is no disc and no box", () => {
+    const kinds = new Set<number>();
+    for (let vary = 0; vary < 12; vary++) {
+      const p = shown([], { style: "print", subject: "none", glyph: "岸", vary });
+      for (let t = 1; t < T; t += 3) kinds.add(frameAt(p, t)!.shapeKind);
+    }
+    expect([...kinds].filter((k) => k % 2 === 1)).toEqual([]);
+    expect(kinds.size).toBeGreaterThan(1);
+  });
+
   it("the same moment gives the same frame, whatever was drawn before (live and in the export)", () => {
     const lines = auditLyrics(AUDIT_SONGS.find((s) => s.key === "punk")!).lines;
     for (const t of [0, 10.1, 24.2, 43.7, 61.3, 72.9]) {

@@ -165,7 +165,9 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   let dark = color(p.dark);
   let shape = light;
   const across = words && look.side === 0;
-  const shapeKind = across ? 0 : look.shape;
+  // (behind one character as tall as the wall only a cut of the whole ground reads: a disc or a box shows through its strokes)
+  const towering = !words && !view.subject && view.poster.subject !== "still";
+  const shapeKind = across || (towering && look.shape % 2 === 1) ? 0 : look.shape;
   if (across) {
     // dark words: a lighter print; light words: the picture's own colour as far as they allow, or a deeper ground
     if (lum(ink) < lum(ground)) {
