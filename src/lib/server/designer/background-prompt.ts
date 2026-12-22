@@ -66,6 +66,10 @@ const FORM_MOTIF: Record<FormId, string> = {
   skyline: "a low, distant city skyline with a few lit windows",
   dust: "a drifting cloud of fine glowing dust",
   burst: "soft rays of light radiating from one point",
+  hall: "a long dark corridor lined with vertical light tubes receding to a far glow over a wet floor",
+  gate: "one large glowing frame of light standing in haze, mirrored in a dark wet floor",
+  spheres: "a few polished spheres hanging in a dark studio, lit from one side",
+  blocks: "a field of dark rectangular blocks seen from above at an angle, lit by one low lamp with long shadows",
 };
 
 /** A subject from the genre's palette family, when neither a form nor an imagery category gives one. */

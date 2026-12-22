@@ -13,6 +13,7 @@
 // arrays of uniforms, no round() / tanh(), no bit operations, no derivatives.
 
 import { WORDS_MASK } from "../scenes/words-mask";
+import { withSpaceKit } from "./space";
 import { SECTION_KINDS, TYPE_RELATIONS } from "../../schema";
 import type { SectionKind, TypeRelation } from "../../types";
 
@@ -340,7 +341,8 @@ void main() {
 /** The complete fragment shader for a validated program body. */
 export function buildProgramFragment(body: string, gl2: boolean): string {
   // "#line 1" keeps compile errors pointing at the program's own lines (GLSL ES 1.00 and 3.00)
-  return header(gl2) + PROGRAM_PRELUDE + body + PROGRAM_EPILOGUE;
+  // round 40: the space kit's helpers the program calls (space.ts) go in front of it, on the same line
+  return header(gl2) + PROGRAM_PRELUDE + withSpaceKit(body) + PROGRAM_EPILOGUE;
 }
 
 /** Map a compiler log's line numbers (after #line 1) to the program's lines, trimmed for the operator. */

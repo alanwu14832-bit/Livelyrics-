@@ -277,6 +277,10 @@ const FORM_THING: Record<string, string> = {
   skyline: "一排亮著窗的城市天際線",
   dust: "一團漂浮的微塵",
   burst: "一個點放射出去的光芒",
+  hall: "一條燈管一路退進深處的長廊",
+  gate: "一座立在反光地面上的光之門",
+  spheres: "幾顆被側光照亮的懸浮球體",
+  blocks: "一片斜光下高低起伏的方塊",
 };
 
 export interface WallFacts {

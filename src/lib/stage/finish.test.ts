@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_OUTPUT, normalizeOutput, outputPatchOf, patchOutput } from "@/lib/output";
 import { applyOutputPatch } from "@/lib/server/validate";
 import { brightShare, clearanceAt, finishBetween, finishEnabled, finishFor, finishPixel, leanOf, type FinishDraw } from "./finish";
-import { FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DENSITY, FINISH_DOWN_FRAGMENT, FINISH_FEATHER, FINISH_FLOOR, FINISH_KNEE } from "./scenes/finish";
+import { FINISH_CENTER_FRAGMENT, FINISH_SHAFT_FRAGMENT, FINISH_SHAFT_SPREAD, FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DENSITY, FINISH_DOWN_FRAGMENT, FINISH_FEATHER, FINISH_FLOOR, FINISH_KNEE } from "./scenes/finish";
 
 type RGB = readonly [number, number, number];
 const luma = (c: RGB) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -208,6 +208,47 @@ describe("the compose pass", () => {
 });
 
 describe("the shaders and the mirror stay in step", () => {
+  it("round 40: a thin light burns hotter in its core, a wide field of the same light does not, and neither gets darker", () => {
+    const f = { ...finish(), glow: 0, mist: 0, shaft: 0, grade: 1 };
+    const tube: RGB = [0.95, 0.5, 0.2];
+    const lin = tube.map((v) => v * v) as unknown as RGB;
+    const thin = finishPixel(tube, NONE, NONE, f);
+    const wide = finishPixel(tube, NONE, lin, f);
+    const sat = (c: RGB) => (Math.max(...c) - Math.min(...c)) / Math.max(...c);
+    expect(sat(thin)).toBeLessThan(sat(wide) - 0.05);
+    expect(luma(thin)).toBeGreaterThan(luma(wide));
+    // it keeps its hue: still an orange, never white
+    expect(thin[0]).toBeGreaterThan(thin[1]);
+    expect(thin[1]).toBeGreaterThan(thin[2] + 0.1);
+  });
+
+  it("round 40: carried light reaches the dark, backs off inside the words' box, and adds nothing where there is none", () => {
+    const f = finish({ energy: 0.9 });
+    const dark: RGB = [0.05, 0.05, 0.08];
+    const beam: RGB = [0.12, 0.09, 0.03];
+    const bare = finishPixel(dark, NONE, NONE, f, 1);
+    const lit = finishPixel(dark, NONE, NONE, f, 1, beam);
+    const words = finishPixel(dark, NONE, NONE, f, clearanceAt({ lyricBox: BOX, lyricAmount: 1 }, 0.45, 0.45), beam);
+    expect(luma(lit)).toBeGreaterThan(luma(bare) + 0.05);
+    expect(luma(words)).toBeCloseTo(luma(bare), 6);
+    expect(finish({ energy: 0.1 }).shaft).toBeLessThan(f.shaft);
+    expect(f.shaft).toBeLessThanOrEqual(0.7);
+  });
+
+  it("round 40: the shaft passes find the light in 16-bit coordinates and stop when it is spread over the frame", () => {
+    expect(FINISH_CENTER_FRAGMENT).toContain("pack16");
+    expect(FINISH_SHAFT_FRAGMENT).toContain("gathered");
+    expect(FINISH_SHAFT_SPREAD[0]).toBeLessThan(FINISH_SHAFT_SPREAD[1]);
+    // the packing round-trips well under a pixel of a 4K frame
+    for (const v of [0, 0.1234, 0.5, 0.99999, 1]) {
+      const x = v * 255;
+      const a = Math.floor(x);
+      const stored = [Math.round((a / 255) * 255) / 255, Math.round((x - a) * 255) / 255];
+      expect(Math.abs((stored[0] * 255 + stored[1]) / 255 - v)).toBeLessThan(1 / 3840 / 4);
+    }
+    for (const u of ["uShaftTex", "uShaft"]) expect(FINISH_COMPOSE_UNIFORMS).toContain(u);
+  });
+
   it("the shader carries the same constants as the mirror", () => {
     expect(FINISH_DOWN_FRAGMENT).toContain(`smoothstep(${FINISH_KNEE[0].toFixed(4)}, ${FINISH_KNEE[1].toFixed(4)}, l)`);
     expect(FINISH_COMPOSE_FRAGMENT).toContain(`smoothstep(0.0, ${FINISH_FEATHER.toFixed(3)}, max(d.x, d.y))`);

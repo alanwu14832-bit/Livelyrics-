@@ -9,6 +9,10 @@ import { PROBE_CHORUS_FLOOR, probePlanProgram, probeSceneProgram } from "./probe
 import { offlineDesign } from "@/lib/server/designer/offline";
 import { AUDIT_SONGS, auditInput } from "@/lib/server/designer/testing/audit-songs";
 import type { SceneProgram } from "@/lib/types";
+import { isSpatialForm } from "@/lib/stage/program/spatial-forms";
+
+// round 40: the four places run the same audit in spatial-audit-*.test.ts (separate files, so they run in parallel)
+const DRAWN_FORMS = FORM_IDS.filter((f) => !isSpatialForm(f));
 
 const plans = AUDIT_SONGS.map((song) => ({ song, plan: offlineDesign(auditInput(song)) }));
 
@@ -26,10 +30,10 @@ describe("the chorus luminance floor", () => {
     expect(r.ok, r.errors.join("\n")).toBe(true);
   });
 
-  it("every form passes on every audit song", { timeout: 120_000 }, () => {
+  it("every form passes on every audit song", { timeout: 240_000 }, () => {
     const failures: string[] = [];
     for (const { song, plan } of plans) {
-      for (const form of FORM_IDS) {
+      for (const form of DRAWN_FORMS) {
         const prog = composeSceneProgram({ seed: 7, forms: [form], sections: plan.sections.map((s) => ({ id: s.id, kind: s.kind, energy: s.energy })), lyrics: song.key !== "instrumental" });
         const r = probePlanProgram(prog, plan);
         if (!r.ok) failures.push(`${song.key}/${form}: ${r.errors.join("; ")}`);

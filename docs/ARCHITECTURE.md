@@ -2830,6 +2830,54 @@ This round builds that, with the correctness carried by a mask instead of by tru
 - **Not done.** One material per song (not per section); the entrance animation moves the glyphs across a
   still material; `MATERIAL_FLOOR` was tuned on the stub's noise, not on a real material.
 
+### Round 40: 立體空間 (places instead of drawings) and light that behaves like light
+
+Every picture so far was drawn in the plane: shapes with a gradient, no camera, nothing with a lit side and a
+dark side; light was a colour turned up. Assessed first: a mesh engine (Three.js) would need a dependency, a
+second render path and its own export; depth from the AI still needs another model and key. Closed-form rays in
+the existing scene programs need neither, run in the live stage, the export and the server's probe alike, and
+Claude can write with them too.
+
+- **The space kit** (`src/lib/stage/program/space.ts`). Fifteen `sp*` helpers: a perspective ray (`spRay`), exact hits for a
+  floor, a sphere and a box, the closest approach to a tube of light, light scattered by the air along a ray,
+  a specular lobe, Fresnel, soft shadow and contact dark, distance fog, linear light in (`spLin`) and one
+  exposure out (`spShow`: the hue is kept, no channel passes 0.92, only a lamp's core pales). No ray marching.
+  `withSpaceKit(code)` puts the helpers a program **calls and does not define** in front of it, on its first
+  line (compile messages keep their line numbers); it runs in `buildProgramFragment` (GPU) and `compileForCpu`
+  (the probe), so a stored program with its own `spFog` keeps it and one that uses none is compiled as before.
+  The names are not prelude names on purpose: the validator never refuses an old program because of them.
+  `SPACE_KIT_DOC` is part of the scene prompt, and item 12 of `SCENE_SYSTEM` offers places to Claude.
+- **Four places** (`spatial-forms.ts`, composer forms 14 to 17): `hall` 燈柱的長廊 (tubes of light receding to a vanishing
+  point over a wet floor, walls lit in pools; a tube that would cross the words' zone dims there), `gate` 光之門 (one frame
+  of light, a row of them in the chorus, mirrored in the floor), `spheres` 懸浮的球體 (a key light, a strip light in the
+  reflection, satellites that pass behind and shade each other), `blocks` 升起的方塊 (a 5 × 5 field walked cell by cell,
+  a near lamp with falloff, two shadow rays toward a lamp with a size). They read the same grammar as the other forms
+  (`OPEN/BUILD/ESC/SC/SONG`, `focalUv`, `wordsMask`), so the self-check, the layouts and the instrumental variant
+  apply unchanged. `FORM_WEIGHTS_BY_GENRE`, the ballad table and eleven imagery entries weigh them.
+- **Asking for depth.** `depthWish(instruction)`: 「立體／空間感／3D／縱深」 in 「重新產生畫面」 keeps the offline draw among the four
+  places, 「平面／不要立體」 keeps them out (`spatialChoice`); the genre and the rotation order what is left. The sheet offers
+  「要有立體空間感」 as its first suggestion. Existing songs do not change until they are regenerated. `redrawSalt`: an
+  offline redraw never comes back with the form the song wears (the library's rotation could reorder the draw between two presses).
+- **The finish's light** (`scenes/finish.ts`, every song, no setting of its own: it is part of 後製).
+  - *Shafts.* `finish-center` finds the light-weighted centre of the mist and how gathered it is (a 2 × 1 target,
+    16 bits a coordinate, no readback, no state: the export and the live stage agree); `finish-shaft` walks 24 steps from each
+    pixel toward it through the un-blurred quarter-size light, two blurs take the dither out. A dark shape in the way
+    cuts its shadow into the light. Nothing when the light is spread over the frame (`FINISH_SHAFT_SPREAD`), nothing at the
+    source itself (a lit thing keeps its dark side), and the words' clearance, the density and the floor of round 35 apply.
+  - *Hot core.* A thin bright thing (much brighter than its surroundings) goes `FINISH_CORE` of the way to its own
+    white; a wide field does not.
+- **Cost.** Per pixel under software GL at 960 × 540: hall 87 ms, gate, spheres and blocks about 46 ms, against 51 ms for
+  the heaviest older form (strata) and 20 to 41 ms for the rest; the finish adds five quarter-size passes. On the
+  CPU probe a place costs what strata does. Frame rate on a real GPU was not measured here.
+- **A type fault found on the way.** A chorus line that comes round again and cannot grow takes the accent plate
+  (round 23); under 疊影 the trail is the accent too, so the word drowned in it (3.99 : 1 on a real frame, on the old
+  horizon as well). The word now stays the lyric colour there (`compose.ts`, `recipes.ts`): 6.27 : 1.
+- **Checks.** `space.test.ts` (14), three new finish tests, one type test; every per-form audit of rounds 12 to 28 runs
+  for the four places in `spatial-audit-*.test.ts` (one file each, in parallel); `scripts/e2e-space.cjs` (10: the
+  suggestion on the design overview, the four places on the GPU, the export twice the same, 「平面」 back).
+  `legibility.cjs`: hall 14/14, gate 9/9, spheres 25/25, blocks 11/11 lines.
+- **Not done.** No depth for the AI still (a parallax needs a depth map), no reflections between blocks, one shadow lamp.
+
 ## Modules
 
 ### SERVER — `src/lib/server/**` (except `designer/`), `src/lib/lyrics/**`, `src/app/api/**`

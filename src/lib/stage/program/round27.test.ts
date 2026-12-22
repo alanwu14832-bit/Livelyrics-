@@ -19,6 +19,10 @@ import { compileForCpu } from "./glsl-eval";
 import { PROBE_COVER, probePlanProgram, stateUniforms } from "./probe";
 import { selfCheck } from "./self-check";
 import { validateProgram } from "./validate";
+import { isSpatialForm } from "@/lib/stage/program/spatial-forms";
+
+// round 40: the four places run the same audit in spatial-audit-*.test.ts (separate files, so they run in parallel)
+const DRAWN_FORMS = FORM_IDS.filter((f) => !isSpatialForm(f));
 
 const songs = [
   ...AUDIT_SONGS.filter((s) => ["demo", "citypop", "punk", "folk"].includes(s.key)).map((s) => ({ key: s.key, input: auditInput(s) })),
@@ -31,7 +35,7 @@ describe("round 27: nothing fights the words", () => {
   it("every form on every audit song: the box behind the words stays dark and calm in every arc state (incl. the last chorus)", { timeout: 300_000 }, () => {
     const failures: string[] = [];
     for (const { key, plan } of songs) {
-      for (const form of FORM_IDS) {
+      for (const form of DRAWN_FORMS) {
         const prog = composeSceneProgram({ seed: 7, forms: [form], sections: sectionsOf(plan) });
         const r = probePlanProgram(prog, plan);
         for (const { state, index } of critiqueStates(plan.sections)) {

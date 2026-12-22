@@ -19,8 +19,9 @@
 
 import type { SceneProgram, SceneProgramSection, SectionKind, TypeRelation, TypeVoiceId, Zone } from "../../types";
 import { KIND_DEFAULTS } from "./model";
+import { SPATIAL_FORM_IDS, spatialFormGlsl } from "./spatial-forms";
 
-export const FORM_IDS = ["horizon", "pillars", "orbits", "strata", "bars", "brush", "ribbons", "threads", "beams", "crowd", "skyline", "dust", "burst"] as const;
+export const FORM_IDS = ["horizon", "pillars", "orbits", "strata", "bars", "brush", "ribbons", "threads", "beams", "crowd", "skyline", "dust", "burst", ...SPATIAL_FORM_IDS] as const;
 export type FormId = (typeof FORM_IDS)[number];
 export const TEXTURE_IDS = ["film", "halftone", "paper", "scan"] as const;
 export type TextureId = (typeof TEXTURE_IDS)[number];
@@ -41,6 +42,10 @@ export const FORM_LABELS: Record<FormId, string> = {
   skyline: "城市的天際線",
   dust: "漂浮的塵",
   burst: "放射的光芒",
+  hall: "燈柱的長廊",
+  gate: "光之門",
+  spheres: "懸浮的球體",
+  blocks: "升起的方塊",
 };
 /** Round 23 (N5): an instrumental's picture builds up over the song; its name says so. */
 export const INSTRUMENTAL_TITLES: Record<FormId, string> = {
@@ -57,6 +62,10 @@ export const INSTRUMENTAL_TITLES: Record<FormId, string> = {
   skyline: "一棟棟亮起的城市",
   dust: "越聚越濃的塵",
   burst: "一道道放射的光",
+  hall: "一盞盞亮起的長廊",
+  gate: "一座座打開的光之門",
+  spheres: "一顆顆亮起的球體",
+  blocks: "一塊塊升起的方塊",
 };
 export const TEXTURE_LABELS: Record<TextureId, string> = { film: "底片顆粒", halftone: "網點", paper: "紙纖維", scan: "掃描線" };
 export const MOTION_LABELS: Record<MotionId, string> = { drift: "漂移", breathe: "呼吸", rise: "上升", orbit: "繞行", sweep: "掃過" };
@@ -192,6 +201,10 @@ const MOTION_FOR_FORM: Record<FormId, Partial<Record<MotionId, number>>> = {
   skyline: { drift: 1.2, breathe: 1, rise: 0.8 },
   dust: { drift: 1.8, orbit: 1, rise: 0.8, breathe: 0.5 },
   burst: { breathe: 1.4, orbit: 1.2, sweep: 0.6 },
+  hall: { drift: 1.4, breathe: 1, sweep: 0.6 },
+  gate: { breathe: 1.4, drift: 1, rise: 0.6 },
+  spheres: { orbit: 1.8, breathe: 1, drift: 0.6 },
+  blocks: { breathe: 1.2, rise: 1.2, drift: 0.8 },
 };
 
 /**
@@ -397,6 +410,10 @@ export const CHORUS_GROW: Record<FormId, number> = {
   skyline: 1.5,
   dust: 1.7,
   burst: 1.5,
+  hall: 1.8,
+  gate: 1.9,
+  spheres: 1.8,
+  blocks: 1.7,
 };
 /** How much more the last of several choruses grows than the first (on top of CHORUS_GROW − 1). */
 export const CHORUS_ESCALATE = 0.2;
@@ -1169,6 +1186,12 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
 }`,
       };
     }
+    // round 40: the places (spatial-forms.ts)
+    case "hall":
+    case "gate":
+    case "spheres":
+    case "blocks":
+      return spatialFormGlsl(form, r);
     default: {
       const density = 0.4 + r() * 0.6;
       return {
@@ -1254,6 +1277,10 @@ const RELATION_FOR_FORM: Record<FormId, TypeRelation> = {
   skyline: "plain",
   dust: "plain",
   burst: "knockout",
+  hall: "lit",
+  gate: "lit",
+  spheres: "lit",
+  blocks: "plain",
 };
 
 function zoneFor(side: "left" | "right" | "wide", kind: SectionKind, r: () => number): Zone {

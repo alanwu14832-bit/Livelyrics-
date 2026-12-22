@@ -37,7 +37,7 @@ import { offlineDesign } from "./offline";
 import { freeResearch, type FreeResearchOptions } from "./free-research";
 import type { FetchLike } from "@/lib/server/research/http";
 import { safeCallbacks, type DesignerCallbacks, type DesignerInput, type DesignRequest } from "./types";
-import { buildScenePrompt, ensureSceneProgram, offlineSceneProgram, programFromDraft, SCENE_SYSTEM, SceneProgramDraftSchema, SceneReviewDraftSchema, type SceneReviewDraft } from "./scene-program";
+import { buildScenePrompt, ensureSceneProgram, offlineSceneProgram, redrawSalt, programFromDraft, SCENE_SYSTEM, SceneProgramDraftSchema, SceneReviewDraftSchema, type SceneReviewDraft } from "./scene-program";
 import { reviewBlock, reviewContent, type SceneReviewFrame } from "./scene-review";
 import { buildPickPrompt, parsePickAnswer, PICK_SYSTEM, pickAnswerSchema, pickContent, type PickAnswer, type PickBrief, type PickStill } from "./background-pick";
 
@@ -509,7 +509,7 @@ export async function designSceneProgram(req: DesignRequest, plan: DesignPlan, c
   const d = resolveDeps(deps);
   const previous = plan.sceneProgram ?? null;
   const offline = (why: string): SceneProgramResult => {
-    const program = offlineSceneProgram(req, plan, opts.salt ?? 0);
+    const program = offlineSceneProgram(req, plan, redrawSalt(req, plan, opts.salt ?? 0));
     cbs.onLog(`${why}離線作曲器產生專屬畫面「${program.title}」：${program.concept.slice(0, 60)}…`);
     cbs.onDelta(`### 專屬畫面「${program.title}」\n\n${program.concept}\n`);
     return { program: previous?.enabled === false ? { ...program, enabled: false } : program, engine: "offline" };

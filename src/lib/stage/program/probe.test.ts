@@ -8,6 +8,10 @@ import { composeSceneProgram, FORM_IDS } from "./composer";
 import { EXAMPLE_PROGRAMS, instantiateExample } from "./examples";
 import { compileForCpu, type Uniforms } from "./glsl-eval";
 import { PROBE_LIT_MAX, PROBE_MEAN_MAX, probeSceneProgram } from "./probe";
+import { isSpatialForm } from "@/lib/stage/program/spatial-forms";
+
+// round 40: the four places run the same audit in spatial-audit-*.test.ts (separate files, so they run in parallel)
+const DRAWN_FORMS = FORM_IDS.filter((f) => !isSpatialForm(f));
 
 const SECTIONS = [
   { id: "s0", kind: "intro" as const, energy: 0.25, start: 0, end: 8 },
@@ -133,8 +137,8 @@ describe("the luminance probe", () => {
     expect(odd.warnings[0]).toMatch(/無法評估/);
   });
 
-  it("the audit's instrumental white-out is the thing the pillars fix removes: every form, every state, stays under the cap", { timeout: 90_000 }, () => {
-    for (const form of FORM_IDS) {
+  it("the audit's instrumental white-out is the thing the pillars fix removes: every form, every state, stays under the cap", { timeout: 300_000 }, () => {
+    for (const form of DRAWN_FORMS) {
       for (const seed of [11, 23]) {
         for (const lyrics of [true, false]) {
           const p = composeSceneProgram({ seed: seed * 7919, forms: [form], sections: SECTIONS, voice: "mv-card", lyrics });

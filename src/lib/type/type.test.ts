@@ -43,6 +43,21 @@ function compose(text: string, recipe: TypeRecipeId, canvas: CanvasSpec, over: P
 const TEXTS = ["夜色慢慢落在城市的邊緣", "我們把名字寫進風裡面", "Hey 跟著我唱", "直到天亮", "就算世界再大再遠，我們的歌會找到方向", "Tonight we sing until the morning light"];
 
 describe("type engine: layout", () => {
+  it("round 40: 疊影 keeps the word in the lyric colour when the line's own plate is the accent (its echoes are)", () => {
+    // as the operator's own choice, and as the second time a chorus line that cannot grow comes round
+    const asked = (["h", "v"] as const).map((orientation) => compose(TEXTS[0], "echo", CANVASES["16:9"], { color: "accent", orientation }));
+    const again = compose("Where the stones forget the weight they used to know", "echo", CANVASES["16:9"], { energy: 0.93, floor: 0.3, repeat: 1 });
+    for (const c of [...asked, again]) {
+      const main = c.pieces.find((p) => p.role === "main")!;
+      expect(main.plate).toBe("ink");
+      expect(main.glyphs.every((g) => g.plate === "ink")).toBe(true);
+      if (c === again) continue; // (at that size its trail does not fit; the rule is about the word)
+      const echoes = c.pieces.filter((p) => p.role === "echo");
+      expect(echoes.length).toBeGreaterThan(1);
+      expect(echoes.every((p) => p.plate === "accent" && p.glyphs.every((g) => g.plate === "accent"))).toBe(true);
+    }
+  });
+
   it("is deterministic: the same seed and canvas give the same geometry", () => {
     for (const recipe of TYPE_RECIPE_IDS) {
       const a = compose(TEXTS[0], recipe, CANVASES["16:9"], { seed: 42, orientation: "mixed" });
