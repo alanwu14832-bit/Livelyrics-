@@ -23,6 +23,8 @@ export interface StageViewProps {
   adaptiveQuality?: boolean;
   /** force the WebGL1 code path (diagnostics) */
   forceWebGL1?: boolean;
+  /** leave the 立體主角 out of the picture, the words where they would be (diagnostics) */
+  hideModel?: boolean;
   /** multiplies section-transition durations (slow motion for inspection); default 1 */
   transitionScale?: number;
   /** an inspection stage (the lab): a paused song holds a section transition at its moment */
@@ -41,6 +43,7 @@ export function StageView({
   renderScale = 1,
   adaptiveQuality = true,
   forceWebGL1 = false,
+  hideModel = false,
   transitionScale = 1,
   inspect = false,
   onStats,
@@ -56,7 +59,7 @@ export function StageView({
     // layers are absolutely positioned; respect a consumer's `absolute`/`fixed` class
     if (getComputedStyle(root).position === "static") root.style.position = "relative";
     try {
-      engine = new StageEngine(root, { forceWebGL1 });
+      engine = new StageEngine(root, { forceWebGL1, hideModel });
     } catch (e) {
       console.error("[Livelyrics] 舞台初始化失敗：", e);
     }
@@ -69,39 +72,39 @@ export function StageView({
         /* ignore */
       }
     };
-  }, [forceWebGL1]);
+  }, [forceWebGL1, hideModel]);
 
   useEffect(() => {
     engineRef.current?.setProject(project);
-  }, [project, forceWebGL1]);
+  }, [project, forceWebGL1, hideModel]);
 
   useEffect(() => {
     engineRef.current?.setStore(store);
-  }, [store, forceWebGL1]);
+  }, [store, forceWebGL1, hideModel]);
 
   useEffect(() => {
     engineRef.current?.setShowGuides(showGuides);
-  }, [showGuides, forceWebGL1]);
+  }, [showGuides, forceWebGL1, hideModel]);
 
   useEffect(() => {
     engineRef.current?.setRenderScale(renderScale);
-  }, [renderScale, forceWebGL1]);
+  }, [renderScale, forceWebGL1, hideModel]);
 
   useEffect(() => {
     engineRef.current?.setAdaptive(adaptiveQuality);
-  }, [adaptiveQuality, forceWebGL1]);
+  }, [adaptiveQuality, forceWebGL1, hideModel]);
 
   useEffect(() => {
     engineRef.current?.setTransitionScale(transitionScale);
-  }, [transitionScale, forceWebGL1]);
+  }, [transitionScale, forceWebGL1, hideModel]);
 
   useEffect(() => {
     engineRef.current?.setInspect(inspect);
-  }, [inspect, forceWebGL1]);
+  }, [inspect, forceWebGL1, hideModel]);
 
   useEffect(() => {
     engineRef.current?.setOnStats(onStats ?? null);
-  }, [onStats, forceWebGL1]);
+  }, [onStats, forceWebGL1, hideModel]);
 
   return (
     <div

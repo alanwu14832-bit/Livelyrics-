@@ -239,6 +239,7 @@ export function resolveLine(plan: DesignPlan & { typeSystem: TypeSystem }, lines
     first0 = sectionIndexForLine(plan, lines as LyricLine[], j, opts.duration) !== sectionIndex;
     break;
   }
+  const composition = sectionComposition(plan, sectionIndex);
   const ctx: LineContext = {
     lineIndex: index,
     lineCount: lines.length,
@@ -248,7 +249,8 @@ export function resolveLine(plan: DesignPlan & { typeSystem: TypeSystem }, lines
     sectionLabel: section?.label ?? "",
     songTitle: opts.songTitle ?? "",
     first: first0,
-    zone: sectionComposition(plan, sectionIndex)?.zone ?? null,
+    zone: composition?.zone ?? null,
+    ...(composition?.solid ? { solid: true } : {}),
   };
   return { hint, ctx, source: base, sourceIndex };
 }

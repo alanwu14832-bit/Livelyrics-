@@ -102,6 +102,8 @@ export interface LineContext {
    * a landscape canvas (compose adapts it to the real canvas); null = the whole readable area
    */
   zone?: Zone | null;
+  /** round 41: a 3D model stands beside that zone — a chorus line never spreads across the wall over it */
+  solid?: boolean;
 }
 
 /** The canvas a composition is laid out for (pixels, y down). */

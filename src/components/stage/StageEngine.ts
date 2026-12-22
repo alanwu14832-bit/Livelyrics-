@@ -30,6 +30,7 @@ import { clamp, lyricLookAt, resolveLineDesign, resolveLook, type StageLook } fr
 import { resolveTypography, type StageTypography } from "@/lib/stage/typography";
 import { hasTypeSystem, typeModeActive } from "@/lib/type/resolve";
 import { activeProgram, programCode } from "@/lib/stage/program/model";
+import { sculptureKey, storedSculpture } from "@/lib/stage/sculpture/stored";
 import { programFrame, programLookKey } from "@/lib/stage/program/runtime";
 import type { ProgramDraw } from "@/lib/stage/gl/renderer";
 import type { Asset, LyricStyleId, Project, ProjectOutput, SceneId } from "@/lib/types";
@@ -95,6 +96,8 @@ export interface SafetyStats {
 
 export interface StageEngineOptions {
   forceWebGL1?: boolean;
+  /** leave the song's 立體主角 out of the picture, the words laid out as if it stood there (the grey legibility probe) */
+  hideModel?: boolean;
 }
 
 /**
@@ -230,7 +233,7 @@ export class StageEngine {
 
   constructor(
     private readonly root: HTMLElement,
-    opts: StageEngineOptions = {},
+    private readonly opts: StageEngineOptions = {},
   ) {
     this.fallback = document.createElement("div");
     Object.assign(this.fallback.style, { position: "absolute", inset: "0", transition: "background 1s ease", display: "none" });
@@ -557,12 +560,12 @@ export class StageEngine {
     const planScenes = (project?.plan?.sections ?? []).map((s) => s.scene);
     const program = activeProgram(project?.plan);
     const code = program ? programCode(program) : null;
-    const key = `${planScenes.join(",")}|${hasTypeSystem(project?.plan) ? "type" : ""}|${code?.key ?? ""}`;
+    const key = `${planScenes.join(",")}|${hasTypeSystem(project?.plan) ? "type" : ""}|${code?.key ?? ""}|${sculptureKey(program?.sculpture)}`;
     if (key === this.prewarmKey) return;
     this.prewarmKey = key;
     if (hasTypeSystem(project?.plan)) this.renderer.prewarmType();
     // 專屬畫面: the song's own program compiles first (the built-in scenes cover it until then)
-    if (code) this.renderer.prewarmProgram(code.key, code.code);
+    if (code) this.renderer.prewarmProgram(code.key, code.code, storedSculpture(program?.sculpture));
     // the plan's scenes first, then the rest so operator overrides never stall
     this.renderer.prewarm([...new Set<SceneId>([...planScenes, "gradient", ...SCENE_IDS])]);
     // LED 安全模式 is on by default: its passes go first (a safe frame needs them)
@@ -722,7 +725,7 @@ export class StageEngine {
   /** 專屬畫面: this frame's program values (null = the built-in scene). */
   private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame): ProgramDraw | null {
     if (!activeProgram(project.plan)) return null;
-    return programFrame({
+    const draw = programFrame({
       project,
       look,
       t,
@@ -734,6 +737,7 @@ export class StageEngine {
       disabled: this.programOffKeys,
       color: (hex) => this.color(hex),
     });
+    return draw && this.opts.hideModel ? { ...draw, sculpture: null } : draw;
   }
 
   /** After a render: a program that failed to compile, or runs over budget, is switched off here. */
@@ -1103,6 +1107,7 @@ export class StageEngine {
       // did not (the frame goes out unfinished), "off" when the song turned it off
       const finishState = r && finishEnabled(project.output) ? r.finishState() : null;
       this.root.dataset.stageFinish = !finishState ? "off" : finishState === "ready" ? "on" : finishState === "failed" ? "failed" : "pending";
+      if (r) this.root.dataset.sceneSculpture = r.sculptureState;
       this.root.dataset.safety = safety.on ? String(Math.round(safety.brightness * 100)) : "off";
       this.root.dataset.transition = df.transition ? `${df.transition.kind}:${df.transition.progress.toFixed(2)}` : "none";
       this.root.dataset.limiter = damping ? "damping" : limiter ? "idle" : "off";

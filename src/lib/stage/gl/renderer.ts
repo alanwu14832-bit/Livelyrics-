@@ -34,6 +34,9 @@ import type { FinishDraw } from "../finish";
 import { UNIFORM_NAMES, buildFragmentWithHeader, buildSceneFragment, buildVertex } from "../scenes/common";
 import { SCENE_SHADERS } from "../scenes";
 import { PROGRAM_UNIFORMS, buildProgramFragment, tidyCompileLog } from "../program/contract";
+import { SculpturePass } from "../sculpture/gl";
+import { LAY_FRAGMENT, LAY_UNIFORMS } from "../sculpture/shader";
+import type { Sculpture } from "../sculpture/spec";
 import { MODE_CUT, blendProgramDraw, blendSlotColors, sameProgram } from "../program/runtime";
 
 type GL = WebGL2RenderingContext | WebGLRenderingContext;
@@ -86,6 +89,9 @@ export interface ProgramDraw {
   /** the lyric's bounds in uv (x0, y0, x1, y1; y up), zeros when none */
   typeBox: [number, number, number, number];
   typeAmt: number;
+  /** 立體主角 (round 41): the model standing in the picture (null = none), and 0..1 the bridge's turn of its light */
+  sculpture?: Sculpture | null;
+  turn?: number;
 }
 
 export interface SceneDraw {
@@ -343,6 +349,14 @@ export class StageRenderer {
   /** the last synchronous grid readback (offline export) */
   lastGrid: GridReadback | null = null;
   private mediaTex = new Map<string, MediaTexture>();
+  /** 立體主角: the 3D pass (made when a song first has a model) */
+  private sculptures: SculpturePass | null = null;
+  /** 立體主角 in the last frame: none asked for, drawn, or this machine cannot draw it (the backdrop shows alone) */
+  sculptureState: "none" | "drawn" | "failed" = "none";
+  /** models that failed while they were built or drawn: left out from then on, the show goes on without them */
+  private readonly broken = new WeakSet<object>();
+  /** models to build and upload while the programs compile (a mesh takes a moment on the main thread) */
+  private waiting: Sculpture[] = [];
   private width = 1;
   private height = 1;
   private reported = new Set<string>();
@@ -425,6 +439,7 @@ export class StageRenderer {
     this.completed = [];
     this.feedbackValid = [false, false];
     this.mediaTex.clear();
+    this.sculptures = null;
     this.quad = null;
     this.motifTex = null;
     this.opts.onContextChange?.(true);
@@ -533,6 +548,10 @@ export class StageRenderer {
     return this.entryFor("media", () => this.compile("media", buildFragmentWithHeader(MEDIA_FRAGMENT, this.gl2), MEDIA_UNIFORMS));
   }
 
+  private layProgram(): ProgramEntry | null {
+    return this.entryFor("lay", () => this.compile("lay", buildFragmentWithHeader(LAY_FRAGMENT, this.gl2), LAY_UNIFORMS));
+  }
+
   private typeProgram(): ProgramEntry | null {
     return this.entryFor("type", () => this.compile("type", buildFragmentWithHeader(TYPE_FRAGMENT, this.gl2), TYPE_UNIFORMS));
   }
@@ -567,8 +586,13 @@ export class StageRenderer {
   }
 
   /** Queue a scene program (專屬畫面) to compile ahead of the built-in scenes. */
-  prewarmProgram(key: string, code: string) {
+  prewarmProgram(key: string, code: string, sculpture: Sculpture | null = null) {
     this.programSources.set(key, code);
+    if (sculpture && !this.waiting.includes(sculpture)) {
+      this.waiting.push(sculpture);
+      this.warm.add("lay");
+      if (!this.queue.includes("lay") && !this.programs.has("lay")) this.queue.unshift("lay");
+    }
     const k = `program:${key}`;
     this.warm.add(k);
     if (!this.programs.has(k) && !this.queue.includes(k)) this.queue.unshift(k);
@@ -586,6 +610,7 @@ export class StageRenderer {
     else if (key === "composite") this.compositeProgram();
     else if (key === "media") this.mediaProgram();
     else if (key === "type") this.typeProgram();
+    else if (key === "lay") this.layProgram();
     else if ((SAFETY_PROGRAMS as readonly string[]).includes(key)) this.safetyProgram(key as (typeof SAFETY_PROGRAMS)[number]);
     else if ((FINISH_PROGRAMS as readonly string[]).includes(key)) this.finishProgram(key as (typeof FINISH_PROGRAMS)[number]);
     else this.sceneProgram(key.slice(6) as SceneId);
@@ -727,6 +752,7 @@ export class StageRenderer {
           this.compileKey(key);
         }
         for (const [key, entry] of this.programs) if (entry.state === "pending") this.finalize(key, entry);
+        if (this.waiting.length) this.prepareSculpture();
       } else if (this.queue.length) {
         const key = this.queue.shift()!;
         if (!this.programs.has(key)) this.compileKey(key);
@@ -735,7 +761,7 @@ export class StageRenderer {
           const k = this.queue.shift()!;
           if (!this.programs.has(k)) this.compileKey(k);
         }
-      }
+      } else if (this.waiting.length) this.prepareSculpture();
     } catch (e) {
       this.report("idle", `著色器預先編譯失敗：${e instanceof Error ? e.message : String(e)}`);
     }
@@ -747,9 +773,10 @@ export class StageRenderer {
    * frame falls back to a plain background while a shader compiles. Resolves with the ids that
    * failed (they render the gradient scene, as live).
    */
-  async ensureReady(ids: readonly SceneId[], media: boolean, timeoutMs = 20000, safety = false, type = false, program: { key: string; code: string } | null = null): Promise<string[]> {
+  async ensureReady(ids: readonly SceneId[], media: boolean, timeoutMs = 20000, safety = false, type = false, program: { key: string; code: string; sculpture?: Sculpture | null } | null = null): Promise<string[]> {
     this.prewarm(ids);
-    if (program) this.prewarmProgram(program.key, program.code);
+    if (program) this.prewarmProgram(program.key, program.code, program.sculpture ?? null);
+    while (this.waiting.length) this.prepareSculpture();
     if (media) this.prewarmMedia();
     this.prewarmFinish();
     if (safety) this.prewarmSafety();
@@ -1065,7 +1092,103 @@ export class StageRenderer {
     return true;
   }
 
-  private drawScene(draw: SceneDraw, target: Target | null) {
+  /** 立體主角: the pass, made on first use and again after a context restore. */
+  private sculpturePass(): SculpturePass {
+    return (this.sculptures ??= new SculpturePass(this.gl, this.gl2));
+  }
+
+  private prepareSculpture() {
+    const s = this.waiting.shift();
+    if (!s || this.lost || this.disposed) return;
+    try {
+      this.sculpturePass().prepare(s);
+    } catch (e) {
+      this.broken.add(s.parts);
+      this.report("sculpture", `立體主角無法建立：${e instanceof Error ? e.message : String(e)}`);
+    }
+    this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.quad);
+  }
+
+  /** 立體主角: the slot's model, lit, over the picture already in `target` (null = the screen). */
+  private drawSculpture(draw: SceneDraw, target: Target | null) {
+    const pd = draw.program;
+    if (!pd?.sculpture || draw.scene === "blackout" || this.programState(pd.key).state !== "ready") return;
+    if (this.broken.has(pd.sculpture.parts)) {
+      this.sculptureState = "failed";
+      return;
+    }
+    const lay = this.layProgram();
+    if (!lay?.program) return;
+    const gl = this.gl;
+    const u = draw.uniforms;
+    const pass = this.sculpturePass();
+    let tex: WebGLTexture | null = null;
+    try {
+      tex = pass.draw(
+        {
+          sculpture: pd.sculpture,
+          pose: {
+            time: u.time,
+            open: pd.params[0],
+            light: pd.params[2],
+            turn: pd.turn ?? (pd.mode > 2.5 ? 1 : 0),
+            songProgress: pd.songProgress,
+            pulse: u.pulse,
+            zone: pd.zone,
+            aspect: this.width / Math.max(1, this.height),
+          },
+          colors: { bg: u.bg, pri: u.primary, acc: u.accent, ink: pd.ink, palette: pd.palette },
+        },
+        this.width,
+        this.height,
+        Math.min(1, Math.max(0, pd.master)),
+      );
+    } catch (e) {
+      this.broken.add(pd.sculpture.parts);
+      this.sculptureState = "failed";
+      this.report("sculpture", `立體主角無法繪製：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      // the full-screen triangle again, as every other pass expects it
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.BLEND);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    }
+    if (!tex) {
+      if (pass.failed) {
+        this.sculptureState = "failed";
+        this.report("sculpture", `立體主角無法繪製：${pass.failed}`);
+      }
+      return;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(lay.program);
+    const L = lay.locations;
+    gl.uniform2f(L.get("uRes")!, this.width, this.height);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(L.get("uTex")!, 1);
+    gl.uniform4f(L.get("uTypeBox")!, pd.typeBox[0], pd.typeBox[1], pd.typeBox[2], pd.typeBox[3]);
+    gl.uniform1f(L.get("uTypeAmt")!, this.typeReady ? pd.typeAmt : 0);
+    gl.enable(gl.BLEND);
+    // the picture's alpha is the program's foreground mask: leave it
+    gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.BLEND);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+    this.sculptureState = "drawn";
+  }
+
+  /** One slot: its picture and (unless the caller lays it later) the model that stands in it. */
+  private drawScene(draw: SceneDraw, target: Target | null, model = true) {
+    this.drawPicture(draw, target);
+    if (model) this.drawSculpture(draw, target);
+  }
+
+  private drawPicture(draw: SceneDraw, target: Target | null) {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
     gl.viewport(0, 0, this.width, this.height);
@@ -1097,6 +1220,7 @@ export class StageRenderer {
     try {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
       this.serial++;
+      this.sculptureState = "none";
       this.pendingCompose = null;
       const safety = req.safety ?? null;
       // LED 安全模式: everything renders into S first; until the safety passes are compiled the
@@ -1155,8 +1279,11 @@ export class StageRenderer {
     const pre = picture ?? out;
     // without the media pass (no layers, still compiling, no FBO) the scene goes straight on
     if (sceneTarget && mediaProg?.program) {
-      this.drawSceneLayer(req, sceneTarget);
+      // an AI 背景圖 lies behind the model: the model is laid after it (with band media over the scene
+      // the model belongs to the scene and goes under it)
+      const later = this.drawSceneLayer(req, sceneTarget, !!bgTex && !layers.length);
       this.drawMedia(mediaProg, sceneTarget, layers, req.media, background, bgTex, pre);
+      if (later) this.drawSculpture(later, pre);
     } else this.drawSceneLayer(req, pre);
     if (picture && finishReady && finish) this.drawFinish(finishReady, picture, finish, out);
     // the legibility guarantee aims at the contrast after the safety pass (its soften and cap)
@@ -1676,7 +1803,7 @@ export class StageRenderer {
   }
 
   /** The scene (with its section transition) into `out` (null = the screen). */
-  private drawSceneLayer(req: RenderRequest, out: Target | null) {
+  private drawSceneLayer(req: RenderRequest, out: Target | null, defer = false): SceneDraw | null {
     const gl = this.gl;
     const tr = req.transition;
     const prev = req.previous;
@@ -1684,8 +1811,8 @@ export class StageRenderer {
     const a = composite ? this.target(0) : null;
     const b = composite ? this.target(1) : null;
     if (!tr || !prev || !composite || !composite.program || !a || !b) {
-      this.drawScene(req.current, out);
-      return;
+      this.drawScene(req.current, out, !defer);
+      return defer ? req.current : null;
     }
     // round 18: two states of one program are one render with its uniforms tweened (a cross-fade
     // of two renders showed the subject twice); the compositor still draws its sweep over it
@@ -1697,7 +1824,8 @@ export class StageRenderer {
           program: blendProgramDraw(prev.program!, req.current.program!, tr.progress, MODE_CUT[TRANSITION_CODE[tr.kind]]),
         }
       : req.current;
-    this.drawScene(cur, a);
+    const later = defer && !!merged;
+    this.drawScene(cur, a, !later);
     const sameLook = !!merged || (prev.lookKey === req.current.lookKey && prev.scene === req.current.scene);
     if (!sameLook) this.drawScene(prev, b);
 
@@ -1743,6 +1871,7 @@ export class StageRenderer {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0);
+    return later ? cur : null;
   }
 
   private drawMedia(
@@ -1844,6 +1973,8 @@ export class StageRenderer {
         }
         this.freeTargets();
         for (const t of Object.values(this.gridTargets)) if (t) this.deleteTarget(t);
+        this.sculptures?.dispose();
+        this.sculptures = null;
         for (const r of this.reads) {
           if (r.sync) (gl as WebGL2RenderingContext).deleteSync(r.sync);
           gl.deleteBuffer(r.buf);

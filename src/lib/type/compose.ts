@@ -412,10 +412,15 @@ function ornaments(r: RecipeCtx, pieces: Piece[], input: ComposeInput): Piece[] 
   const wantBracket = !dark && on.has("bracket") && level >= 0.3 && ornamentSeed > 0.45 && ["giant-word", "vertical-column", "cross", "title-card", "whisper"].includes(input.hint.recipe);
   const bs = clamp(Math.min(b.h, b.w) * 0.34, f.minRead * 0.9, f.ref * 0.16);
   let bracketFits = false;
+  // (round 41) beside a 3D model they stop in the clear air before it, and the block steps back for them
+  const beside = ctx.solid && ctx.zone ? ctx.zone : null;
+  const wordsLeft = !!beside && beside.x + beside.w / 2 < 0.5;
+  const from = beside && !wordsLeft ? Math.max(f.safe.x, (beside.x - 0.03) * f.W) : f.safe.x;
+  const to = beside && wordsLeft ? Math.min(f.safe.x + f.safe.w, (beside.x + beside.w + 0.03) * f.W) : f.safe.x + f.safe.w;
   if (wantBracket) {
     const need = bs * 1.14;
-    const leftRoom = b.x - need - f.safe.x;
-    const rightRoom = f.safe.x + f.safe.w - (b.x + b.w + need);
+    const leftRoom = b.x - need - from;
+    const rightRoom = to - (b.x + b.w + need);
     let shift = 0;
     if (leftRoom < 0 && rightRoom >= -leftRoom) shift = -leftRoom;
     else if (rightRoom < 0 && leftRoom >= -rightRoom) shift = rightRoom;
@@ -468,7 +473,7 @@ function ornaments(r: RecipeCtx, pieces: Piece[], input: ComposeInput): Piece[] 
     const close = vertical ? "﹂" : "」";
     const og: GlyphBox = { ch: open, font: "cjk", weight: sys.weight, size: bs, x: b.x - bs * 0.62, y: b.y - bs * 0.2, w: bs, h: bs, rotate: 0, plate: "accent", order: 960, unit: -1, t0: 0, tracking: 0 };
     const cg: GlyphBox = { ...og, ch: close, x: b.x + b.w + bs * 0.62, y: b.y + b.h + bs * 0.2, order: 961 };
-    if (og.x - bs / 2 >= f.safe.x - 1 && cg.x + bs / 2 <= f.safe.x + f.safe.w + 1 && og.y - bs / 2 >= 0 && cg.y + bs / 2 <= f.H) {
+    if (og.x - bs / 2 >= from - 1 && cg.x + bs / 2 <= to + 1 && og.y - bs / 2 >= 0 && cg.y + bs / 2 <= f.H) {
       out.push(piece("bracket", [og], { plate: "accent", alpha: 0.9, readable: false }), piece("bracket", [cg], { plate: "accent", alpha: 0.9, readable: false, delay: 0.12 }));
     }
   }
@@ -628,7 +633,7 @@ export function composeKey(input: Omit<ComposeInput, "measure">): string {
     input.ctx.sectionLabel,
     input.ctx.songTitle,
     input.ctx.first ? 1 : 0,
-    input.ctx.zone ? `${input.ctx.zone.x},${input.ctx.zone.y},${input.ctx.zone.w},${input.ctx.zone.h}` : "",
+    input.ctx.zone ? `${input.ctx.zone.x},${input.ctx.zone.y},${input.ctx.zone.w},${input.ctx.zone.h}${input.ctx.solid ? "s" : ""}` : "",
   ].join("|");
 }
 
@@ -686,7 +691,13 @@ export function composeLine(given: ComposeInput): Composition {
   const ref = makeFrame(given.canvas, given.system.params).ref;
   const want = given.hint.floor ? ref * given.hint.floor : 0;
   if (!z || !want || given.canvas.width / given.canvas.height < 0.8 || z.w >= 0.8 || largestReadable(c.pieces) >= want * 0.97) return c;
-  const wide = composeIn({ ...given, ctx: { ...given.ctx, zone: { x: 0.06, y: z.y, w: 0.88, h: z.h } } });
+  // round 41: beside a 3D model there is no wall to spread over — the line takes the whole height of its
+  // own side, out to the frame's edge; its quote marks hang outside it, so it ends a little short of the model
+  const left = z.x + z.w / 2 < 0.5;
+  const HANG = 0.03;
+  const [from, to] = left ? [Math.min(0.05, z.x), z.x + z.w - HANG] : [z.x + HANG, Math.max(z.x + z.w, 0.95)];
+  const room = given.ctx.solid ? { x: from, y: Math.min(0.1, z.y), w: to - from, h: 0.78 } : { x: 0.06, y: z.y, w: 0.88, h: z.h };
+  const wide = composeIn({ ...given, ctx: { ...given.ctx, zone: room } });
   return largestReadable(wide.pieces) > largestReadable(c.pieces) * 1.05 ? wide : c;
 }
 

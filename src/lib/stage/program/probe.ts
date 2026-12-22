@@ -8,11 +8,14 @@
 // safety intent (a wall at 70 % is already bright).
 
 import type { DesignPlan, SceneProgram, SceneProgramSection, SectionDesign } from "../../types";
-import { parseHex } from "../color";
+import { parseHex, type RGB } from "../color";
 import { rgbToOklch } from "../oklch";
 import { compileForCpu, isGlslError, type Uniforms } from "./glsl-eval";
 import { RELATION_CODE, SECTION_KIND_CODE } from "./contract";
 import { canvasZone, KIND_DEFAULTS, normalizeZone } from "./model";
+import { rasterSculpture } from "../sculpture/raster";
+import type { Sculpture } from "../sculpture/spec";
+import { storedSculpture } from "../sculpture/stored";
 import { validateProgram } from "./validate";
 
 /** Lit-area fraction (luma > PROBE_MID) a section state may reach. */
@@ -96,9 +99,10 @@ export const PROBE_SUBJECT_L_MAX = 0.9;
  * that cannot reach its floor becomes a poster across the readable width, type/compose.ts) the band
  * x 0.06–0.94 at the zone's height. uv, y up: [x0, y0, x1, y1].
  */
-export function textBoxes(zone: readonly number[], kind: string): Array<[number, number, number, number]> {
+export function textBoxes(zone: readonly number[], kind: string, solid = false): Array<[number, number, number, number]> {
   const z: [number, number, number, number] = [zone[0], zone[1], zone[2], zone[3]];
-  return kind === "chorus" ? [z, [0.06, zone[1], 0.94, zone[3]]] : [z];
+  // round 41: beside a 3D model the line keeps to its own side (type/compose.ts)
+  return kind === "chorus" && !solid ? [z, [0.06, zone[1], 0.94, zone[3]]] : [z];
 }
 /** Round 27: behind light ink, picture above this sRGB luma costs the line its contrast (≈ 4.5:1 against ink at 0.9). */
 export const PROBE_BOX_LIT = 0.4;
@@ -241,6 +245,29 @@ export function stateUniforms(program: SceneProgram, ps: SceneProgramSection, se
   };
 }
 
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** 立體主角 (round 41): the state's model laid over a picture sample, out of the words' way (sculpture/shader.ts LAY_FRAGMENT). */
+function modelOver(s: Sculpture, u: Uniforms, mode: number, songProgress: number, res: readonly [number, number]) {
+  const raster = rasterSculpture(
+    s,
+    { time: u.uTime, open: u.uParams[0], light: u.uParams[2], turn: mode === 3 ? 1 : 0, songProgress, pulse: 0, zone: u.uZone, aspect: res[0] / res[1] },
+    { bg: u.uBg as RGB, pri: u.uPri as RGB, acc: u.uAcc as RGB, ink: u.uInk as RGB, palette: u.uPal as RGB[] },
+  );
+  return (c: [number, number, number], x: number, y: number, words: readonly number[] | null): [number, number, number] => {
+    const m = raster.at(x, y);
+    let k = 1;
+    if (words) {
+      const soft = 0.05;
+      k = 1 - 0.9 * smooth(words[0] - 0.02 - soft, words[0] - 0.02 + soft, x) * smooth(words[1] - 0.02 - soft, words[1] - 0.02 + soft, y) * (1 - smooth(words[2] + 0.02 - soft, words[2] + 0.02 + soft, x)) * (1 - smooth(words[3] + 0.02 - soft, words[3] + 0.02 + soft, y));
+    }
+    return [0, 1, 2].map((i) => c[i] * (1 - m.a * k) + m.color[i] * k) as [number, number, number];
+  };
+}
+
 const cache = new WeakMap<object, ProbeResult>();
 
 /**
@@ -269,6 +296,8 @@ export function probeSceneProgram(program: SceneProgram, opts: ProbeOptions = {}
   const errors: string[] = [];
   const warnings: string[] = [];
   let compiled: ReturnType<typeof compileForCpu> | null = null;
+  // round 41: the model standing in the picture is measured with it
+  const sculpture = storedSculpture(program.sculpture);
   try {
     states.forEach(({ ps, section }, index) => {
       const u = stateUniforms(program, ps, section, index, states.length, opts);
@@ -281,6 +310,11 @@ export function probeSceneProgram(program: SceneProgram, opts: ProbeOptions = {}
       }
       if (!compiled) compiled = compileForCpu(checked.code, u);
       else compiled.setUniforms(u);
+      const model = sculpture ? modelOver(sculpture, u, ps.mode, states.length > 1 ? index / (states.length - 1) : 0.4, res) : null;
+      const see = (fc: [number, number], words: readonly number[] | null = null): [number, number, number] => {
+        const c = compiled!.scene(fc).color;
+        return model ? model(c, fc[0] / res[0], fc[1] / res[1], words) : c;
+      };
       let sum = 0;
       let lit = 0;
       let dark = 0;
@@ -297,7 +331,7 @@ export function probeSceneProgram(program: SceneProgram, opts: ProbeOptions = {}
       const at = (i: number, j: number): [number, number] => [((i + 0.5) / cols) * res[0], ((j + 0.5) / rows) * res[1]];
       for (let j = 0; j < rows; j++) {
         for (let i = 0; i < cols; i++) {
-          const col = compiled.scene(at(i, j)).color;
+          const col = see(at(i, j));
           const raw = luma(col);
           if (!Number.isFinite(raw)) nan++;
           const l = Number.isFinite(raw) ? raw : 0;
@@ -321,7 +355,7 @@ export function probeSceneProgram(program: SceneProgram, opts: ProbeOptions = {}
       // round 27: the text boxes with the words on screen — lit and busy picture behind the words
       let boxLit = 0;
       let boxEdge = 0;
-      for (const tb of textBoxes(u.uZone, kind)) {
+      for (const tb of textBoxes(u.uZone, kind, !!sculpture)) {
         compiled.setUniforms({ ...u, uTypeBox: tb, uTypeAmt: 1 });
         const [bc, br] = PROBE_BOX_GRID;
         const x0 = Math.max(0, tb[0] - PROBE_BOX_PAD);
@@ -333,7 +367,7 @@ export function probeSceneProgram(program: SceneProgram, opts: ProbeOptions = {}
         let litN = 0;
         for (let j = 0; j < br; j++)
           for (let i = 0; i < bc; i++) {
-            const raw = luma(compiled.scene([(x0 + ((i + 0.5) / bc) * (x1 - x0)) * res[0], (y0 + ((j + 0.5) / br) * (y1 - y0)) * res[1]]).color);
+            const raw = luma(see([(x0 + ((i + 0.5) / bc) * (x1 - x0)) * res[0], (y0 + ((j + 0.5) / br) * (y1 - y0)) * res[1]], tb));
             const l = Number.isFinite(raw) ? raw : 0;
             L[j * bc + i] = l;
             if (l > PROBE_BOX_LIT) litN++;
@@ -366,7 +400,7 @@ export function probeSceneProgram(program: SceneProgram, opts: ProbeOptions = {}
           const x = fc[0] / res[0];
           const y = fc[1] / res[1];
           if (x > box[0] - 0.02 && x < box[2] + 0.02 && y > box[1] - 0.02 && y < box[3] + 0.02) continue;
-          aroundSum += luma(compiled.scene(fc).color);
+          aroundSum += luma(see(fc, box));
           aroundN++;
         }
       }

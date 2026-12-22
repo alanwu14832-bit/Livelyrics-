@@ -490,6 +490,13 @@ export const SceneProgramSchema = z.object({
   check: SceneProgramCheckSchema.optional(),
   /** round 31: the designer's look at the rendered frames (Claude's programs) */
   review: SceneProgramReviewSchema.optional(),
+  /**
+   * 立體主角 (round 41): the 3D model standing in the picture — { library: id } or { data: model }
+   * (src/lib/stage/sculpture/spec.ts); the program is then its backdrop. null / absent = none.
+   */
+  sculpture: z.object({ library: z.string().optional(), data: z.unknown().optional(), size: z.number().optional() }).nullable().optional(),
+  /** round 41: the picture a model picked by hand replaced (「拿掉立體主角」 brings it back) */
+  replaced: z.unknown().optional(),
 });
 export type SceneProgram = z.infer<typeof SceneProgramSchema>;
 

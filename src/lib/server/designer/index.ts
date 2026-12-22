@@ -28,7 +28,7 @@ import { claudeDesign, claudeResearch, clientOptions, sdkTransport, type ClaudeT
 import { applyInstruction } from "./instruction";
 import { asksNewDirection, keepWorld } from "./keep-world";
 import { lookOfPlan } from "./recent";
-import { describeError } from "./messages";
+import { describeError, modelRefused } from "./messages";
 import { backupModelName, withRetries, type RetryOptions } from "./retry";
 import { hasApiKey, storedApiKey } from "@/lib/server/api-key";
 import { normalizePlan } from "./normalize";
@@ -64,6 +64,24 @@ export function isClaudeConfigured(): boolean {
 export function modelName(): string {
   return process.env.LIVELYRICS_MODEL?.trim() || "claude-sonnet-5-5";
 }
+
+/**
+ * Round 41: the model that writes a song's picture and its 立體主角, and looks at the result (看成品).
+ * It is the hardest thing the site asks of Claude, so it gets the current Opus; that costs twice what the
+ * model the rest of the design runs on does, so only this step uses it. `LIVELYRICS_SCENE_MODEL` names another one; an operator who set
+ * `LIVELYRICS_MODEL` chose one model for everything, and keeps it.
+ */
+export function sceneModelName(env: Record<string, string | undefined> = process.env): string {
+  return env.LIVELYRICS_SCENE_MODEL?.trim() || env.LIVELYRICS_MODEL?.trim() || "claude-opus-5-6";
+}
+
+/** Opus 5.6 and Sonnet 5.6 start at medium (their own default): it thinks longer per level than the 5.5 models do. */
+export function sceneEffort(model: string): "medium" | "high" {
+  return /-5-6$/.test(model) ? "medium" : "high";
+}
+
+/** Thinking counts toward the limit: a picture and a model of its own need room. */
+const SCENE_MAX_TOKENS = 48_000;
 
 /** Injection points for tests, and the time budget of a serverless request. */
 export interface DesignerDeps {
@@ -149,6 +167,7 @@ function resolveDeps(deps: DesignerDeps) {
     /** a key is set but this call was asked not to use it (免費研究 chosen for this run) */
     optedOut: !configured && deps.configured === false && isClaudeConfigured(),
     model: deps.model ?? modelName(),
+    sceneModel: deps.model ?? sceneModelName(),
     /** what is left of this call's budget (ms; Infinity without one) — round 25: the critique turn needs room */
     remainingMs: () => (deadline == null ? Number.POSITIVE_INFINITY : deadline - Date.now()),
     /** a fresh transport per step: the deadline, then retries (a backup model sticks for that step only) */
@@ -498,6 +517,21 @@ export interface SceneProgramResult {
 }
 
 /**
+ * A job of the scene step on its model. An account that may not use that model gets the same job on
+ * the design model (which wrote every picture before round 41) instead of no Claude picture at all.
+ */
+async function onSceneModel<T>(d: ReturnType<typeof resolveDeps>, onLog: (message: string) => void, job: (model: string) => Promise<T>): Promise<T> {
+  try {
+    return await job(d.sceneModel);
+  } catch (err) {
+    if (d.sceneModel === d.model || !modelRefused(err)) throw err;
+    onLog(`不能使用 ${d.sceneModel}：${describeError(err)}。改用 ${d.model}`);
+    d.sceneModel = d.model;
+    return job(d.model);
+  }
+}
+
+/**
  * The song's own scene program for `plan`: Claude (one structured-output call under the same budget
  * rules as the designer; a program the validator refuses gets one repair turn) when configured,
  * else — or on any failure — the offline composer (`salt` draws another composition). Never throws
@@ -518,23 +552,25 @@ export async function designSceneProgram(req: DesignRequest, plan: DesignPlan, c
   const now = d.now?.() ?? new Date();
   const instruction = req.instruction?.trim() || undefined;
   try {
-    cbs.onLog(`Claude（${d.model}）開始寫這首歌的專屬畫面${instruction ? "（依指示）" : ""}…`);
+    cbs.onLog(`Claude（${d.sceneModel}）開始寫這首歌的專屬畫面${instruction ? "（依指示）" : ""}…`);
     const editing = previous && (previous.engine === "claude" || previous.engine === "manual") && instruction ? previous : null;
     // phase 8: the band's real material (cover, MV stills, key visual) as vision input
     const images = [...visionContent(req.moodboard, req.moodboardImages), ...collectedVisionContent(req.collected, req.collectedImages)];
     const run = async (errors?: string[], critique?: { block: string; program: SceneProgram }) =>
-      claudeStructured(
-        {
-          system: SCENE_SYSTEM,
-          prompt: buildScenePrompt(req, plan, { errors, previous: critique?.program ?? editing, critique: critique?.block }),
-          schema: SceneProgramDraftSchema,
-          label: critique ? "專屬畫面修正" : "專屬畫面",
-          effort: "high",
-          maxTokens: 32_000,
-          ...(images.length ? { before: images } : {}),
-        },
-        cbs,
-        { transport: d.transport(), model: d.model, now: d.now },
+      onSceneModel(d, cbs.onLog, (sceneModel) =>
+        claudeStructured(
+          {
+            system: SCENE_SYSTEM,
+            prompt: buildScenePrompt(req, plan, { errors, previous: critique?.program ?? editing, critique: critique?.block }),
+            schema: SceneProgramDraftSchema,
+            label: critique ? "專屬畫面修正" : "專屬畫面",
+            effort: sceneEffort(sceneModel),
+            maxTokens: SCENE_MAX_TOKENS,
+            ...(images.length ? { before: images } : {}),
+          },
+          cbs,
+          { transport: d.transport(), model: sceneModel, now: d.now },
+        ),
       );
     let { raw, model } = await run();
     let made = programFromDraft(raw, plan, { model, instruction, now });
@@ -606,19 +642,21 @@ export async function reviewSceneProgram(
   };
   const before = measure(current);
   try {
-    cbs.onLog(`Claude（${d.model}）正在看 ${frames.length} 張成品畫面…`);
-    const { raw, model } = await claudeStructured(
-      {
-        system: SCENE_SYSTEM,
-        prompt: buildScenePrompt({ ...req, instruction: undefined }, plan, { previous: current, review: reviewBlock(frames, plan, before, opts) }),
-        schema: SceneReviewDraftSchema,
-        label: "看成品",
-        effort: "high",
-        maxTokens: 32_000,
-        before: reviewContent(frames, plan),
-      },
-      cbs,
-      { transport: d.transport(cbs.onLog), model: d.model, now: d.now },
+    cbs.onLog(`Claude（${d.sceneModel}）正在看 ${frames.length} 張成品畫面…`);
+    const { raw, model } = await onSceneModel(d, cbs.onLog, (sceneModel) =>
+      claudeStructured(
+        {
+          system: SCENE_SYSTEM,
+          prompt: buildScenePrompt({ ...req, instruction: undefined }, plan, { previous: current, review: reviewBlock(frames, plan, before, opts) }),
+          schema: SceneReviewDraftSchema,
+          label: "看成品",
+          effort: sceneEffort(sceneModel),
+          maxTokens: SCENE_MAX_TOKENS,
+          before: reviewContent(frames, plan),
+        },
+        cbs,
+        { transport: d.transport(cbs.onLog), model: sceneModel, now: d.now },
+      ),
     );
     const draft: Partial<SceneReviewDraft> = raw && typeof raw === "object" ? (raw as Partial<SceneReviewDraft>) : {};
     if (draft.verdict !== "revise" || !draft.program) {
