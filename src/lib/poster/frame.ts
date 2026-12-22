@@ -84,7 +84,7 @@ export function printedModel(s: Sculpture, turn: number, side: number): Sculptur
     if (held.size > 64) held.clear();
     const yaw = (mixUnit(`yaw|${turn}`) - 0.5) * 64;
     const lift = (mixUnit(`lift|${turn}`) - 0.5) * 16;
-    out = { ...s, floor: "none", size: s.size * (side === 0 ? 1.22 : 1.3), camera: { ...s.camera, yaw: s.camera.yaw + yaw, pitch: s.camera.pitch + lift, bleed: Math.max(1.3, s.camera.bleed) } };
+    out = { ...s, floor: "none", size: s.size * (side === 0 ? 1.08 : 1.24), camera: { ...s.camera, yaw: s.camera.yaw + yaw, pitch: s.camera.pitch + lift, bleed: Math.max(1.3, s.camera.bleed) } };
     held.set(key, out);
   }
   return out;
