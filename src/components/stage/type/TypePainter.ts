@@ -41,6 +41,8 @@ interface Sprite {
 }
 
 const PLATE_COLOR: Record<PlateId, string> = { ink: "#ff0000", accent: "#00ff00", spot: "#0000ff" };
+/** 音樂祭看板: the sheet's own ground, as a fourth plate (the shader reads it as min(r, g, b)). */
+const GROUND_PLATE = "#ffffff";
 const MAX_SPRITE_PIXELS = 48_000_000;
 
 function bucket(px: number): number {
@@ -138,7 +140,7 @@ export class TypePainter {
   private sprite(g: GlyphBox, px: number, kind: "plate" | "halo", color: string, soft = 0): Sprite {
     const b = bucket(px);
     const sx = g.sx ?? 1;
-    const key = `${kind}|${g.font}|${g.weight}|${b}|${g.font === "latin" ? Math.round((g.tracking / Math.max(1, g.size)) * 1000) : 0}|${color}|${soft}|${sx === 1 ? "" : sx.toFixed(3)}|${g.ch}`;
+    const key = `${kind}|${g.font}|${g.weight}|${b}|${g.font === "latin" ? Math.round((g.tracking / Math.max(1, g.size)) * 1000) : 0}|${color}|${soft}|${sx === 1 ? "" : sx.toFixed(3)}${g.bold ? `b${g.bold}` : ""}|${g.ch}`;
     const hit = this.sprites.get(key);
     if (hit) {
       hit.used = this.tick;
@@ -182,12 +184,23 @@ export class TypePainter {
       ctx.fillText(g.ch, cx - 100000, baseline);
     } else {
       ctx.fillStyle = color;
-      // 音樂祭看板: a letter pulled wider or narrower is drawn so, not scaled afterwards
+      // 音樂祭看板: a letter pulled wider or narrower is drawn so, not scaled afterwards; a face with one
+      // thin weight is drawn with a pen that much thicker
+      if (g.bold) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = g.bold * b;
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+      }
       if (sx !== 1) {
         ctx.translate(cx, baseline);
         ctx.scale(sx, 1);
         ctx.fillText(g.ch, 0, 0);
-      } else ctx.fillText(g.ch, cx, baseline);
+        if (g.bold) ctx.strokeText(g.ch, 0, 0);
+      } else {
+        ctx.fillText(g.ch, cx, baseline);
+        if (g.bold) ctx.strokeText(g.ch, cx, baseline);
+      }
     }
     const s: Sprite = { canvas, cx: w / 2, cy, cw: cellW, ch: Math.max(cellH, b), pixels: canvas.width * canvas.height, used: this.tick };
     this.sprites.set(key, s);
@@ -220,7 +233,7 @@ export class TypePainter {
       if (it.alpha <= 0.002) continue;
       const pieces = it.comp.pieces;
       if (it.comp.poster) {
-        this.paintPoster(it, scale, (plate) => (plates ? PLATE_COLOR[plate] : colorOf(plate)));
+        this.paintPoster(it, scale, (plate) => (plates ? PLATE_COLOR[plate] : colorOf(plate)), plates ? GROUND_PLATE : it.comp.poster.colors.ground);
         continue;
       }
       // halos under the readable text, then the plates
@@ -251,9 +264,10 @@ export class TypePainter {
 
   /**
    * 音樂祭看板: the pieces lie over each other like paper (a later label covers an earlier one), so each
-   * replaces the plates under it instead of adding to them; no halo.
+   * replaces the plates under it instead of adding to them; no halo. Letters cut out of a block are printed
+   * in the ground's colour (all three plates at once): the picture must not show through them.
    */
-  private paintPoster(it: PaintItem, scale: number, colorOf: (plate: PlateId) => string) {
+  private paintPoster(it: PaintItem, scale: number, colorOf: (plate: PlateId) => string, ground: string) {
     const ctx = this.ctx;
     for (const p of it.comp.pieces) {
       if (it.clock.since < p.delay || (it.clock.exit ?? 0) > 0) continue;
@@ -268,10 +282,9 @@ export class TypePainter {
       }
       if (!p.glyphs.length) continue;
       if (p.extrude) for (const g of p.glyphs) this.drawThickness(g, p.extrude, scale, colorOf("accent"));
-      if (p.knockout) ctx.globalCompositeOperation = "destination-out";
       for (const g of p.glyphs) {
         const px = g.size * scale;
-        const s = this.sprite(g, px, "plate", p.knockout ? "#000" : colorOf(g.plate));
+        const s = this.sprite(g, px, "plate", p.knockout ? ground : colorOf(g.plate));
         const f = px / bucket(px);
         const c = Math.cos(g.rotate) * f;
         const n = Math.sin(g.rotate) * f;

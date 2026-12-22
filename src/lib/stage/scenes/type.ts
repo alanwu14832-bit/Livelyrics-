@@ -225,7 +225,7 @@ vec4 flatPlates(vec2 fc) {
   float o = uDots * 0.27;
   vec4 t = plates(mid / uRes) * 2.0 + plates((mid + vec2(o, o)) / uRes) + plates((mid - vec2(o, o)) / uRes) + plates((mid + vec2(o, -o)) / uRes) + plates((mid + vec2(-o, o)) / uRes);
   t /= 6.0;
-  float k = t.r + t.g + t.b;
+  float k = t.r + t.g + t.b - 2.0 * min(t.r, min(t.g, t.b));
   float r = 0.47 * sqrt(smoothstep(0.18, 0.72, k));
   float w = clamp(0.8 / uDots, 0.02, 0.4);
   float lamp = (1.0 - smoothstep(r - w, r + w, length(fc - mid) / uDots)) * step(0.05, r);
@@ -234,8 +234,11 @@ vec4 flatPlates(vec2 fc) {
 void flatType(vec2 fc) {
   vec2 uv = fc / uRes;
   vec4 T = flatPlates(fc) * clamp(uAlpha, 0.0, 1.0);
-  float k = min(1.0, T.r + T.g + T.b);
-  vec3 inks = uInk * T.r + uAccent * T.g + uSpot * T.b;
+  // all three plates at once: the sheet's own ground (letters cut out of a block)
+  float g = min(T.r, min(T.g, T.b));
+  T.rgb -= g;
+  float k = min(1.0, T.r + T.g + T.b + g);
+  vec3 inks = uInk * T.r + uAccent * T.g + uSpot * T.b + uFill * g;
   if (uLayer > 0.5) {
     vec3 c = softenC(inks / max(k, 0.0001), uSoften) * uGain * k;
     FRAG = vec4(clamp(c, 0.0, 1.0), k);

@@ -141,6 +141,8 @@ export interface GlyphBox {
   tracking: number;
   /** 音樂祭看板: how much wider than drawn (1 = as the face draws it; the height is `size`) */
   sx?: number;
+  /** 音樂祭看板: the strokes are drawn this much thicker (ems) */
+  bold?: number;
 }
 
 export type PieceRole = "main" | "giant" | "small" | "translation" | "label" | "echo" | "rule" | "seal" | "bracket" | "chip" | "grid";

@@ -408,6 +408,24 @@ function turned(g: GlyphBox, c: { x: number; y: number }, a: number): GlyphBox {
   return { ...g, x: c.x + dx * co - dy * si, y: c.y + dx * si + dy * co, rotate: g.rotate + a };
 }
 
+/** Rows of one size: as large as the box allows, but the words decide where they break. */
+function plainRows(inp: PosterInput, items: Item[], w: number, h: number, most: number, lead: number): { rows: Item[][]; size: number } {
+  let best = { rows: [items], size: 0 };
+  let top = -Infinity;
+  for (let n = 1; n <= 6; n++) {
+    const sp = splitRows(inp.lt, items, n, 1.2);
+    if (!sp) break;
+    const rows = sp.rows.map((r) => levelled(r, inp.system.fonts));
+    const size = Math.min(w / Math.max(...rows.map(rowW)), h / (n * lead), most);
+    const score = 2.8 * Math.log(size) - sp.cost * 0.6;
+    if (score > top) {
+      top = score;
+      best = { rows, size };
+    }
+  }
+  return best;
+}
+
 /** Upright columns, right to left; a Latin line is stacked in plain rows instead. */
 function layColumns(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid {
   const { look, system, lt } = inp;
@@ -415,17 +433,7 @@ function layColumns(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid
   let order = 0;
   if (cjk < items.length * 0.7) {
     // plain rows, not stretched, flush left
-    let rows: Item[][] = [items];
-    let h = 0;
-    for (let n = 1; n <= 6; n++) {
-      const sp = splitRows(lt, items, n);
-      if (!sp) break;
-      const fit = Math.min(field.w / Math.max(...sp.rows.map(rowW)), field.h / (n * 1.34), f.ref * 0.2);
-      if (fit > h * 1.04) {
-        h = fit;
-        rows = sp.rows;
-      }
-    }
+    const { rows, size: h } = plainRows(inp, items, field.w, field.h, f.ref * 0.2, 1.34);
     let y = field.y;
     const pieces = rows.map((row) => {
       let x = field.x;
@@ -482,17 +490,7 @@ function layGiant(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid {
   const small: Box = look.side < 0 ? { x: field.x, y: field.y, w: Math.max(f.W * 0.2, edge - field.x - f.ref * 0.02), h: field.h } : { x: Math.max(edge + f.ref * 0.02, field.x), y: field.y, w: 0, h: field.h };
   if (look.side > 0) small.w = f.safe.x + f.safe.w - small.x;
   // set plainly: rows of the same size, flush with the frame
-  let rows: Item[][] = [items];
-  let h = 0;
-  for (let n = 1; n <= 6; n++) {
-    const sp = splitRows(lt, items, n);
-    if (!sp) break;
-    const fit = Math.min(small.w / Math.max(...sp.rows.map(rowW)), (small.h * 0.9) / (n * 1.16), f.ref * 0.19);
-    if (fit > h * 1.05) {
-      h = fit;
-      rows = sp.rows;
-    }
-  }
+  const { rows, size: h } = plainRows(inp, items, small.w, small.h * 0.9, f.ref * 0.19, 1.16);
   const total = rows.length * h * 1.16;
   let y = f.read.y + (f.read.h - total) * (hash32(`ga|${look.seed}`) % 2 === 0 ? 1 : 0.08);
   let order = 0;
@@ -601,6 +599,8 @@ export function composePosterLine(inp: PosterInput): Composition {
   if (style === "showtime" && laid.recipe === "poster") {
     for (const p of pieces) if (p.role === "main") p.extrude = { x: f.ref * 0.016, y: f.ref * 0.028 };
   }
+  // the marker has one thin weight: on a wall it needs a broader pen
+  if (style === "collage") for (const p of pieces) for (const g of p.glyphs) if (g.font === "cjk") g.bold = 0.04;
   const readBounds = boxOf(pieces, (p) => p.readable);
   const bounds = boxOf(pieces, () => true);
   let smallest = Infinity;
