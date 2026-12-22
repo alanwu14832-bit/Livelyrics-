@@ -65,6 +65,8 @@ export interface StageStats {
 export interface ProgramStatus {
   state: "pending" | "ready" | "failed" | "slow" | "override";
   title: string;
+  /** the song's 雕塑畫面 cannot be drawn on this machine: its flat stand-in shows */
+  flat?: boolean;
   /** the compiler's log (failed) */
   log?: string;
 }
@@ -838,11 +840,11 @@ export class StageEngine {
         this.slowFor = 0;
       }
     } else this.slowFor = Math.max(0, this.slowFor - dt);
-    this.setProgramStatus({ state: st.state === "ready" ? "ready" : "pending", title: program.title });
+    this.setProgramStatus({ state: st.state === "ready" ? "ready" : "pending", title: program.title, ...(r.monumentState === "failed" ? { flat: true } : {}) });
   }
 
   private setProgramStatus(s: ProgramStatus | null) {
-    const key = s ? `${s.state}|${s.title}|${s.log ?? ""}` : "";
+    const key = s ? `${s.state}|${s.title}|${s.flat ? "flat" : ""}|${s.log ?? ""}` : "";
     if (key === this.programStatusKey) return;
     this.programStatusKey = key;
     this.programStatus = s;

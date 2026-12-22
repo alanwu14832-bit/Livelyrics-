@@ -367,7 +367,7 @@ export class StageRenderer {
   private waiting: Sculpture[] = [];
   /** 雕塑畫面: the pass (null = this machine cannot draw it; undefined = no song has asked yet) */
   private monuments: MonumentPass | null | undefined;
-  /** 雕塑畫面 in the last frame: none asked for, drawn, still compiling (the flat drawing shows), or this machine cannot draw it */
+  /** 雕塑畫面 in the last frame: none asked for, drawn, still compiling (live: a dark room), or this machine cannot draw it (the flat drawing shows) */
   monumentState: "none" | "drawn" | "pending" | "failed" = "none";
   /** the piece to compile ahead */
   private monumentAhead: Monument["form"] | null = null;
@@ -639,6 +639,12 @@ export class StageRenderer {
       this.monuments = this.gl2 && MonumentPass.supported(gl) ? new MonumentPass(gl) : null;
     }
     return this.monuments;
+  }
+
+  /** This machine can draw the piece, and it is ready (after `ensureReady`: the export asks before the first frame). */
+  canDrawMonument(piece: Monument): boolean {
+    const pass = this.monumentPass();
+    return !!pass && !pass.failed && pass.ready(piece.form);
   }
 
   /** Move the piece's compilation along; true = there is nothing (more) to wait for. */

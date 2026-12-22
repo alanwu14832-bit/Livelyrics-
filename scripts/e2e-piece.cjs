@@ -5,7 +5,7 @@
 //   LIVELYRICS_DATA_DIR=/tmp/livelyrics-e2e-piece LIVELYRICS_STORAGE=local LIVELYRICS_FREE_SOURCES=off \
 //   ANTHROPIC_API_KEY=test ANTHROPIC_BASE_URL=http://127.0.0.1:3468 \
 //   NEXT_DIST_DIR=.next-piece npx next start -p 3401
-//   BASE=http://localhost:3401 STUB_PORT=3468 SHOTS=/tmp/shots [PARTS=panel,export,claude] node scripts/e2e-piece.cjs
+//   BASE=http://localhost:3401 STUB_PORT=3468 SHOTS=/tmp/shots [PARTS=panel,export,old,claude] node scripts/e2e-piece.cjs
 //
 // Checks: a piece picked in 雕塑畫面 is the stage's picture, clear of the words; it rests, gathers, opens
 // once in the chorus, holds and comes back down; its material, light, side and pose follow the panel;
@@ -13,6 +13,7 @@
 // its own can use one, and picking one shows it where the picture was switched off; WebGL1 falls back to
 // the flat picture; the export draws the same frame twice; the loop file closes on itself; the sheet
 // fits a 390 px screen; Claude can choose a piece, and nobody measures or reviews it afterwards.
+// A machine without WebGL2 says so, in the console and before an export.
 // The loop file is read with ffmpeg; without it on the machine that one check is skipped.
 const { chromium } = (() => {
   for (const id of ["playwright", "/opt/node22/lib/node_modules/playwright"]) {
@@ -37,7 +38,7 @@ const REPO = path.resolve(__dirname, "..");
 const ARGS = ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--autoplay-policy=no-user-gesture-required"];
 const WAIT = 180_000;
 /** which parts to run (software GL is slow: they can also run one by one) */
-const PARTS = new Set((process.env.PARTS || "panel,export,claude").split(","));
+const PARTS = new Set((process.env.PARTS || "panel,export,old,claude").split(","));
 
 const results = [];
 const problems = [];
@@ -393,6 +394,37 @@ const BACKDROP = `vec3 scene(vec2 fc) {
       fs.rmSync(dir, { recursive: true, force: true });
       await exp.close();
       await api("PATCH", `/api/projects/${id}`, { output: whole.output });
+    }
+
+    // --- a machine that cannot draw it (no WebGL2) says so ------------------
+    if (PARTS.has("old")) {
+      if (!(await program(id)).monument) {
+        await page.goto(`${BASE}/p/${id}/process`, { waitUntil: "networkidle" });
+        await page.getByTestId("piece-open").click();
+        await press(page, id, "piece-ring", "ring/silver");
+        await page.goto("about:blank");
+      }
+      const older = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "zh-TW" });
+      await older.addInitScript(() => {
+        const real = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+          return kind === "webgl2" ? null : real.call(this, kind, ...rest);
+        };
+      });
+      const desk = await older.newPage();
+      watch(desk, "console without WebGL2");
+      await desk.goto(`${BASE}/p/${id}`, { waitUntil: "load", timeout: WAIT });
+      const notice = desk.locator("[data-piece-notice]").first();
+      await notice.waitFor({ timeout: 60_000 }).catch(() => {});
+      check("the console says that this machine cannot draw the piece", (await notice.count()) === 1 && (await notice.innerText()).includes("雕塑畫面"));
+      await desk.close();
+      const file = await older.newPage();
+      watch(file, "export without WebGL2");
+      await file.goto(`${BASE}/p/${id}/export`, { waitUntil: "networkidle" });
+      await file.waitForSelector("#preview-time", { timeout: 60_000 });
+      await exportFrame(file, "0:34.00");
+      check("…and so does the export, before anything is written", (await file.getByText("這台電腦算不出雕塑畫面").count()) > 0);
+      await older.close();
     }
 
     // --- Claude chooses one ------------------------------------------------

@@ -2991,9 +2991,10 @@ two light tones. It is not a video and not a GLSL scene; `src/lib/stage/monument
   what brings it back.
 - **循環檔.** The export page writes the piece alone as a seamless loop (完整起伏, 安靜 or 副歌; whole bars, about 5 to 30 s) at the output's size, without words or
   sound. `loopState(kind, u, waves)` is a pure function of u, so the frame after the last one is the first.
-- **Checks.** `monument.test.ts` (26: the curve, stored pieces, composition, every form evaluated on the CPU for finite values and clear of the words),
+- **Checks.** `monument.test.ts` (27: the curve, stored pieces, composition, closed ends, every form evaluated on the CPU for finite values and clear of the words),
   `piece-choice.test.ts` (8), `piece-model.test.ts` (4). `scripts/e2e-piece.cjs` (against the Claude stub: the panel, the song's curve on the real stage, WebGL1, 390 px, a
-  switched-off picture, a song without one, the export twice, the loop file's seam, a piece Claude chooses).
+  switched-off picture, a song without one, the export twice, the loop file's seam, a piece Claude chooses). `scripts/legibility.cjs` with a piece on each of its
+  four songs (海芋, 羽翼, 迴環, 帷幕): all 52 lines pass, the worst 5.1:1 (an orange chorus word on black), nothing lit behind the words.
 - **Not done.** No imported geometry; one piece per song; no caustics or shadows on a floor (there is no floor); the look on a real LED wall and the frame rate on a real GPU
   have not been seen.
 

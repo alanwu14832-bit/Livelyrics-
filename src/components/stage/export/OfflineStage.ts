@@ -395,6 +395,8 @@ export class OfflineStage {
       this.renderer.setMonumentQuality(1, "exact");
       const bad = await this.renderer.ensureReady([...scenes], used.size > 0, 20000, this.safety.on, this.typeMode, code ? { ...code, sculpture: storedSculpture(program?.sculpture), monument: storedMonument(program?.monument) } : null);
       if (program && this.program.state === "failed") warnings.push(`專屬畫面「${program.title}」無法在這台電腦編譯，影片會改用每段的內建場景。`);
+      const piece = storedMonument(program?.monument);
+      if (piece && !this.renderer.canDrawMonument(piece)) warnings.push("這台電腦算不出雕塑畫面，影片會改用平面的替代畫面。請換一台有獨立顯示卡的電腦匯出。");
       if (this.typeMode && this.renderer.typeState() !== "ready") warnings.push("歌詞排版的著色器無法在這台電腦編譯：影片裡不會有排版的歌詞，請換一台電腦匯出。");
       if (this.safety.on && this.renderer.safetyState() !== "ready") warnings.push("LED 安全模式的著色器無法在這台電腦編譯：影片不會套用場景的亮度上限與閃爍限制，請換一台電腦匯出。");
       const sceneBad = bad.filter((k) => !k.startsWith("safety-"));

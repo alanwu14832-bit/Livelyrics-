@@ -91,7 +91,7 @@ function PreviewPanelImpl({
     (s: StageStats) => {
       // LED 安全模式: the limiter's state for the control tab and the capsule
       publishLimiter(projectId, s.safety);
-      setStats((prev) => (prev && prev.backend === s.backend && Math.round(prev.fps) === Math.round(s.fps) && prev.program?.state === s.program?.state ? prev : s));
+      setStats((prev) => (prev && prev.backend === s.backend && Math.round(prev.fps) === Math.round(s.fps) && prev.program?.state === s.program?.state && prev.program?.flat === s.program?.flat ? prev : s));
     },
     [projectId],
   );
@@ -172,6 +172,12 @@ function PreviewPanelImpl({
                     <span data-program-notice={stats.program.state} title={stats.program.log}>
                       {stats.program.state === "failed" ? "專屬畫面無法編譯，已改用內建場景" : "專屬畫面太耗效能，已改用內建場景"}
                     </span>
+                  </FrameLabel>
+                )}
+                {/* 雕塑畫面: this machine has no way to draw it (the projection window may, on another one) */}
+                {stats?.program?.flat && (
+                  <FrameLabel className="text-orange-text">
+                    <span data-piece-notice="">這台電腦算不出雕塑畫面，改用平面畫面</span>
                   </FrameLabel>
                 )}
                 {limiter.damping && (
