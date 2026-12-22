@@ -273,6 +273,11 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float z0 = 4.2;
   vec3 ro = vec3(0.0, 0.0, 0.0);
   vec2 fu = focalUv();
+  // the ball's own size decides how far it stands from the words: a grown one leaves by the frame's edge, never into the line
+  if (aspect() > 0.8) {
+    float half1 = R * 1.9 / z0 * min(uRes.x, uRes.y) / uRes.x;
+    fu.x = zoneCenter().x < 0.5 ? clamp(max(fu.x, uZone.z + half1), 0.2, 0.86) : clamp(min(fu.x, uZone.x - half1), 0.14, 0.8);
+  }
   vec3 rd = spRay(p - toP(vec2(fu.x, mix(fu.y, 0.52, 0.5))) - mo(), 0.0, 0.0, 1.9);
   vec3 c0 = vec3(0.0, 0.0, z0);
   float la = 2.75 + 0.3 * sin(T() * 0.09);
