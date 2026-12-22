@@ -91,7 +91,6 @@ const turntable: LibraryEntry = {
   note: "一台轉著的黑膠唱盤，溝槽上的光跟著轉；唱臂隨整首歌往內走。",
   imagery: ["memory", "dance", "summer"],
   set: "studio",
-  size: 0.94,
   model: {
     materials: {
       wood: { color: "acc", kind: "satin", tone: 0.2, rough: 0.4 },
