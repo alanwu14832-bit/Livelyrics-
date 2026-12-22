@@ -171,7 +171,9 @@ vec3 lampOn(vec4 lamp, vec3 lc, vec3 n, vec3 p, vec3 v, float thru) {
   float c = dot(n, l);
   // through paper the lamp shows where one looks toward it: a bright heart, darker edges
   float heart = pow(max(dot(-v, l), 0.0), 3.0);
-  return lc * lamp.w * (max(c, 0.0) + thru * max(-c, 0.0) * (0.25 + 1.5 * heart) + 0.06) * 0.16 / (0.02 + d2 * 1.6);
+  // a little of it wraps round an edge, but never through wood or steel (a lamp behind a shut door)
+  float round = 0.06 * max(smoothstep(-0.2, 0.35, c), thru);
+  return lc * lamp.w * (max(c, 0.0) + thru * max(-c, 0.0) * (0.25 + 1.5 * heart) + round) * 0.16 / (0.02 + d2 * 1.6);
 }
 void main() {
   // vFeel: x roughness, y glow, z material kind, w how metallic

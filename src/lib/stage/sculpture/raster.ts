@@ -8,7 +8,7 @@ import type { RGB } from "../color";
 import { lampColors, roleColor, type SculptureColors } from "./colors";
 import { dot3, norm, point, sub3 } from "./math";
 import { sculptureMesh, VERTEX_FLOATS } from "./mesh";
-import { poseSculpture, type PoseInput } from "./pose";
+import { ease, poseSculpture, type PoseInput } from "./pose";
 import type { Sculpture, V3 } from "./spec";
 
 export interface SculptureRaster {
@@ -129,7 +129,7 @@ export function rasterSculpture(s: Sculpture, input: PoseInput, colors: Sculptur
         const e = norm(d);
         const cc = dot3(nn, e);
         const heart = Math.max(-dot3(v, e), 0) ** 3;
-        return (l.power * (Math.max(cc, 0) + thru * Math.max(-cc, 0) * (0.25 + 1.5 * heart) + 0.06) * 0.16 * pose.glow) / (0.02 + d2 * 1.6);
+        return (l.power * (Math.max(cc, 0) + thru * Math.max(-cc, 0) * (0.25 + 1.5 * heart) + 0.06 * Math.max(ease((cc + 0.2) / 0.55), thru)) * 0.16 * pose.glow) / (0.02 + d2 * 1.6);
       });
       for (let h = 0; h < 3; h++) {
         const base = b0[h] + (tip[h] - b0[h]) * g;

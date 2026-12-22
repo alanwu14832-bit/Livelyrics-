@@ -368,7 +368,10 @@ export class SculpturePass {
       u.f("uMirror", 1);
       u.f("uRipple", floor === "water" ? 0.001 + d.pose.time : 0);
       u.f("uFade", floor === "water" ? 0.5 : 0.34);
+      // the nearest surface only, already as faint as a reflection: blended, a shut door would show the room behind it
+      gl.disable(gl.BLEND);
       drawNodes(node, false);
+      gl.enable(gl.BLEND);
       gl.clear(gl.DEPTH_BUFFER_BIT);
     }
     if (floor !== "none") {

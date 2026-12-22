@@ -45,7 +45,8 @@ const door: LibraryEntry = {
       { shape: "cylinder", mat: "brass", group: "leaf", at: [1.19, 1.2, 0.04], rot: [90, 0, 0], r: 0.02, h: 0.06 },
       { shape: "cylinder", mat: "brass", at: [-0.65, 0.42, 0.07], r: 0.022, h: 0.16, repeat: { kind: "line", n: 3, step: [0, 0.88, 0] } },
     ],
-    lights: [{ at: [0.1, 1.2, 0.35], color: "acc", power: 0.9 }],
+    // from the lit room: it reaches the leaf only once that stands open
+    lights: [{ at: [0, 1.4, -0.3], color: "acc", power: 1.4 }],
     light: { key: 0.55, rim: 1 },
     camera: { yaw: 22, pitch: 5, focal: 2.8, keep: true },
     floor: "mirror",
@@ -278,7 +279,7 @@ const tram: LibraryEntry = {
       { shape: "box", mat: "dark", aside: true, at: [-5, 0.008, 0], size: [0.16, 0.016, 1.3], bevel: 0, repeat: { kind: "line", n: 21, step: [0.5, 0, 0] } },
       { shape: "tube", mat: "dark", aside: true, r: 0.009, path: [[-6, 2.15, 0], [0, 2.13, 0], [6, 2.15, 0]] },
     ],
-    lights: [{ at: [0, 1.1, 0.75], color: "acc", power: 0.7 }, { at: [-2.3, 0.5, 0], color: "acc", power: 0.9 }],
+    lights: [{ at: [0, 1.12, 0.46], color: "acc", power: 0.8 }, { at: [-2.3, 0.5, 0], color: "acc", power: 0.9 }],
     light: { key: 0.7, rim: 1.1 },
     camera: { yaw: -34, pitch: 7, focal: 2.6, bleed: 1.3 },
     floor: "water",
