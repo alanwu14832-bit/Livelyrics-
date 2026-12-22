@@ -1,7 +1,8 @@
 // Designer module input/callback types (re-exported from ./index).
 
-import type { Asset, AudioAnalysis, RecentLook, BandBible, CollectedVisual, DesignPlan, Lyrics, MoodImage, PublicInfo, Research, SceneId, SongArcDirective, SongMeta } from "@/lib/types";
+import type { Asset, AudioAnalysis, BandBible, CollectedVisual, DesignPlan, Lyrics, MoodImage, PublicInfo, Research, SceneId, SongArcDirective, SongMeta } from "@/lib/types";
 import type { VisionImage } from "./moodboard";
+import type { RecentLook } from "./recent";
 
 export interface DesignerInput {
   meta: SongMeta;

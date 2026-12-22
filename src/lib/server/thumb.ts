@@ -7,6 +7,7 @@
 
 import { deflateSync } from "node:zlib";
 import { planHash } from "@/lib/plan-hash";
+import { posterProject } from "@/lib/poster/view";
 import { compileForCpu } from "@/lib/stage/program/glsl-eval";
 import { keyMomentOf } from "@/lib/stage/program/model";
 import { stateUniforms } from "@/lib/stage/program/probe";
@@ -66,7 +67,9 @@ export function encodePng(width: number, height: number, rgb: Uint8Array): Buffe
  * One frame of the project's scene program at its key moment, as a card thumbnail. Null when the
  * plan has no enabled program or the CPU evaluator cannot run it. Never throws.
  */
-export function frameThumb(project: Pick<Project, "plan" | "meta" | "analysis" | "lyrics" | "output">): ProjectThumb | null {
+export function frameThumb(stored: Pick<Project, "plan" | "meta" | "analysis" | "lyrics" | "output">): ProjectThumb | null {
+  // round 43: a poster song's card wears the poster's inks, not the design underneath
+  const project = posterProject({ ...stored } as Project);
   const plan = project.plan;
   const program = plan?.sceneProgram;
   if (!plan || !program || program.enabled === false || !plan.sections.length) return null;
@@ -98,7 +101,7 @@ export function frameThumb(project: Pick<Project, "plan" | "meta" | "analysis" |
     }
     const url = `data:image/png;base64,${encodePng(w, h, rgb).toString("base64")}`;
     if (url.length > THUMB_MAX_CHARS) return null;
-    return { url, plan: planHash(plan), kind: "frame" };
+    return { url, plan: planHash(stored.plan), kind: "frame" };
   } catch {
     return null;
   }

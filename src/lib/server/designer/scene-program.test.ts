@@ -125,7 +125,8 @@ describe("offline designer: songs differ structurally", () => {
 });
 
 describe("Claude scene step", () => {
-  const plan = offlineDesign(fixtureInput(SONG_FIXTURES[2]));
+  // round 43: the GLSL picture is asked for when the song shows its design (電影感), not a poster
+  const plan = { ...offlineDesign(fixtureInput(SONG_FIXTURES[2])), poster: undefined };
   const draft = (source: string) =>
     JSON.stringify({
       title: "碑",

@@ -4,7 +4,7 @@
 
 import { FORMS, FORM_IDS, type FormId } from "@/lib/stage/monument/forms";
 import { MATERIAL_IDS, MATERIAL_LABEL, type MaterialId } from "@/lib/stage/monument/light";
-import type { RecentLook } from "@/lib/types";
+import type { RecentLook } from "./recent";
 import type { Findings } from "./findings";
 
 /** On in production; the unit tests switch it off in their setup and ask for it where they test it. */

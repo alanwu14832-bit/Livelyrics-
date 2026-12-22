@@ -731,7 +731,7 @@ export async function sceneDesignRequest(
 
 /**
  * 專屬畫面: the song's own scene program for the current plan. Claude writes it when configured (its
- * own step and budget); without Claude the design step already composed one offline, so a run that
+ * own step and budget; a 音樂祭看板 song gets the 3D model it prints instead); without Claude the design step already composed one offline, so a run that
  * designed skips this step, and a run of only this step (「重新產生畫面」) draws another composition.
  */
 async function sceneStep(run: RunInternal, project: Project, signal: AbortSignal): Promise<StepResult> {
@@ -755,13 +755,15 @@ async function sceneStep(run: RunInternal, project: Project, signal: AbortSignal
   const deps = designerDeps(run) ?? {};
   // without Claude: another draw of the composer (a regenerate), or the first one for an older plan
   const salt = plan.sceneProgram ? designer.composerSalt(plan.sceneProgram) + 1 : 0;
-  const result = await raceAbort(designer.designSceneProgram(req, plan, cb, deps, { salt }), signal);
-  const program = result.program;
+  const result = await raceAbort(designer.designSceneProgram(req, plan, cb, deps, { salt, redraw: !designed }), signal);
+  if (result.skipped) return { skipped: true, message: `略過：${result.skipped}` };
+  const { program, poster } = result;
   return {
     apply: (p) => {
-      if (p.plan) p.plan = { ...p.plan, sceneProgram: program };
+      // (round 43: a poster song's step decides what is printed; whether it is shown stays the operator's switch)
+      if (p.plan) p.plan = { ...p.plan, sceneProgram: program, ...(poster ? { poster: { ...poster, on: p.plan.poster?.on ?? poster.on } } : {}) };
     },
-    message: `專屬畫面「${program.title}」（${result.engine === "claude" ? `Claude${result.model ? `，${result.model}` : ""}` : "離線作曲器"}）`,
+    message: `${poster ? "看板與畫面" : "專屬畫面"}「${program.title}」（${result.engine === "claude" ? `Claude${result.model ? `，${result.model}` : ""}` : "離線作曲器"}）`,
   };
 }
 

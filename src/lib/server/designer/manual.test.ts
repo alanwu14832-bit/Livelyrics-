@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { MANUAL_REPLY_MAX_BYTES } from "@/lib/api-client";
-import { DesignPlanSchema } from "@/lib/schema";
+import { DesignPlanDraftSchema, DesignPlanSchema } from "@/lib/schema";
 import { activeSafety, DEFAULT_SAFETY } from "@/lib/stage/safety";
 import type { Asset, MoodImage } from "@/lib/types";
 import { DirectionDraftSchema } from "./directions";
@@ -149,7 +149,8 @@ describe("the claude.ai prompt", () => {
     const r = req();
     const st = analyzeStructure(r);
     const plan = JSON.parse(planTemplate(r, st, false).json);
-    expect(DesignPlanSchema.safeParse(plan).success).toBe(true);
+    // round 43: the template is what a designer writes (its poster is a proposal, not a stored one)
+    expect(DesignPlanDraftSchema.safeParse(plan).success).toBe(true);
     expect(plan.sections.map((s: { start: number }) => s.start)).toEqual([0, 8, 24]);
     const compact = planTemplate(r, st, true);
     expect(compact.shown).toBe(2);

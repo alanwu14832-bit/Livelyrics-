@@ -9,6 +9,7 @@ import {
   LYRIC_PLACEMENTS,
   MEDIA_BLENDS,
   MEDIA_TREATMENTS,
+  POSTER_STYLES,
   SCENE_IDS,
   SECTION_KINDS,
   TYPE_COLOR_TREATMENTS,
@@ -16,6 +17,9 @@ import {
   TYPE_RECIPE_IDS,
   TYPE_VOICE_IDS,
 } from "@/lib/schema";
+import { INK_SET_IDS, INK_SETS, INK_STATES } from "@/lib/poster/inks";
+import { POSTER_STYLE_INFO } from "@/lib/poster/spec";
+import { MODELS } from "@/lib/stage/sculpture/library";
 import { COLOR_TREATMENTS, ORNAMENTS, PARAM_INFO, RECIPES, VOICES } from "@/lib/type/vocab";
 import { textKey } from "@/lib/type/sequence";
 import { LINE_MEANINGS, type LineMeaningId } from "@/lib/type/technique";
@@ -339,6 +343,24 @@ export function typeCatalogBlock(): string {
 export const SENSITIVE_LYRICS_RULE =
   "敏感歌詞用象徵呈現：歌詞寫到暴力、自傷、毒品或性時，不要照字面畫出來——用隱喻、顏色、光與象徵物件表達（暴風雨、碎玻璃、凋零的花、斷裂的鎖鏈、在黑暗裡亮著的一盞燈）。畫面絕對不出現血腥、血、傷口、屍體、骷髏、對著觀眾的武器或自傷的樣子；這類字眼也不要做成放大的強調字或滴落、噴濺的動態。這面牆全場都看得到，包括未成年的觀眾。唱到的歌詞照常出現，只是畫面不跟著寫實。";
 
+/**
+ * 音樂祭看板 (round 43): what the look is, its styles and its ink sets, for whoever chooses one (the design,
+ * the directions, the scene step, the claude.ai prompt).
+ */
+export function posterGuide(): string {
+  return [
+    "# 音樂祭看板 poster（這首歌真正上牆的樣子）",
+    "設計會印成一張平面看板：整面平塗的底色、撐滿牆面的黑體大字、這首歌的 3D 主角印成兩色網點剪貼。每一句是一張新的紙，換段就硬切換底色。沒有光暈、漸層、霧和發光。",
+    "選「最像這首歌」的一組，不是最安全的一組：黑底白字誰都能用，看不出是哪首歌。它自己帶字體和顏色；keyVisual、typeSystem、colorway 照原本的方式設計，那是看板底下的另一個版本（電影感）。",
+    "樣式 style：",
+    ...POSTER_STYLES.map((id) => `- ${id}（${POSTER_STYLE_INFO[id].label}）：${POSTER_STYLE_INFO[id].description}。適合${POSTER_STYLE_INFO[id].suits}。`),
+    "油墨 inks（底色依序是 主歌／推進／副歌／副歌的另一面）：",
+    ...INK_SET_IDS.map((id) => `- ${id}（${INK_SETS[id].label}）：${INK_STATES.map((s) => INK_SETS[id][s].ground).join("／")}`),
+    `subject："own"＝替這首歌做的 3D 主角（歌裡有具體的東西就用它）；或模型庫：${MODELS.map((m) => `${m.id} ${m.name}`).join("、")}；或 "none"。`,
+    "唱到死亡、失去的歌不用粉、桃紅、螢光、秀場這些熱鬧的油墨。",
+  ].join("\n");
+}
+
 export const DESIGN_SYSTEM = `你是這個樂團的專職舞台視覺總監，要為一首歌設計音樂祭／演唱會 LED 大螢幕的完整視覺方案（DesignPlan）。方案會被即時渲染器逐段播放：底層是 GLSL 場景動畫，上層是字體引擎依你的構圖排好的歌詞；現場的視覺操作員會依照你寫的 cue 操作。
 
 # 設計原則
@@ -373,6 +395,8 @@ ${catalogBlock()}
 
 ${typeCatalogBlock()}
 
+${posterGuide()}
+
 # 輸出規則
 - 所有給人看的文字都用繁體中文。
 - sections 依時間排序、id 依序為 s0、s1…；第一段從 0 開始、最後一段在歌曲長度 duration 結束，前一段的 end 等於下一段的 start，不可有空隙或重疊。段落邊界對齊提供的音訊段落推測與歌詞結構（重複出現的句子群通常是副歌）；每段至少約 4 秒。label 用「主歌一」「副歌二」這類好懂的名稱。
@@ -385,6 +409,7 @@ ${PALETTE_TEACHING}
 - motifSvg：一個簡潔的主視覺符號（viewBox="0 0 100 100"），只能用 svg、g、path、circle、rect、polygon、polyline、line、ellipse；fill／stroke 用 currentColor；不要文字、腳本、style、外部連結或漸層；2500 字元內。它會被平鋪、環繞與脈動，所以要是清楚、可辨識的剪影，並呼應主視覺母題。
 - designerNotes：150–400 字的 Markdown，說明敘事弧線、歌詞與動畫怎麼搭配、現場注意事項。
 - media：null（只用場景）或 { assetId, treatment, fit, opacity, blend }；assetId 必須是「樂團素材」清單裡逐字相同的 id。用到素材的段落在 rationale 說明為什麼這樣用。
+- poster：依「音樂祭看板」為這首歌選一組樣式與油墨；style 與 inks 用清單裡的 id。
 - 不要重製歌詞；rationale、notes 裡提到歌詞只用幾個字。`;
 
 const MAX_ASSETS_IN_PROMPT = 60;

@@ -40,5 +40,6 @@ export function keepWorld(fresh: DesignPlan, previous: DesignPlan): DesignPlan {
     // the 字體語言 with the editor's compositions and locks (normalizePlan aligns it to the lyrics)
     ...(previous.typeSystem ? { typeSystem: previous.typeSystem } : {}),
     ...(previous.sceneProgram ? { sceneProgram: previous.sceneProgram } : {}),
+    ...(previous.poster ? { poster: previous.poster } : {}),
   };
 }

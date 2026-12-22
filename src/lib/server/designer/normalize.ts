@@ -9,6 +9,7 @@
 // arc, an offline instruction, the previous plan) keeps its type system, or its absence.
 
 import { readableLabels } from "@/lib/section-names";
+import { normalizePoster } from "@/lib/poster/spec";
 import { normalizeSceneProgram } from "@/lib/stage/program/model";
 import {
   FONT_IDS,
@@ -719,6 +720,10 @@ export function normalizePlanWithReport(raw: unknown, input: DesignerInput, opti
     const sceneProgram = normalizeSceneProgram(root.sceneProgram, { sections, repairs });
     if (sceneProgram) plan.sceneProgram = sceneProgram;
   }
+  // 音樂祭看板 (round 43): kept when it is one; a plan without a poster never gets one here
+  const poster = normalizePoster(root.poster);
+  if (poster) plan.poster = poster;
+  else if (root.poster != null) repairs.push("看板的樣式不存在，已略過");
   return { plan, repairs };
 }
 

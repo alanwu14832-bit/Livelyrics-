@@ -31,7 +31,8 @@ const DISC = `vec3 scene(vec2 fc) {
 }`;
 
 const input = auditInput(auditSong("citypop"));
-const basePlan = offlineDesign(input);
+// round 43: the song shows its design (電影感); the look at a poster is poster.test.ts's
+const basePlan: DesignPlan = { ...offlineDesign(input), poster: undefined };
 
 /** A Claude draft of the disc: `verse` sets the verse's radius parameter (0.3 passes the checks, 0.5 fails verse-quiet). */
 function discDraft(verse: number, source = DISC) {

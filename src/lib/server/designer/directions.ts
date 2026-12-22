@@ -23,6 +23,7 @@ import {
   LyricPlacementSchema,
   MEDIA_TREATMENTS,
   MediaTreatmentSchema,
+  PosterDraftSchema,
   SCENE_IDS,
   SECTION_KINDS,
   SceneIdSchema,
@@ -47,6 +48,8 @@ import type {
   TypeVoiceId,
 } from "@/lib/types";
 import { DIRECTION_LETTERS, MAX_DIRECTIONS, MIN_DIRECTIONS } from "@/lib/directions";
+import { INK_SET_IDS, type InkSetId } from "@/lib/poster/inks";
+import { isPosterStyle } from "@/lib/poster/spec";
 import { formatTimeShort } from "@/lib/timeline";
 import { activeBible, applyLyricPolicy, biblePalette } from "./bible-style";
 import { FONT_CATALOG, LYRIC_STYLES, SCENES, SECTION_KIND_LABELS } from "./catalog";
@@ -57,7 +60,8 @@ import { collectedBlock, combinedMood } from "./collected";
 import { normalizePlan } from "./normalize";
 import { offlineDesign } from "./offline";
 import { buildPalette, type PaletteEntry } from "./palette";
-import { analysisSummary, bibleBlock, catalogBlock, lyricExcerpt, SENSITIVE_LYRICS_RULE, songBlock, trimBrief } from "./prompts";
+import { withPoster, type PosterInput } from "./poster-choice";
+import { analysisSummary, bibleBlock, catalogBlock, lyricExcerpt, posterGuide, SENSITIVE_LYRICS_RULE, songBlock, trimBrief } from "./prompts";
 import { analyzeStructure, clamp } from "./structure";
 import { EMBLEM_STYLES, generateMotifSvg, hashString, type EmblemStyle } from "./svg";
 import { chooseVoice, designTypeSystem, topRecipes } from "./type-design";
@@ -93,6 +97,8 @@ export interface DirectionSpec {
   /** 0..1 overall intensity of the look */
   energy: number;
   motion: Motion;
+  /** the 音樂祭看板 Claude proposed for it (PosterDraftSchema, unchecked) */
+  poster?: Record<string, unknown>;
 }
 
 const KINDS = SECTION_KINDS;
@@ -629,7 +635,7 @@ function planNotes(spec: DirectionSpec, letter: string, sections: readonly Secti
  * cues from the offline designer, then the direction's palette, typography, scenes, lyric styles
  * and texture per section (the bible's avoided scenes and lyric policy still apply). Normalized.
  */
-export function expandDirection(spec: DirectionSpec, req: DesignRequest, letter = "A"): DesignPlan {
+export function expandDirection(spec: DirectionSpec, req: DesignRequest, letter = "A", taken?: PosterInput["taken"]): DesignPlan {
   const base = offlineDesign(req);
   const bible = activeBible(req.bible);
   const cjk = analyzeStructure(req).cjk;
@@ -739,7 +745,7 @@ export function expandDirection(spec: DirectionSpec, req: DesignRequest, letter 
   };
   // 專屬畫面: each direction its own world (forms from its scene families)
   plan.sceneProgram = directionSceneProgram(req, plan, [...(spec.scenes.chorus ?? []), ...(spec.scenes.verse ?? [])], letter);
-  return normalizePlan(plan, req);
+  return withPoster(req, normalizePlan(plan, req), { proposed: spec.poster, energy: spec.energy, taken });
 }
 
 // ---------------------------------------------------------------------------
@@ -781,6 +787,7 @@ export const DirectionDraftSchema = z.object({
         treatments: z.array(MediaTreatmentSchema).describe("樂團素材偏好的處理（0–3 個）"),
         energy: z.number().describe("0–1 這個方向整體的強度"),
         motion: z.enum(["soft", "punchy"]).describe("soft = 柔和的轉場與慢速；punchy = 快切、跟拍點"),
+        poster: PosterDraftSchema.nullable().optional().describe("這個方向的音樂祭看板；每個方向的 style 與 inks 都不同"),
       }),
     )
     .describe("2 或 3 個彼此明顯不同的設計方向"),
@@ -801,6 +808,9 @@ export const DIRECTIONS_SYSTEM = `你是這個樂團的專職舞台視覺總監�
 - 有樂團視覺聖經時，它是硬性規範：配色取自聖經色盤（可調整明暗、換角色，不換色相）、字體用聖經字體、避免的場景不用、遵守歌詞政策。三個方向在這個世界裡找不同的切入點。
 
 ${catalogBlock()}
+
+${posterGuide()}
+每個方向的 poster 都要換一個 style、換一組 inks：三張並排時一眼就看得出是三個提案。
 
 # 輸出規則
 - 所有給人看的文字都用繁體中文；不要重製歌詞，提到歌詞只用幾個字。
@@ -934,6 +944,7 @@ export function normalizeDirectionDrafts(raw: unknown, req: DesignRequest, offli
       treatments: bible?.treatments.length ? bible.treatments : treatments.length ? treatments : fb.treatments,
       energy: typeof d.energy === "number" && Number.isFinite(d.energy) ? clamp(d.energy, 0, 1) : fb.energy,
       motion: d.motion === "punchy" ? "punchy" : d.motion === "soft" ? "soft" : fb.motion,
+      ...(isObj(d.poster) ? { poster: d.poster } : {}),
     });
   });
   // drop repeats (same name or the same palette), then top up with offline directions
@@ -974,14 +985,38 @@ export function directionId(seed: string): string {
   return `d${hashString(seed).toString(16).padStart(8, "0").slice(-8)}`;
 }
 
+/**
+ * Every direction prints another poster: a proposed style or ink set that an earlier direction already
+ * claimed is dropped (the direction's own choice fills in, away from what the others wear).
+ */
+function posterClaims(specs: readonly DirectionSpec[]): DirectionSpec[] {
+  const seen = new Set<unknown>();
+  return specs.map((spec) => {
+    if (!spec.poster) return spec;
+    const poster = { ...spec.poster };
+    for (const k of ["style", "inks"] as const) {
+      if (seen.has(poster[k])) delete poster[k];
+      else if (poster[k] != null) seen.add(poster[k]);
+    }
+    return { ...spec, poster };
+  });
+}
+
 /** Stored directions from specs (letters A, B, C; ids unique within the set). */
 export function buildDirections(specs: readonly DirectionSpec[], req: DesignRequest, meta: { engine: DirectionEngine; model?: string; now: string }): DesignDirection[] {
   const used = new Set<string>();
-  return distinctVoices(specs.slice(0, MAX_DIRECTIONS), analyzeStructure(req).cjk).map((spec, i) => {
+  const own = posterClaims(distinctVoices(specs.slice(0, MAX_DIRECTIONS), analyzeStructure(req).cjk));
+  // (what a later direction asked for is as taken as what an earlier one wears)
+  const styles = own.map((s) => s.poster?.style).filter(isPosterStyle);
+  const inks = own.map((s) => s.poster?.inks).filter((x): x is InkSetId => (INK_SET_IDS as readonly unknown[]).includes(x));
+  return own.map((spec, i) => {
     const letter = DIRECTION_LETTERS[i];
     let id = directionId(`${meta.now}|${letter}|${spec.name}`);
     for (let k = 1; used.has(id); k++) id = directionId(`${meta.now}|${letter}|${spec.name}|${k}`);
     used.add(id);
+    const plan = expandDirection(spec, req, letter, { styles: styles.filter((s) => s !== spec.poster?.style), inks: inks.filter((x) => x !== spec.poster?.inks) });
+    if (isPosterStyle(plan.poster?.style)) styles.push(plan.poster.style);
+    inks.push(plan.poster!.inks as InkSetId);
     const d: DesignDirection = {
       id,
       letter,
@@ -991,7 +1026,7 @@ export function buildDirections(specs: readonly DirectionSpec[], req: DesignRequ
       references: spec.references,
       sceneTendency: spec.sceneTendency,
       lyricTreatment: spec.lyricTreatment,
-      plan: expandDirection(spec, req, letter),
+      plan,
       status: "proposed",
       comments: [],
       engine: meta.engine,
