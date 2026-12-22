@@ -353,6 +353,8 @@ export class StageRenderer {
   private sculptures: SculpturePass | null = null;
   /** 立體主角 in the last frame: none asked for, drawn, or this machine cannot draw it (the backdrop shows alone) */
   sculptureState: "none" | "drawn" | "failed" = "none";
+  /** models that failed while they were built or drawn: left out from then on, the show goes on without them */
+  private readonly broken = new WeakSet<object>();
   /** models to build and upload while the programs compile (a mesh takes a moment on the main thread) */
   private waiting: Sculpture[] = [];
   private width = 1;
@@ -1101,6 +1103,7 @@ export class StageRenderer {
     try {
       this.sculpturePass().prepare(s);
     } catch (e) {
+      this.broken.add(s.parts);
       this.report("sculpture", `立體主角無法建立：${e instanceof Error ? e.message : String(e)}`);
     }
     this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.quad);
@@ -1110,6 +1113,10 @@ export class StageRenderer {
   private drawSculpture(draw: SceneDraw, target: Target | null) {
     const pd = draw.program;
     if (!pd?.sculpture || draw.scene === "blackout" || this.programState(pd.key).state !== "ready") return;
+    if (this.broken.has(pd.sculpture.parts)) {
+      this.sculptureState = "failed";
+      return;
+    }
     const lay = this.layProgram();
     if (!lay?.program) return;
     const gl = this.gl;
@@ -1136,6 +1143,10 @@ export class StageRenderer {
         this.height,
         Math.min(1, Math.max(0, pd.master)),
       );
+    } catch (e) {
+      this.broken.add(pd.sculpture.parts);
+      this.sculptureState = "failed";
+      this.report("sculpture", `立體主角無法繪製：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       // the full-screen triangle again, as every other pass expects it
       gl.disable(gl.DEPTH_TEST);

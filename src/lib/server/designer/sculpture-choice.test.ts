@@ -1,5 +1,6 @@
 // 立體主角 (round 41): which model a song gets, what an instruction can ask for, and Claude writing one.
 
+import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
 import { validateProgram } from "@/lib/stage/program/validate";
 import { setSource } from "@/lib/stage/sculpture/sets";
@@ -153,6 +154,35 @@ describe("Claude writes one", () => {
     const r = await designSceneProgram(req, plan, { onLog: (m) => logs.push(m) }, deps(t));
     expect(r.engine).toBe("offline");
     expect(logs.join()).toContain("沒有照格式輸出");
+  });
+
+  it("an account that may not use Opus 5.6 still gets its picture from Claude, on the design model", async () => {
+    const api = (Cls: typeof Anthropic.BadRequestError | typeof Anthropic.NotFoundError, status: number, message: string) =>
+      new Cls(status as never, { type: "error", error: { type: "invalid_request_error", message } }, message, new Headers());
+    const run = async (refusal: Error) => {
+      const t = fakeTransport([message([text(draft("library:door"))], "end_turn"), message([text(draft("library:door"))], "end_turn")]);
+      const asked: string[] = [];
+      const logs: string[] = [];
+      const stream: typeof t.stream = async (params, ...rest) => {
+        asked.push(params.model);
+        if (params.model === "claude-opus-5-6") throw refusal;
+        return t.stream(params, ...rest);
+      };
+      const r = await designSceneProgram(req, plan, { onLog: (m) => logs.push(m) }, { transport: { ...t, stream }, configured: true });
+      return { r, asked, logs: logs.join("\n") };
+    };
+    const kept = await run(api(Anthropic.BadRequestError, 400, "In order to access this model, your organization or workspace must have data retention enabled."));
+    expect(kept.r.engine).toBe("claude");
+    expect(kept.r.program.sculpture).toEqual({ library: "door" });
+    // refused once, then every call of the step goes to the design model
+    expect(kept.asked.slice(0, 2)).toEqual(["claude-opus-5-6", "claude-sonnet-5-5"]);
+    expect(kept.asked.slice(1).every((m) => m === "claude-sonnet-5-5")).toBe(true);
+    expect(kept.logs).toContain("30 天資料保留");
+    expect((await run(api(Anthropic.NotFoundError, 404, "model: claude-opus-5-6"))).r.engine).toBe("claude");
+    // any other fault is what it was: the offline composer, no second bill
+    const other = await run(api(Anthropic.BadRequestError, 400, "messages: too long"));
+    expect(other.r.engine).toBe("offline");
+    expect(other.asked).toEqual(["claude-opus-5-6"]);
   });
 
   it("only this step runs on Opus 5.6; an operator's own choice of model wins", () => {

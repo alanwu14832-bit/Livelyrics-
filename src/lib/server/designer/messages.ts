@@ -263,6 +263,16 @@ function workspaceProblem(err: unknown): string | null {
   return null;
 }
 
+/**
+ * This account may not use the model it asked for: it does not know it (404), the key is not allowed it
+ * (403), or the model needs data retention the organisation has switched off (400; Claude Opus 5.6).
+ */
+export function modelRefused(err: unknown): boolean {
+  if (workspaceProblem(err)) return false;
+  if (err instanceof Anthropic.NotFoundError || err instanceof Anthropic.PermissionDeniedError) return true;
+  return err instanceof Anthropic.BadRequestError && /data retention/i.test(err.message);
+}
+
 /** A short 繁中 explanation of an SDK / network error (never includes credentials). */
 export function describeError(err: unknown): string {
   if (err instanceof Anthropic.APIUserAbortError) return "已取消";
@@ -272,6 +282,7 @@ export function describeError(err: unknown): string {
   if (err instanceof Anthropic.PermissionDeniedError) return "這把金鑰沒有使用此模型的權限（403）";
   if (err instanceof Anthropic.NotFoundError) return "找不到指定的模型，請檢查 LIVELYRICS_MODEL（404）";
   if (err instanceof Anthropic.RateLimitError) return "請求太頻繁或額度不足（429），請稍後再試";
+  if (err instanceof Anthropic.BadRequestError && /data retention/i.test(err.message)) return "這個模型需要開啟 30 天資料保留，你的 Anthropic 組織沒有開（400）";
   if (err instanceof Anthropic.BadRequestError) return `請求被拒絕（400）：${truncate(err.message, 160)}`;
   if (err instanceof Anthropic.APIConnectionTimeoutError) return "連線逾時";
   if (err instanceof Anthropic.APIConnectionError) return "無法連線到 Claude（請檢查網路或代理設定）";

@@ -51,6 +51,8 @@ export class SculpturePass {
   private progs: { depth: Prog; body: Prog; floor: Prog; motes: Prog } | null | undefined;
   private loaded = new Map<SculptureMesh, Loaded>();
   private surface: Surface | null = null;
+  /** a size this machine could not make the target for (not tried again every frame) */
+  private refused = "";
   private maps: [ShadowMap, ShadowMap] | null = null;
   private disc: WebGLBuffer | null = null;
   private dust: WebGLBuffer | null = null;
@@ -62,7 +64,11 @@ export class SculpturePass {
     private readonly gl: GL,
     private readonly gl2: boolean,
   ) {
-    if (!gl2) gl.getExtension("OES_element_index_uint");
+    // a model has more vertices than a 16-bit index can name
+    if (!gl2 && !gl.getExtension("OES_element_index_uint")) {
+      this.failed = "OES_element_index_uint";
+      this.progs = null;
+    }
   }
 
   private program(src: { vs: string; fs: string }, names: readonly string[], attrs: readonly string[]): Prog {
@@ -151,6 +157,7 @@ export class SculpturePass {
 
   private surfaceFor(w: number, h: number): Surface | null {
     if (this.surface && this.surface.w === w && this.surface.h === h) return this.surface;
+    if (this.refused === `${w}x${h}`) return null;
     this.dropSurface();
     const gl = this.gl;
     const tex = gl.createTexture()!;
@@ -184,6 +191,7 @@ export class SculpturePass {
     this.surface = { w, h, fbo, color, depth, out, tex };
     if (!ok) {
       this.dropSurface();
+      this.refused = `${w}x${h}`;
       this.failed = "framebuffer";
       return null;
     }
