@@ -44,6 +44,8 @@ export interface PosterDraw {
   beat: number;
   beatIndex: number;
   subject: Sculpture | null;
+  /** print the song's AI 背景圖 instead */
+  still: boolean;
   /** the model's section state and the words' zone (uv, y up) */
   open: number;
   songProgress: number;
@@ -183,6 +185,7 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     beat: f.beat,
     beatIndex: f.beatIndex,
     subject,
+    still: view.poster.subject === "still",
     open: OPEN[look.state],
     songProgress: view.duration > 0 ? Math.min(1, Math.max(0, t / view.duration)) : 0,
     zone,

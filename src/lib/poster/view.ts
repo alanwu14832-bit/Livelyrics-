@@ -50,7 +50,7 @@ vec3 scene(vec2 fc) {
 const WORD_ZONE = { x: 0.05, y: 0.08, w: 0.46, h: 0.8 };
 
 function subjectOf(plan: DesignPlan, poster: Poster): Sculpture | null {
-  if (poster.subject === "none") return null;
+  if (poster.subject === "none" || poster.subject === "still") return null;
   if (poster.subject !== "own") return storedSculpture({ library: poster.subject });
   return storedSculpture(plan.sceneProgram?.sculpture ?? null);
 }

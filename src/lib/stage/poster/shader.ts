@@ -7,7 +7,7 @@ import type { PosterStyle } from "../../poster/spec";
 
 export const POSTER_UNIFORMS = [
   "uRes", "uT", "uBeat", "uBeatN", "uGround", "uFrom", "uWipe", "uInk", "uLight", "uDark", "uAcc", "uShapeC", "uShape", "uSide", "uWords",
-  "uVary", "uPitch", "uCoarse", "uPic", "uPicOn", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
+  "uVary", "uPitch", "uCoarse", "uPic", "uPicOn", "uPhoto", "uPhotoOn", "uPhotoFit", "uPhotoLevels", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
 ] as const;
 
 const COMMON = /* glsl */ `
@@ -31,6 +31,10 @@ uniform float uPitch;    // the screen's pitch (px)
 uniform float uCoarse;
 uniform sampler2D uPic;  // the model: r light on it, g how light its paint is, a cover (premultiplied)
 uniform float uPicOn;
+uniform sampler2D uPhoto; // …or a photograph (the band's, or an AI 背景圖), printed like everything else
+uniform float uPhotoOn;
+uniform vec4 uPhotoFit;   // its cover fit into its part of the wall: scale xy, that part's left and right (uv)
+uniform vec2 uPhotoLevels; // its own black and white
 uniform sampler2D uGlyph; // one character, white on nothing
 uniform float uGlyphOn;
 uniform float uCrop;
@@ -66,6 +70,14 @@ float screened(vec2 fc, float pitch, float d) {
 
 // ---- the picture: how much ink it wants here, and its cover
 vec4 picAt(vec2 uv) {
+  if (uPhotoOn > 0.5) {
+    vec2 r = vec2((uv.x - uPhotoFit.z) / max(uPhotoFit.w - uPhotoFit.z, 0.001), uv.y);
+    vec3 q = TEX(uPhoto, clamp((r - 0.5) * uPhotoFit.xy + 0.5, 0.0, 1.0)).rgb;
+    float l = clamp((dot(q, vec3(0.2126, 0.7152, 0.0722)) - uPhotoLevels.x) / max(uPhotoLevels.y - uPhotoLevels.x, 0.05), 0.0, 1.0);
+    float e = 0.75 / uRes.x;
+    float m = smoothstep(uPhotoFit.z - e, uPhotoFit.z + e, uv.x) * (1.0 - smoothstep(uPhotoFit.w - e, uPhotoFit.w + e, uv.x));
+    return vec4(mix(0.1, 0.72, l), 1.0, 0.0, m);
+  }
   vec4 c = TEX(uPic, clamp(uv, 0.0, 1.0));
   float a = max(c.a, 0.001);
   return vec4(c.r / a, c.g / a, c.b / a, c.a);
@@ -91,6 +103,7 @@ vec2 picture(vec2 fc) {
 }
 // how near the picture's edge is: 1 on it and within r (height units) of it
 float nearPicture(vec2 fc, float r) {
+  if (uPhotoOn > 0.5) return 0.0;
   float m = 0.0;
   for (int i = 0; i < 12; i++) {
     float a = float(i) * 0.52359878;

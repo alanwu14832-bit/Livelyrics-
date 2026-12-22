@@ -1382,6 +1382,35 @@ export class StageRenderer {
     return tex;
   }
 
+  /** 音樂祭看板: this frame's photograph (band media, or an AI 背景圖 when the poster prints one), or null */
+  private posterPhoto: Pick<MediaLayerDraw, "key" | "source" | "version" | "width" | "height" | "hold"> | null = null;
+  private photoLevels = new Map<string, [number, number]>();
+
+  /** A photograph's own black and white (its darkest and lightest tenth), measured once per picture: a dim still prints as clearly as a bright one. */
+  private levelsOf(photo: { key: string; source: TexImageSource | null }): [number, number] {
+    const hit = this.photoLevels.get(photo.key);
+    if (hit) return hit;
+    let out: [number, number] = [0.04, 0.85];
+    try {
+      const c = document.createElement("canvas");
+      c.width = c.height = 24;
+      const x = c.getContext("2d", { willReadFrequently: true })!;
+      x.drawImage(photo.source as CanvasImageSource, 0, 0, 24, 24);
+      const d = x.getImageData(0, 0, 24, 24).data;
+      const l: number[] = [];
+      for (let i = 0; i < d.length; i += 4) l.push((0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255);
+      l.sort((a, b) => a - b);
+      const lo = l[Math.floor(l.length * 0.1)];
+      const hi = l[Math.floor(l.length * 0.92)];
+      if (hi - lo > 0.02) out = [Math.max(0, lo), Math.min(1, hi)];
+    } catch {
+      // a picture that may not be read (another origin) prints with the usual levels
+    }
+    if (this.photoLevels.size > 24) this.photoLevels.clear();
+    this.photoLevels.set(photo.key, out);
+    return out;
+  }
+
   /** 音樂祭看板: the model in print (its tone picture), or null when it cannot be drawn. */
   private posterPicture(p: PosterDraw): WebGLTexture | null {
     const s = p.subject;
@@ -1415,8 +1444,9 @@ export class StageRenderer {
       gl.clear(gl.COLOR_BUFFER_BIT);
       return true;
     }
-    const pic = this.posterPicture(p);
-    const glyph = pic ? null : this.glyphTexture(p.glyphImage);
+    const photo = this.posterPhoto?.source ? this.mediaTexture(this.posterPhoto, 3) : null;
+    const pic = photo ? null : this.posterPicture(p);
+    const glyph = pic || photo ? null : this.glyphTexture(p.glyphImage);
     const none = this.emptyTexture();
     gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
     gl.viewport(0, 0, this.width, this.height);
@@ -1454,18 +1484,34 @@ export class StageRenderer {
     f1("uBoard", (boardPitch(1080) / 1080) * this.height);
     f1("uCrop", p.crop);
     f1("uMaster", p.master);
-    f1("uPicOn", pic ? 1 : 0);
+    f1("uPicOn", pic || photo ? 1 : 0);
+    f1("uPhotoOn", photo ? 1 : 0);
+    if (photo && this.posterPhoto) {
+      // the wall, or the half the words leave free
+      const [x0, x1] = p.side < 0 ? [0.515, 1] : p.side > 0 ? [0, 0.485] : [0, 1];
+      const room = ((x1 - x0) * this.width) / Math.max(1, this.height);
+      const own = this.posterPhoto.width / Math.max(1, this.posterPhoto.height);
+      const fit = L.get("uPhotoFit");
+      if (fit) gl.uniform4f(fit, own > room ? room / own : 1, own > room ? 1 : own / room, x0, x1);
+      const levels = this.levelsOf(this.posterPhoto);
+      const ul = L.get("uPhotoLevels");
+      if (ul) gl.uniform2f(ul, levels[0], levels[1]);
+    }
     f1("uGlyphOn", glyph ? 1 : 0);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, pic ?? none);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, glyph ?? none);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, photo ? photo.tex : none);
+    const uph = L.get("uPhoto");
+    if (uph) gl.uniform1i(uph, 3);
     const up = L.get("uPic");
     if (up) gl.uniform1i(up, 1);
     const ug = L.get("uGlyph");
     if (ug) gl.uniform1i(ug, 2);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    for (const unit of [gl.TEXTURE2, gl.TEXTURE1]) {
+    for (const unit of [gl.TEXTURE3, gl.TEXTURE2, gl.TEXTURE1]) {
       gl.activeTexture(unit);
       gl.bindTexture(gl.TEXTURE_2D, null);
     }
@@ -1546,12 +1592,15 @@ export class StageRenderer {
 
   /** Scene (+ transition), media and the type layer into `dest` (null = the screen). */
   private renderLayers(req: RenderRequest, dest: Target | null): boolean {
-    const layers = (req.media?.layers ?? []).filter((l) => l.weight > 0.001 && l.source).slice(0, 2);
+    const poster = req.current.program?.poster ?? null;
+    const given = (req.media?.layers ?? []).filter((l) => l.weight > 0.001 && l.source).slice(0, 2);
+    // 音樂祭看板: a photograph is printed in the sheet's inks by the poster itself, never laid over it
+    this.posterPhoto = !poster ? null : (given.find((l) => l.weight > 0.5) ?? (poster.still && dest && req.safety?.measure && req.background?.source && req.background.amount >= 0.01 ? req.background : null));
+    const layers = poster ? [] : given;
     // The image can only reach the safety input framebuffer with an active flash detector.
     // 雕塑畫面 is the whole picture, lit and finished by its own pass: no still behind it, no second glow
-    // 音樂祭看板: printed inks stay as they are mixed — no still behind them, no light spread over them
-    const poster = !!req.current.program?.poster;
-    const piece = poster || this.monumentReady(req.current);
+    // …and its inks stay as they are mixed: no still behind them, no light spread over them
+    const piece = !!poster || this.monumentReady(req.current);
     const background = !piece && dest && req.safety?.measure && req.background?.source && req.background.amount >= 0.01 ? req.background : null;
     const bgTex = background ? this.mediaTexture(background, 7) : null;
     const mediaProg = layers.length || bgTex ? this.mediaProgram() : null;

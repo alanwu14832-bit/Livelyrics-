@@ -10,8 +10,8 @@ import { INK_SET_IDS, type InkSetId } from "./inks";
 export { POSTER_STYLES };
 export type PosterStyle = (typeof POSTER_STYLES)[number];
 
-/** What is printed beside the words: the song's own 3D model, one of the library's, or nothing. */
-export type PosterSubject = "own" | "none" | (string & {});
+/** What is printed beside the words: the design's own 3D model, one of the library's, the song's AI 背景圖, or nothing. */
+export type PosterSubject = "own" | "none" | "still" | (string & {});
 
 export interface Poster {
   /** false: the design underneath shows (電影感) */
@@ -55,7 +55,7 @@ export function normalizePoster(raw: unknown): Poster | null {
   const r = raw as Record<string, unknown>;
   if (!isPosterStyle(r.style)) return null;
   const inks = typeof r.inks === "string" && (INK_SET_IDS as readonly string[]).includes(r.inks) ? (r.inks as InkSetId) : INK_SET_IDS[0];
-  const subject = r.subject === "own" || r.subject === "none" || (typeof r.subject === "string" && LIBRARY_IDS.includes(r.subject)) ? (r.subject as PosterSubject) : "own";
+  const subject = r.subject === "own" || r.subject === "none" || r.subject === "still" || (typeof r.subject === "string" && LIBRARY_IDS.includes(r.subject)) ? (r.subject as PosterSubject) : "own";
   const glyph = typeof r.glyph === "string" ? ([...r.glyph.trim()].find((c) => /[\p{L}\p{N}]/u.test(c)) ?? "") : "";
   const vary = typeof r.vary === "number" && Number.isFinite(r.vary) ? Math.abs(Math.round(r.vary)) % 1000 : 0;
   return { on: r.on !== false, style: r.style, inks, subject, glyph, vary };

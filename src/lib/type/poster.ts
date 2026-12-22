@@ -319,13 +319,16 @@ function layStrip(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid {
   let y = field.y + (field.h - total) / 2;
   const pieces: Piece[] = [];
   let order = 0;
-  for (const given of rows) {
+  // the space left over goes between the letters, up to a letter's width; a pause gets a double share.
+  // Several rows keep one spacing (the fullest row's) and start together: only a single row spans the wall
+  const set = rows.map((given) => {
     const row = levelled(given, inp.system.fonts);
-    // the space left over goes between the letters, up to a letter's width; a pause gets a double share
     const pauses: number[] = row.map((it, k) => (row[k + 1] ? (row[k + 1].unit - it.unit > 1 && it.font === "cjk" ? 2 : 1) : 0));
     const shares = pauses.reduce((a, b) => a + b, 0) || 1;
-    const free = field.w - rowW(row) * h;
-    const each = clamp(free / shares, 0, h * 1.15);
+    return { row, pauses, shares, each: clamp((field.w - rowW(row) * h) / shares, 0, h * 1.15) };
+  });
+  const each = Math.min(...set.map((r) => r.each));
+  for (const { row, pauses, shares } of set) {
     const used = rowW(row) * h + each * shares;
     let x = field.x + (inp.look.side === 1 ? field.w - used : 0);
     const glyphs = row.map((it, k) => {
@@ -476,11 +479,23 @@ function layColumns(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid
   return { pieces, rows: null, recipe: "vertical-column" };
 }
 
+/** Characters that are a picture by themselves, for the giant one (a function word as tall as the wall says nothing). */
+const IMAGES = new Set([..."傘雨海夜燈車門路山河風雪雷火花月星光牆夢心手眼淚鐵城港船島橋樓窗樹葉草鳥魚狗貓龍虎馬神拳歌鼓琴酒菸茶鹽糖雲霧冰石沙浪潮岸岩谷森林田雞牛羊蝶蜂蟲骨肉皮嘴臉髮背肩膝腳鞋衣帽戒鏡鐘錶信紙筆書字畫線針鎖鑰刀繩輪胎票袋杯碗瓶床椅桌櫃箱旗鈴塔廟街巷港站台橘桃梅蘭菊竹松柳藤根刺翼羽尾角爪影聲吻火鬼魂王后兵賊家國人神天地日晴晨昏春夏秋冬"]);
+
+/** The line's image as one character: an emphasized one, else the last one that is a picture, else the end of its key word. */
+function imageChar(lt: LineText, motionWord: string): { text: string } | undefined {
+  const ok = lt.units.map((u, i) => u.kind === "cjk" && !lt.dark[i] && IMAGES.has(u.text));
+  const pick = (want: (i: number) => boolean) => lt.units.filter((_, i) => ok[i] && want(i)).pop();
+  const hit = pick((i) => lt.emph[i]) ?? pick(() => true);
+  if (hit) return hit;
+  const span = keySpan(lt, motionWord);
+  return span ? lt.units.slice(span[0], span[1]).filter((u) => u.kind === "cjk").pop() : undefined;
+}
+
 /** One character taller than the wall, cut by its edges, and the whole line beside it. */
 function layGiant(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid {
   const { look, lt, hint, system } = inp;
-  const span = keySpan(lt, hint.motionWord);
-  const key = span ? lt.units.slice(span[0], span[1]).filter((u) => u.kind === "cjk").pop() : undefined;
+  const key = imageChar(lt, hint.motionWord);
   if (!key || f.aspect < 0.8 || look.side === 0) return layFill(inp, f, items, field);
   const size = f.H * 1.42;
   const cx = look.side < 0 ? f.W * 0.735 : f.W * 0.265;
@@ -600,7 +615,7 @@ export function composePosterLine(inp: PosterInput): Composition {
     for (const p of pieces) if (p.role === "main") p.extrude = { x: f.ref * 0.016, y: f.ref * 0.028 };
   }
   // the marker has one thin weight: on a wall it needs a broader pen
-  if (style === "collage") for (const p of pieces) for (const g of p.glyphs) if (g.font === "cjk") g.bold = 0.04;
+  if (style === "collage") for (const p of pieces) for (const g of p.glyphs) if (g.font === "cjk") g.bold = 0.024;
   const readBounds = boxOf(pieces, (p) => p.readable);
   const bounds = boxOf(pieces, () => true);
   let smallest = Infinity;
