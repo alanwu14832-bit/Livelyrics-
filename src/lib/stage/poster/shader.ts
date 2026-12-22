@@ -280,7 +280,8 @@ vec3 sheet(vec2 fc) {
 vec3 sheet(vec2 fc) {
   vec2 p = at(fc);
   float asp = uRes.x / uRes.y;
-  vec3 deep = uGround * 0.8;
+  // the stripes lean away from the words: deeper under light ones, paler under dark ones
+  vec3 deep = lum(uInk) > lum(uGround) ? uGround * 0.8 : mix(uGround, vec3(1.0), 0.24);
   float notch = uBeatN + 1.0 - pow(1.0 - clamp(uBeat * 4.0, 0.0, 1.0), 3.0);
   float v = floor(uVary.x * 2.999);
   float m;

@@ -50,7 +50,7 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
   },
   cobalt: {
     label: "鈷藍", heat: 0.45,
-    calm: pair("#0a0d1f", "#f3f0e8", "#4a63ff", "#0a0d1f", "#ff8a3d"),
+    calm: pair("#0a0d1f", "#f3f0e8", "#5670ff", "#0a0d1f", "#ff8a3d"),
     rise: pair("#ece8dc", "#0a0d1f", "#2a41f5", "#0a0d1f", "#ff8a3d"),
     loud: pair("#2036f5", "#f7f4ec", "#f7f4ec", "#0a0d1f", "#0a0d1f"),
     flip: pair("#ff8a3d", "#0a0d1f", "#f7f4ec", "#0a0d1f", "#f7f4ec"),
@@ -73,15 +73,15 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
     label: "晴空", heat: 0.5,
     calm: pair("#1c1666", "#f6f4ec", "#62c9ff", "#1c1666", "#ffe84d"),
     rise: pair("#f1eee2", "#1c1666", "#62c9ff", "#1c1666", "#ff8a5c"),
-    loud: pair("#62c9ff", "#151046", "#ffe84d", "#ff4b2b", "#ffe84d"),
+    loud: pair("#62c9ff", "#151046", "#ffe84d", "#151046", "#ffe84d"),
     flip: pair("#ffe84d", "#151046", "#62c9ff", "#151046", "#ff7a5c"),
   },
   blush: {
     label: "粉與酒紅", heat: 0.55,
-    calm: pair("#ffc6da", "#4a0612", "#fff3f6", "#4a0612", "#ff8fb4"),
-    rise: pair("#fbeee8", "#4a0612", "#ff8fb4", "#4a0612", "#ffc6da"),
-    loud: pair("#ff6a9c", "#33030c", "#ffe3ec", "#33030c", "#ffe3ec"),
-    flip: pair("#ffc021", "#33030c", "#ff8fb4", "#33030c", "#ff9dbd"),
+    calm: pair("#ffc6da", "#430815", "#fff3f6", "#430815", "#ff8fb4"),
+    rise: pair("#fbeee8", "#430815", "#ff8fb4", "#430815", "#ffc6da"),
+    loud: pair("#ff6a9c", "#2f0712", "#ffe3ec", "#2f0712", "#ffe3ec"),
+    flip: pair("#ffc021", "#2f0712", "#ff8fb4", "#2f0712", "#ff9dbd"),
   },
   moss: {
     label: "青苔", heat: 0.45,
@@ -107,7 +107,7 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
   concrete: {
     label: "水泥", heat: 0.2,
     calm: pair("#5a5f62", "#fbfaf6", "#aeb2b4", "#1b1d1f", "#1b1d1f"),
-    rise: pair("#c2c5c6", "#141617", "#ffffff", "#141617", "#ff7a4a"),
+    rise: pair("#c2c5c6", "#141617", "#ffffff", "#141617", "#ff8457"),
     loud: pair("#ff8f00", "#141617", "#fbfaf6", "#141617", "#fbfaf6"),
     flip: pair("#141617", "#fbfaf6", "#8a8e91", "#141617", "#ff8f00"),
   },
@@ -135,8 +135,8 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
   show: {
     label: "秀場桃金", heat: 0.9,
     calm: pair("#3f0a1e", "#ffe6b0", "#ee4a82", "#3f0a1e", "#b02468"),
-    rise: pair("#ffd23f", "#4a0610", "#d43f77", "#4a0610", "#fff6d6"),
-    loud: pair("#b02468", "#ffe98a", "#ffd23f", "#2c0216", "#2c0216"),
+    rise: pair("#ffd23f", "#430815", "#ec6397", "#430815", "#fff6d6"),
+    loud: pair("#a81f62", "#ffe98a", "#ffd23f", "#2c0216", "#2c0216"),
     flip: pair("#0a5f3c", "#fff3c4", "#ffd23f", "#04251a", "#04251a"),
   },
   night: {
@@ -151,6 +151,6 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
     calm: pair("#123024", "#ffe1cf", "#ff9a76", "#123024", "#ffd23f"),
     rise: pair("#ffe1cf", "#123024", "#ff9a76", "#123024", "#ffa888"),
     loud: pair("#ff9a76", "#0e261c", "#fff3ea", "#0e261c", "#fff3ea"),
-    flip: pair("#23573e", "#ffe9dc", "#ff9a76", "#0e261c", "#0e261c"),
+    flip: pair("#1a4933", "#ffe9dc", "#ff9a76", "#0e261c", "#0e261c"),
   },
 };

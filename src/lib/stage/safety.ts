@@ -433,7 +433,8 @@ export interface DetectorResult {
  * Counts flashes over a grid of cells (relative luminance, and red measures). Each cell runs a
  * hysteresis extreme tracker; cells that complete a transition in the same direction within
  * AGGREGATE_S are summed over every FIELD × FIELD window (summed-area table); ≥ AREA of a window
- * registers one transition. Consecutive general transitions alternate (a flash = a pair).
+ * registers one transition, and each cell's change is counted in one of them only. Consecutive general
+ * transitions alternate (a flash = a pair).
  */
 export class FlashDetector {
   readonly cols: number;
@@ -461,6 +462,15 @@ export class FlashDetector {
   private primed = false;
   private lastDir: -1 | 0 | 1 = 0;
   private lastRedDir: -1 | 0 | 1 = 0;
+  /**
+   * When a transition of each direction was last counted. A cell stays "recent" for AGGREGATE_S so that
+   * changes a few frames apart add up, but it is counted once: a cut that lightens one place and darkens
+   * another used to be counted up, down, up, down… on every frame of that tenth of a second.
+   */
+  private upCounted = -Infinity;
+  private downCounted = -Infinity;
+  private redUpCounted = -Infinity;
+  private redDownCounted = -Infinity;
   private events: number[] = [];
   private redEvents: number[] = [];
 
@@ -640,9 +650,11 @@ export class FlashDetector {
 
     // area of simultaneous transitions per direction
     const recent = t - AGGREGATE_S - 1e-9;
-    for (let i = 0; i < n; i++) this.mark[i] = this.upAt[i] > recent && this.upAt[i] >= this.downAt[i] ? 1 : 0;
+    const upFrom = Math.max(recent, this.upCounted);
+    const downFrom = Math.max(recent, this.downCounted);
+    for (let i = 0; i < n; i++) this.mark[i] = this.upAt[i] > upFrom && this.upAt[i] >= this.downAt[i] ? 1 : 0;
     const upArea = this.maxWindowShare();
-    for (let i = 0; i < n; i++) this.mark[i] = this.downAt[i] > recent && this.downAt[i] > this.upAt[i] ? 1 : 0;
+    for (let i = 0; i < n; i++) this.mark[i] = this.downAt[i] > downFrom && this.downAt[i] > this.upAt[i] ? 1 : 0;
     const downArea = this.maxWindowShare();
     let general: -1 | 0 | 1 = 0;
     const upOk = upArea >= AREA && this.lastDir !== 1;
@@ -652,15 +664,19 @@ export class FlashDetector {
     else if (downOk) general = -1;
     if (general !== 0) {
       this.lastDir = general;
+      if (general === 1) this.upCounted = t;
+      else this.downCounted = t;
       this.events.push(t);
     }
 
     let redEvent = false;
     let redArea = 0;
     if (red) {
-      for (let i = 0; i < n; i++) this.mark[i] = this.redUpAt[i] > recent && this.redUpAt[i] >= this.redDownAt[i] ? 1 : 0;
+      const redUpFrom = Math.max(recent, this.redUpCounted);
+      const redDownFrom = Math.max(recent, this.redDownCounted);
+      for (let i = 0; i < n; i++) this.mark[i] = this.redUpAt[i] > redUpFrom && this.redUpAt[i] >= this.redDownAt[i] ? 1 : 0;
       const rUp = this.maxWindowShare();
-      for (let i = 0; i < n; i++) this.mark[i] = this.redDownAt[i] > recent && this.redDownAt[i] > this.redUpAt[i] ? 1 : 0;
+      for (let i = 0; i < n; i++) this.mark[i] = this.redDownAt[i] > redDownFrom && this.redDownAt[i] > this.redUpAt[i] ? 1 : 0;
       const rDown = this.maxWindowShare();
       redArea = Math.max(rUp, rDown);
       const upOkR = rUp >= AREA && this.lastRedDir !== 1;
@@ -668,6 +684,8 @@ export class FlashDetector {
       const dir: -1 | 0 | 1 = upOkR && downOkR ? (rUp >= rDown ? 1 : -1) : upOkR ? 1 : downOkR ? -1 : 0;
       if (dir !== 0) {
         this.lastRedDir = dir;
+        if (dir === 1) this.redUpCounted = t;
+        else this.redDownCounted = t;
         this.redEvents.push(t);
         redEvent = true;
       }

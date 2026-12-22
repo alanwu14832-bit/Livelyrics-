@@ -311,7 +311,8 @@ export function layFill(inp: PosterInput, f: Frame, items: Item[], field: Box): 
         let b: Box = { ...EMPTY_BOX };
         for (const g of marked) b = unionBox(b, glyphBox(g));
         const pad = gap * 0.5;
-        pieces.push(rect({ x: b.x - pad, y: b.y - pad, w: b.w + pad * 2, h: b.h + pad * 2 }, "accent"));
+        // (as high as the row: a capital stands higher than its em box)
+        pieces.push(rect({ x: b.x - pad, y: y - pad, w: b.w + pad * 2, h: h + pad * 2 }, "accent"));
         glyphs.push(...marked);
       } else if (marked.length) pieces.push(main(marked.map((g) => ({ ...g, plate: "accent" as PlateId })), "accent"));
       pieces.push(main(glyphs.sort((a, b) => a.order - b.order), "ink"));
@@ -391,19 +392,51 @@ function layStrip(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid {
 }
 const hasSmall = (inp: PosterInput) => !!inp.lt.dark?.some(Boolean);
 
-/** The line in two to four tilted labels, like stickers on a flight case. */
+/** How deep two turned boxes lie in each other (px; negative = apart), by the axes of both. */
+function overlap(a: Box & { turn: number }, b: Box & { turn: number }): number {
+  let least = Infinity;
+  for (const axis of [a.turn, a.turn + Math.PI / 2, b.turn, b.turn + Math.PI / 2]) {
+    const half = (q: typeof a) => Math.abs((q.w / 2) * Math.cos(q.turn - axis)) + Math.abs((q.h / 2) * Math.sin(q.turn - axis));
+    const dx = a.x + a.w / 2 - b.x - b.w / 2;
+    const dy = a.y + a.h / 2 - b.y - b.h / 2;
+    least = Math.min(least, half(a) + half(b) - Math.abs(dx * Math.cos(axis) + dy * Math.sin(axis)));
+  }
+  return least;
+}
+
+/** Letters fill this much of a label's height. */
+const LABEL_TEXT = 0.74;
+
+/** The line in tilted labels, like stickers on a flight case: two to four, more on a tall wall. */
 function layLabels(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid {
   const { look, system } = inp;
   const wide = field.w > f.W * 0.6;
-  const want = rowW(items) / (wide ? 5.2 : 3.7);
-  const n = clamp(Math.round(want), items.length > 3 ? 2 : 1, 4);
-  const rows = splitRows(inp.lt, items, Math.min(n, items.length))?.rows ?? [items];
+  const most = f.ref * (wide ? 0.44 : 0.4);
+  const padOf = (h: number) => Math.min(h * 0.18, f.ref * 0.05);
+  // how many: the words decide where they break; a label whose letters would have to be squeezed or pulled far costs
+  let best: { rows: Item[][]; heights: number[]; cost: number } | null = null;
+  for (let n = items.length > 3 ? 2 : 1; n <= Math.min(items.length, f.aspect < 1 ? 6 : 4); n++) {
+    const sp = splitRows(inp.lt, items, n);
+    if (!sp) break;
+    const rows = sp.rows.map((row) => levelled(row, system.fonts));
+    // a short label is taller than a long one; together they fill the field
+    const share = rows.map((row) => 1 / Math.sqrt(rowW(row)));
+    const all = share.reduce((a, b) => a + b, 0);
+    let pull = 0;
+    const heights = rows.map((row, k) => {
+      const h = Math.min((field.h * share[k]) / all, most);
+      const drawn = (field.w - padOf(h) * 2) / (rowW(row) * h * LABEL_TEXT);
+      pull = Math.max(pull, drawn < 1 ? -Math.log(drawn) : Math.log(Math.max(1, (drawn * 0.34) / 1)));
+      // never further from its shape than a filled row: such a label is made lower instead
+      return h * Math.min(1, drawn * STRETCH[1] * 0.94);
+    });
+    const cost = sp.cost + 2.6 * pull * pull + 0.35 * (n - clamp(rowW(items) / (wide ? 5.2 : 3.7), 1, 6)) ** 2;
+    if (!best || cost < best.cost) best = { rows, heights, cost };
+  }
+  if (!best) return { pieces: [], rows: null, recipe: "poster" };
+  const { rows, heights } = best;
   const p = look.pair;
-  // a short label is taller than a long one; together they fill the field
-  const share = rows.map((r) => 1 / Math.sqrt(rowW(r)));
-  const all = share.reduce((a, b) => a + b, 0);
-  const heights = share.map((x) => Math.min((field.h * x) / all, f.ref * (wide ? 0.44 : 0.4)));
-  // every label's letters are the ground's colour or the ink, whichever reads on it
+  // every label's letters are the ground's colour or the ink, whichever reads on it; a paper neither reads on is not used
   const knock = (c: string) => contrast(c, p.ground) >= contrast(c, p.ink);
   const papers: { plate: PlateId; cut: boolean; color: string }[] = [
     { plate: "ink", cut: true, color: p.ink },
@@ -411,41 +444,55 @@ function layLabels(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid 
     { plate: "spot", cut: knock(p.light), color: p.light },
   ];
   // (some sheets print the picture in the accent: then there are two papers, not three; and none is the ground's)
-  const plates = papers.filter((q, i) => contrast(q.color, p.ground) >= 1.35 && papers.findIndex((x) => x.color === q.color) === i);
+  const plates = papers.filter((q, k) => contrast(q.color, p.ground) >= 1.35 && contrast(q.color, q.cut ? p.ground : p.ink) >= 4.5 && papers.findIndex((x) => x.color === q.color) === k);
   const start = hash32(`label|${look.seed}`) % 2;
-  const pieces: Piece[] = [];
-  const total = heights.reduce((a, b) => a + b, 0) * 0.97;
-  let y = field.y + Math.max(0, (field.h - total) / 2);
-  let order = 0;
-  rows.forEach((given, r) => {
-    const row = levelled(given, system.fonts);
-    const chipH = heights[r];
-    const textH = chipH * 0.74;
-    const pad = Math.min(chipH * 0.18, f.ref * 0.05);
+  let y = field.y;
+  let before: (Box & { turn: number }) | null = null;
+  const set = rows.map((row, k) => {
+    const h = heights[k];
+    const textH = h * LABEL_TEXT;
+    const pad = padOf(h);
     const natural = rowW(row) * textH;
     const maxW = field.w - pad * 2;
     // short labels are pulled wider, long ones squeezed
-    const w = clamp(natural * 1.02, Math.min(maxW, field.w * 0.34), maxW);
+    const w = clamp(natural * 1.02, Math.min(maxW, field.w * 0.34, natural * 1.5), maxW);
     const chipW = w + pad * 2;
-    const free = field.w - chipW;
-    const x = field.x + free * [0, 0.55, 0.18, 0.8][(r + start) % 4] * (look.side === 1 ? 1 : 0.9);
-    const lean = (r % 2 === 0 ? -1 : 1) * (0.035 + 0.045 * mixUnit(`lean|${look.seed}|${r}`));
+    const x = field.x + (field.w - chipW) * [0, 0.55, 0.18, 0.8][(k + start) % 4] * (look.side === 1 ? 1 : 0.9);
+    const lean = (k % 2 === 0 ? -1 : 1) * (0.035 + 0.045 * mixUnit(`lean|${look.seed}|${k}`));
     // a long label leans less: its ends must not leave the field
-    const tilt = lean * clamp((f.ref * 0.9) / chipW, 0.3, 1);
-    const box: Box = { x, y, w: chipW, h: chipH };
-    const c = { x: x + chipW / 2, y: y + chipH / 2 };
-    const q = plates[(r + start) % plates.length];
-    const unit = w / rowW(row);
-    let gx = x + pad;
-    const glyphs = row.map((it, k) => {
+    const turn = lean * clamp((f.ref * 0.9) / chipW, 0.3, 1);
+    // laid over the one before like paper over paper, but never over its letters
+    for (let guard = 0; before && guard < 8; guard++) {
+      const deep = overlap(before, { x, y, w: chipW, h, turn });
+      if (deep <= textH * 0.03) break;
+      y += deep - textH * 0.02;
+    }
+    const out = { row, x, y, w: chipW, h, pad, textW: w, textH, turn };
+    before = { x: x + pad, y: y + (h - textH) / 2, w, h: textH, turn };
+    y += h * 0.97;
+    return out;
+  });
+  // the leaning ends took room: the whole group is set a little smaller, and stands in the middle of its field
+  const total = set[set.length - 1].y + set[set.length - 1].h - field.y;
+  const k = Math.min(1, field.h / total);
+  const down = Math.max(0, (field.h - total * k) / 2);
+  const side = look.side === 1 ? 1 : look.side === -1 ? 0 : 0.5;
+  let order = 0;
+  const pieces: Piece[] = [];
+  set.forEach((q, r) => {
+    const box: Box = { x: field.x + (q.x - field.x) * k + field.w * (1 - k) * side, y: field.y + down + (q.y - field.y) * k, w: q.w * k, h: q.h * k };
+    const c = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+    const paper = plates[(r + start) % plates.length];
+    const unit = (q.textW * k) / rowW(q.row);
+    let gx = box.x + q.pad * k;
+    const glyphs = q.row.map((it, n) => {
       const gw = it.w * unit;
-      const g = glyph(it, "ink", gx, y + (chipH - textH) / 2, textH, gw, system.weight, order++);
-      gx += gw + gapAfter(it, row[k + 1]) * unit;
-      return turned(g, c, tilt);
+      const g = glyph(it, "ink", gx, box.y + ((q.h - q.textH) * k) / 2, q.textH * k, gw, system.weight, order++);
+      gx += gw + gapAfter(it, q.row[n + 1]) * unit;
+      return turned(g, c, q.turn);
     });
     const delay = r * 0.09;
-    pieces.push(rect(box, q.plate, { tilt, delay }), main(glyphs, "ink", { delay, ...(q.cut ? { knockout: true } : {}) }));
-    y += chipH * 0.97;
+    pieces.push(rect(box, paper.plate, { tilt: q.turn, delay }), main(glyphs, "ink", { delay, ...(paper.cut ? { knockout: true } : {}) }));
   });
   return { pieces, rows: null, recipe: "poster" };
 }
@@ -499,13 +546,17 @@ function layColumns(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid
   }
   const lead = 1.32;
   const step = 1.06;
+  // (a character takes one cell; a Latin word of more than two letters lies on its side, as long as it is)
+  const lies = (it: Item) => it.font === "latin" && [...it.ch].length > 2;
+  const cells = (it: Item) => (lies(it) ? (it.w * it.vis) / step + 0.2 : 1);
+  const long = (col: Item[]) => col.reduce((a, it) => a + cells(it), 0);
   let cols: Item[][] = [items];
   let size = 0;
   let best = -Infinity;
   for (let n = 1; n <= 5; n++) {
     const sp = splitRows(lt, items, n, 1.2);
     if (!sp) break;
-    const m = Math.max(...sp.rows.map((r) => r.length));
+    const m = Math.max(...sp.rows.map(long));
     const fit = Math.min(field.h / (m * step), field.w / (1 + (n - 1) * lead), f.ref * (look.side === 0 ? 0.3 : 0.24));
     const score = 2.6 * Math.log(fit) - sp.cost * 0.7;
     if (score > best) {
@@ -519,8 +570,15 @@ function layColumns(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid
   const pieces = cols.map((col, c) => {
     const x = right - size / 2 - c * size * lead;
     // the second column starts lower: the eye finds the first
-    const drop = Math.min(c % 2 === 1 ? size * 0.9 : 0, Math.max(0, field.h - col.length * size * step));
-    const glyphs = col.map((it, k): GlyphBox => ({ ch: it.ch, font: it.font, weight: system.weight, size: size * 0.98, x, y: field.y + drop + (k + 0.5) * size * step, w: size, h: size * step, rotate: 0, plate: "ink", order: order++, unit: it.unit, t0: it.t0, tracking: 0 }));
+    const drop = Math.min(c % 2 === 1 ? size * 0.9 : 0, Math.max(0, field.h - long(col) * size * step));
+    let y = field.y + drop;
+    const glyphs = col.map((it): GlyphBox => {
+      const run = cells(it) * size * step;
+      const base = { ch: it.ch, font: it.font, weight: system.weight, size: size * 0.98, y: y + run / 2, plate: "ink" as PlateId, order: order++, unit: it.unit, t0: it.t0, tracking: 0 };
+      y += run;
+      // (lying, its capitals' middle is to the right of its em box's)
+      return lies(it) ? { ...base, x: x - it.up * size, w: it.w * it.vis * size * 0.98, h: size, rotate: Math.PI / 2 } : { ...base, x, w: size, h: size * step, rotate: 0 };
+    });
     return main(glyphs, "ink", { vertical: true, delay: c * 0.12 });
   });
   return { pieces, rows: null, recipe: "vertical-column" };
@@ -551,6 +609,8 @@ function layGiant(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid {
   const edge = look.side < 0 ? cx - size * 0.475 : cx + size * 0.475;
   const small: Box = look.side < 0 ? { x: field.x, y: field.y, w: Math.max(f.W * 0.2, edge - field.x - f.ref * 0.02), h: field.h } : { x: Math.max(edge + f.ref * 0.02, field.x), y: field.y, w: 0, h: field.h };
   if (look.side > 0) small.w = f.safe.x + f.safe.w - small.x;
+  // margins so wide that no room is left beside it: the words take the field instead
+  if (small.w < f.ref * 0.42 || (look.side < 0 && edge - field.x < f.ref * 0.42)) return layFill(inp, f, items, field);
   // set plainly: rows of the same size, flush with the frame
   const { rows, size: h } = plainRows(inp, items, small.w, small.h * 0.9, f.ref * 0.19, 1.16);
   const total = rows.length * h * 1.16;
@@ -580,6 +640,8 @@ function translationRow(inp: PosterInput, f: Frame, x: number, y: number, w: num
   const em = inp.measure(text, font, weight);
   const s = Math.min(size, w / Math.max(0.1, em));
   if (s < f.minRead * 0.6) return null;
+  // it starts under the words, or as far to the left as its length asks
+  x = clamp(x, f.safe.x, Math.max(f.safe.x, f.safe.x + f.safe.w - em * s));
   const g: GlyphBox = { ch: text, font, weight, size: s, x: x + (em * s) / 2, y: y + s / 2, w: em * s, h: s, rotate: 0, plate: "ink", order: 800, unit: -1, t0: 0, tracking: 0 };
   return { role: "translation", glyphs: [g], plate: "ink", alpha: 1, delay: 0.12, vertical: false, readable: true };
 }
@@ -732,7 +794,6 @@ export function posterKey(inp: Omit<PosterInput, "measure">): string {
 
 // ---------------------------------------------------------------- the rows' movement
 
-const outExpo = (x: number) => (x >= 1 ? 1 : x <= 0 ? 0 : 1 - Math.pow(2, -10 * x));
 const TAU = Math.PI * 2;
 
 export interface PosterWarp {
@@ -767,16 +828,17 @@ export function posterEdges(comp: Composition, c: { since: number; t: number; be
   const height = base.map((e, i) => (i ? e - base[i - 1] : 0)).slice(1);
   let shown = height;
   if (m.move === "beat" && n >= 2) {
-    // the first beat of a bar gives the rows new shares; the change is over in a fifth of a second. Never
-    // within a second of the line's own coming or going: the wall would change too often for the flash rules
+    // the first beat of a bar gives the rows new shares, at once: letters that grew over a few frames passed
+    // over every spot several times, which is a flicker to the flash rules. Never within a second of the
+    // line's own coming or going, for the same reason
     // (a song without a beat grid: a plain clock of its own, counted from the line's start)
     const beat = c.beat.known ? (c.beatSeconds ?? 0.5) : 0.55;
     const [index, phase] = c.beat.known ? [c.beat.index, c.beat.phase] : [Math.floor(c.since / beat), (c.since / beat) % 1];
     const every = Math.max(4, 4 * Math.ceil(1.05 / (4 * beat)));
     const hit = Math.floor(index / every) * every;
     const ago = (index - hit + phase) * beat;
-    const share = (k: number): number[] => {
-      for (let b = hit - k * every, a = ago + k * every * beat; a <= c.since - 1.05; b -= every, a += every * beat) {
+    const share = (): number[] => {
+      for (let b = hit, a = ago; a <= c.since - 1.05; b -= every, a += every * beat) {
         if ((c.left ?? Infinity) + a < 1.05) continue;
         // one row after the other is the loud one
         const loud = (Math.round(b / every) + (hash32(`row|${m.look.seed}`) % n) + 4096 * n) % n;
@@ -786,10 +848,7 @@ export function posterEdges(comp: Composition, c: { since: number; t: number; be
       }
       return height;
     };
-    const now = share(0);
-    const was = share(1);
-    const p = outExpo(ago / 0.24);
-    shown = height.map((_, i) => was[i] + (now[i] - was[i]) * p);
+    shown = share();
   }
   const out = [top];
   for (let i = 0; i < n; i++) out.push(out[i] + shown[i]);
