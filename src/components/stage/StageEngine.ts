@@ -33,6 +33,7 @@ import { activeProgram, programCode } from "@/lib/stage/program/model";
 import { monumentKey, storedMonument } from "@/lib/stage/monument/spec";
 import { sculptureKey, storedSculpture } from "@/lib/stage/sculpture/stored";
 import { programFrame, programLookKey } from "@/lib/stage/program/runtime";
+import { posterProject, posterViewOf } from "@/lib/poster/view";
 import type { ProgramDraw } from "@/lib/stage/gl/renderer";
 import type { Asset, LyricStyleId, Project, ProjectOutput, SceneId } from "@/lib/types";
 import { LyricLayer } from "./lyrics/LyricLayer";
@@ -284,7 +285,9 @@ export class StageEngine {
   // -------------------------------------------------------------------------
   // inputs
 
-  setProject(project: Project | null) {
+  setProject(given: Project | null) {
+    // 音樂祭看板: the stage draws the poster over the design (the stored plan never changes)
+    const project = posterProject(given);
     const previousId = this.project?.id ?? null;
     this.project = project;
     if (!project) return;
@@ -575,7 +578,8 @@ export class StageEngine {
     const planScenes = (project?.plan?.sections ?? []).map((s) => s.scene);
     const program = activeProgram(project?.plan);
     const code = program ? programCode(program) : null;
-    const key = `${planScenes.join(",")}|${hasTypeSystem(project?.plan) ? "type" : ""}|${code?.key ?? ""}|${sculptureKey(program?.sculpture)}|${monumentKey(program?.monument)}`;
+    const poster = posterViewOf(project?.plan);
+    const key = `${planScenes.join(",")}|${hasTypeSystem(project?.plan) ? "type" : ""}|${code?.key ?? ""}|${sculptureKey(program?.sculpture)}|${monumentKey(program?.monument)}|${poster ? `${poster.poster.style}/${poster.poster.subject}` : ""}`;
     if (key === this.prewarmKey) return;
     this.prewarmKey = key;
     if (hasTypeSystem(project?.plan)) this.renderer.prewarmType();
@@ -587,6 +591,7 @@ export class StageEngine {
     // LED 安全模式 is on by default: its passes go first (a safe frame needs them)
     this.renderer.prewarmSafety();
     if (finishEnabled(project?.output)) this.renderer.prewarmFinish();
+    this.renderer.prewarmPoster(poster ? { style: poster.poster.style, subject: poster.subject } : null);
   }
 
   private adapt(now: number, dt: number) {
@@ -751,7 +756,7 @@ export class StageEngine {
   }
 
   /** 專屬畫面: this frame's program values (null = the built-in scene). */
-  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame): ProgramDraw | null {
+  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, lineIndex: number | null = null): ProgramDraw | null {
     if (!activeProgram(project.plan)) return null;
     const draw = programFrame({
       project,
@@ -764,7 +769,12 @@ export class StageEngine {
       typeAmt: this.typeMode ? this.lyricAmt : 0,
       disabled: this.programOffKeys,
       color: (hex) => this.color(hex),
+      lineIndex,
     });
+    if (draw?.poster) {
+      if (this.opts.hideModel) draw.poster = { ...draw.poster, subject: null, glyph: "" };
+      else if (!draw.poster.subject) draw.poster.glyphImage = this.type.glyphImage(project, draw.poster.glyph);
+    }
     return draw && this.opts.hideModel ? { ...draw, sculpture: null, monument: null } : draw;
   }
 
@@ -774,6 +784,12 @@ export class StageEngine {
     const program = activeProgram(project.plan);
     if (!program || !r) {
       this.setProgramStatus(null);
+      return;
+    }
+    // 音樂祭看板: one small pass of the renderer's own, never traded for a built-in scene
+    if (posterViewOf(project.plan)) {
+      const style = pd?.poster?.style;
+      this.setProgramStatus({ state: style ? r.posterState(style) : "override", title: program.title });
       return;
     }
     const code = programCode(program);
@@ -919,7 +935,7 @@ export class StageEngine {
     if (dt === 0) this.masterIntensity = targetIntensity;
 
     // 專屬畫面: the song's program for this frame (null = the section's built-in scene)
-    const pd = this.renderer && !this.renderer.lost ? this.programDraw(project, look, t, audio) : null;
+    const pd = this.renderer && !this.renderer.lost ? this.programDraw(project, look, t, audio, state.lineIndex ?? null) : null;
     // round 12: in track playback the section transition follows the song clock (a seek into the
     // first second of a section, a frame capture and the export show the same moment of it); a
     // stage that opens inside the window gets the previous section as its outgoing slot

@@ -86,6 +86,7 @@ export class TypePainter {
   /** Fonts changed (loaded, another system): every sprite and measurement is stale. */
   invalidate() {
     this.sprites.clear();
+    this.thick.clear();
     this.spritePixels = 0;
     this.measured.clear();
     this.centers.clear();
@@ -136,7 +137,8 @@ export class TypePainter {
 
   private sprite(g: GlyphBox, px: number, kind: "plate" | "halo", color: string, soft = 0): Sprite {
     const b = bucket(px);
-    const key = `${kind}|${g.font}|${g.weight}|${b}|${g.font === "latin" ? Math.round((g.tracking / Math.max(1, g.size)) * 1000) : 0}|${color}|${soft}|${g.ch}`;
+    const sx = g.sx ?? 1;
+    const key = `${kind}|${g.font}|${g.weight}|${b}|${g.font === "latin" ? Math.round((g.tracking / Math.max(1, g.size)) * 1000) : 0}|${color}|${soft}|${sx === 1 ? "" : sx.toFixed(3)}|${g.ch}`;
     const hit = this.sprites.get(key);
     if (hit) {
       hit.used = this.tick;
@@ -149,7 +151,7 @@ export class TypePainter {
     // an echo's softness (round 22): a blur that grows with how far back the copy is
     const blur = soft > 0 ? Math.min(32, b * (0.012 + 0.01 * soft)) : 0;
     // sideways runs are drawn unrotated (the transform turns them): the cell is along the text
-    const pad = Math.ceil(b * 0.34 + halo * 2.2 + blur * 2.5);
+    const pad = Math.ceil(b * 0.34 * Math.max(1, sx) + halo * 2.2 + blur * 2.5);
     const w = cellW + pad * 2;
     const h = Math.max(cellH, b) + pad * 2;
     const canvas = makeCanvas(w, h);
@@ -180,7 +182,12 @@ export class TypePainter {
       ctx.fillText(g.ch, cx - 100000, baseline);
     } else {
       ctx.fillStyle = color;
-      ctx.fillText(g.ch, cx, baseline);
+      // 音樂祭看板: a letter pulled wider or narrower is drawn so, not scaled afterwards
+      if (sx !== 1) {
+        ctx.translate(cx, baseline);
+        ctx.scale(sx, 1);
+        ctx.fillText(g.ch, 0, 0);
+      } else ctx.fillText(g.ch, cx, baseline);
     }
     const s: Sprite = { canvas, cx: w / 2, cy, cw: cellW, ch: Math.max(cellH, b), pixels: canvas.width * canvas.height, used: this.tick };
     this.sprites.set(key, s);
@@ -212,6 +219,10 @@ export class TypePainter {
     for (const it of items) {
       if (it.alpha <= 0.002) continue;
       const pieces = it.comp.pieces;
+      if (it.comp.poster) {
+        this.paintPoster(it, scale, (plate) => (plates ? PLATE_COLOR[plate] : colorOf(plate)));
+        continue;
+      }
       // halos under the readable text, then the plates
       ctx.globalCompositeOperation = plates ? "lighter" : "source-over";
       for (const p of pieces) if (this.wantsHalo(p)) this.drawPiece(it, p, scale, "halo", "#000", plates);
@@ -236,6 +247,77 @@ export class TypePainter {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
+  }
+
+  /**
+   * 音樂祭看板: the pieces lie over each other like paper (a later label covers an earlier one), so each
+   * replaces the plates under it instead of adding to them; no halo.
+   */
+  private paintPoster(it: PaintItem, scale: number, colorOf: (plate: PlateId) => string) {
+    const ctx = this.ctx;
+    for (const p of it.comp.pieces) {
+      if (it.clock.since < p.delay || (it.clock.exit ?? 0) > 0) continue;
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = Math.min(1, it.alpha * p.alpha);
+      if (p.rect) {
+        const r = p.rect;
+        ctx.setTransform(scale, 0, 0, scale, (r.x + r.w / 2) * scale, (r.y + r.h / 2) * scale);
+        if (p.tilt) ctx.rotate(p.tilt);
+        ctx.fillStyle = colorOf(p.plate);
+        ctx.fillRect(-r.w / 2, -r.h / 2, r.w, r.h);
+      }
+      if (!p.glyphs.length) continue;
+      if (p.extrude) for (const g of p.glyphs) this.drawThickness(g, p.extrude, scale, colorOf("accent"));
+      if (p.knockout) ctx.globalCompositeOperation = "destination-out";
+      for (const g of p.glyphs) {
+        const px = g.size * scale;
+        const s = this.sprite(g, px, "plate", p.knockout ? "#000" : colorOf(g.plate));
+        const f = px / bucket(px);
+        const c = Math.cos(g.rotate) * f;
+        const n = Math.sin(g.rotate) * f;
+        ctx.setTransform(c, n, -n, c, g.x * scale, g.y * scale);
+        ctx.drawImage(s.canvas, -s.cx, -s.cy);
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  private thick = new Map<string, HTMLCanvasElement>();
+
+  /** 音樂祭看板 (秀場): a letter's thickness, one sprite of its shape dragged down and across. */
+  private drawThickness(g: GlyphBox, by: { x: number; y: number }, scale: number, color: string) {
+    const px = g.size * scale;
+    const s = this.sprite(g, px, "plate", color);
+    const f = px / bucket(px);
+    const dx = (by.x * scale) / f;
+    const dy = (by.y * scale) / f;
+    const key = `${g.font}|${g.weight}|${g.ch}|${(g.sx ?? 1).toFixed(3)}|${s.canvas.width}x${s.canvas.height}|${color}|${dx.toFixed(1)},${dy.toFixed(1)}`;
+    let t = this.thick.get(key);
+    if (!t) {
+      if (this.thick.size > 60) this.thick.clear();
+      t = makeCanvas(s.canvas.width + Math.ceil(dx), s.canvas.height + Math.ceil(dy));
+      const c = t.getContext("2d")!;
+      const n = Math.max(2, Math.ceil(Math.hypot(dx, dy) / 1.5));
+      for (let k = 0; k <= n; k++) c.drawImage(s.canvas, (dx * k) / n, (dy * k) / n);
+      this.thick.set(key, t);
+    }
+    this.ctx.setTransform(f, 0, 0, f, g.x * scale, g.y * scale);
+    this.ctx.drawImage(t, -s.cx, -s.cy);
+  }
+
+  /** 音樂祭看板: one character, as large as `size` px allows, in the middle of a square. */
+  glyphPicture(ch: string, weight: number, size: number): HTMLCanvasElement {
+    const c = makeCanvas(size, size);
+    const ctx = c.getContext("2d")!;
+    const role: FontRole = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(ch) ? "cjk" : "latin";
+    const px = role === "cjk" ? size * 0.98 : size * 1.05;
+    ctx.font = this.font(role, weight, px);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#fff";
+    ctx.fillText(role === "latin" ? ch.toLocaleUpperCase() : ch, size / 2, size / 2 + this.center(weight) * px * (role === "cjk" ? 0.96 : 1));
+    return c;
   }
 
   private wantsHalo(p: Piece): boolean {

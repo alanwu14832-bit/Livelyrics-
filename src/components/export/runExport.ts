@@ -83,7 +83,7 @@ export async function runLoopExport(job: LoopJob): Promise<ExportResult> {
   const fps = fpsOf(rate);
   const total = Math.max(2, Math.round(job.seconds * fps));
   job.onProgress({ phase: "prepare", frame: 0, total, fps: 0, eta: null, t: 0 });
-  const stage = new OfflineStage(project);
+  const stage = new OfflineStage(project, { design: true });
   let writer: ClipWriter | null = null;
   let made: string | null = null;
   try {

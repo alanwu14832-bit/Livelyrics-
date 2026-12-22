@@ -65,6 +65,14 @@ export const TYPE_UNIFORMS = [
   "uTransitionP",
   "uMaterial",
   "uMaterialK",
+  "uFlat",
+  "uDots",
+  "uWarpN",
+  "uWarpBase[0]",
+  "uWarpShown[0]",
+  "uWarpOpen[0]",
+  "uWarpBox",
+  "uWarpWave",
 ] as const;
 
 export const TYPE_FRAGMENT = /* glsl */ `
@@ -104,6 +112,14 @@ uniform float uTransition;    // round 12: the section transition the words ente
 uniform float uTransitionP;   // …and its progress 0–1
 uniform sampler2D uMaterial;  // 字卡質感: the title card's lettering as a material (frame uv, y up)
 uniform float uMaterialK;     // 0 = no material
+uniform float uFlat;          // 音樂祭看板 (round 43): printed type — the three plates as flat inks, nothing around them
+uniform float uDots;          // …shown by the lamps of a board this far apart (px; 0 = printed)
+uniform float uWarpN;         // …rows whose edges move (0 = none)
+uniform float uWarpBase[6];   // where the edges are painted (uv, y up, top edge first)
+uniform float uWarpShown[6];  // …and where they are shown
+uniform float uWarpOpen[6];   // …and how far row i (1 = the first) is uncovered from the left (uv x)
+uniform vec2 uWarpBox;        // the block's sides (uv x)
+uniform vec3 uWarpWave;       // the inner edges' wave: height (uv), waves across the block, phase (mirror: type/poster.ts waveAt)
 
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float vnoise(vec2 p) {
@@ -129,7 +145,30 @@ vec3 softenC(vec3 x, float s) {
   return mix(x, rolled, step(vec3(k), x));
 }
 
-vec4 plates(vec2 uv) { return TEX(uType, clamp(uv, 0.0, 1.0)); }
+// a point of the shown rows, back on the painted ones (x < -1: nothing is painted there yet)
+vec2 rowWarp(vec2 uv) {
+  float s0 = uWarpShown[0];
+  float b0 = uWarpBase[0];
+  if (uv.y > s0) return uv.x > uWarpOpen[1] ? vec2(-2.0) : uv;
+  float x = (uv.x - uWarpBox.x) / max(uWarpBox.y - uWarpBox.x, 0.001);
+  for (int i = 1; i < 6; i++) {
+    if (float(i) > uWarpN + 0.5) break;
+    float s = uWarpShown[i];
+    float b = uWarpBase[i];
+    if (float(i) < uWarpN - 0.5) s += uWarpWave.x * sin(6.28318531 * (uWarpWave.y * x + uWarpWave.z + float(i) * 0.37));
+    if (uv.y >= s) return uv.x > uWarpOpen[i] ? vec2(-2.0) : vec2(uv.x, mix(b0, b, (s0 - uv.y) / max(s0 - s, 0.00001)));
+    s0 = s;
+    b0 = b;
+  }
+  return uv;
+}
+vec4 plates(vec2 uv) {
+  if (uWarpN > 0.5) {
+    uv = rowWarp(uv);
+    if (uv.x < -1.0) return vec4(0.0);
+  }
+  return TEX(uType, clamp(uv, 0.0, 1.0));
+}
 ${LEGIBILITY_GLSL}
 ${WIPE_GLSL}
 
@@ -178,8 +217,56 @@ vec3 materialInk(vec3 ink, vec3 floorC, vec3 m, float k, bool light, float soft,
   return legToSrgb(o);
 }
 
+// 音樂祭看板: the plates as flat inks. A board shows them by its lamps: each takes the ink under its
+// middle, and shines as far as the ink covers it.
+vec4 flatPlates(vec2 fc) {
+  if (uDots < 1.0) return plates(fc / uRes);
+  vec2 mid = (floor(fc / uDots) + 0.5) * uDots;
+  float o = uDots * 0.27;
+  vec4 t = plates(mid / uRes) * 2.0 + plates((mid + vec2(o, o)) / uRes) + plates((mid - vec2(o, o)) / uRes) + plates((mid + vec2(o, -o)) / uRes) + plates((mid + vec2(-o, o)) / uRes);
+  t /= 6.0;
+  float k = t.r + t.g + t.b;
+  float r = 0.47 * sqrt(smoothstep(0.18, 0.72, k));
+  float w = clamp(0.8 / uDots, 0.02, 0.4);
+  float lamp = (1.0 - smoothstep(r - w, r + w, length(fc - mid) / uDots)) * step(0.05, r);
+  return t / max(k, 0.001) * lamp;
+}
+void flatType(vec2 fc) {
+  vec2 uv = fc / uRes;
+  vec4 T = flatPlates(fc) * clamp(uAlpha, 0.0, 1.0);
+  float k = min(1.0, T.r + T.g + T.b);
+  vec3 inks = uInk * T.r + uAccent * T.g + uSpot * T.b;
+  if (uLayer > 0.5) {
+    vec3 c = softenC(inks / max(k, 0.0001), uSoften) * uGain * k;
+    FRAG = vec4(clamp(c, 0.0, 1.0), k);
+    return;
+  }
+  vec3 col = TEX(uScene, uv).rgb;
+  // the legibility guarantee, printed: where what lies under the words is too near the ink, the letters
+  // get an edge of the plain ground
+  if (uDots < 1.0 && uv.x >= uTypeArea.x && uv.y >= uTypeArea.y && uv.x <= uTypeArea.z && uv.y <= uTypeArea.w) {
+    float a = legInkOut(col, uSoften, uGain);
+    float b = legInkOut(uInk, uSoften, uGain);
+    if ((max(a, b) + 0.05) / (min(a, b) + 0.05) < uTarget) {
+      float r = 0.011 * min(uRes.x, uRes.y);
+      float m = 0.0;
+      for (int i = 0; i < 8; i++) {
+        float an = float(i) * 0.78539816;
+        vec4 q = plates((fc + vec2(cos(an), sin(an)) * r) / uRes);
+        m = max(m, q.r);
+      }
+      col = mix(col, uFill, smoothstep(0.3, 0.6, m) * clamp(uAlpha, 0.0, 1.0));
+    }
+  }
+  FRAG = vec4(clamp(col * (1.0 - k) + inks, 0.0, 1.0), 1.0);
+}
+
 void main() {
   vec2 fc = gl_FragCoord.xy;
+  if (uFlat > 0.5) {
+    flatType(fc);
+    return;
+  }
   vec2 uv = fc / uRes;
   vec2 px = 1.0 / uRes;
   float s = max(uPx, 0.05);

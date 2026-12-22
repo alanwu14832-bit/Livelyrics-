@@ -130,6 +130,7 @@ void main() {
   fs: `${io(gl2).fs}${LIGHT}
 uniform float uMirror;
 uniform float uFade;
+uniform float uPrint;
 VARY vec3 vP;
 VARY vec3 vN;
 VARY vec3 vR;
@@ -209,6 +210,16 @@ void main() {
   float sh = uMirror > 0.5 ? 0.8 : shadowOf(uKeyMap, uKeyLight * vec4(at, 1.0), 0.012, 0.0022, turn);
   float sky = uMirror > 0.5 ? 0.8 : shadowOf(uTopMap, uTopLight * vec4(at, 1.0), 0.06, 0.004, turn);
   float open = ao * mix(0.45, 1.0, sky);
+  if (uPrint > 0.5) {
+    // 音樂祭看板 (round 43): what a printer's screen needs — the light on it, how light its paint is, its cover
+    float half1 = pow(clamp(dot(n, uKeyDir) * 0.5 + 0.5, 0.0, 1.0), 1.3);
+    float tone = half1 * mix(0.45, 1.0, sh) * mix(0.55, 1.0, ao);
+    tone += 0.25 * pow(1.0 - max(dot(n, v), 0.0), 3.0) * max(dot(n, uRimDir), 0.0);
+    if (vFeel.y > 0.05) tone = max(tone, 0.9);
+    float paint = sqrt(clamp(dot(base, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0));
+    FRAG = vec4(clamp(tone, 0.0, 1.0), paint, 0.0, 1.0);
+    return;
+  }
   float nl = dot(n, uKeyDir);
   float wrap = kind < 1.5 || thru > 0.0 ? 0.22 : 0.08;
   vec3 dif = uKeyCol * max((nl + wrap) / (1.0 + wrap), 0.0) * mix(sh, 1.0, 0.06);
@@ -247,7 +258,7 @@ void main() {
 export const SCULPTURE_UNIFORMS = [
   "uView", "uNode", "uMirror", "uRipple", "uFade", "uBase[0]", "uTip[0]", "uFeel[0]",
   "uKeyMap", "uTopMap", "uKeyLight", "uTopLight", "uKeyDir", "uRimDir", "uKeyCol", "uRimCol", "uFillCol", "uBgLin",
-  "uEye", "uLampA", "uLampB", "uLampColA", "uLampColB", "uGlowK", "uSize", "uAmt",
+  "uEye", "uLampA", "uLampB", "uLampColA", "uLampColB", "uGlowK", "uSize", "uAmt", "uPrint",
 ] as const;
 
 /** The floor under the model: its shadow, the lamps' pool of light, and (over a mirrored model) the sheen that hides it with distance. */

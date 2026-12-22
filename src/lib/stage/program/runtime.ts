@@ -9,6 +9,8 @@ import { RELATION_CODE, SECTION_KIND_CODE } from "./contract";
 import { storedMonument } from "../monument/spec";
 import { monumentPose, monumentSeed, type MonumentPose } from "../monument/state";
 import { storedSculpture } from "../sculpture/stored";
+import { posterFrame } from "../../poster/frame";
+import { posterViewOf } from "../../poster/view";
 import { activeProgram, canvasZone, planSection, programCode } from "./model";
 
 export interface ProgramFrameInput {
@@ -24,6 +26,8 @@ export interface ProgramFrameInput {
   /** the lyric's bounds (fractions of the canvas, x0, y0, x1, y1; y down) or null */
   typeBox: [number, number, number, number] | null;
   typeAmt: number;
+  /** 音樂祭看板: the line on the wall (null between lines) */
+  lineIndex?: number | null;
   /** program keys this stage switched off (compile failure, over budget) */
   disabled?: ReadonlySet<string>;
   color?: (hex: string) => RGB;
@@ -82,7 +86,15 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
     turn: s.mode === 3 ? 1 : 0,
     sculpture: storedSculpture(program.sculpture),
     monument: monumentOf(f, program, plan),
+    poster: posterOf(f, plan),
   };
+}
+
+/** 音樂祭看板 (round 43): the sheet under the words (null = the song has no poster). */
+function posterOf(f: ProgramFrameInput, plan: NonNullable<Project["plan"]>): ProgramDraw["poster"] {
+  const view = posterViewOf(plan);
+  if (!view) return null;
+  return posterFrame({ view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, t: f.t, beat: clamp01(f.beat), beatIndex: f.beatIndex, master: f.master, words: f.typeAmt, color: f.color });
 }
 
 /** 雕塑畫面 (round 42): the piece and where the song has it now (null = the program's own picture). */

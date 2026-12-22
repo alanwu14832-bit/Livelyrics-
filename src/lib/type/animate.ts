@@ -324,6 +324,8 @@ export function glyphFrame(comp: Composition, piece: Piece, g: GlyphBox, i: numb
 
 /** The type pass amounts one composition asks for (the layer takes the max over what is on screen). */
 export function compositionUniforms(comp: Composition, c: TypeClock, texture: number, overprint: boolean): TypeUniforms {
+  // 音樂祭看板: flat inks, no treatment
+  if (comp.poster) return { ...ZERO_UNIFORMS };
   const tex = clamp01(texture);
   const enter = clamp01(c.since / Math.max(0.05, comp.enterDur));
   const x = clamp01(c.exit ?? 0);

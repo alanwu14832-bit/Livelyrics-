@@ -23,6 +23,7 @@ import { titleLayoutKey } from "@/lib/title-material";
 import { compositionUniforms, mergeUniforms, type TypeClock } from "@/lib/type/animate";
 import { ORNAMENT_CHARS } from "@/lib/type/compose";
 import { EMPTY_BOX, pieceBox, unionBox, type Box, type CanvasSpec, type Composition } from "@/lib/type/model";
+import { posterEdges } from "@/lib/type/poster";
 import { composeProjectLine } from "@/lib/type/prepare";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
 import { SEAL_COLOR } from "@/lib/type/vocab";
@@ -101,6 +102,18 @@ export function entranceDelay(incoming: Composition, leaving: Composition, exitE
   if (!boundsOverlap(incoming, leaving)) return 0;
   const left = leaving.exitDur - exitElapsed;
   return left > 0.08 ? Math.min(0.6, left) : 0;
+}
+
+/** Seconds until the next timed line starts (Infinity after the last, or when lines are cued by hand). */
+function untilNext(lines: readonly { start: number | null; text?: string }[], index: number, t: number): number {
+  for (let i = Math.max(0, index + 1); i < lines.length; i++) if (lines[i].start != null && lines[i].text?.trim()) return Math.max(0, (lines[i].start as number) - t);
+  return Infinity;
+}
+
+/** One beat of the song in seconds (half a second without a grid). */
+function beatLength(analysis: AudioAnalysis | null): number {
+  const bpm = analysis?.bpm;
+  return typeof bpm === "number" && bpm > 30 && bpm < 300 ? 60 / bpm : 0.5;
 }
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : Number.isFinite(x) ? x : 0);
@@ -341,10 +354,32 @@ export class TypeLayer {
     this.charsKey = key;
     const token = ++this.fontToken;
     const weights = [...new Set([sys.weight, Math.max(500, sys.weight - 100), Math.max(500, sys.weight - 200), 700])];
+    this.facesReady = false;
     void loadFaces(this.families, weights, text).then(() => {
-      if (token === this.fontToken) this.invalidate();
+      if (token !== this.fontToken) return;
+      this.facesReady = true;
+      this.invalidate();
     });
   }
+
+  private glyphs = new Map<string, HTMLCanvasElement>();
+
+  /** 音樂祭看板: the song's giant character as a picture for the poster pass (null until its face is loaded, or without one). */
+  glyphImage(project: Project, ch: string): { source: HTMLCanvasElement; key: string } | null {
+    if (!ch || !project.plan?.typeSystem) return null;
+    this.syncFonts(project);
+    if (!this.facesReady) return null;
+    const sys = resolveSystem(project.plan.typeSystem);
+    const key = `${ch}|${sys.weight}|${this.familiesKey}`;
+    let c = this.glyphs.get(key);
+    if (!c) {
+      if (this.glyphs.size > 4) this.glyphs.clear();
+      this.glyphs.set(key, (c = this.painter.glyphPicture(ch, sys.weight, 1024)));
+    }
+    return { source: c, key };
+  }
+  /** the current families' faces are loaded for this song's characters */
+  private facesReady = false;
 
   /** Wait (bounded) for the faces of this project: the export calls it before its first frame. */
   async prepare(project: Project): Promise<boolean> {
@@ -358,6 +393,7 @@ export class TypeLayer {
     chars.delete(" ");
     const ok = await loadFaces(this.families, [...new Set([sys.weight, Math.max(500, sys.weight - 100), Math.max(500, sys.weight - 200), 700])], [...chars].join(""), 20000);
     this.fontToken++;
+    this.facesReady = true;
     this.invalidate();
     return ok;
   }
@@ -585,6 +621,24 @@ export class TypeLayer {
     this.staticKey = staticKey;
     const u = mergeUniforms(uniforms);
     const rgb = (hex: string): RGB => parseHex(hex);
+    // 音樂祭看板: the sheet's own inks, its rows' edges as they are now, the board's pitch in these pixels
+    const sheet = this.current?.comp.poster ?? items[items.length - 1].comp.poster ?? null;
+    const edges = sheet && this.current ? posterEdges(this.current.comp, { ...clockOf(this.current, false), beatSeconds: beatLength(project.analysis), left: untilNext(lines, this.current.index, f.t) }) : null;
+    const poster = sheet
+      ? {
+          dots: (sheet.dots / canvas.height) * H,
+          warp: edges
+            ? {
+                base: edges.base.map((y) => 1 - y / canvas.height),
+                shown: edges.shown.map((y) => 1 - y / canvas.height),
+                // a hair past the edge once it is all uncovered
+                open: edges.open.map((x) => (x >= 1 ? 2 : x)),
+                box: [edges.x0 / canvas.width, edges.x1 / canvas.width] as [number, number],
+                wave: [edges.wave[0] / canvas.height, edges.wave[1], edges.wave[2]] as [number, number, number],
+              }
+            : null,
+        }
+      : null;
     // where the type can be this frame (GL uv, y up), padded for motion, echoes and glitch slices:
     // the legibility guarantee's taps run only there
     let x0 = 1;
@@ -620,12 +674,13 @@ export class TypeLayer {
       version: this.version,
       width: W,
       height: H,
-      ink: rgb(look.lyricColor),
-      accent: rgb(look.accentColor),
-      spot: rgb(SEAL_COLOR),
-      fill: rgb(look.colorway[0]),
+      ink: rgb(sheet?.colors.ink ?? look.lyricColor),
+      accent: rgb(sheet?.colors.accent ?? look.accentColor),
+      spot: rgb(sheet?.colors.spot ?? SEAL_COLOR),
+      fill: rgb(sheet?.colors.ground ?? look.colorway[0]),
       alpha: 1,
       ...u,
+      poster,
       // round 17: the window fill follows the words' visibility (the glyph plates already do): a hidden
       // or fading line never leaves its fill over the picture (the demo's chorus went near-black with
       // the lyrics switched off)
@@ -641,6 +696,8 @@ export class TypeLayer {
     return items.every((it) => {
       const c = it.clock;
       const comp = it.comp;
+      // 音樂祭看板: painted once its last label is up (the rows move in the type pass)
+      if (comp.poster) return c.exit == null && c.since > Math.max(0, ...comp.pieces.map((p) => p.delay));
       if (c.exit != null || comp.voice === "glitch" || comp.motion !== "still") return false;
       const settle = comp.enterDur + Math.max(0, ...comp.pieces.map((p) => p.delay)) * 2 + (comp.enter === "write" ? 6 : 1.2);
       return c.since > settle;

@@ -519,6 +519,21 @@ export const TRANSITION_CHARACTERS = ["swell", "cut", "scan", "tide", "sweep"] a
 export const TransitionCharacterSchema = z.enum(TRANSITION_CHARACTERS);
 export type TransitionCharacter = z.infer<typeof TransitionCharacterSchema>;
 
+/** 音樂祭看板 (round 43): the flat, printed look laid over a design (src/lib/poster). */
+export const POSTER_STYLES = ["print", "billboard", "labels", "collage", "matrix", "showtime", "wave", "concrete", "monolith"] as const;
+export const PosterSchema = z.object({
+  on: z.boolean(),
+  style: z.enum(POSTER_STYLES),
+  /** an ink set's id (src/lib/poster/inks.ts) */
+  inks: z.string(),
+  /** what is printed beside the words: "own" = the design's own 3D model, a library model's id, "none" */
+  subject: z.string(),
+  /** one character of the song, set as tall as the wall; "" = none */
+  glyph: z.string(),
+  /** which arrangement of the style (換一個排法) */
+  vary: z.number(),
+});
+
 export const DesignPlanSchema = z.object({
   version: z.literal(1),
   keyVisual: KeyVisualSchema,
@@ -534,6 +549,8 @@ export const DesignPlanSchema = z.object({
   sceneProgram: SceneProgramSchema.nullable().optional(),
   /** round 22: the song's transition character; absent = derived from the type system (older plans) */
   transitionCharacter: TransitionCharacterSchema.nullable().optional(),
+  /** 音樂祭看板 (round 43); absent / null = the design as it is */
+  poster: PosterSchema.nullable().optional(),
 });
 export type DesignPlan = z.infer<typeof DesignPlanSchema>;
 
@@ -550,7 +567,7 @@ export const AUTO_LYRIC_STYLE_IDS = LYRIC_STYLE_IDS.filter((id) => id !== "karao
 export const AutoLyricStyleIdSchema = z.enum(AUTO_LYRIC_STYLE_IDS as [Exclude<LyricStyleId, "karaoke" | "subtitle">, ...Exclude<LyricStyleId, "karaoke" | "subtitle">[]]);
 
 /** The DesignPlan Claude writes: the type system for every line, no karaoke / subtitle styles. */
-export const DesignPlanDraftSchema = DesignPlanSchema.omit({ sceneProgram: true, transitionCharacter: true }).extend({
+export const DesignPlanDraftSchema = DesignPlanSchema.omit({ sceneProgram: true, transitionCharacter: true, poster: true }).extend({
   sections: z
     .array(SectionDesignSchema.extend({ lyricStyle: AutoLyricStyleIdSchema.describe("舊版渲染器的後備樣式；有 typeSystem 時每一行都依它的構圖排版") }))
     .describe("cover the whole song from 0 to duration without gaps, in time order"),

@@ -4,6 +4,7 @@
 // (src/components/stage/type/TypePainter.ts) draws it, and the tests measure it.
 
 import type { LyricSafeArea, TypeColorRole, TypeColorTreatment, TypeEnterId, TypeExitId, TypeOrientation, TypeOrnamentId, TypeParams, TypeRecipeId, TypeVoiceId, FontId, SectionKind, Zone } from "../types";
+import type { PosterMark } from "./poster";
 import type { MotionKind } from "./vocab";
 
 /**
@@ -138,6 +139,8 @@ export interface GlyphBox {
   t0: number;
   /** extra letter spacing in px applied when drawing a Latin run */
   tracking: number;
+  /** 音樂祭看板: how much wider than drawn (1 = as the face draws it; the height is `size`) */
+  sx?: number;
 }
 
 export type PieceRole = "main" | "giant" | "small" | "translation" | "label" | "echo" | "rule" | "seal" | "bracket" | "chip" | "grid";
@@ -170,6 +173,10 @@ export interface Piece {
   tear?: number;
   /** 反白: the glyphs are cut out of the chip behind them */
   knockout?: boolean;
+  /** 音樂祭看板: the rect leans (radians, about its centre) */
+  tilt?: number;
+  /** 音樂祭看板: the letters have a thickness in the accent plate, this far down and across (px) */
+  extrude?: { x: number; y: number };
 }
 
 export interface Composition {
@@ -209,6 +216,8 @@ export interface Composition {
   minReadable: number;
   /** stable identity of the layout (same input → same key) */
   key: string;
+  /** 音樂祭看板: the line is a sheet of the flat look (poster.ts) */
+  poster?: PosterMark;
 }
 
 export const EMPTY_BOX: Box = { x: 0, y: 0, w: 0, h: 0 };

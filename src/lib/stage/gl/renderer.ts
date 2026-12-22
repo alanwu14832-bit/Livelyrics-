@@ -40,6 +40,9 @@ import { monumentState, type MonumentPose, type MonumentState } from "../monumen
 import { SculpturePass } from "../sculpture/gl";
 import { LAY_FRAGMENT, LAY_UNIFORMS } from "../sculpture/shader";
 import type { Sculpture } from "../sculpture/spec";
+import type { PosterDraw } from "../../poster/frame";
+import { boardPitch } from "../../type/poster";
+import { POSTER_UNIFORMS, posterFragment } from "../poster/shader";
 import { MODE_CUT, blendProgramDraw, blendSlotColors, sameProgram } from "../program/runtime";
 
 type GL = WebGL2RenderingContext | WebGLRenderingContext;
@@ -100,6 +103,8 @@ export interface ProgramDraw {
   turn?: number;
   /** 雕塑畫面 (round 42): the piece that is the whole picture (null = the program draws it), where the song has it, and the beats so far */
   monument?: { piece: Monument; pose: MonumentPose; beats: number; seed: number; /** the whole state, decided elsewhere (a loop file) */ state?: MonumentState } | null;
+  /** 音樂祭看板 (round 43): the sheet under the words (null = the song has no poster), and its giant character as a picture */
+  poster?: (PosterDraw & { glyphImage?: { source: HTMLCanvasElement; key: string } | null }) | null;
 }
 
 export interface SceneDraw {
@@ -241,6 +246,11 @@ export interface TypeDraw {
   card?: string | null;
   /** 字卡質感: the picture that colours the ink plate (stretched over the frame); null = the plain lyric colour */
   material?: (Pick<MediaLayerDraw, "key" | "source" | "version" | "width" | "height"> & { hold?: boolean }) | null;
+  /**
+   * 音樂祭看板 (round 43): printed type — the plates are flat inks over the sheet — and how its rows are
+   * shown (edges in uv, y up, top first), or by the lamps of a board (`dots`, px)
+   */
+  poster?: { dots: number; warp: { base: number[]; shown: number[]; open: number[]; box: [number, number]; wave: [number, number, number] } | null } | null;
 }
 
 export interface RenderRequest {
@@ -458,6 +468,7 @@ export class StageRenderer {
     this.feedbackValid = [false, false];
     this.mediaTex.clear();
     this.sculptures = null;
+    this.posterGlyph = null;
     this.monuments = undefined;
     this.monumentSince = 0;
     this.quad = null;
@@ -738,9 +749,30 @@ export class StageRenderer {
     return e ? { state: e.state, ...(e.log ? { log: e.log } : {}) } : { state: "none" };
   }
 
+  /** 音樂祭看板: a style's program. */
+  private posterProgram(style: PosterDraw["style"]): ProgramEntry | null {
+    const key = `poster:${style}`;
+    return this.entryFor(key, () => this.compile(key, buildFragmentWithHeader(posterFragment(style), this.gl2), POSTER_UNIFORMS));
+  }
+
+  posterState(style: PosterDraw["style"]): "ready" | "pending" | "failed" {
+    const s = this.programs.get(`poster:${style}`)?.state;
+    return s === "ready" || s === "failed" ? s : "pending";
+  }
+
+  /** 音樂祭看板: queue the style's program and the printed model ahead of the first frame. */
+  prewarmPoster(poster: { style: PosterDraw["style"]; subject: Sculpture | null } | null) {
+    if (!poster) return;
+    const key = `poster:${poster.style}`;
+    this.warm.add(key);
+    if (!this.queue.includes(key) && !this.programs.has(key)) this.queue.unshift(key);
+    if (poster.subject && !this.waiting.includes(poster.subject)) this.waiting.push(poster.subject);
+  }
+
   /** Compile a queued program by key. */
   private compileKey(key: string) {
     if (key.startsWith("program:")) this.programEntry(key.slice(8));
+    else if (key.startsWith("poster:")) this.posterProgram(key.slice(7) as PosterDraw["style"]);
     else if (key === "composite") this.compositeProgram();
     else if (key === "media") this.mediaProgram();
     else if (key === "type") this.typeProgram();
@@ -909,10 +941,11 @@ export class StageRenderer {
    * frame falls back to a plain background while a shader compiles. Resolves with the ids that
    * failed (they render the gradient scene, as live).
    */
-  async ensureReady(ids: readonly SceneId[], media: boolean, timeoutMs = 20000, safety = false, type = false, program: { key: string; code: string; sculpture?: Sculpture | null; monument?: Monument | null } | null = null): Promise<string[]> {
+  async ensureReady(ids: readonly SceneId[], media: boolean, timeoutMs = 20000, safety = false, type = false, program: { key: string; code: string; sculpture?: Sculpture | null; monument?: Monument | null; poster?: { style: PosterDraw["style"]; subject: Sculpture | null } | null } | null = null): Promise<string[]> {
     this.prewarm(ids);
     if (program) this.prewarmProgram(program.key, program.code, program.sculpture ?? null);
     if (program) this.prewarmMonument(program.monument ?? null);
+    if (program) this.prewarmPoster(program.poster ?? null);
     while (this.waiting.length) this.prepareSculpture();
     if (media) this.prewarmMedia();
     this.prewarmFinish();
@@ -1250,7 +1283,7 @@ export class StageRenderer {
   /** 立體主角: the slot's model, lit, over the picture already in `target` (null = the screen). */
   private drawSculpture(draw: SceneDraw, target: Target | null) {
     const pd = draw.program;
-    if (!pd?.sculpture || draw.scene === "blackout" || this.programState(pd.key).state !== "ready") return;
+    if (!pd?.sculpture || pd.poster || draw.scene === "blackout" || this.programState(pd.key).state !== "ready") return;
     if (this.broken.has(pd.sculpture.parts)) {
       this.sculptureState = "failed";
       return;
@@ -1326,10 +1359,125 @@ export class StageRenderer {
     if (model) this.drawSculpture(draw, target);
   }
 
+  private posterGlyph: { key: string; tex: WebGLTexture } | null = null;
+
+  /** 音樂祭看板: the giant character on unit 2 (uploaded when it changes). */
+  private glyphTexture(image: { source: HTMLCanvasElement; key: string } | null | undefined): WebGLTexture | null {
+    if (!image) return null;
+    const gl = this.gl;
+    if (this.posterGlyph?.key === image.key) return this.posterGlyph.tex;
+    const tex = this.posterGlyph?.tex ?? gl.createTexture();
+    if (!tex) return null;
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image.source);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+    this.posterGlyph = { key: image.key, tex };
+    return tex;
+  }
+
+  /** 音樂祭看板: the model in print (its tone picture), or null when it cannot be drawn. */
+  private posterPicture(p: PosterDraw): WebGLTexture | null {
+    const s = p.subject;
+    if (!s || this.broken.has(s.parts)) return null;
+    const gl = this.gl;
+    const pass = this.sculpturePass();
+    let tex: WebGLTexture | null = null;
+    try {
+      tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: p.zone, aspect: this.width / Math.max(1, this.height) }, this.width, this.height);
+    } catch (e) {
+      this.broken.add(s.parts);
+      this.report("sculpture", `看板的主角無法繪製：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.BLEND);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    }
+    this.sculptureState = tex ? "drawn" : "failed";
+    return tex;
+  }
+
+  /** 音樂祭看板: the sheet under the words. A program still compiling shows the flat ground; one that cannot be compiled, the plan's flat drawing. */
+  private drawPoster(p: NonNullable<ProgramDraw["poster"]>, target: Target | null): boolean {
+    const gl = this.gl;
+    const entry = this.posterProgram(p.style);
+    if (!entry?.program) {
+      if (this.programs.get(`poster:${p.style}`)?.state === "failed") return false;
+      gl.clearColor(p.ground[0], p.ground[1], p.ground[2], 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      return true;
+    }
+    const pic = this.posterPicture(p);
+    const glyph = pic ? null : this.glyphTexture(p.glyphImage);
+    const none = this.emptyTexture();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(entry.program);
+    const L = entry.locations;
+    const f1 = (n: string, v: number) => {
+      const l = L.get(n);
+      if (l) gl.uniform1f(l, Number.isFinite(v) ? v : 0);
+    };
+    const f3 = (n: string, v: RGB) => {
+      const l = L.get(n);
+      if (l) gl.uniform3f(l, v[0], v[1], v[2]);
+    };
+    const res = L.get("uRes");
+    if (res) gl.uniform2f(res, this.width, this.height);
+    f1("uT", p.time);
+    f1("uBeat", p.beat);
+    f1("uBeatN", ((p.beatIndex % 4096) + 4096) % 4096);
+    f3("uGround", p.ground);
+    f3("uFrom", p.from);
+    f1("uWipe", p.wipe);
+    f3("uInk", p.ink);
+    f3("uLight", p.light);
+    f3("uDark", p.dark);
+    f3("uAcc", p.accent);
+    f3("uShapeC", p.shape);
+    f1("uShape", p.shapeKind);
+    f1("uSide", p.side);
+    f1("uWords", p.words ? 1 : 0);
+    const v = L.get("uVary");
+    if (v) gl.uniform4f(v, p.vary[0], p.vary[1], p.vary[2], p.vary[3]);
+    f1("uPitch", Math.max(2.5, p.pitch * this.height));
+    f1("uCoarse", p.coarse);
+    // the lamps are counted on the output's canvas, so a small preview shows the same board
+    f1("uBoard", (boardPitch(1080) / 1080) * this.height);
+    f1("uCrop", p.crop);
+    f1("uMaster", p.master);
+    f1("uPicOn", pic ? 1 : 0);
+    f1("uGlyphOn", glyph ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, pic ?? none);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, glyph ?? none);
+    const up = L.get("uPic");
+    if (up) gl.uniform1i(up, 1);
+    const ug = L.get("uGlyph");
+    if (ug) gl.uniform1i(ug, 2);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    for (const unit of [gl.TEXTURE2, gl.TEXTURE1]) {
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    return true;
+  }
+
   private drawPicture(draw: SceneDraw, target: Target | null) {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
     gl.viewport(0, 0, this.width, this.height);
+    if (draw.program?.poster && draw.scene !== "blackout" && this.drawPoster(draw.program.poster, target)) return;
     if (draw.program?.monument && this.drawMonument(draw, target)) return;
     if (draw.program && draw.scene !== "blackout" && this.drawProgram(draw, draw.program)) return;
     if (draw.scene === "blackout") {
@@ -1401,7 +1549,9 @@ export class StageRenderer {
     const layers = (req.media?.layers ?? []).filter((l) => l.weight > 0.001 && l.source).slice(0, 2);
     // The image can only reach the safety input framebuffer with an active flash detector.
     // 雕塑畫面 is the whole picture, lit and finished by its own pass: no still behind it, no second glow
-    const piece = this.monumentReady(req.current);
+    // 音樂祭看板: printed inks stay as they are mixed — no still behind them, no light spread over them
+    const poster = !!req.current.program?.poster;
+    const piece = poster || this.monumentReady(req.current);
     const background = !piece && dest && req.safety?.measure && req.background?.source && req.background.amount >= 0.01 ? req.background : null;
     const bgTex = background ? this.mediaTexture(background, 7) : null;
     const mediaProg = layers.length || bgTex ? this.mediaProgram() : null;
@@ -1662,6 +1812,24 @@ export class StageRenderer {
     const ud = L.get("uDisplayBox");
     const disp = t.display ?? [0, 0, 0, 0];
     if (ud) gl.uniform4f(ud, disp[0], disp[1], disp[2], disp[3]);
+    const poster = t.poster ?? null;
+    f1("uFlat", poster ? 1 : 0);
+    f1("uDots", poster?.dots ?? 0);
+    const warp = poster?.warp ?? null;
+    f1("uWarpN", warp ? Math.min(5, warp.base.length - 1) : 0);
+    if (warp) {
+      const six = (v: number[]) => new Float32Array([0, 1, 2, 3, 4, 5].map((i) => v[Math.min(i, v.length - 1)] ?? 0));
+      const wb = L.get("uWarpBase[0]");
+      if (wb) gl.uniform1fv(wb, six(warp.base));
+      const ws = L.get("uWarpShown[0]");
+      if (ws) gl.uniform1fv(ws, six(warp.shown));
+      const wo = L.get("uWarpOpen[0]");
+      if (wo) gl.uniform1fv(wo, six([2, ...warp.open]));
+      const wx = L.get("uWarpBox");
+      if (wx) gl.uniform2f(wx, warp.box[0], warp.box[1]);
+      const ww = L.get("uWarpWave");
+      if (ww) gl.uniform3f(ww, warp.wave[0], warp.wave[1], warp.wave[2]);
+    }
     f1("uTarget", TYPE_TARGETS.readable);
     f1("uDisplayTarget", TYPE_TARGETS.display);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
