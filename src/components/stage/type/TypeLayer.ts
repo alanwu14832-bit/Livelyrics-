@@ -24,7 +24,7 @@ import { compositionUniforms, mergeUniforms, type TypeClock } from "@/lib/type/a
 import { ORNAMENT_CHARS } from "@/lib/type/compose";
 import { EMPTY_BOX, pieceBox, unionBox, type Box, type CanvasSpec, type Composition } from "@/lib/type/model";
 import { posterViewOf } from "@/lib/poster/view";
-import { posterEdges } from "@/lib/type/poster";
+import { BOIL_FPS, boiled, boils, posterEdges } from "@/lib/type/poster";
 import { composeProjectLine } from "@/lib/type/prepare";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
 import { SEAL_COLOR } from "@/lib/type/vocab";
@@ -614,6 +614,8 @@ export class TypeLayer {
       this.staticKey = "";
       return null;
     }
+    // 音樂祭看板: stickers and cut-out letters lie a little differently a few times a second (stop motion)
+    for (const it of items) if (boils(it.comp)) it.comp = boiled(it.comp, Math.floor(f.t * BOIL_FPS));
     const staticKey = this.isStatic(items) ? `${items.map((i) => i.comp.key).join(",")}|${W}x${H}|${this.visibleAmt.toFixed(3)}` : "";
     if (!staticKey || staticKey !== this.staticKey) {
       this.painter.resize(W, H);

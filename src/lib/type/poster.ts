@@ -493,8 +493,8 @@ function layLabels(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid 
       gx += gw + gapAfter(it, q.row[n + 1]) * unit;
       return turned(g, c, q.turn);
     });
-    const delay = r * 0.09;
-    pieces.push(rect(box, paper.plate, { tilt: q.turn, delay }), main(glyphs, "ink", { delay, ...(paper.cut ? { knockout: true } : {}) }));
+    // (all at once: labels that land one after another are as many changes of the wall within a moment)
+    pieces.push(rect(box, paper.plate, { tilt: q.turn }), main(glyphs, "ink", paper.cut ? { knockout: true } : {}));
   });
   return { pieces, rows: null, recipe: "poster" };
 }
@@ -797,6 +797,49 @@ export function posterKey(inp: Omit<PosterInput, "measure">): string {
     "poster", inp.lineId, inp.lt.text, inp.lt.translation ?? "", look.style, look.state, look.pair.ground, look.pair.ink, look.pair.accent, look.pair.light, look.layout, look.side, look.tall, look.block ? 1 : 0, look.beat.toFixed(3), look.seed,
     h.recipeFixed ? h.recipe : "", h.emphasis.join("\u0001"), h.motionWord, h.scale.toFixed(3), h.dx.toFixed(4), h.dy.toFixed(4), h.rotate.toFixed(2), s.fonts.cjk, s.fonts.latin, s.weight, c.width, c.height, `${c.safe.top},${c.safe.right},${c.safe.bottom},${c.safe.left}`,
   ].join("|");
+}
+
+// ---------------------------------------------------------------- made by hand
+
+/** Hand-made sheets are photographed a few times a second, never twice quite the same. */
+export const BOIL_FPS = 4;
+const BOILS = 3;
+
+/** Stickers and cut-out letters move by a hair between frames, like stop motion; printed ones do not. */
+export const boils = (comp: Composition): boolean => !!comp.poster && (comp.poster.look.style === "collage" || comp.poster.look.layout === "labels");
+
+const boiledOf = new WeakMap<Composition, Composition[]>();
+
+/** The composition as it lies in frame `k` of the stop motion: each label, or each cut-out letter, a little turned and shifted. */
+export function boiled(comp: Composition, k: number): Composition {
+  const n = ((Math.floor(k) % BOILS) + BOILS) % BOILS;
+  if (!n || !boils(comp)) return comp;
+  let made = boiledOf.get(comp);
+  if (!made) boiledOf.set(comp, (made = []));
+  if (made[n]) return made[n];
+  const jog = (key: string) => mixUnit(`boil|${comp.poster!.look.seed}|${n}|${key}`) * 2 - 1;
+  const labels = comp.poster!.look.layout === "labels";
+  let c = { x: 0, y: 0 };
+  let turn = 0;
+  let dx = 0;
+  let dy = 0;
+  const pieces = comp.pieces.map((p, i): Piece => {
+    if (p.role === "translation") return p;
+    if (labels) {
+      // a label and its letters lie together
+      if (p.rect && p.tilt != null) {
+        c = { x: p.rect.x + p.rect.w / 2, y: p.rect.y + p.rect.h / 2 };
+        turn = jog(`${i}t`) * 0.007;
+        dx = jog(`${i}x`) * p.rect.h * 0.012;
+        dy = jog(`${i}y`) * p.rect.h * 0.012;
+        return { ...p, rect: { ...p.rect, x: p.rect.x + dx, y: p.rect.y + dy }, tilt: p.tilt + turn };
+      }
+      return { ...p, glyphs: p.glyphs.map((g) => ((q) => ({ ...q, x: q.x + dx, y: q.y + dy }))(turned(g, c, turn))) };
+    }
+    if (p.role !== "main") return p;
+    return { ...p, glyphs: p.glyphs.map((g, j) => ({ ...g, x: g.x + jog(`${i}|${j}x`) * g.h * 0.006, y: g.y + jog(`${i}|${j}y`) * g.h * 0.006, rotate: g.rotate + jog(`${i}|${j}t`) * 0.012 })) };
+  });
+  return (made[n] = { ...comp, pieces, key: `${comp.key}~${n}` });
 }
 
 // ---------------------------------------------------------------- the rows' movement
