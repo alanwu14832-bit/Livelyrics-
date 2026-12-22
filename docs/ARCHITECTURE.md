@@ -2929,7 +2929,11 @@ model of a song's own. No dependency, no asset files: a model is a few kilobytes
   `schema_enforcement_failed` is handled as a failed answer.
 - **By hand.** 立體主角 on the design overview (`SculpturePanel.tsx`): 25 thumbnails, 主角大小, 「拿掉立體主角」 (the replaced picture comes back
   unchanged). None of it asks Claude or costs anything.
-- **Checks.** @@CHECKS@@
+- **Checks.** `sculpture.test.ts` (58: the format and its limits, meshes, framing, the order of opening, the CPU view, backdrops, stored programs),
+  `sculpture-choice.test.ts` (26), `solid-zone.test.ts` (2). The self-check over 25 models × 4 palettes: 95 of 100 pass all 11 checks, the
+  rest miss by at most three points, none has anything lit behind the words. `scripts/e2e-sculpture.cjs` (17, against the Claude stub: pick,
+  size, remove, WebGL1, export, a model Claude builds and one it gets wrong). `legibility.cjs` with models in four songs: 45/45 lines, the
+  lowest 5.3 : 1; 19/19 in three of them after the last layout change.
 - **The contrast check.** `legibility.cjs` finds the glyphs in a frame over flat grey; a white letter standing in that frame was taken for
   glyphs (2.4 : 1 on a line that reads perfectly). The probe frame now leaves the model out (`/stage-lab?model=0`: not drawn, the words laid
   out as if it stood there).
