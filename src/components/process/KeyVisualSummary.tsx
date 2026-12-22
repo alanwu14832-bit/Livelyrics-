@@ -142,7 +142,7 @@ export function KeyVisualSummary({
 
       <Reveal {...next()}>
         {posterOn ? (
-          <CinemaSettings>
+          <CinemaSettings titleCard={cinema != null}>
             <SceneProgramPanel project={project} actions={scene} />
             {cinema}
           </CinemaSettings>
@@ -246,7 +246,7 @@ export function KeyVisualSummary({
  * With a poster on the wall: the panels of the design underneath, behind one disclosure. They are built
  * when it is first opened (their previews render) and stay from then on (a picture may be in the making).
  */
-function CinemaSettings({ children }: { children: ReactNode }) {
+function CinemaSettings({ titleCard, children }: { /** 歌名字卡 is switched in here too, and a poster shows it */ titleCard: boolean; children: ReactNode }) {
   const [seen, setSeen] = useState(false);
   return (
     <div data-testid="cinema-settings">
@@ -260,7 +260,7 @@ function CinemaSettings({ children }: { children: ReactNode }) {
           </span>
         }
       >
-        <p className="px-4 pt-3 text-[13px] leading-5 text-label-2">這些都屬於電影感，現在不在牆上。改了會留著，畫面風格切回電影感就看得到。</p>
+        <p className="px-4 pt-3 text-[13px] leading-5 text-label-2">這些都屬於電影感，現在不在牆上。改了會留著，畫面風格切回電影感就看得到。{titleCard && "只有「歌名字卡」例外：開著的話，看板也會顯示。"}</p>
         {seen && <div className="space-y-8 pt-6">{children}</div>}
       </Disclosure>
     </div>

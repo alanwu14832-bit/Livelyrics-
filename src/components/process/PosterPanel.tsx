@@ -9,6 +9,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { Button, InsetGroup, ListRow, SegmentedControl, Sheet, TextField } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { api } from "@/lib/api-client";
+import { errorText } from "@/lib/console/ai-backgrounds";
 import { INK_SET_IDS, INK_SETS, INK_STATES, type InkSetId, type InkState } from "@/lib/poster/inks";
 import { POSTER_STYLE_INFO, POSTER_STYLES, type Poster, type PosterStyle } from "@/lib/poster/spec";
 import { MODELS } from "@/lib/stage/sculpture/library";
@@ -100,7 +101,7 @@ export function PosterPanel({ project, disabled, onProject }: { project: Project
     try {
       onProject(await api.suggestPoster(project.id));
     } catch (e) {
-      setError(`沒有選出看板：${e instanceof Error ? e.message : String(e)}`);
+      setError(errorText(e, "沒有選出看板，請再試一次。"));
     } finally {
       setSuggesting(false);
     }
@@ -168,7 +169,7 @@ export function PosterPanel({ project, disabled, onProject }: { project: Project
                   </Button>
                 }
               />
-              <GlyphRow key={poster.glyph} value={poster.glyph} fallback={titleGlyph(project.meta.title)} disabled={disabled} onPick={(glyph) => void pick({ glyph })} />
+              <GlyphRow value={poster.glyph} fallback={titleGlyph(project.meta.title)} disabled={disabled} onPick={(glyph) => void pick({ glyph })} />
               <ListRow
                 title="排法"
                 subtitle={`第 ${poster.vary + 1} 種`}
@@ -268,7 +269,7 @@ function StylePicture({ style, inks }: { style: PosterStyle; inks: InkSetId }) {
   const [missing, setMissing] = useState(false);
   const { ground, ink } = INK_SETS[inks].loud;
   return (
-    <span className="relative flex aspect-video w-full items-center justify-center overflow-hidden max-sm:w-32 max-sm:shrink-0" style={{ background: ground, color: ink, containerType: "inline-size" }} aria-hidden="true">
+    <span className="relative flex aspect-video w-full items-center justify-center overflow-hidden max-sm:aspect-auto max-sm:w-32 max-sm:shrink-0 max-sm:self-stretch" style={{ background: ground, color: ink, containerType: "inline-size" }} aria-hidden="true">
       <span className="font-black whitespace-nowrap" style={{ fontSize: "24cqw", lineHeight: 1 }}>
         {POSTER_STYLE_INFO[style].label}
       </span>
@@ -302,6 +303,12 @@ function InkGrid({ value, disabled, onPick }: { value: InkSetId; disabled?: bool
 /** 「一個字」: one character. A second one typed replaces the first; an input method may compose freely. */
 function GlyphRow({ value, fallback, disabled, onPick }: { value: string; fallback: string; disabled?: boolean; onPick: (glyph: string) => void }) {
   const [text, setText] = useState(value);
+  // the stored one changed (saved, refused, another window): the field follows and keeps its focus
+  const [seen, setSeen] = useState(value);
+  if (value !== seen) {
+    setSeen(value);
+    setText(value);
+  }
   const id = useId();
   const settle = (typed: string) => {
     const g = oneGlyph(typed);
@@ -315,21 +322,21 @@ function GlyphRow({ value, fallback, disabled, onPick }: { value: string; fallba
       subtitle={hint}
       accessory={
         <span className="w-16 shrink-0">
-        <TextField
-          id={id}
-          size="lg"
-          value={text}
-          disabled={disabled}
-          placeholder={fallback}
-          autoComplete="off"
-          onChange={(e) => {
-            if ((e.nativeEvent as InputEvent).isComposing) setText(e.target.value);
-            else settle(e.target.value);
-          }}
-          onCompositionEnd={(e) => settle(e.currentTarget.value)}
-          className="text-center"
-          data-testid="poster-glyph"
-        />
+          <TextField
+            id={id}
+            size="lg"
+            value={text}
+            disabled={disabled}
+            placeholder={fallback}
+            autoComplete="off"
+            onChange={(e) => {
+              if ((e.nativeEvent as InputEvent).isComposing) setText(e.target.value);
+              else settle(e.target.value);
+            }}
+            onCompositionEnd={(e) => settle(e.currentTarget.value)}
+            className="text-center"
+            data-testid="poster-glyph"
+          />
         </span>
       }
     />

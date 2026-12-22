@@ -2,6 +2,7 @@
 // place that names a song's look (設計總覽, 控制台, 設計方向, 一頁提案, 排版). Pure: no request, no Claude,
 // no charge. The design under the poster is never touched, so switching back to 電影感 finds it as it was.
 
+import { errorText } from "@/lib/console/ai-backgrounds";
 import { INK_SETS, type InkSet } from "@/lib/poster/inks";
 import { normalizePoster, POSTER_STYLE_INFO, type Poster } from "@/lib/poster/spec";
 import { activePoster } from "@/lib/poster/view";
@@ -70,6 +71,18 @@ export function posterFacts(plan: DesignPlan | null | undefined): PosterFacts | 
   return { poster, style: info.label, description: info.description, inks: set.label, set, subject: shownSubject(plan, poster).name, fonts: POSTER_FONTS[poster.style] };
 }
 
+/** The four grounds of a poster as a palette (音樂祭看板 prints nothing in the design's own colours), each once. */
+export function posterPalette(facts: PosterFacts): { hex: string; role: string }[] {
+  const s = facts.set;
+  const all = [
+    { hex: s.calm.ground, role: "主歌" },
+    { hex: s.rise.ground, role: "鋪陳" },
+    { hex: s.loud.ground, role: "副歌" },
+    { hex: s.flip.ground, role: "反面" },
+  ];
+  return all.filter((c, i) => all.findIndex((x) => x.hex === c.hex) === i);
+}
+
 /**
  * Save picks one at a time, the newest first in line: a swatch tapped while the last one is still being
  * saved is sent next, and what was tapped in between is never sent. `take` hands over the waiting pick.
@@ -83,7 +96,7 @@ export async function savePicks(take: () => Poster | null, send: (poster: Poster
       saved = await send(next);
       error = null;
     } catch (e) {
-      error = e instanceof Error && e.message ? e.message : String(e);
+      error = errorText(e, "伺服器沒有正常回應，請再試一次。");
     }
   }
   return { saved, error };

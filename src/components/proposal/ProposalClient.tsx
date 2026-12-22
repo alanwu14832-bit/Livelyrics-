@@ -14,7 +14,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AppHeader, Button, EmptyState, Spinner, cx } from "@/components/ui";
 import { PrinterIcon, SwatchesIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { useStyleFrames } from "@/components/directions/style-frames";
-import { posterFacts } from "@/components/process/poster-model";
+import { posterFacts, posterPalette } from "@/components/process/poster-model";
 import { api } from "@/lib/api-client";
 import { proposalSheet, type ProposalDirection } from "@/lib/directions";
 import { FONTS, fontStack } from "@/lib/fonts";
@@ -77,7 +77,7 @@ function DirectionColumn({ project, direction, view, onReady }: { project: Proje
         })}
       </div>
       <div className="flex shrink-0 items-center gap-[1.4mm]">
-        {view.palette.map((c) => (
+        {(poster ? posterPalette(poster) : view.palette).map((c) => (
           <span key={c.hex} className="flex min-w-0 flex-col items-center gap-[0.4mm]">
             <span className="size-[4.6mm] rounded-full shadow-[0_0_0_0.2mm_rgba(0,0,0,0.15)]" style={{ background: c.hex }} />
             <span className="font-mono text-[4.8pt] leading-none text-[#6e6e73]">{c.hex}</span>

@@ -21,7 +21,7 @@ import { mergedMoodboard } from "@/lib/moodboard";
 import type { DesignDirection, MoodImage, Project } from "@/lib/types";
 import { useStyleFrames, type FramesState, type StyleFrame } from "./style-frames";
 import { LYRIC_STYLE_LABEL, SCENE_LABEL } from "@/components/process/labels";
-import { posterFacts } from "@/components/process/poster-model";
+import { posterFacts, posterPalette } from "@/components/process/poster-model";
 import { RECIPES, VOICES } from "@/lib/type/vocab";
 
 const REVISE_SUGGESTIONS = ["顏色再暖一點", "副歌更有爆發力", "歌詞少一點", "更貼近參考圖", "字體更粗"];
@@ -201,7 +201,8 @@ function FrameSheet({ open, onClose, frames, start, title, aspect }: { open: boo
 // ---------------------------------------------------------------------------
 
 function Palette({ direction }: { direction: DesignDirection }) {
-  const colors = direction.plan.keyVisual.palette.slice(0, 6);
+  const poster = posterFacts(direction.plan);
+  const colors = poster ? posterPalette(poster).map((c) => ({ ...c, name: poster.inks })) : direction.plan.keyVisual.palette.slice(0, 6);
   return (
     <ul className="flex flex-wrap gap-2" aria-label="配色">
       {colors.map((c) => (

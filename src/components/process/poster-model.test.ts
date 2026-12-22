@@ -5,7 +5,7 @@ import { posterProject, posterViewOf } from "@/lib/poster/view";
 import { MODELS } from "@/lib/stage/sculpture/library";
 import type { DesignPlan, Project } from "@/lib/types";
 import { testLyrics, testPlan } from "@/lib/console/test-fixtures";
-import { cinemaProject, lookOf, nextVary, oneGlyph, ownSubject, posterFacts, savePicks, shownSubject, storedPoster, titleGlyph, withPoster } from "./poster-model";
+import { cinemaProject, lookOf, nextVary, oneGlyph, ownSubject, posterFacts, posterPalette, savePicks, shownSubject, storedPoster, titleGlyph, withPoster } from "./poster-model";
 
 const poster: Poster = { on: true, style: "print", inks: "ember", subject: "padlock", glyph: "", vary: 0 };
 const plan = (over: Partial<DesignPlan> = {}): DesignPlan => ({ ...testPlan(), ...over });
@@ -65,6 +65,8 @@ describe("音樂祭看板: the panel's picks", () => {
     expect(posterFacts(plan())).toBeNull();
     expect(posterFacts(plan({ poster: { ...poster, on: false } }))).toBeNull();
     expect(posterFacts(plan({ poster }))).toMatchObject({ style: "網點海報", inks: INK_SETS.ember.label, fonts: { cjk: "noto-sans-tc" } });
+    // ember prints its verse and the chorus' other side on the same ground
+    expect(posterPalette(posterFacts(plan({ poster }))!).map((c) => c.role)).toEqual(["主歌", "鋪陳", "副歌"]);
   });
 });
 

@@ -197,7 +197,7 @@ export function SongPanel({ system, actions }: { system: TypeSystem; actions: So
 /** With a 音樂祭看板 on the wall, in place of 整首 and 段落: those controls only set 電影感. */
 export function PosterNote({ poster, href }: { poster: PosterFacts; href: string }) {
   return (
-    <Group title="整首與段落" className="max-lg:-mt-1">
+    <Group title="整首與段落" className="max-lg:mt-2">
       <div data-testid="poster-note">
         <p className="text-[15px] leading-5 font-semibold text-label lg:text-[13px]">
           音樂祭看板：{poster.style}，{poster.inks}
@@ -444,7 +444,7 @@ export function LinePanel({
         )}
       </Group>
 
-      <Group title="強調字" footer={poster ? "點字切換強調：強調字會換成點綴色，一字頂天也會先挑它。相鄰的字會連成一個詞。" : "點字切換強調：強調字會放大或換成點綴色。相鄰的字會連成一個詞。"}>
+      <Group title="強調字" footer={poster ? "點字切換強調：滿版會把它換成點綴色，一字頂天會挑它來放大，其他版面看不出差別。相鄰的字會連成一個詞。" : "點字切換強調：強調字會放大或換成點綴色。相鄰的字會連成一個詞。"}>
         <div className="flex flex-wrap gap-1.5" data-testid="emphasis-units">
           {units.map((u, i) => (
             <button

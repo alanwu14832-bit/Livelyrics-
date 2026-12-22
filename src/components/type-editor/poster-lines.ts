@@ -15,7 +15,7 @@ export type PosterRecipe = "poster" | "whisper" | "scatter" | "vertical-column" 
 
 export const POSTER_RECIPES: Record<PosterRecipe, { label: string; description: string }> = {
   poster: { label: "滿版", description: "幾行字拉到一樣寬，把版面填滿。" },
-  whisper: { label: "一行到底", description: "整句排成一行，字距拉開，安靜。" },
+  whisper: { label: "一行到底", description: "字一樣大、字距拉開，排得下就只有一行，安靜。" },
   scatter: { label: "標籤", description: "拆成幾張斜貼的標籤。" },
   "vertical-column": { label: "直排", description: "由右到左的直排；英文句子改成靠左的幾行。" },
   "giant-word": { label: "一字頂天", description: "一個字比牆還高，整句放在旁邊；先挑強調字裡的字。" },
