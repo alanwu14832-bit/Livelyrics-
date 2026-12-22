@@ -47,3 +47,15 @@ export function createRng(seed: number | string): Rng {
 export function hashUnit(key: string): number {
   return hash32(key) / 4294967296;
 }
+
+/**
+ * The same for keys that differ only at their end (`row|7|0`, `row|7|1`): FNV's last step hardly
+ * reaches the high bits, so hashUnit gives those almost one value. (hashUnit stays as it is: the
+ * compositions stored songs show are built on it.)
+ */
+export function mixUnit(key: string): number {
+  let h = hash32(key);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}

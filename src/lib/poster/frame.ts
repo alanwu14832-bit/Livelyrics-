@@ -5,7 +5,7 @@
 import { parseHex, type RGB } from "../stage/color";
 import type { Sculpture } from "../stage/sculpture/spec";
 import { contrast } from "../type/poster";
-import { hash32, hashUnit } from "../type/rng";
+import { hash32, mixUnit } from "../type/rng";
 import { lineIndexAt, sectionIndexAt } from "../timeline";
 import type { DesignPlan } from "../types";
 import type { PosterStyle } from "./spec";
@@ -82,8 +82,8 @@ export function printedModel(s: Sculpture, turn: number, side: number): Sculptur
   let out = held.get(key);
   if (!out) {
     if (held.size > 64) held.clear();
-    const yaw = (hashUnit(`yaw|${turn}`) - 0.5) * 64;
-    const lift = (hashUnit(`lift|${turn}`) - 0.5) * 16;
+    const yaw = (mixUnit(`yaw|${turn}`) - 0.5) * 64;
+    const lift = (mixUnit(`lift|${turn}`) - 0.5) * 16;
     out = { ...s, floor: "none", size: s.size * (side === 0 ? 1.22 : 1.3), camera: { ...s.camera, yaw: s.camera.yaw + yaw, pitch: s.camera.pitch + lift, bleed: Math.max(1.3, s.camera.bleed) } };
     held.set(key, out);
   }
@@ -189,7 +189,7 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     shapeKind,
     side,
     words,
-    vary: [0, 1, 2, 3].map((i) => hashUnit(`v|${view.poster.vary}|${seed}|${i}`)) as PosterDraw["vary"],
+    vary: [0, 1, 2, 3].map((i) => mixUnit(`v|${view.poster.vary}|${seed}|${i}`)) as PosterDraw["vary"],
     pitch: 1 / 78 + (1 / 26 - 1 / 78) * (alone ? look.coarse : 0),
     coarse: alone ? look.coarse : 0,
     time: step,

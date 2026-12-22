@@ -9,7 +9,7 @@ import type { PosterLook } from "../poster/state";
 import type { FontId } from "../types";
 import { makeFrame, type Frame } from "./frame";
 import { EMPTY_BOX, glyphBox, unionBox, type Box, type CanvasSpec, type Composition, type FontRole, type GlyphBox, type LineContext, type Measure, type Piece, type PlateId, type ResolvedHint, type ResolvedTypeSystem } from "./model";
-import { hash32, hashUnit } from "./rng";
+import { hash32, mixUnit } from "./rng";
 import { cutsMeasureFromHead, endsOnFunctionWord, keySpan, latinBreakCost, splitsNumeral, splitsWord, startsOnLeaner, type LineText } from "./text";
 
 // ---------------------------------------------------------------- the letters' real size
@@ -80,6 +80,42 @@ function levelled(row: Item[], fonts: ResolvedTypeSystem["fonts"]): Item[] {
 const gapAfter = (a: Item, b: Item | undefined): number => (!b ? 0 : a.font === "latin" && b.font === "latin" ? SPACE / a.vis : a.font !== b.font ? 0.12 : 0);
 const rowW = (row: readonly Item[]): number => row.reduce((s, it, i) => s + it.w + gapAfter(it, row[i + 1]), 0);
 
+const DIGIT = /[一二三四五六七八九十百千萬兩半幾零第0-9０-９]/u;
+const COUNTED = /[點分秒歲年月日天號樓次個顆場座條張句首杯把雙隻盞扇頁件份種段遍趟夜世倍度位名群片朵瓶本陣道聲步口滴封輛台間家]/u;
+/** Words that do begin with a character that otherwise belongs to the word before it. */
+const OPENERS = new Set("地方 地球 地圖 地鐵 地上 地下 地獄 地平 地址 地板 地心 得到 得意 得分 得救 了解 了不 著迷 著火 著急 的確".split(" "));
+
+/**
+ * Two neighbouring characters no row may part, whatever the word segmentation says of them: a number and
+ * what it counts (四｜點半), a particle or a place word and what it leans on (電視機裡｜的, 高架橋｜下), a verb and
+ * how it ends (倒｜進), an adverb of degree and its adjective (最｜吵). 0 = nothing holds them.
+ */
+function held(units: LineText["units"], a: number): number {
+  const b = a + 1;
+  if (units[a]?.kind !== "cjk" || units[b]?.kind !== "cjk") return 0;
+  const at = (i: number) => (units[i]?.kind === "cjk" ? units[i].text : "");
+  const [Z, A, B, C] = [at(a - 1), at(a), at(b), at(b + 1)];
+  const lone = (i: number) => !splitsWord(units, i - 1) && !splitsWord(units, i);
+  if (/[的了著嗎呢吧啊呀喔哦嘛們得地啦吶裡]/u.test(B) && !OPENERS.has(B + C)) return 8;
+  if (DIGIT.test(A) && COUNTED.test(B)) return 7;
+  if (B === "半" && COUNTED.test(A) && DIGIT.test(Z)) return 7;
+  if (B === "個" && !/[人性別]/u.test(C)) return 6;
+  if (B === "時" && !/[間候光代刻常髦空差機]/u.test(C)) return 5;
+  if (/[很太最更不]/u.test(A) || (A === "沒" && B !== "有")) return 7;
+  if (/[把被]/u.test(A) && lone(a)) return 5;
+  if (/[上下中內外旁前後]/u.test(B) && lone(b) && !/[著了過來去雨雪班課車樓山海午次週月回一定場手學網面邊頭方部間]/u.test(C)) return 5;
+  if (/[進出到回起開住掉完滿破走過上下向往成見]/u.test(B) && lone(a) && lone(b) && !/[我你妳他她它誰人都也又就還不再才只把被讓上下裡中內外旁前後]/u.test(A)) return 4.5;
+  if (A === "個" && Z) return 4;
+  // 一把｜吉他: what is counted stays with its number
+  if (/[顆場座條張句首杯把雙隻盞扇頁件份種段名群片朵瓶本陣道聲滴封輛台間家]/u.test(A) && /[一二三四五六七八九十兩幾半這那哪每]/u.test(Z)) return 4.5;
+  // 你走以後｜我學會了: a subject goes with its verb (把我｜, 給我｜ are objects and may end a row)
+  if (Z && /[我你妳他她它誰]/u.test(A) && lone(a) && !/[把被讓給對跟和與陪愛想問欠謝帶叫等看見聽是訴找懂離了著過到向為替從在恨怕像同教請求]/u.test(Z)) return 4.5;
+  if (/[都也就還又才再只別未將已曾正]/u.test(A) && !/成就|剛才|天才|人才|首都|成都/u.test(Z + A)) return 4.5;
+  if (Z + A === "沒有") return 3.4;
+  if (/[要會能想肯敢願該可]/u.test(A) && lone(a)) return 2.8;
+  return 0;
+}
+
 /** What breaking the line between items k and k + 1 costs (negative = a good place). */
 function breakCost(lt: LineText, items: readonly Item[], k: number): number {
   const a = items[k].unit;
@@ -88,14 +124,18 @@ function breakCost(lt: LineText, items: readonly Item[], k: number): number {
   // a pause the lyric was written with is where a singer breathes: the row ends there
   const pause = b - a > 1 && units[a].kind === "cjk";
   if (pause) return -4;
-  if (lt.wordStarts.size && units[a].kind === "cjk") return lt.wordStarts.has(b) ? 0.2 : 6;
+  const tight = held(units, a);
+  if (tight) return tight;
+  // 「拆掉｜這面牆」, never 「拆掉這｜面牆」: a pointing word belongs to what it points at
+  const points = /[這那哪每某]/u.test(units[a]?.text ?? "") && !/[個些裡邊樣麼]/u.test(units[b]?.text ?? "");
+  if (lt.wordStarts.size && units[a].kind === "cjk") return !lt.wordStarts.has(b) ? 6 : points ? 4 : 0.2;
   const latin = latinBreakCost(units, b);
   if (latin != null) return latin + (endsOnFunctionWord(units, a) ? 3.5 : 0);
   if (splitsWord(units, a) || splitsNumeral(units, a)) return 7;
   if (startsOnLeaner(units, a) || cutsMeasureFromHead(units, a)) return 5;
-  if (/[的了著嗎呢吧啊呀喔哦嘛們得地啦吶]/u.test(units[b]?.text ?? "")) return 5;
+  if (points || /[這那哪每某]/u.test(units[a]?.text ?? "")) return 5;
   // 「你的｜夢」: a modifier holds on to what it describes
-  if (/[的是在把被讓給和與跟就都還也不沒很]/u.test(units[a]?.text ?? "")) return 3.2;
+  if (/[的是在讓給和與跟就都還也不沒從向往對為替別未再又才只將已正像著陪]/u.test(units[a]?.text ?? "")) return 3.2;
   return 1.6;
 }
 
@@ -389,7 +429,7 @@ function layLabels(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid 
     const chipW = w + pad * 2;
     const free = field.w - chipW;
     const x = field.x + free * [0, 0.55, 0.18, 0.8][(r + start) % 4] * (look.side === 1 ? 1 : 0.9);
-    const lean = (r % 2 === 0 ? -1 : 1) * (0.035 + 0.045 * hashUnit(`lean|${look.seed}|${r}`));
+    const lean = (r % 2 === 0 ? -1 : 1) * (0.035 + 0.045 * mixUnit(`lean|${look.seed}|${r}`));
     // a long label leans less: its ends must not leave the field
     const tilt = lean * clamp((f.ref * 0.9) / chipW, 0.3, 1);
     const box: Box = { x, y, w: chipW, h: chipH };
@@ -506,7 +546,7 @@ function layGiant(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid {
   if (!key || f.aspect < 0.8 || look.side === 0) return layFill(inp, f, items, field);
   const size = f.H * 1.42;
   const cx = look.side < 0 ? f.W * 0.735 : f.W * 0.265;
-  const giant: GlyphBox = { ch: key.text, font: "cjk", weight: system.weight, size, x: cx, y: f.H * (0.47 + 0.08 * (hashUnit(`gy|${look.seed}`) - 0.5)), w: size, h: size, rotate: 0, plate: "ink", order: 900, unit: -1, t0: 0, tracking: 0 };
+  const giant: GlyphBox = { ch: key.text, font: "cjk", weight: system.weight, size, x: cx, y: f.H * (0.47 + 0.08 * (mixUnit(`gy|${look.seed}`) - 0.5)), w: size, h: size, rotate: 0, plate: "ink", order: 900, unit: -1, t0: 0, tracking: 0 };
   // the words keep clear of its cell
   const edge = look.side < 0 ? cx - size * 0.475 : cx + size * 0.475;
   const small: Box = look.side < 0 ? { x: field.x, y: field.y, w: Math.max(f.W * 0.2, edge - field.x - f.ref * 0.02), h: field.h } : { x: Math.max(edge + f.ref * 0.02, field.x), y: field.y, w: 0, h: field.h };
@@ -714,7 +754,7 @@ const UNCOVER_STEP = 0.04;
 /**
  * Where the rows' edges are at a moment. A line enters by being uncovered, row after row, behind a hard
  * edge: every spot of the wall changes once (letters that grew into place passed over it several times,
- * which the LED flash limiter rightly took for flicker). In a chorus every beat gives one row more of
+ * which the LED flash limiter rightly took for flicker). In a chorus every bar gives one row more of
  * the wall and the others less (the letters stretch, the block never moves); the wave style lets its
  * inner edges run. The clock is the line's and the song's: a frame is the same live and in the export.
  */
@@ -726,17 +766,21 @@ export function posterEdges(comp: Composition, c: { since: number; t: number; be
   const top = base[0];
   const height = base.map((e, i) => (i ? e - base[i - 1] : 0)).slice(1);
   let shown = height;
-  if (m.move === "beat" && c.beat.known && n >= 2) {
+  if (m.move === "beat" && n >= 2) {
     // the first beat of a bar gives the rows new shares; the change is over in a fifth of a second. Never
     // within a second of the line's own coming or going: the wall would change too often for the flash rules
-    const beat = c.beatSeconds ?? 0.5;
+    // (a song without a beat grid: a plain clock of its own, counted from the line's start)
+    const beat = c.beat.known ? (c.beatSeconds ?? 0.5) : 0.55;
+    const [index, phase] = c.beat.known ? [c.beat.index, c.beat.phase] : [Math.floor(c.since / beat), (c.since / beat) % 1];
     const every = Math.max(4, 4 * Math.ceil(1.05 / (4 * beat)));
-    const hit = Math.floor(c.beat.index / every) * every;
-    const ago = (c.beat.index - hit + c.beat.phase) * beat;
+    const hit = Math.floor(index / every) * every;
+    const ago = (index - hit + phase) * beat;
     const share = (k: number): number[] => {
       for (let b = hit - k * every, a = ago + k * every * beat; a <= c.since - 1.05; b -= every, a += every * beat) {
         if ((c.left ?? Infinity) + a < 1.05) continue;
-        const w = height.map((h, i) => h * (1 + 0.5 * m.look.beat * (hashUnit(`row|${m.look.seed}|${b}|${i}`) * 2 - 1)));
+        // one row after the other is the loud one
+        const loud = (Math.round(b / every) + (hash32(`row|${m.look.seed}`) % n) + 4096 * n) % n;
+        const w = height.map((h, i) => h * (i === loud ? 1 + 0.62 * m.look.beat : 1 - 0.3 * m.look.beat));
         const sum = height.reduce((x, y) => x + y, 0) / w.reduce((x, y) => x + y, 0);
         return w.map((x) => x * sum);
       }
@@ -752,7 +796,7 @@ export function posterEdges(comp: Composition, c: { since: number; t: number; be
   const open = height.map((_, i) => clamp((c.since - i * UNCOVER_STEP) / UNCOVER, 0, 1));
   const waveK = m.move === "wave" ? clamp(c.since / 0.5, 0, 1) : 0;
   const least = Math.min(...height);
-  return { base: [...base], shown: out, open, x0: m.rows.x0, x1: m.rows.x1, wave: [waveK * least * 0.3, 1.05 + 0.25 * hashUnit(`wl|${m.look.seed}`), (c.t * 0.11 + hashUnit(`wp|${m.look.seed}`)) % 1] };
+  return { base: [...base], shown: out, open, x0: m.rows.x0, x1: m.rows.x1, wave: [waveK * least * 0.3, 1.05 + 0.25 * mixUnit(`wl|${m.look.seed}`), (c.t * 0.11 + mixUnit(`wp|${m.look.seed}`)) % 1] };
 }
 
 /** The inner edge `i` of `n` rows at x (0–1 across the block): shared with the type pass (GLSL mirror in scenes/type.ts). */
