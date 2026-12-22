@@ -1,0 +1,182 @@
+// 音樂祭看板: the poster is laid over a design and never written into it.
+
+import { describe, expect, it } from "vitest";
+import { composeProjectLine } from "../type/prepare";
+import { POSTER_FONTS } from "../type/poster";
+import { normalizeTypeSystem } from "../type/normalize";
+import { resolveLine } from "../type/resolve";
+import { approxMeasure } from "../type/text";
+import { validateProgram } from "../stage/program/validate";
+import { createDemoProject } from "../stage/demo";
+import { LIBRARY_IDS } from "../stage/sculpture/library";
+import type { DesignPlan, Project, SceneProgram, TypeSystem } from "../types";
+import { INK_SETS } from "./inks";
+import { POSTER_STYLES, type Poster } from "./spec";
+import { activePoster, POSTER_SOURCE, posterProject, posterViewOf } from "./view";
+
+function freeze<T>(x: T): T {
+  if (x && typeof x === "object" && !Object.isFrozen(x)) {
+    Object.freeze(x);
+    for (const v of Object.values(x)) freeze(v);
+  }
+  return x;
+}
+const PRINT: Poster = { on: true, style: "print", inks: "cobalt", subject: "none", glyph: "風", vary: 2 };
+
+/** The demo song with a poster over it, frozen: a write anywhere throws. */
+function project(poster: unknown = PRINT, change: (p: Project) => void = () => {}): Project {
+  const p = createDemoProject();
+  p.plan!.poster = poster as DesignPlan["poster"];
+  change(p);
+  return freeze(p);
+}
+function withType(p: Project) {
+  const { lines } = p.lyrics;
+  const { system } = normalizeTypeSystem({ voice: "mv-card" }, { lines, sections: p.plan!.sections, duration: p.meta.duration, voice: "mv-card" });
+  const typed: TypeSystem = { ...system, lines: system.lines.map((l, i) => (i === 1 ? { ...l, edit: { dx: 0.12, scale: 1.3 } as never } : l)) };
+  p.plan!.typeSystem = typed;
+}
+const PROGRAM: SceneProgram = {
+  version: 1,
+  engine: "claude",
+  title: "風裡的字",
+  concept: "一盞一盞亮起來",
+  source: "vec3 scene(vec2 fc) { return uBg; }",
+  sections: [],
+  keyMoment: null,
+  enabled: true,
+} as SceneProgram;
+
+describe("posterProject", () => {
+  it("gives the project itself when there is no poster, it is off, or its style is unknown", () => {
+    for (const p of [project(null), project(PRINT, (x) => delete x.plan!.poster), project({ ...PRINT, on: false }), project({ ...PRINT, style: "neon" }), project(PRINT, (x) => (x.plan = null))]) {
+      expect(posterProject(p)).toBe(p);
+      expect(posterViewOf(posterProject(p).plan)).toBeNull();
+      expect(activePoster(p.plan)).toBeNull();
+    }
+    expect(posterProject(null)).toBeNull();
+  });
+
+  it("gives the same object for the same input, frame after frame, and its own result back", () => {
+    const p = project();
+    const a = posterProject(p);
+    expect(posterProject(p)).toBe(a);
+    expect(posterProject(a)).toBe(a);
+    // another wrapper of the same plan and lyric (a re-render): the same derived plan
+    const b = posterProject(freeze({ ...p }));
+    expect(b.plan).toBe(a.plan);
+    // …and a new one when the lyric, the title or the plan changed
+    expect(posterProject({ ...p, lyrics: { ...p.lyrics, lines: [...p.lyrics.lines] } }).plan).not.toBe(a.plan);
+    expect(posterProject({ ...p, meta: { ...p.meta, title: "另一首" } }).plan).not.toBe(a.plan);
+    expect(posterProject({ ...p, plan: { ...p.plan!, poster: { ...PRINT, vary: 3 } } }).plan).not.toBe(a.plan);
+  });
+
+  it("never changes the project: every style over a frozen one, with and without a type system and a scene program", () => {
+    for (const style of POSTER_STYLES)
+      for (const full of [false, true]) {
+        const p = project({ ...PRINT, style }, (x) => {
+          if (!full) return;
+          withType(x);
+          x.plan!.sceneProgram = structuredClone(PROGRAM);
+        });
+        const before = JSON.stringify(p);
+        const q = posterProject(p);
+        expect(q).not.toBe(p);
+        expect(q.plan).not.toBe(p.plan);
+        expect(JSON.stringify(p)).toBe(before);
+        expect(q.plan!.poster).toEqual(p.plan!.poster);
+        const v = posterViewOf(q.plan)!;
+        expect(v.poster).toEqual({ ...PRINT, style });
+        expect(v.table.lines).toHaveLength(p.lyrics.lines.length);
+      }
+  });
+
+  it("the sections take their sheet's inks and cut from one to the next; times, order and media stay", () => {
+    const p = project();
+    const q = posterProject(p);
+    q.plan!.sections.forEach((s, i) => {
+      const own = p.plan!.sections[i];
+      const pair = INK_SETS.cobalt[posterViewOf(q.plan)!.table.sections[i].state];
+      expect(s).toMatchObject({ id: own.id, kind: own.kind, start: own.start, end: own.end, media: own.media, transitionIn: "cut", lyricColor: pair.ink, colorway: [pair.ground, pair.light, pair.accent] });
+    });
+    expect(q.plan!.keyVisual).toBe(p.plan!.keyVisual);
+    expect(q.plan!.cues).toBe(p.plan!.cues);
+    expect(q.lyrics).toBe(p.lyrics);
+  });
+
+  it("the words take the style's faces, without texture, ornaments or a seal", () => {
+    for (const style of POSTER_STYLES) {
+      const ts = posterProject(project({ ...PRINT, style }, withType)).plan!.typeSystem!;
+      expect(ts.fonts).toEqual({ cjk: POSTER_FONTS[style].cjk, latin: POSTER_FONTS[style].latin });
+      expect(ts.weight).toBe(POSTER_FONTS[style].weight);
+      expect([ts.params.texture, ts.params.ornament, ts.ornaments, ts.seal]).toEqual([0, 0, [], ""]);
+    }
+  });
+
+  it("keeps what the operator did to a line: the edit reaches the sheet", () => {
+    const p = project(PRINT, withType);
+    const q = posterProject(p);
+    expect(q.plan!.typeSystem!.lines).toEqual(p.plan!.typeSystem!.lines);
+    expect(q.plan!.lines).toBe(p.plan!.lines);
+    const plan = q.plan as DesignPlan & { typeSystem: TypeSystem };
+    const res = resolveLine(plan, q.lyrics.lines, 1, { duration: q.meta.duration })!;
+    expect(res.hint.dx).toBeCloseTo(0.12, 6);
+    expect(res.hint.scale).toBeCloseTo(1.3, 6);
+    const canvas = { width: 1920, height: 1080, safe: q.output!.lyricSafe };
+    const edited = composeProjectLine(plan, q.lyrics.lines, 1, canvas, approxMeasure, { duration: q.meta.duration })!.comp;
+    const plain = composeProjectLine(plan, q.lyrics.lines, 1, canvas, approxMeasure, { duration: q.meta.duration, generated: true })!.comp;
+    expect(edited.poster).toBeDefined();
+    expect(edited.minReadable / plain.minReadable).toBeCloseTo(1.3, 4);
+    expect(edited.readBounds.x + edited.readBounds.w / 2 - plain.readBounds.x - plain.readBounds.w / 2).toBeCloseTo(0.12 * 1920, 2);
+  });
+
+  it("every line of the song is composed as a sheet, in every style", () => {
+    for (const style of POSTER_STYLES) {
+      const q = posterProject(project({ ...PRINT, style }));
+      const plan = q.plan as DesignPlan & { typeSystem: TypeSystem };
+      const looks = posterViewOf(plan)!.table.lines;
+      q.lyrics.lines.forEach((_, i) => {
+        const made = composeProjectLine(plan, q.lyrics.lines, i, { width: 1920, height: 1080, safe: q.output!.lyricSafe }, approxMeasure, { duration: q.meta.duration })!;
+        expect(made.comp.poster!.look).toBe(looks[i]);
+        expect(made.comp.pieces.length).toBeGreaterThan(0);
+      });
+    }
+  });
+
+  it("the character is the poster's, else the first Han character of the title, else none", () => {
+    const glyph = (g: string, title: string) => posterViewOf(posterProject(project({ ...PRINT, glyph: g }, (p) => (p.meta.title = title))).plan)!.glyph;
+    expect(glyph("風", "示範之歌")).toBe("風");
+    expect(glyph("", "The 夜 Song")).toBe("夜");
+    expect(glyph("", "River Stones")).toBe("");
+  });
+
+  it("what is printed: a library model by its id, nothing when asked for nothing or the song has no model", () => {
+    const subject = (s: string) => posterViewOf(posterProject(project({ ...PRINT, subject: s })).plan)!.subject;
+    expect(subject("none")).toBeNull();
+    expect(subject("own")).toBeNull();
+    for (const id of LIBRARY_IDS) expect(subject(id), id).not.toBeNull();
+  });
+
+  it("a song without lyrics or a duration still has its sheets", () => {
+    const p = project(PRINT, (x) => {
+      x.lyrics = { source: "none", synced: false, lines: [] };
+      x.meta.duration = 0;
+      x.analysis = null;
+    });
+    const v = posterViewOf(posterProject(p).plan)!;
+    expect(v.duration).toBe(p.plan!.sections.at(-1)!.end);
+    expect(v.table.lines).toEqual([]);
+    expect(v.table.sections).toHaveLength(p.plan!.sections.length);
+  });
+
+  it("the flat program behind it keeps the scene program's contract, one entry per section, and the design's own words", () => {
+    const checked = validateProgram(POSTER_SOURCE);
+    expect(checked).toMatchObject({ ok: true, warnings: [] });
+    const bare = posterProject(project()).plan!;
+    expect(bare.sceneProgram!.source).toBe(POSTER_SOURCE);
+    expect(bare.sceneProgram!.enabled).toBe(true);
+    expect(bare.sceneProgram!.sections.map((s) => s.sectionId)).toEqual(bare.sections.map((s) => s.id));
+    const full = posterProject(project(PRINT, (p) => (p.plan!.sceneProgram = structuredClone(PROGRAM)))).plan!;
+    expect(full.sceneProgram).toMatchObject({ title: PROGRAM.title, concept: PROGRAM.concept, engine: "claude", source: POSTER_SOURCE });
+  });
+});
