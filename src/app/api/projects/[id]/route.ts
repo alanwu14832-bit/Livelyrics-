@@ -6,6 +6,7 @@ import { isValidBandId } from "@/lib/band";
 import { getBand, withBandAssets } from "@/lib/server/band-storage";
 import { withLiveProjectJob } from "@/lib/server/jobs";
 import { deleteProject, getProject, updateProject } from "@/lib/server/storage";
+import { normalizePoster, type Poster } from "@/lib/poster/spec";
 import { applyMetaPatch, applyOutputPatch, parseLyricsPatch, parsePlanPatch, parseThumbPatch, parseTimecodePatch, parseVocalPatch } from "@/lib/server/validate";
 import type { DesignPlan, Lyrics, ProjectOutput, ProjectThumb, SongMeta, SongTimecode } from "@/lib/types";
 
@@ -26,7 +27,7 @@ export const GET = handle(async (_req: Request, ctx: Ctx) => {
 export const PATCH = handle(async (req: Request, ctx: Ctx) => {
   const id = requireProjectId((await ctx.params).id);
   const body = await readJson(req, MAX_PATCH_BYTES);
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "請求內容必須是物件 { meta?, lyrics?, plan?, output?, timecode?, thumb?, vocal? }");
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "請求內容必須是物件 { meta?, lyrics?, plan?, poster?, output?, timecode?, thumb?, vocal? }");
   const patch = body as Record<string, unknown>;
 
   // validate everything before touching the file
@@ -34,6 +35,13 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
   let plan: DesignPlan | undefined;
   if (patch.lyrics !== undefined) lyrics = parseLyricsPatch(patch.lyrics);
   if (patch.plan !== undefined) plan = parsePlanPatch(patch.plan);
+  // round 43: a pick of the 音樂祭看板 alone — a page that holds an older plan must not save the rest of it over
+  // what the console or the 排版 editor changed meanwhile
+  let poster: Poster | undefined;
+  if (patch.poster !== undefined) {
+    poster = normalizePoster(patch.poster) ?? undefined;
+    if (!poster) throw new HttpError(400, "poster 不是有效的看板設定");
+  }
   if (patch.meta !== undefined && (typeof patch.meta !== "object" || patch.meta === null || Array.isArray(patch.meta))) {
     throw new HttpError(400, "meta 必須是物件");
   }
@@ -63,7 +71,8 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
   // (validated against the stored analysis's envelope grid; nothing else in the analysis changes)
   let vocal: number[] | undefined;
   if (patch.vocal !== undefined) vocal = parseVocalPatch(patch.vocal, existing.analysis);
-  if (!meta && !lyrics && !plan && !output && bandId === undefined && timecode === undefined && thumb === undefined && !vocal) return json(withLiveStatus(await withBandAssets(existing)));
+  if (poster && !plan && !existing.plan) throw new HttpError(409, "這首歌還沒有設計方案，先完成設計再換成看板。");
+  if (!meta && !lyrics && !plan && !poster && !output && bandId === undefined && timecode === undefined && thumb === undefined && !vocal) return json(withLiveStatus(await withBandAssets(existing)));
 
   const saved = await updateProject(id, (p) => {
     if (meta) p.meta = applyMetaPatch(p.meta, patch.meta);
@@ -77,6 +86,7 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
       p.lyrics = lyrics;
     }
     if (plan) p.plan = plan;
+    if (poster && p.plan) p.plan = { ...p.plan, poster };
     if (vocal && p.analysis) p.analysis = { ...p.analysis, vocal: parseVocalPatch(vocal, p.analysis) };
     if (output) p.output = applyOutputPatch(p.output, patch.output);
     if (timecode !== undefined) {

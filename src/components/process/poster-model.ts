@@ -4,7 +4,7 @@
 
 import { errorText } from "@/lib/console/ai-backgrounds";
 import { INK_SETS, type InkSet } from "@/lib/poster/inks";
-import { normalizePoster, POSTER_STYLE_INFO, type Poster } from "@/lib/poster/spec";
+import { normalizePoster, POSTER_STYLE_INFO, type Poster, type PosterStyle } from "@/lib/poster/spec";
 import { activePoster } from "@/lib/poster/view";
 import { MODELS } from "@/lib/stage/sculpture/library";
 import { sculptureName } from "@/lib/stage/sculpture/compose";
@@ -38,8 +38,30 @@ export function oneGlyph(text: string): string {
   return all[all.length - 1] ?? "";
 }
 
-/** What the stage uses when no character was chosen (view.ts): the title's first Han character. */
-export const titleGlyph = (title: string): string => [...title].find((c) => /\p{Script=Han}/u.test(c)) ?? "";
+/** Styles that set one character as tall as the wall while nobody sings (their sheets draw it: poster-model.test.ts). */
+const TOWERS: ReadonlySet<PosterStyle> = new Set<PosterStyle>(["print", "labels", "collage", "matrix", "monolith"]);
+/** 「一個字」 does something here: this style draws it, and nothing is printed in its place. */
+export const glyphShows = (style: PosterStyle, subject: string): boolean => TOWERS.has(style) && subject === "none";
+
+/** Where a style prints its picture, in one line for the panel. */
+export function pictureNote(style: PosterStyle, subject: string): string {
+  if (subject === "none") return TOWERS.has(style) ? "沒有主角：沒有人唱的時候，「一個字」會放大到整面牆。" : "沒有主角：牆上只有字、色塊和這個風格自己的圖形。";
+  switch (style) {
+    case "print":
+    case "labels":
+    case "collage":
+      return "主角印在字的旁邊；字撐滿整面牆時，它淡淡地印在字的後面。";
+    case "concrete":
+      return "主角像模板噴在直排歌詞的旁邊。";
+    case "billboard":
+    case "matrix":
+    case "wave":
+      return "主角淡淡地留在字的後面；沒有人唱的時候，整面牆都是它。";
+    case "showtime":
+    case "monolith":
+      return "主角只在沒有人唱的時候出現。";
+  }
+}
 
 /** The name of the song's own 3D model, "" when its design has none. */
 export const ownSubject = (plan: DesignPlan | null | undefined): string => sculptureName(plan?.sceneProgram);
@@ -47,6 +69,7 @@ export const ownSubject = (plan: DesignPlan | null | undefined): string => sculp
 /** What is printed: a song whose design lost its model shows none, whatever the poster says. */
 export function shownSubject(plan: DesignPlan | null | undefined, poster: Poster): { id: string; name: string } {
   const own = ownSubject(plan);
+  if (poster.subject === "still") return { id: "still", name: "AI 背景圖" };
   if (poster.subject === "own") return own ? { id: "own", name: own } : { id: "none", name: "" };
   const model = MODELS.find((m) => m.id === poster.subject);
   return model ? { id: model.id, name: model.name } : { id: "none", name: "" };

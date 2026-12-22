@@ -5,6 +5,8 @@
 // colours are the sheet's inks, and the movement of the rows is a warp the type pass applies
 // (posterEdges below), so a line is painted once and still moves every frame. Pure and deterministic.
 
+import { PICTURE_CHARS } from "../poster/glyph";
+import type { Pair } from "../poster/inks";
 import type { PosterLook } from "../poster/state";
 import type { FontId } from "../types";
 import { makeFrame, type Frame } from "./frame";
@@ -126,17 +128,17 @@ function breakCost(lt: LineText, items: readonly Item[], k: number): number {
   if (pause) return -4;
   const tight = held(units, a);
   if (tight) return tight;
-  // 「拆掉｜這面牆」, never 「拆掉這｜面牆」: a pointing word belongs to what it points at
-  const points = /[這那哪每某]/u.test(units[a]?.text ?? "") && !/[個些裡邊樣麼]/u.test(units[b]?.text ?? "");
-  if (lt.wordStarts.size && units[a].kind === "cjk") return !lt.wordStarts.has(b) ? 6 : points ? 4 : 0.2;
   const latin = latinBreakCost(units, b);
   if (latin != null) return latin + (endsOnFunctionWord(units, a) ? 3.5 : 0);
-  if (splitsWord(units, a) || splitsNumeral(units, a)) return 7;
-  if (startsOnLeaner(units, a) || cutsMeasureFromHead(units, a)) return 5;
-  if (points || /[這那哪每某]/u.test(units[a]?.text ?? "")) return 5;
+  let cost = 1.6;
+  if (splitsWord(units, a) || splitsNumeral(units, a)) cost = 7;
+  // 「拆掉｜這面牆」, never 「拆掉這｜面牆」: a pointing word belongs to what it points at
+  else if (startsOnLeaner(units, a) || cutsMeasureFromHead(units, a) || /[這那哪每某]/u.test(units[a]?.text ?? "")) cost = 5;
   // 「你的｜夢」: a modifier holds on to what it describes
-  if (/[的是在讓給和與跟就都還也不沒從向往對為替別未再又才只將已正像著陪]/u.test(units[a]?.text ?? "")) return 3.2;
-  return 1.6;
+  else if (/[的是在讓給和與跟就都還也不沒從向往對為替別未再又才只將已正像著陪]/u.test(units[a]?.text ?? "")) cost = 3.2;
+  // a lyric whose words were timed says where each begins (or, timed by the character, says nothing new)
+  if (lt.wordStarts.size && units[a].kind === "cjk") return lt.wordStarts.has(b) ? Math.max(0.2, cost - 1) : Math.max(6, cost);
+  return cost;
 }
 
 /** Rows of a line, the words kept whole; `even` is how much rows of different length cost. */
@@ -584,12 +586,9 @@ function layColumns(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid
   return { pieces, rows: null, recipe: "vertical-column" };
 }
 
-/** Characters that are a picture by themselves, for the giant one (a function word as tall as the wall says nothing). */
-const IMAGES = new Set([..."傘雨海夜燈車門路山河風雪雷火花月星光牆夢心手眼淚鐵城港船島橋樓窗樹葉草鳥魚狗貓龍虎馬神拳歌鼓琴酒菸茶鹽糖雲霧冰石沙浪潮岸岩谷森林田雞牛羊蝶蜂蟲骨肉皮嘴臉髮背肩膝腳鞋衣帽戒鏡鐘錶信紙筆書字畫線針鎖鑰刀繩輪胎票袋杯碗瓶床椅桌櫃箱旗鈴塔廟街巷港站台橘桃梅蘭菊竹松柳藤根刺翼羽尾角爪影聲吻火鬼魂王后兵賊家國人神天地日晴晨昏春夏秋冬"]);
-
 /** The line's image as one character: an emphasized one, else the last one that is a picture, else the end of its key word. */
 function imageChar(lt: LineText, motionWord: string): { text: string } | undefined {
-  const ok = lt.units.map((u, i) => u.kind === "cjk" && !lt.dark[i] && IMAGES.has(u.text));
+  const ok = lt.units.map((u, i) => u.kind === "cjk" && !lt.dark[i] && PICTURE_CHARS.has(u.text));
   const pick = (want: (i: number) => boolean) => lt.units.filter((_, i) => ok[i] && want(i)).pop();
   const hit = pick((i) => lt.emph[i]) ?? pick(() => true);
   if (hit) return hit;
@@ -657,6 +656,14 @@ export function contrast(a: string, b: string): number {
   const x = lum(a);
   const y = lum(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/** 秀場's letters stand on a thickness: a colour of the sheet that is neither the letters' nor the ground's. */
+export function thicknessOf(p: Pair): string {
+  const seen = (c: string) => Math.min(contrast(c, p.ink) / 1.7, contrast(c, p.ground) / 1.2);
+  // (in a set of two inks: the picture's ink, let down with the ground)
+  const down = (c: string) => `#${[1, 3, 5].map((i) => Math.round(parseInt(c.slice(i, i + 2), 16) * 0.6 + parseInt(p.ground.slice(i, i + 2), 16) * 0.4).toString(16).padStart(2, "0")).join("")}`;
+  return [p.accent, p.light, p.dark, down(p.light), down(p.accent)].find((c) => seen(c) >= 1) ?? p.accent;
 }
 
 /** The board's pitch: fine enough for a Han character of a verse, coarse enough to be seen as lamps. */
@@ -732,7 +739,7 @@ export function composePosterLine(inp: PosterInput): Composition {
   const p = look.pair;
   const mark: PosterMark = {
     look,
-    colors: { ground: p.ground, ink: p.ink, accent: p.accent, spot: p.light },
+    colors: { ground: p.ground, ink: p.ink, accent: style === "showtime" ? thicknessOf(p) : p.accent, spot: p.light },
     rows,
     move: !rows ? "still" : style === "wave" ? "wave" : look.beat > 0.02 ? "beat" : "still",
     dots: style === "matrix" ? boardPitch(f.H) : 0,

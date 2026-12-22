@@ -2,7 +2,7 @@
 // the flash rules call saturated red (such a ground could not change with the lines, inks.ts).
 
 import { describe, expect, it } from "vitest";
-import { contrast } from "../type/poster";
+import { contrast, thicknessOf } from "../type/poster";
 import { INK_SET_IDS, INK_SETS, INK_STATES, saturatedRed, type InkSetId, type InkState, type Pair } from "./inks";
 
 const PAIRS: { at: string; id: InkSetId; state: InkState; p: Pair }[] = INK_SET_IDS.flatMap((id) => INK_STATES.map((state) => ({ at: `${id}.${state}`, id, state, p: INK_SETS[id][state] })));
@@ -73,6 +73,14 @@ describe("ink sets", () => {
       expect(onLabel(p, "accent"), `${at}.accent ${p.accent}`).toBeGreaterThanOrEqual(4.5);
       // (concrete.calm: grey on grey; the layout leaves a paper out that neither reads on)
       if (at !== "concrete.calm") expect(onLabel(p, "light"), `${at}.light ${p.light}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("秀場招牌's thickness is told from the letters and from the ground in every sheet", () => {
+    for (const { at, p } of PAIRS) {
+      const c = thicknessOf(p);
+      expect(contrast(c, p.ink), `${at} ${c} on the ink`).toBeGreaterThanOrEqual(1.55);
+      expect(contrast(c, p.ground), `${at} ${c} on the ground`).toBeGreaterThanOrEqual(1.12);
     }
   });
 

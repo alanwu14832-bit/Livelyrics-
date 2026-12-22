@@ -78,9 +78,11 @@ describe("a plan and its poster", () => {
     const fresh = await designSong(req({ previous: base, instruction: "換一個新方向" }), {}, free);
     expect(fresh.poster!.style).not.toBe(base.poster!.style);
     expect(fresh.poster!.inks).not.toBe(base.poster!.inks);
-    // a design from before there were posters: a redesign gives it one, an instruction nobody understood changes nothing
-    expect((await designSong(req({ previous: bare, instruction: "黑白" }), {}, free)).poster!.on).toBe(true);
-    expect((await designSong(req({ previous: bare, instruction: "嗯哼" }), {}, free)).poster).toBeUndefined();
+    // a design from before there were posters keeps its look through an edit and a re-research; another direction is a poster
+    for (const instruction of ["黑白", "嗯哼"]) expect((await designSong(req({ previous: bare, instruction }), {}, free)).poster).toBeUndefined();
+    expect((await designSong(req({ previous: bare, keepWorld: true }), {}, free)).poster).toBeUndefined();
+    expect((await designSong(req({ previous: bare, instruction: "黑白" }), {}, deps(fakeTransport([answer(draftPlan({ style: "collage", inks: "moss", subject: "none", glyph: "", reason: "" }))])))).poster).toBeUndefined();
+    expect((await designSong(req({ previous: bare, instruction: "換一個新方向" }), {}, free)).poster!.on).toBe(true);
   });
 
   it("LIVELYRICS_POSTER=off: new designs keep a poster that is not shown", async () => {
@@ -114,11 +116,21 @@ describe("Claude chooses", () => {
 
   it("missing or wrong fields are the song's own choice", async () => {
     const own = choosePoster(posterInput(demoInput(), bare));
-    const bad = await designSong(req(), {}, deps(fakeTransport([answer(draftPlan({ style: "disco", inks: "moss", subject: "own", glyph: "的" }))])));
+    const bad = await designSong(req(), {}, deps(fakeTransport([answer(draftPlan({ style: "disco", inks: "moss", subject: "a dragon", glyph: "的" }))])));
     expect(bad.poster).toEqual({ ...own, inks: "moss" });
     for (const none of [undefined, null, "x"]) expect((await designSong(req(), {}, deps(fakeTransport([answer(draftPlan(none))])))).poster).toEqual(own);
     // Claude failed: the offline design has its own
     expect((await designSong(req(), {}, deps(fakeTransport([new Error("boom")])))).poster).toEqual(own);
+  });
+
+  it("asks for the song's own model: the wish waits for the scene step, on a style that prints one", async () => {
+    const wish = async (style: string) => (await designSong(req(), {}, deps(fakeTransport([answer(draftPlan({ style, inks: "moss", subject: "own", glyph: "" }))])))).poster!;
+    for (const style of ["print", "labels", "collage", "concrete"]) expect((await wish(style)).subject, style).toBe("own");
+    for (const style of ["billboard", "monolith"]) expect((await wish(style)).subject, style).toBe("none");
+    // the step that was to build it got no answer: the song's other choice is printed, never an empty half of a wall
+    const plan = { ...bare, sceneProgram: { ...bare.sceneProgram!, sculpture: undefined }, poster: poster({ style: "print", subject: "own" }) };
+    const r = await designSceneProgram(req(), plan, {}, deps(fakeTransport([new Error("boom")])));
+    expect(r.poster!.subject).not.toBe("own");
   });
 
   it("a claude.ai reply: the same reading", () => {
@@ -225,7 +237,7 @@ describe("the scene step of a poster song", () => {
     expect(lib.program).toEqual(bare.sceneProgram);
   });
 
-  it("a style that prints no picture needs no call; an instruction still asks", async () => {
+  it("a style that prints no picture needs no call; only words that ask for a thing do", async () => {
     for (const p of [poster({ style: "billboard" }), poster({ style: "wave" }), poster({ style: "monolith" }), poster({ style: "concrete", subject: "none" })]) {
       const t = fakeTransport([]);
       const r = await designSceneProgram(req(), { ...bare, poster: p }, {}, deps(t));
@@ -241,6 +253,11 @@ describe("the scene step of a poster song", () => {
     const asked = made();
     await designSceneProgram(req({ instruction: "做一座燈塔" }), withIt({ style: "wave", subject: "none" }), {}, deps(asked));
     expect(promptOf(asked)).toContain("做一座燈塔");
+    // a note about something else is not paid for
+    const other = made();
+    const r = await designSceneProgram(req({ instruction: "副歌再亮一點" }), withIt({ style: "billboard", subject: "none" }), {}, deps(other));
+    expect(other.calls).toHaveLength(0);
+    expect(r.poster!.subject).toBe("none");
   });
 
   it("「重新產生畫面」 without Claude arranges the sheets anew and never throws a written model away", async () => {

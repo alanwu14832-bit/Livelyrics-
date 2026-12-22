@@ -5,6 +5,7 @@
 // straight to Vercel Blob and are then registered with the same routes (JSON instead of
 // multipart), and `process` drives the pipeline one step per request (src/lib/process-runner.ts).
 
+import type { Poster } from "./poster/spec";
 import { bandAssetUrl, projectAssetUrl } from "./asset-scope";
 import type { BiblePatch } from "./band";
 import type { OutputPatch } from "./output";
@@ -207,6 +208,8 @@ export const api = {
       meta: Partial<SongMeta>;
       lyrics: Lyrics;
       plan: DesignPlan;
+      /** 音樂祭看板 alone: the rest of the stored plan stays as another window left it */
+      poster: Poster;
       output: OutputPatch;
       /** assign to a band (null = no band) */
       bandId: string | null;
@@ -230,7 +233,9 @@ export const api = {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(salt === undefined ? {} : { salt }),
-    }).then((r) => json<Project>(r)),
+    })
+      .then((r) => json<{ project: Project }>(r))
+      .then((x) => x.project),
 
   deleteProject: (id: string) => fetch(`/api/projects/${id}`, { method: "DELETE" }).then((r) => json<{ ok: true }>(r)),
 

@@ -12,6 +12,7 @@
 // open console adopts it and the projection shows it at once. A console's own edits (and a
 // re-design) arrive as `project` messages and are taken in when nothing here is unsaved.
 
+import { activePoster } from "@/lib/poster/view";
 import { sectionComposition } from "@/lib/stage/program/model";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -138,6 +139,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
   const [base, setBase] = useState(initialProject);
   const [history, dispatch] = useReducer(historyReducer, initialProject.plan?.typeSystem ?? null, (ts) => (ts ? E.historyOf(ts) : null));
   const system = history?.present ?? null;
+  const posterOn = activePoster(base.plan) != null;
   const [saved, setSaved] = useState<TypeSystem | null>(initialProject.plan?.typeSystem ?? null);
   const [save, setSave] = useState<SaveState>({ status: "idle" });
   const plan = base.plan as DesignPlan;
@@ -472,12 +474,25 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
       <div className="flex min-h-dvh flex-col bg-bg text-label">
         {header}
         <main className="mx-(--page-gutter) mt-4 flex flex-col gap-4 pb-10">
-          <Banner
-            tone="info"
-            title="這個方案還是舊的歌詞樣式"
-            description="舊方案的歌詞是一整行的字幕樣式。建立字體語言後，每一句歌詞都會排成一張設計過的構圖，之後可以在這裡逐句調整。"
-          />
-          <div className="grid gap-3 sm:grid-cols-2" data-testid="create-type-system">
+          {posterOn ? (
+            <Banner
+              tone="info"
+              title="還沒有逐句的設定"
+              description="牆上是音樂祭看板，每一句已經有自己的版面。開始調整後，可以逐句換版面、移動和放大。"
+              actions={
+                <Button variant="tinted" size="sm" onClick={() => create("title-sequence")} data-testid="create-poster-lines">
+                  開始調整
+                </Button>
+              }
+            />
+          ) : (
+            <Banner
+              tone="info"
+              title="這個方案還是舊的歌詞樣式"
+              description="舊方案的歌詞是一整行的字幕樣式。建立字體語言後，每一句歌詞都會排成一張設計過的構圖，之後可以在這裡逐句調整。"
+            />
+          )}
+          <div className={posterOn ? "hidden" : "grid gap-3 sm:grid-cols-2"} data-testid="create-type-system">
             {(Object.keys(VOICES) as TypeVoiceId[]).map((v) => (
               <button key={v} type="button" onClick={() => create(v)} className="press-fade flex min-h-11 flex-col gap-1 rounded-lg bg-surface p-4 text-left hover:bg-fill-4" data-voice={v}>
                 <span className="text-[17px] leading-6 font-semibold text-label">用「{VOICES[v].label}」建立</span>

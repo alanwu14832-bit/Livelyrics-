@@ -80,6 +80,14 @@ export function reviewStamp(program: Pick<SceneProgram, "source" | "createdAt">,
   return programKey(`${program.createdAt ?? ""}|${program.source}${poster ? `|${[poster.style, poster.inks, poster.subject, poster.glyph, poster.vary].join("|")}` : ""}`);
 }
 
+/**
+ * What Claude made for a poster song, whatever the operator has changed since (the style, the inks, the
+ * arrangement are free picks): an automatic look is paid for once per such work, never once per pick.
+ */
+function posterWork(project: Project, program: SceneProgram): string {
+  return programKey(`poster-work|${project.planSource?.engine === "claude" ? project.planSource.at : ""}|${program.engine === "claude" ? (program.createdAt ?? "") : ""}`);
+}
+
 type TimedLine = Pick<LyricLine, "text" | "start" | "end">;
 
 /** A moment inside `section` with a settled lyric on screen, away from the section's own transition. */
@@ -154,7 +162,7 @@ export function autoRefusal(project: Project, program: SceneProgram, now = Date.
     // Claude's own work on it: the design it chose the poster in, or the model it made for the print
     const times = [project.planSource?.engine === "claude" ? project.planSource.at : "", program.engine === "claude" ? (program.createdAt ?? "") : ""].map((t) => Date.parse(t)).filter(Number.isFinite);
     if (!times.length) return "只有 Claude 設計的看板會自動看成品；可以按「請設計師看成品」。";
-    if (program.review || reviewSeen(project, reviewStamp(program, poster))) return "這張看板已經看過成品了。";
+    if (program.review || reviewSeen(project, reviewStamp(program, poster)) || reviewSeen(project, posterWork(project, program))) return "這張看板已經看過成品了。";
     return now - Math.max(...times) > REVIEW_AUTO_WINDOW_MS ? "這張看板不是剛設計好的，不會自動看成品；可以按「請設計師看成品」。" : null;
   }
   if (program.engine !== "claude") return "只有 Claude 寫的畫面會自動看成品；可以按「請設計師看成品」。";
@@ -286,7 +294,7 @@ export async function runVisualReview(id: string, request: ParsedReviewRequest, 
     saved = await updateProject(id, (p) => {
       if (reviewLease(p)?.id === leaseId) setLease(p, null);
       // the turn was paid for whatever happens next: this program is never looked at on its own again
-      markSeen(p, [request.stamp, reviewStamp(reviewed, printed?.poster)]);
+      markSeen(p, [request.stamp, reviewStamp(reviewed, printed?.poster), ...(printed && claimed.plan?.sceneProgram ? [posterWork(claimed, claimed.plan.sceneProgram)] : [])]);
       const current = p.plan?.sceneProgram;
       // the program was regenerated (or the plan redesigned) while Claude was looking: its review is void
       if (!p.plan || !current || reviewStamp(current, activePoster(p.plan)) !== request.stamp) {

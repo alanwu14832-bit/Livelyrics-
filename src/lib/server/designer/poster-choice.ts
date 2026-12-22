@@ -4,11 +4,12 @@
 // ten times. Deterministic; the designers (offline and Claude's fallback) and 「換成音樂祭看板」 share it.
 
 import { INK_SET_IDS, INK_SETS, type InkSetId } from "@/lib/poster/inks";
+import { mayTower } from "@/lib/poster/glyph";
 import { isPosterStyle, normalizePoster, POSTER_STYLES, type Poster, type PosterStyle } from "@/lib/poster/spec";
 import { LIBRARY_IDS } from "@/lib/stage/sculpture/library";
 import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import { hash32, hashUnit } from "@/lib/type/rng";
-import { DARK_SEAL, hasDarkWord, hasIdeation, touchesDark } from "@/lib/type/sensitive";
+import { hasDarkWord, hasIdeation, touchesDark } from "@/lib/type/sensitive";
 import type { DesignPlan } from "@/lib/types";
 import { toTraditional } from "@/lib/zh-variants";
 import { hexToHsl, hueDistance } from "./color";
@@ -16,7 +17,7 @@ import { analyzeFindings, type Findings } from "./findings";
 import { findImageryFamilies } from "./lyric-analysis";
 import { recentUses, type RecentLook } from "./recent";
 import { isBallad, isDarkSong, isShout, songSeed } from "./scene-program";
-import { rankSculptures, STRONG } from "./sculpture-choice";
+import { rankSculptures, sculptureWish, STRONG } from "./sculpture-choice";
 import type { DesignerInput } from "./types";
 
 type PosterPlan = Pick<DesignPlan, "keyVisual" | "sceneProgram">;
@@ -90,6 +91,13 @@ const PICTURE: ReadonlySet<PosterStyle> = new Set<PosterStyle>(["print", "labels
 /** Does this poster print a picture (so a model of the song's own is worth making)? Concrete does when the lyric names a thing. */
 export function printsPicture(poster: Pick<Poster, "style" | "subject">): boolean {
   return PICTURE.has(poster.style) || (poster.style === "concrete" && poster.subject !== "none");
+}
+
+/** The operator asks for something to be printed: a model by name or in general, or 「做一座燈塔」. */
+export function asksForThing(instruction: string | null | undefined): boolean {
+  const kind = sculptureWish(instruction).kind;
+  if (kind === "none") return false;
+  return kind === "any" || kind === "named" || /(?:做|建|畫|印|放|加|擺|換成|改成|變成|想要|來)一?[個隻把顆朵盞艘扇封棵座台支輛件條張尊匹頭]/u.test(instruction ?? "");
 }
 
 const NIGHT_IMAGES = new Set(["night", "neon", "road", "city", "train", "signal"]);
@@ -204,6 +212,8 @@ function stylesOf(input: PosterInput, song: Song): PosterStyle[] {
 
 /** Sets a song about death may wear: no pinks, no yellow, no show. */
 const SOBER: readonly InkSetId[] = ["concrete", "mono", "cobalt", "teal", "lavender", "moss", "night"];
+/** …and styles it is not put up in. */
+const FESTIVE: ReadonlySet<PosterStyle> = new Set<PosterStyle>(["showtime", "labels"]);
 const CALM_INKS: ReadonlySet<InkSetId> = new Set<InkSetId>(["concrete", "mono", "cobalt", "teal", "lavender"]);
 
 /** The song's own colour: the palette's main one, or its most coloured (null = a grey palette). */
@@ -245,10 +255,6 @@ function inksOf(input: PosterInput, song: Song, style: PosterStyle): InkSetId[] 
   return ranked.map((r) => r.id);
 }
 
-const FUNCTION_CHARS = new Set(
-  Array.from("的了是在我你妳您他她它們這那就也都不沒無有和與跟把被給讓會能要想說去來到從向對於而但卻或若如果因為所以嗎呢吧啊喔哦呀啦囉嘛嘿之其此某每各很太更最再又還才只個一二三兩些麼什怎誰哪裡裏中上下過著得地么这那们个来为会说对让还没与从阮恁咱伊攏袂毋佮佇欲先後前已曾將並且及以可自己何幾多少嗯第次"),
-);
-const IS_HAN = /^\p{Script=Han}$/u;
 
 /**
  * The character set as tall as the wall: from the title, else from the hook, the one that carries the
@@ -257,7 +263,7 @@ const IS_HAN = /^\p{Script=Han}$/u;
 export function chooseGlyph(input: Pick<PosterInput, "findings" | "meta">): string {
   const title = input.meta?.title ?? "";
   if (!/\p{Script=Han}/u.test(title)) return "";
-  const usable = (c: string, text: string) => IS_HAN.test(c) && !FUNCTION_CHARS.has(c) && !DARK_SEAL.test(toTraditional(c)) && !touchesDark(c, text);
+  const usable = mayTower;
   const image = (text: string): string => {
     // the images of these very words, the song's strongest first
     const rank = (id: string) => ((i) => (i < 0 ? 99 : i))(input.findings.imagery.findIndex((h) => h.family.id === id));
@@ -286,9 +292,16 @@ export function chooseGlyph(input: Pick<PosterInput, "findings" | "meta">): stri
 }
 
 function subjectOf(input: PosterInput, song: Song, style: PosterStyle): string {
-  if (storedSculpture(input.plan.sceneProgram?.sculpture)) return "own";
+  const program = input.plan.sceneProgram;
+  const own = !!storedSculpture(program?.sculpture);
+  // letters and bars alone: a picture under them would be another style
+  if (style === "billboard" || style === "monolith") return "none";
+  // the model Claude built for this very song
+  if (own && program?.engine === "claude") return "own";
+  // upright on concrete, or under the wave, only a thing the lyric names (the composer also picks by genre)
+  if (!PICTURE.has(style)) return song.named ?? "none";
+  if (own) return "own";
   if (song.named) return song.named;
-  if (!PICTURE.has(style)) return "none";
   // what the last posters printed counts like what the last pictures showed
   const looks = (input.looks ?? []).map((l): RecentLook => (l.printed ? { ...l, form: "model", texture: l.printed } : l));
   const top = rankSculptures(input.findings, { looks, ballad: isBallad(input.findings), dark: song.grave })[0];
@@ -333,24 +346,31 @@ export function posterInput(req: DesignerInput, plan: PosterPlan, over: Partial<
   return { findings: over.findings ?? analyzeFindings(req), meta: req.meta, lyrics: req.lyrics, songId: req.songId, plan, looks: req.recentLooks, ...over };
 }
 
+/** An id as a designer writes one (claude.ai answers have no enforced schema: 「Print」, "library:umbrella"). */
+export const draftId = (v: unknown): string => (typeof v === "string" ? v.trim().toLowerCase().replace(/^library:\s*/, "") : "");
+
 /**
  * What a designer proposed ({ style, inks, subject, glyph, vary? }) as a usable poster: every field that
- * is missing or unknown is `fallback`'s, and so is a subject the plan cannot print ("own" without a model).
+ * is missing or unknown is `fallback`'s, and so is a subject the plan cannot print ("own" without a model;
+ * with `awaiting` the scene step builds it next, for a style that prints a picture).
+ * `subjectFor`: what the song itself would print in a style the proposal changed to.
+ * `grave`: a song about death or grief is not dressed up, whoever proposes it.
  */
-export function posterFromDraft(raw: unknown, fallback: Poster, plan: Pick<DesignPlan, "sceneProgram">, title = ""): Poster {
+export function posterFromDraft(raw: unknown, fallback: Poster, plan: Pick<DesignPlan, "sceneProgram">, title = "", opts: { awaiting?: boolean; grave?: boolean; subjectFor?: (style: PosterStyle) => string } = {}): Poster {
   const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const id = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase().replace(/^library:\s*/, "") : "");
-  const own = !!storedSculpture(plan.sceneProgram?.sculpture);
+  const id = draftId;
   const subject = id(r.subject);
   const glyph = typeof r.glyph === "string" ? ([...r.glyph.trim()].find((c) => /[\p{L}\p{N}]/u.test(c)) ?? "") : null;
-  const badGlyph = glyph == null || (glyph !== "" && (FUNCTION_CHARS.has(glyph) || DARK_SEAL.test(toTraditional(glyph)) || touchesDark(glyph, title.includes(glyph) ? title : glyph)));
+  const badGlyph = glyph == null || (glyph !== "" && (/^\p{Script=Han}$/u.test(glyph) ? !mayTower(glyph, title.includes(glyph) ? title : glyph) : touchesDark(glyph)));
   const style = id(r.style);
   const inks = id(r.inks);
+  const worn = isPosterStyle(style) && !(opts.grave && FESTIVE.has(style)) ? style : fallback.style;
+  const own = !!storedSculpture(plan.sceneProgram?.sculpture) || (!!opts.awaiting && printsPicture({ style: worn, subject: "own" }));
   return {
     on: fallback.on,
-    style: isPosterStyle(style) ? style : fallback.style,
-    inks: (INK_SET_IDS as readonly string[]).includes(inks) ? (inks as InkSetId) : fallback.inks,
-    subject: subject === "none" || LIBRARY_IDS.includes(subject) || (subject === "own" && own) ? subject : fallback.subject,
+    style: worn,
+    inks: (INK_SET_IDS as readonly string[]).includes(inks) && !(opts.grave && !SOBER.includes(inks as InkSetId)) ? (inks as InkSetId) : fallback.inks,
+    subject: subject === "none" || LIBRARY_IDS.includes(subject) || (subject === "own" && own) ? subject : worn !== fallback.style && opts.subjectFor ? opts.subjectFor(worn) : fallback.subject,
     glyph: badGlyph ? fallback.glyph : glyph,
     vary: typeof r.vary === "number" && Number.isFinite(r.vary) ? Math.abs(Math.round(r.vary)) % 1000 : fallback.vary,
   };
@@ -358,12 +378,15 @@ export function posterFromDraft(raw: unknown, fallback: Poster, plan: Pick<Desig
 
 /**
  * The plan with its poster: a new one (what the designer proposed, else the song's own choice), or with
- * `keep` the previous design's (an edit, a re-research that keeps the world), which only gets one when it had none.
+ * `keep` the previous design's (an edit, a re-research that keeps the world). A design from before there
+ * were posters keeps its own look through an edit: 「副歌再亮一點」 must not put another picture on the wall.
  */
-export function withPoster(req: DesignedInput, plan: DesignPlan, opts: { proposed?: unknown; keep?: boolean } & Partial<Pick<PosterInput, "salt" | "energy" | "taken" | "looks" | "findings">> = {}): DesignPlan {
-  const { proposed, keep, ...over } = opts;
+export function withPoster(req: DesignedInput, plan: DesignPlan, opts: { proposed?: unknown; keep?: boolean; awaiting?: boolean } & Partial<Pick<PosterInput, "salt" | "energy" | "taken" | "looks" | "findings">> = {}): DesignPlan {
+  const { proposed, keep, awaiting, ...over } = opts;
   const before = keep ? normalizePoster(req.previous?.poster) : null;
-  const chosen = choosePoster(posterInput(req, plan, over));
-  const base = before ? { ...before, subject: before.subject === "own" && chosen.subject !== "own" ? chosen.subject : before.subject } : chosen;
-  return { ...plan, poster: { ...posterFromDraft(proposed, base, plan, req.meta?.title), on: before ? before.on : startsOn(req) } };
+  if (keep && !before) return { ...plan, poster: undefined };
+  const input = posterInput(req, plan, over);
+  const chosen = choosePoster(input);
+  const base = before ? { ...before, subject: before.subject === "own" && chosen.subject !== "own" && !storedSculpture(plan.sceneProgram?.sculpture) ? chosen.subject : before.subject } : chosen;
+  return { ...plan, poster: { ...posterFromDraft(proposed, base, plan, req.meta?.title, { awaiting, grave: isGrave(input), ...(before ? {} : { subjectFor: (style) => subjectOf(input, readSong(input), style) }) }), on: before ? before.on : startsOn(req) } };
 }

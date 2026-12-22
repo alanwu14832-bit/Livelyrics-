@@ -266,6 +266,27 @@ describe("composePosterLine: every line of the audit songs on every style", () =
     expect(leaning(list)).toEqual([]);
   });
 
+  // words timed one by one (as an aligner cuts them) or by the character: a word start is no licence to break a phrase
+  it("… nor on a line whose words are timed", () => {
+    const cut = (text: string, by: "word" | "char") => (by === "char" ? [...text] : [...new Intl.Segmenter("zh-Hant", { granularity: "word" }).segment(text)].map((x) => x.segment)).filter((w) => w.trim());
+    const wrong: string[] = [];
+    for (const by of ["word", "char"] as const)
+      for (const { lines: plain } of SONGS) {
+        const lines = plain.map((l) => {
+          const words = cut(l.text, by);
+          const [t0, t1] = [l.start ?? 0, l.end ?? (l.start ?? 0) + 4];
+          return { ...l, words: words.map((text, k) => ({ text, start: t0 + ((t1 - t0) * k) / words.length, end: t0 + ((t1 - t0) * (k + 1)) / words.length })) };
+        });
+        for (const style of ["print", "labels", "monolith", "concrete"] as const)
+          posterTable(PLAN, lines, DEMO_DURATION, posterOf(style)).lines.forEach((look, i) => {
+            if (!look) return;
+            const m = make(style, lines, i, look, SIZES[0], EVEN);
+            for (const [a, b] of rowBreaks(m)) if (b === a + 1 && (/[的了著]/.test(m.lt.units[b].text) || splitsWord(m.lt.units, a))) wrong.push(`${by} ${style} 「${m.line.text}」 ${m.lt.units[a].text}｜${m.lt.units[b].text}`);
+          });
+      }
+    expect([...new Set(wrong)]).toEqual([]);
+  }, 60_000);
+
   it("the same input gives the same key and the same pieces; another canvas, sheet or edit another key", () => {
     const lines = SONGS[0].lines;
     for (const style of POSTER_STYLES) {

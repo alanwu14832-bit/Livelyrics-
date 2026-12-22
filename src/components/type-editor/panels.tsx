@@ -434,8 +434,9 @@ export function LinePanel({
       <Group title={poster ? "版面" : "構圖"} footer={poster ? POSTER_RECIPES[poster].description : RECIPES[h.recipe].description}>
         <RecipeThumbs project={project} system={system} lineIndex={lineIndex} current={poster ?? h.recipe} ctx={ctx} onPick={actions.recipe} />
         {poster ? (
-          <Button variant="gray" icon={ArrowCounterClockwiseIcon} onClick={() => actions.recipe(null)} disabled={!h.recipeFixed} className="min-h-11 lg:min-h-8" data-testid="poster-auto">
-            {h.recipeFixed ? "讓看板決定版面" : "版面由看板決定"}
+          // (a repeat that was not touched wears what its first occurrence was given: that is where it is undone)
+          <Button variant="gray" icon={ArrowCounterClockwiseIcon} onClick={() => actions.recipe(null)} disabled={!h.recipeFixed || !own?.edit?.recipe} className="min-h-11 lg:min-h-8" data-testid="poster-auto">
+            {!h.recipeFixed ? "版面由看板決定" : own?.edit?.recipe ? "讓看板決定版面" : "跟著第一次出現的那一句"}
           </Button>
         ) : (
           <Button variant="tinted" icon={ShuffleIcon} onClick={actions.reroll} className="min-h-11 lg:min-h-8" data-testid="reroll">
@@ -444,7 +445,7 @@ export function LinePanel({
         )}
       </Group>
 
-      <Group title="強調字" footer={poster ? "點字切換強調：滿版會把它換成點綴色，一字頂天會挑它來放大，其他版面看不出差別。相鄰的字會連成一個詞。" : "點字切換強調：強調字會放大或換成點綴色。相鄰的字會連成一個詞。"}>
+      <Group title="強調字" footer={poster ? "點字切換強調：有些句子會把它換成點綴色，一字頂天會挑它來放大；上面的預覽看得到差別。相鄰的字會連成一個詞。" : "點字切換強調：強調字會放大或換成點綴色。相鄰的字會連成一個詞。"}>
         <div className="flex flex-wrap gap-1.5" data-testid="emphasis-units">
           {units.map((u, i) => (
             <button

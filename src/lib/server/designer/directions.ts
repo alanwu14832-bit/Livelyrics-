@@ -60,7 +60,7 @@ import { collectedBlock, combinedMood } from "./collected";
 import { normalizePlan } from "./normalize";
 import { offlineDesign } from "./offline";
 import { buildPalette, type PaletteEntry } from "./palette";
-import { withPoster, type PosterInput } from "./poster-choice";
+import { draftId, withPoster, type PosterInput } from "./poster-choice";
 import { analysisSummary, bibleBlock, catalogBlock, lyricExcerpt, posterGuide, SENSITIVE_LYRICS_RULE, songBlock, trimBrief } from "./prompts";
 import { analyzeStructure, clamp } from "./structure";
 import { EMBLEM_STYLES, generateMotifSvg, hashString, type EmblemStyle } from "./svg";
@@ -995,8 +995,14 @@ function posterClaims(specs: readonly DirectionSpec[]): DirectionSpec[] {
     if (!spec.poster) return spec;
     const poster = { ...spec.poster };
     for (const k of ["style", "inks"] as const) {
-      if (seen.has(poster[k])) delete poster[k];
-      else if (poster[k] != null) seen.add(poster[k]);
+      // (as posterFromDraft will read it: 「Print」 claims what "print" does, and an unknown id claims nothing)
+      const id = draftId(poster[k]);
+      const known = k === "style" ? isPosterStyle(id) : (INK_SET_IDS as readonly string[]).includes(id);
+      if (!known || seen.has(id)) delete poster[k];
+      else {
+        seen.add(id);
+        poster[k] = id;
+      }
     }
     return { ...spec, poster };
   });

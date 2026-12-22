@@ -3,6 +3,8 @@
 // or a failed compile falls back to; the console, the timeline and the design tab name the program's
 // form and what it does in the section (退後, 長大, 打開…) instead. Pure, client-safe.
 
+import { POSTER_STYLE_INFO } from "../../poster/spec";
+import { activePoster } from "../../poster/view";
 import { SCENE_LABELS } from "../scenes/labels";
 import type { DesignPlan, SectionDesign, SectionKind } from "../../types";
 import { activeProgram, planSection } from "./model";
@@ -51,8 +53,23 @@ const ROLE_NOTE: Record<string, string> = {
   退後: "畫面退後，形狀退後、小小地站著，不搶字",
 };
 
-/** The program's name on the wall (its title), or null when no program draws the song. */
+/** What a section's sheets of a 音樂祭看板 (round 43) do. */
+const POSTER_ROLE: Record<SectionKind, [role: string, note: string]> = {
+  intro: ["前奏", "沒有人唱：主角或一個大字佔住整面牆"],
+  verse: ["主歌", "安靜的底色，一句一張，字和主角各佔一邊"],
+  "pre-chorus": ["鋪陳", "換一個底色，字開始佔滿整面牆"],
+  chorus: ["副歌", "最亮的底色，字撐滿整面牆，字列跟著小節變大變小"],
+  bridge: ["橋段", "換一個底色和主角的角度"],
+  solo: ["獨奏", "沒有人唱：主角放大，網點變粗"],
+  breakdown: ["留白", "回到安靜的底色，只留主角或一個字"],
+  interlude: ["間奏", "沒有人唱：主角換角度，網點變粗"],
+  outro: ["尾奏", "回到安靜的底色"],
+};
+
+/** The program's name on the wall (its title), or null when no program draws the song. With a 音樂祭看板 on, its style. */
 export function programName(plan: DesignPlan | null | undefined): string | null {
+  const poster = activePoster(plan);
+  if (poster) return POSTER_STYLE_INFO[poster.style].label;
   const p = activeProgram(plan);
   return p ? p.title?.trim() || "專屬畫面" : null;
 }
@@ -65,6 +82,11 @@ function hasWords(plan: DesignPlan): boolean {
 /** What the wall shows in a section: the program's form and its role there, else the built-in scene. */
 export function sectionWall(plan: DesignPlan | null | undefined, index: number | null): SectionWall {
   const section: SectionDesign | null = plan && index != null ? (plan.sections[index] ?? null) : null;
+  const poster = activePoster(plan);
+  if (poster) {
+    const [role, note] = POSTER_ROLE[section?.kind ?? "verse"] ?? POSTER_ROLE.verse;
+    return { name: `${POSTER_STYLE_INFO[poster.style].label}・${role}`, note, program: true };
+  }
   const program = activeProgram(plan);
   if (program && plan) {
     const state = planSection(plan, program, section, index);

@@ -32,7 +32,7 @@ import { describeError, modelRefused } from "./messages";
 import { backupModelName, withRetries, type RetryOptions } from "./retry";
 import { hasApiKey, storedApiKey } from "@/lib/server/api-key";
 import { normalizePlan } from "./normalize";
-import { posterFromDraft, printsPicture, withPoster } from "./poster-choice";
+import { asksForThing, isGrave, posterFromDraft, posterInput, printsPicture, withPoster } from "./poster-choice";
 import { buildPosterReviewPrompt, buildPosterScenePrompt, ownModelProgram, POSTER_REVIEW_SYSTEM, POSTER_SCENE_SYSTEM, PosterReviewDraftSchema, PosterSceneDraftSchema, type PosterReviewDraft } from "./poster-scene";
 import { INK_SETS } from "@/lib/poster/inks";
 import { normalizePoster, POSTER_STYLE_INFO, type Poster } from "@/lib/poster/spec";
@@ -305,22 +305,24 @@ export async function designSong(
   const previous = req.previous;
   if (req.keepWorld && previous) {
     // round 20 (m9): the world stays; the operator asks for another one in words
-    const plan = await designFresh({ ...req, keepWorld: false }, cb, d, cbs);
+    // (the fresh design's own poster is thrown away with its world: it is not announced)
+    const plan = await designFresh({ ...req, keepWorld: false }, cb, d, cbs, { quiet: true });
     cbs.onLog("保留目前的世界觀（主視覺、配色、字體與專屬畫面），只依新的研究更新段落、歌詞呈現與提示。想換一個方向，請在指示寫「換一個新方向」。");
-    // the poster is part of that world: kept as it is, or chosen now for a design from before there were any
-    return posterFor(req, ensureSceneProgram(req, normalizePlan(keepWorld(plan, previous), req, { typeSystem: "keep" })), cbs, { keep: true, proposed: previous.poster ? undefined : plan.poster });
+    // the poster is part of that world: kept as it is (a design from before there were any keeps its own look)
+    return posterFor(req, ensureSceneProgram(req, normalizePlan(keepWorld(plan, previous), req, { typeSystem: "keep" })), cbs, { keep: true });
   }
   return designFresh(req, cb, d, cbs);
 }
 
 /** The finished design with its 音樂祭看板 (poster-choice.ts), said in the log. Last of all: what is printed depends on the program. */
-function posterFor(req: DesignRequest, plan: DesignPlan, cbs: SafeCallbacks, opts: { proposed?: unknown; keep?: boolean } = {}): DesignPlan {
+function posterFor(req: DesignRequest, plan: DesignPlan, cbs: SafeCallbacks, opts: { proposed?: unknown; keep?: boolean; awaiting?: boolean; quiet?: boolean } = {}): DesignPlan {
   // a new direction is another poster too: as if the look it replaces were the library's latest song
   const away = req.previous && !opts.keep && asksNewDirection(req.instruction) ? { looks: [lookOfPlan(req.previous), ...(req.recentLooks ?? [])] } : {};
-  const out = withPoster(req, plan, { ...opts, ...away });
+  const { quiet, ...choice } = opts;
+  const out = withPoster(req, plan, { ...choice, ...away });
   const poster = normalizePoster(out.poster);
   const reason = (opts.proposed as { reason?: unknown } | null | undefined)?.reason;
-  if (poster) {
+  if (poster && !quiet) {
     cbs.onLog(
       `音樂祭看板：「${POSTER_STYLE_INFO[poster.style].label}」配「${INK_SETS[poster.inks].label}」${poster.on ? "" : "（目前關閉，牆上是電影感的設計）"}${typeof reason === "string" && reason.trim() ? `。${reason.trim().slice(0, 80)}` : ""}`,
     );
@@ -335,7 +337,7 @@ function finishOffline(req: DesignRequest, cbs: SafeCallbacks, claudeFailed: boo
   return made === "kept" ? done : posterFor(req, done, cbs, { keep: made === "edit" });
 }
 
-async function designFresh(req: DesignRequest, cb: DesignerCallbacks, d: ReturnType<typeof resolveDeps>, cbs: SafeCallbacks): Promise<DesignPlan> {
+async function designFresh(req: DesignRequest, cb: DesignerCallbacks, d: ReturnType<typeof resolveDeps>, cbs: SafeCallbacks, opts: { quiet?: boolean } = {}): Promise<DesignPlan> {
 
   if (isNearlySilent(req.analysis)) {
     // round 19: nothing to hear, nothing for Claude to design to — one quiet picture, no invented sections
@@ -355,7 +357,8 @@ async function designFresh(req: DesignRequest, cb: DesignerCallbacks, d: ReturnT
     cbs.onLog(`設計完成（${model}）：主視覺「${plan.keyVisual.title}」，${plan.sections.length} 個段落、${plan.cues.length} 個操作提示`);
     // an edit starts from the poster the song had; a new design, or one asked to be another world, from its own
     const keep = !!req.previous && !!req.instruction?.trim() && !asksNewDirection(req.instruction);
-    return posterFor(req, ensureSceneProgram(req, plan), cbs, { proposed: poster, keep });
+    // (its "own" subject may be a wish: the scene step builds that model next, or gives the poster another one)
+    return posterFor(req, ensureSceneProgram(req, plan), cbs, { proposed: poster, keep, awaiting: true, ...opts });
   } catch (err) {
     if (isCancellation(err, cb.signal)) throw cb.signal?.aborted ? abortReason(cb.signal) : err;
     const why = describeError(err);
@@ -641,8 +644,8 @@ export async function designSceneProgram(req: DesignRequest, plan: DesignPlan, c
 /**
  * The scene step of a poster song (round 43): Claude builds the song's own 3D model for the halftone print
  * and may correct the poster's style, inks and character; the picture underneath becomes that model on one of
- * the stage's backdrops. Not asked when the style prints no picture (unless the operator wrote an
- * instruction). `redraw` is 「重新產生畫面」 on its own: without a new model the sheets are at least arranged anew.
+ * the stage's backdrops. Not asked when the style prints no picture, unless the operator asks for a
+ * thing in words. `redraw` is 「重新產生畫面」 on its own: without a new model the sheets are at least arranged anew.
  */
 async function designPosterScene(req: DesignRequest, plan: DesignPlan, poster: Poster, cbs: SafeCallbacks, d: ReturnType<typeof resolveDeps>, opts: { salt?: number; redraw?: boolean }): Promise<SceneProgramResult> {
   const current = plan.sceneProgram ?? null;
@@ -654,11 +657,13 @@ async function designPosterScene(req: DesignRequest, plan: DesignPlan, poster: P
     if (opts.redraw) next.vary = (next.vary + 1) % 1000;
     // the redrawn picture brought a model of its own: that is the new thing to print
     if (program !== current && storedSculpture(program.sculpture)) next.subject = "own";
-    cbs.onLog(`${why}${opts.redraw ? "看板換了一個排法。" : "看板用目前的樣子。"}`);
-    return { program, engine: "offline", poster: next };
+    const kept = program === current && program.engine !== "offline" ? `沿用目前的主角「${storedSculpture(program.sculpture)?.name ?? program.title}」，` : "";
+    cbs.onLog(`${why}${kept}${opts.redraw ? "看板換了一個排法。" : "看板用目前的樣子。"}`);
+    return { program, engine: program === current && program.engine === "claude" ? "claude" : "offline", poster: next };
   };
   if (!d.configured) return without(`${d.optedOut ? "這次不呼叫 Claude API" : "未設定 Claude"}，`, !!opts.redraw);
-  if (!printsPicture(poster) && !instruction) {
+  // a note about something else (「副歌再亮一點」) is no reason to pay for a model this style would not print
+  if (!printsPicture(poster) && !asksForThing(instruction)) {
     const why = `「${POSTER_STYLE_INFO[poster.style].label}」只有字和形狀，不需要另外做畫面`;
     return { ...without(`${why}；`, false), ...(opts.redraw || !current ? {} : { skipped: why }) };
   }
@@ -699,7 +704,7 @@ async function designPosterScene(req: DesignRequest, plan: DesignPlan, poster: P
     const library = got.sculpture.library;
     const program = library ? (current ?? offlineSceneProgram(req, plan, 0)) : ownModelProgram(req, plan, got.sculpture, { model, concept: typeof got.draft.concept === "string" ? got.draft.concept : undefined, now });
     if (!program) return without("Claude 的模型畫不出來，", false);
-    const next: Poster = { ...posterFromDraft(got.draft.poster, poster, { sceneProgram: program }, req.meta?.title), subject: library ?? "own" };
+    const next: Poster = { ...posterFromDraft(got.draft.poster, poster, { sceneProgram: program }, req.meta?.title, { grave: isGrave(posterInput(req, plan)) }), subject: library ?? "own" };
     const name = storedSculpture(got.sculpture)?.name ?? "";
     cbs.onDelta(`### 看板主角「${name}」\n\n${typeof got.draft.concept === "string" ? got.draft.concept.trim() : ""}\n`);
     cbs.onLog(`看板主角完成（${model}）：「${name}」，印在「${POSTER_STYLE_INFO[next.style].label}」配「${INK_SETS[next.inks].label}」上`);
@@ -841,7 +846,7 @@ export async function reviewPoster(req: DesignRequest, plan: DesignPlan, frames:
     );
     const draft: Partial<PosterReviewDraft> = raw && typeof raw === "object" ? (raw as Partial<PosterReviewDraft>) : {};
     // (the character is not Claude's to change here; an unknown value keeps what is on the wall)
-    const next = draft.verdict === "revise" && draft.poster ? posterFromDraft({ ...draft.poster, glyph: undefined }, poster, plan) : poster;
+    const next = draft.verdict === "revise" && draft.poster ? posterFromDraft({ ...draft.poster, glyph: undefined }, poster, plan, req.meta?.title, { grave: isGrave(posterInput(req, plan)) }) : poster;
     const changed = (["style", "inks", "subject", "vary"] as const).some((k) => next[k] !== poster[k]);
     if (!changed) {
       const notes = reviewNotes(draft.notes || draft.seen, "看過成品，看板成立，不需要修改。");

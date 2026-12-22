@@ -21,10 +21,12 @@ import { shownEmphasis } from "@/lib/type/resolve";
 import { sectionWall } from "@/lib/stage/program/wall";
 import type { DesignPlan, Project, SectionDesign } from "@/lib/types";
 import { CUE_KIND_LABEL, LYRIC_STYLE_LABEL, PLACEMENT_LABEL, SCENE_LABEL, SECTION_KIND_LABEL } from "./labels";
+import { useKeyStill } from "./key-still";
 import { lookOf } from "./poster-model";
 import { PosterPanel } from "./PosterPanel";
 import { SectionPreview } from "./SectionPreview";
 import { SceneProgramPanel, type SceneProgramActions } from "./SceneProgramPanel";
+import { useVisualReview } from "./visual-review";
 
 function isHex(v: string | undefined): v is string {
   return typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
@@ -87,6 +89,17 @@ export function KeyVisualSummary({
 }) {
   const plan = project.plan;
   const [selected, setSelected] = useState(() => (plan ? featuredSection(plan) : 0));
+  const posterOn = lookOf(plan) === "poster";
+  // 看成品 looks at the wall, whichever look is on it. It is held here, above both panels: a switch of the
+  // look while Claude is looking must not unmount it and lose an answer that was paid for
+  const program = plan?.sceneProgram ?? null;
+  const written = !!program && (posterOn || (program.enabled !== false && (program.engine === "claude" || program.engine === "manual")));
+  const wall = useKeyStill(written ? project : null);
+  const review = useVisualReview(project, {
+    active: !!scene && !scene.offline && !scene.disabled && written,
+    ready: wall.status === "ready" && wall.still.program.state === "ready",
+    onProject: scene?.onProject,
+  });
   const duration = useMemo(() => {
     if (!plan) return 0;
     const planEnd = plan.sections.reduce((m, s) => Math.max(m, s.end), 0);
@@ -104,7 +117,6 @@ export function KeyVisualSummary({
   const current = plan.sections[Math.min(selected, plan.sections.length - 1)];
   const cjk = FONTS[typo.cjkFont]?.label ?? typo.cjkFont;
   const latin = FONTS[typo.latinFont]?.label ?? typo.latinFont;
-  const posterOn = lookOf(plan) === "poster";
   let block = 0;
   const next = () => revealAt(reveal, block++);
 
@@ -136,7 +148,7 @@ export function KeyVisualSummary({
 
       {onPoster && (
         <Reveal {...next()}>
-          <PosterPanel project={project} disabled={scene?.disabled} onProject={onPoster} />
+          <PosterPanel project={project} disabled={scene?.disabled} review={posterOn ? review : undefined} onProject={onPoster} />
         </Reveal>
       )}
 
@@ -147,7 +159,7 @@ export function KeyVisualSummary({
             {cinema}
           </CinemaSettings>
         ) : (
-          <SceneProgramPanel project={project} actions={scene} />
+          <SceneProgramPanel project={project} actions={scene} review={review} />
         )}
       </Reveal>
 

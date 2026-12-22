@@ -9,6 +9,7 @@ import type { Sculpture } from "../stage/sculpture/spec";
 import { POSTER_FONTS } from "../type/poster";
 import { VOICES } from "../type/vocab";
 import type { DesignPlan, LyricLine, Project, SceneProgram, SectionDesign, TypeSystem } from "../types";
+import { titleGlyph } from "./glyph";
 import { normalizePoster, type Poster } from "./spec";
 import { posterTable, titleLook, type PosterLook, type PosterTable } from "./state";
 
@@ -60,9 +61,8 @@ function subjectOf(plan: DesignPlan, poster: Poster): Sculpture | null {
 function derive(plan: DesignPlan, lines: readonly LyricLine[], duration: number, title: string, poster: Poster): PosterPlan {
   const table = posterTable(plan, lines, duration, poster);
   const subject = subjectOf(plan, poster);
-  // the giant character: the designer's, or the title's first one (a capital when it has no Chinese)
-  const letters = [...title];
-  const glyph = poster.glyph || (letters.find((c) => /\p{Script=Han}/u.test(c)) ?? letters.find((c) => /[\p{L}\p{N}]/u.test(c))?.toUpperCase() ?? "");
+  // the giant character: the designer's, or the title's own
+  const glyph = poster.glyph || titleGlyph(title);
   const sections: SectionDesign[] = plan.sections.map((s, i) => {
     const p = table.sections[i].pair;
     return { ...s, colorway: [p.ground, p.light, p.accent], lyricColor: p.ink, transitionIn: "cut" };

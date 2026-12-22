@@ -21,7 +21,7 @@ import { saveThumb, useKeyStill } from "./key-still";
 import { MonumentPanel } from "./MonumentPanel";
 import { cinemaProject, lookOf } from "./poster-model";
 import { SculpturePanel } from "./SculpturePanel";
-import { reviewPhaseLine, useVisualReview } from "./visual-review";
+import { reviewPhaseLine, type VisualReviewControl } from "./visual-review";
 
 const ENGINE_LABEL: Record<SceneProgram["engine"], string> = { claude: "Claude 撰寫", offline: "離線作曲器", example: "範例程式", manual: "手動貼上" };
 
@@ -45,7 +45,16 @@ export interface SceneProgramActions {
   onProject?: (project: Project) => void;
 }
 
-export function SceneProgramPanel({ project, actions }: { project: Project; actions?: SceneProgramActions }) {
+export function SceneProgramPanel({
+  project,
+  actions,
+  review,
+}: {
+  project: Project;
+  actions?: SceneProgramActions;
+  /** 看成品 of this picture (held by the summary); absent while a 音樂祭看板 is on the wall */
+  review?: VisualReviewControl;
+}) {
   const plan = project.plan;
   const program = plan?.sceneProgram ?? null;
   // with a 音樂祭看板 on the wall this panel still shows the design underneath (電影感)
@@ -57,14 +66,7 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
     // (the library shows the wall: with a poster on, PosterPanel saves its own)
     if (readyStill && !poster) void saveThumb(project, readyStill);
   }, [project, readyStill, poster]);
-  // 看成品: only where the page can act on it (the design overview, Claude connected, no run in progress),
-  // and never over a poster: the frames would show the poster, not Claude's program
-  const review = useVisualReview(project, {
-    active: !!actions && !poster && !actions.offline && !actions.disabled && !!program && program.enabled !== false && (program.engine === "claude" || program.engine === "manual"),
-    ready: readyStill != null && readyStill.program.state === "ready",
-    onProject: actions?.onProject,
-  });
-  const reviewText = reviewPhaseLine(review.phase) ?? reviewLine(program?.review);
+  const reviewText = review ? (reviewPhaseLine(review.phase) ?? reviewLine(program?.review)) : null;
   const [sheet, setSheet] = useState(false);
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -129,7 +131,7 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
               </p>
             )}
             {reviewText && (
-              <p className="mt-1 px-1 text-[13px] leading-5 text-label-2" data-testid="scene-review" data-review-phase={review.phase.phase} data-review-verdict={program.review?.verdict ?? ""} aria-live="polite">
+              <p className="mt-1 px-1 text-[13px] leading-5 text-label-2" data-testid="scene-review" data-review-phase={review?.phase.phase} data-review-verdict={program.review?.verdict ?? ""} aria-live="polite">
                 {reviewText}
               </p>
             )}
@@ -186,7 +188,7 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
             <SparkleIcon size={16} />
             {program ? "重新產生畫面…" : "產生專屬畫面…"}
           </Button>
-          {review.status?.eligible && (
+          {review?.status?.eligible && (
             <Button
               variant="gray"
               disabled={actions.disabled || review.busy}

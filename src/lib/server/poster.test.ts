@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/projects/[id]/poster/route";
+import { PATCH } from "@/app/api/projects/[id]/route";
 import { planHash } from "@/lib/plan-hash";
 import type { Poster } from "@/lib/poster/spec";
 import type { DesignPlan, Project } from "@/lib/types";
@@ -157,6 +158,27 @@ describe("an adopted direction", () => {
   });
 });
 
+describe("PATCH { poster }", () => {
+  const patch = (id: string, body: unknown) => PATCH(new Request(`http://localhost/api/projects/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+  it("changes the poster alone: what another window saved in the plan meanwhile stays", async () => {
+    const song = await makeSong({ ...bare, poster: worn });
+    // the console renamed a section after the design overview had loaded the song
+    await updateProject(song.id, (p) => {
+      p.plan = { ...p.plan!, sections: p.plan!.sections.map((s, i) => (i ? s : { ...s, label: "開場" })) };
+    });
+    const r = await patch(song.id, { poster: { ...worn, inks: "teal" } });
+    expect(r.status).toBe(200);
+    const saved = (await getProject(song.id))!;
+    expect(saved.plan!.poster).toEqual({ ...worn, inks: "teal" });
+    expect(saved.plan!.sections[0].label).toBe("開場");
+  });
+  it("refuses what is no poster, and a song without a design", async () => {
+    const song = await makeSong();
+    for (const poster of [null, "print", { style: "disco" }]) expect((await patch(song.id, { poster })).status).toBe(400);
+    expect((await patch((await makeSong(null)).id, { poster: worn })).status).toBe(409);
+  });
+});
+
 describe("看成品 of a stored poster song", () => {
   const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(120, 7)]).toString("base64");
   const deps = (body: unknown) => ({ transport: fakeTransport([message([text(JSON.stringify(body))], "end_turn", { model: "m1" })]), configured: true, model: "m1", now: () => NOW });
@@ -214,6 +236,15 @@ describe("看成品 of a stored poster song", () => {
       return stream(...args);
     };
     await expect(runVisualReview(song.id, request(changed), d)).rejects.toMatchObject({ status: 409 });
-    expect((await getProject(song.id))!.plan!.poster).toEqual({ ...worn, inks: "taxi" });
+    const after = (await getProject(song.id))!;
+    expect(after.plan!.poster).toEqual({ ...worn, inks: "taxi" });
+    // the turn was paid for: whatever the operator picks next, no other look starts on its own
+    expect(visualReviewStatus(after, { configured: true })).toMatchObject({ eligible: true, auto: false });
+    for (const poster of [{ ...worn, vary: 77 }, { ...worn, style: "collage" as const }, worn]) {
+      const next = await updateProject(song.id, (p) => {
+        p.plan = { ...p.plan!, poster };
+      });
+      expect(visualReviewStatus(next, { configured: true }).auto).toBe(false);
+    }
   });
 });

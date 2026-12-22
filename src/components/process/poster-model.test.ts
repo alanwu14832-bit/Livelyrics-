@@ -5,7 +5,10 @@ import { posterProject, posterViewOf } from "@/lib/poster/view";
 import { MODELS } from "@/lib/stage/sculpture/library";
 import type { DesignPlan, Project } from "@/lib/types";
 import { testLyrics, testPlan } from "@/lib/console/test-fixtures";
-import { cinemaProject, lookOf, nextVary, oneGlyph, ownSubject, posterFacts, posterPalette, savePicks, shownSubject, storedPoster, titleGlyph, withPoster } from "./poster-model";
+import { titleGlyph } from "@/lib/poster/glyph";
+import { POSTER_STYLES } from "@/lib/poster/spec";
+import { posterFragment } from "@/lib/stage/poster/shader";
+import { cinemaProject, glyphShows, lookOf, pictureNote, nextVary, oneGlyph, ownSubject, posterFacts, posterPalette, savePicks, shownSubject, storedPoster, withPoster } from "./poster-model";
 
 const poster: Poster = { on: true, style: "print", inks: "ember", subject: "padlock", glyph: "", vary: 0 };
 const plan = (over: Partial<DesignPlan> = {}): DesignPlan => ({ ...testPlan(), ...over });
@@ -48,6 +51,17 @@ describe("音樂祭看板: the panel's picks", () => {
     // the hint names what the stage really uses when it is empty
     expect(titleGlyph("The 夜雨")).toBe("夜");
     expect(posterViewOf(posterProject(song(plan({ poster }))).plan)?.glyph).toBe("夜");
+  });
+
+  it("「一個字」 is offered exactly for the styles whose sheets draw it, and only when nothing is printed in its place", () => {
+    for (const style of POSTER_STYLES) {
+      // (the helper itself is in every program once)
+      const draws = posterFragment(style).split("bigGlyph(").length > 2;
+      expect(glyphShows(style, "none"), style).toBe(draws);
+      expect(glyphShows(style, "umbrella"), style).toBe(false);
+      expect(pictureNote(style, "none").includes("一個字"), style).toBe(draws);
+      expect(pictureNote(style, "umbrella"), style).toContain("主角");
+    }
   });
 
   it("names what is printed: the song's own model only when its design has one", () => {

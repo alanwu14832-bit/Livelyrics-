@@ -3,7 +3,8 @@
 // 畫面風格 (round 43) on the design overview: 音樂祭看板 (a flat, printed look laid over the design) or
 // 電影感 (the design itself). With the poster on, the panel picks its style, its inks, what is printed and
 // how it is arranged. Every pick shows at once and is saved right after (the newest pick wins); no Claude
-// call, no charge. The design underneath stays as it is, so the switch goes both ways without loss.
+// call, no charge. The design underneath stays as it is, so the switch goes both ways without loss. Only
+// 「請設計師看成品」 asks Claude: it looks at a few printed sheets and may change the picks once.
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, InsetGroup, ListRow, SegmentedControl, Sheet, TextField } from "@/components/ui";
@@ -11,12 +12,16 @@ import { cx } from "@/components/ui/cx";
 import { api } from "@/lib/api-client";
 import { errorText } from "@/lib/console/ai-backgrounds";
 import { INK_SET_IDS, INK_SETS, INK_STATES, type InkSetId, type InkState } from "@/lib/poster/inks";
+import { titleGlyph } from "@/lib/poster/glyph";
 import { POSTER_STYLE_INFO, POSTER_STYLES, type Poster, type PosterStyle } from "@/lib/poster/spec";
+import { stageBackgrounds } from "@/lib/stage/media/background";
 import { MODELS } from "@/lib/stage/sculpture/library";
 import { formatTimeShort } from "@/lib/timeline";
 import type { Project } from "@/lib/types";
+import { reviewLine } from "@/lib/visual-review";
 import { saveThumb, useKeyStill } from "./key-still";
-import { lookOf, nextVary, oneGlyph, ownSubject, savePicks, shownSubject, storedPoster, titleGlyph, withPoster, type Look } from "./poster-model";
+import { glyphShows, lookOf, nextVary, oneGlyph, ownSubject, pictureNote, savePicks, shownSubject, storedPoster, withPoster, type Look } from "./poster-model";
+import { reviewPhaseLine, type VisualReviewControl } from "./visual-review";
 
 const LOOKS = [
   { value: "poster", label: "音樂祭看板", caption: "平塗的底色、撐滿牆面的大字，主角印成兩色網點。歌詞一句換一張。" },
@@ -26,7 +31,21 @@ const LOOKS = [
 /** How wide each ground stands in a swatch: the chorus' is what the audience remembers. */
 const STRIPE: Record<InkState, number> = { calm: 3, rise: 2, loud: 4, flip: 2 };
 
-export function PosterPanel({ project, disabled, onProject }: { project: Project; disabled?: boolean; onProject: (project: Project) => void }) {
+export function PosterPanel({
+  project,
+  disabled: off,
+  review,
+  onProject,
+}: {
+  project: Project;
+  disabled?: boolean;
+  /** 看成品 of the poster (held by the summary); absent while the design itself is on the wall */
+  review?: VisualReviewControl;
+  onProject: (project: Project) => void;
+}) {
+  // Claude is looking at these very sheets: a pick now would throw the answer away
+  const looking = review?.phase.phase === "sending" || review?.phase.phase === "waiting";
+  const disabled = off || looking;
   const plan = project.plan;
   const poster = storedPoster(plan);
   const on = lookOf(plan) === "poster";
@@ -76,7 +95,8 @@ export function PosterPanel({ project, disabled, onProject }: { project: Project
         return p;
       },
       async (p) => {
-        const answer = await api.updateProject(project.id, { plan: { ...latest.current.plan!, poster: p } });
+        // (the poster alone: this page's copy of the plan may be older than what the console saved)
+        const answer = await api.updateProject(project.id, { poster: p });
         kept = storedPoster(answer.plan);
         return answer;
       },
@@ -109,6 +129,8 @@ export function PosterPanel({ project, disabled, onProject }: { project: Project
 
   const subject = poster ? shownSubject(plan, poster) : null;
   const own = ownSubject(plan);
+  const stills = stageBackgrounds(project).length > 0;
+  const reviewText = review ? (reviewPhaseLine(review.phase) ?? reviewLine(plan.sceneProgram?.review)) : null;
 
   return (
     <section aria-labelledby={headId} className="min-w-0" data-testid="poster-panel" data-look={on ? "poster" : "cinema"} data-poster={on && poster ? `${poster.style}/${poster.inks}/${poster.subject}/${poster.vary}` : ""}>
@@ -148,6 +170,24 @@ export function PosterPanel({ project, disabled, onProject }: { project: Project
             <figcaption className="mt-2 px-1 text-[13px] leading-5 text-label-2">
               {still.status === "error" ? still.error : fresh ? `${formatTimeShort(fresh.t)} 的畫面：${POSTER_STYLE_INFO[poster.style].label}，${INK_SETS[poster.inks].label}` : "正在算出這個樣子…"}
             </figcaption>
+            {reviewText && (
+              <p className="mt-1 px-1 text-[13px] leading-5 text-label-2" data-testid="poster-review" data-review-phase={review?.phase.phase} data-review-verdict={plan.sceneProgram?.review?.verdict ?? ""} aria-live="polite">
+                {reviewText}
+              </p>
+            )}
+            {review?.status?.eligible && (
+              <Button
+                variant="gray"
+                size="sm"
+                className="mt-2 min-h-11 lg:min-h-8"
+                disabled={off || review.busy}
+                onClick={review.ask}
+                data-testid="poster-review-ask"
+                title="把這首歌的幾格實際畫面交給 Claude 看，需要時換一次風格、墨色或排法（會用一次 Claude API）"
+              >
+                {plan.sceneProgram?.review ? "請設計師再看一次成品" : "請設計師看成品"}
+              </Button>
+            )}
           </figure>
         )}
       </div>
@@ -158,7 +198,7 @@ export function PosterPanel({ project, disabled, onProject }: { project: Project
           <InkGrid value={poster.inks} disabled={disabled} onPick={(inks) => void pick({ inks })} />
             <InsetGroup
               header="內容與排法"
-              footer={subject.id === "none" ? "沒有主角時，牆上放大的是這個字。" : "主角印在字的旁邊，或淡淡地印在字的後面。「一個字」要在主角選「不放」時才會出現。"}
+              footer={pictureNote(poster.style, subject.id)}
             >
               <ListRow
                 title="主角"
@@ -169,10 +209,10 @@ export function PosterPanel({ project, disabled, onProject }: { project: Project
                   </Button>
                 }
               />
-              <GlyphRow value={poster.glyph} fallback={titleGlyph(project.meta.title)} disabled={disabled} onPick={(glyph) => void pick({ glyph })} />
+              {glyphShows(poster.style, subject.id) && <GlyphRow value={poster.glyph} fallback={titleGlyph(project.meta.title)} disabled={disabled} onPick={(glyph) => void pick({ glyph })} />}
               <ListRow
                 title="排法"
-                subtitle={`第 ${poster.vary + 1} 種`}
+                subtitle="同樣的風格，換一種擺法"
                 accessory={
                   <Button variant="tinted" size="sm" disabled={disabled} onClick={() => void pick(nextVary(poster))} data-testid="poster-vary">
                     換一個排法
@@ -185,7 +225,8 @@ export function PosterPanel({ project, disabled, onProject }: { project: Project
               <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {[
                   ...(own ? [{ id: "own", name: "用這首歌自己的", note: own, src: ownThumb(project) }] : []),
-                  { id: "none", name: "不放", note: "只有字、色塊和「一個字」", src: null },
+                  ...(stills ? [{ id: "still", name: "AI 背景圖", note: "把這首歌保留的 AI 背景圖印成兩色", src: null }] : []),
+                  { id: "none", name: "不放", note: "只有字和色塊", src: null },
                   ...MODELS.map((m) => ({ id: m.id, name: m.name, note: m.note, src: `/sculptures/${m.id}.webp` })),
                 ].map((m) => {
                   const picked = subject.id === m.id;
@@ -208,7 +249,7 @@ export function PosterPanel({ project, disabled, onProject }: { project: Project
                           <img src={m.src} alt="" width={320} height={180} loading="lazy" className="block aspect-video w-full bg-black object-cover" />
                         ) : (
                           <span className="flex aspect-video w-full items-center justify-center px-3 text-center text-[13px] leading-5" style={{ background: INK_SETS[poster.inks].loud.ground, color: INK_SETS[poster.inks].loud.ink }}>
-                            {m.id === "own" ? m.note : "只有字"}
+                            {m.id === "none" ? "只有字" : m.id === "still" ? "印成兩色" : m.note}
                           </span>
                         )}
                         <span className="block px-3 py-2 text-[13px] leading-5 text-label">{m.name}</span>

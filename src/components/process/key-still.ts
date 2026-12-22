@@ -120,8 +120,8 @@ export function useKeyStill(project: Project | null): KeyStillState {
   return state && state.key === key ? state.value : { status: "loading" };
 }
 
-/** Library thumbnails already saved this session (project id + plan), so a still is sent once. */
-const savedThumbs = new Set<string>();
+/** The plan each song's library thumbnail was last sent for: a still is sent once, and again when an earlier look comes back. */
+const savedThumbs = new Map<string, string>();
 
 /**
  * Save a small copy of the key still as the project's library card picture (Project.thumb), when
@@ -130,10 +130,9 @@ const savedThumbs = new Set<string>();
  */
 export async function saveThumb(project: Project, still: KeyStill): Promise<string | null> {
   const plan = planHash(project.plan);
-  const key = `${project.id}:${plan}`;
   // round 25: the server's program frame (kind "frame") is replaced by the full key still
-  if (!plan || (project.thumb?.plan === plan && project.thumb.kind !== "frame") || savedThumbs.has(key)) return null;
-  savedThumbs.add(key);
+  if (!plan || (project.thumb?.plan === plan && project.thumb.kind !== "frame") || savedThumbs.get(project.id) === plan) return null;
+  savedThumbs.set(project.id, plan);
   try {
     const img = new Image();
     img.src = still.url;
@@ -150,7 +149,7 @@ export async function saveThumb(project: Project, still: KeyStill): Promise<stri
     await api.updateProject(project.id, { thumb: { url, plan } });
     return url;
   } catch (err) {
-    savedThumbs.delete(key);
+    if (savedThumbs.get(project.id) === plan) savedThumbs.delete(project.id);
     console.info("[Livelyrics] 無法儲存作品庫縮圖：", err);
     return null;
   }

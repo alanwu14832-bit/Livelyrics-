@@ -3,6 +3,7 @@
 // (GET), renders them with the export renderer, and sends them back (POST); the server shows them to
 // Claude once and stores the outcome on the program (`SceneProgram.review`).
 
+import { activePoster } from "./poster/view";
 import { programKey } from "./stage/program/validate";
 import type { Project, SceneProgramReview } from "./types";
 
@@ -114,5 +115,8 @@ export function reviewPhaseLine(phase: ReviewPhase): string | null {
 export function reviewKey(project: Pick<Project, "id" | "plan">): string {
   const program = project.plan?.sceneProgram;
   if (!program) return "";
-  return `${project.id}|${program.engine}|${program.enabled !== false}|${program.createdAt ?? ""}|${programKey(program.source)}|${program.review?.at ?? ""}`;
+  // (with a 音樂祭看板 on, the picture is the poster's: another style is another thing to look at)
+  const p = activePoster(project.plan);
+  const poster = p ? [p.style, p.inks, p.subject, p.glyph, p.vary].join("/") : "";
+  return `${project.id}|${poster}|${program.engine}|${program.enabled !== false}|${program.createdAt ?? ""}|${programKey(program.source)}|${program.review?.at ?? ""}`;
 }
