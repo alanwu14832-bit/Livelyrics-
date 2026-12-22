@@ -195,7 +195,12 @@ const closeSheet = (page) => page.keyboard.press("Escape");
     if (PARTS.has("stage")) {
       await setPoster(id, { style: "print", inks: "ember", subject: "umbrella", glyph: "", vary: 0 });
       const verse = await stageAt(lab, id, 16);
-      const chorus = await stageAt(lab, id, 25);
+      // (a chorus trades its two grounds from line to line, and one of them is the verse's)
+      let chorus = null;
+      for (const t of [25, 27, 29, 31]) {
+        chorus = await stageAt(lab, id, t);
+        if (chorus.ground !== verse.ground) break;
+      }
       await shot(lab, "poster-chorus");
       check("the verse is a flat print: the ground, its ink and the picture's", verse.three > 0.6 && verse.text.length > 0, `${verse.ground} ${(verse.share * 100).toFixed(0)}%, three inks ${(verse.three * 100).toFixed(0)}%`);
       check("the chorus stands on another ground, with the lyric on it", chorus.ground !== verse.ground && chorus.three > 0.6 && chorus.text.length > 0, `${verse.ground} → ${chorus.ground}, 「${chorus.text.slice(0, 14)}」`);

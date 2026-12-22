@@ -2998,6 +2998,44 @@ two light tones. It is not a video and not a GLSL scene; `src/lib/stage/monument
 - **Not done.** No imported geometry; one piece per song; no caustics or shadows on a floor (there is no floor); the look on a real LED wall and the frame rate on a real GPU
   have not been seen.
 
+### Round 43: 音樂祭看板 (the flat, printed look a festival screen has now)
+
+The owner found the whole look old-fashioned and asked for more photographs of Taiwanese festivals. About 160 photographs of screens from
+大港開唱, 火球祭, 浪人祭, 春天吶喊 / 覺醒, 台客搖滾嘉年華 and headline concerts of 2023 to 2026 were compared with this app's own frames (private reference only; nothing of them
+is in the repository). What the site did and those walls do not: a dark ground in every section, one small glowing thing in the middle, a thin caption beside
+it, gradients, bloom and slow drift. What they do: a flat bright ground from edge to edge, words as tall as the wall lets them be and set as rows, labels or columns,
+a photograph or a thing printed in two inks with coarse dots, torn paper and stickers, hard cuts from sheet to sheet. This round is that look, for every song.
+
+- **A layer, not a design.** `plan.poster = { on, style, inks, subject, glyph, vary }` (`PosterSchema`) lies over the design; the design underneath is never changed.
+  `posterProject(project)` (`src/lib/poster/view.ts`) derives what the stage draws: sections in the sheet's inks with plain cuts, the style's faces, a flat program, and the
+  `posterView` the renderer and the type engine read. It is cached by the objects it is made of; nothing is written back. `on: false` is 「電影感」.
+- **Nine styles** (`spec.ts`): 網點海報, 滿版大字, 標籤貼紙, 撕紙拼貼, 點陣燈牌, 秀場招牌, 波浪字, 水泥直排, 一字頂天. **Sixteen ink sets** (`inks.ts`), chosen by hand,
+  each with four grounds: `calm` (verse), `rise` (pre-chorus, bridge), `loud` (chorus), `flip` (the chorus' other side), every ink at least 4.5 : 1 on its ground, no saturated red ground.
+  What is printed: the song's own 立體主角, one of the library's, its AI 背景圖 (`still`), a section's own 素材, or nothing. `glyph` is one character set taller than the wall when
+  nobody sings (`glyph.ts` picks it from the title: never a function word, a dark word or a character of few strokes).
+- **One sheet per line** (`state.ts`, pure). `posterTable` decides for every line its ground, layout, side of the wall and share of the height; `posterLookAt` says which sheet is up between lines. A
+  chorus trades its two grounds, a line about death or blood is set small on the calm ground. `splitOf(lyricSafe)` is where the words' half ends and the picture's begins, so a wall whose one side is
+  hidden behind the set keeps words and picture apart; a tall wall stacks the halves.
+- **Setting the words** (`src/lib/type/poster.ts`, on the existing painter): rows as wide as the field with heights by weight, labels, upright columns, a strip, a cropped giant. Letters are pulled at most
+  1.85 times taller or 0.62 flatter. `breakCost` + `held()` keep phrases whole (a row never starts with 的, 了, 著; never breaks inside a word or a timed word). Hand edits from 排版 still apply.
+- **Printing the picture** (`src/lib/stage/poster/shader.ts`, `sculpture/gl.ts` `tone`): the 3D model is drawn once in grey, screened with round dots, cut out, and put behind, beside or under the words; a photograph is
+  levelled and printed the same way. Printed things hold for a twelfth of a second; stickers and cut-out letters lie a little differently four times a second. No 後製, no light in the air, no AI plate behind it.
+- **Cuts and the flash rules.** Nothing fades: a line uncovers from the left, a chorus' rows trade sizes at once on the bar, never within 1.05 s of a line's start or end; a song without a beat grid moves on a plain clock.
+  At 176 bpm and 30 fps none of the nine styles engages the limiter (at most 3 transitions a second). This look has far larger and brighter areas than the old one, so it is held to it by `scripts` and tests, not by the limiter.
+- **The meter counted some cuts more than once** (`src/lib/stage/safety.ts`, `FlashDetector`). When part of a window got darker while another part got brighter, the same cut was counted again on every frame for 0.1 s: 3 transitions
+  at 24 fps, 7 at 60, and the limiter then blurred an ordinary cut. Each cell's change now counts once. The thresholds are unchanged (≥ 10 % luminance, a quarter of a third of the wall, engage at 2 flashes,
+  3 at most); `safety.test.ts` has a strobe, a mixed cut at four frame rates and a red one.
+- **Which song gets one** (`designer/poster-choice.ts`, deterministic): style from genre, sound and words, inks from the design's own colour and the song's heat, away from what the library's last songs wear. Every **new** design gets one, switched on;
+  Claude proposes one with its design (`poster` in the answer) and is asked for a printed model only for the styles that print one. A design **from before** keeps its look through edits and re-research and gets a poster only from
+  「音樂祭看板」 or 「換一個新方向」. A song about death or grief never gets 秀場招牌, 標籤貼紙 or the candy colours. `LIVELYRICS_POSTER=off`: new designs start in 電影感 (the poster is kept, switched off).
+- **By hand.** 「畫面風格」 on the design overview (`PosterPanel.tsx`, `poster-model.ts`): both looks, style, inks, 主角, 一個字, 排法. A pick is saved alone (PATCH `{ poster }`), costs nothing and never asks Claude. The panels of the design
+  underneath move into 「電影感的設定」. Cards, headers, the timeline and the venue's lights show the poster's inks (`colors.ts`); the console's texts and the LED 安全檢查 say only what is true of a poster.
+- **看成品.** Claude looks at the printed sheets once per design it made and may answer with other picks (`review.poster`), never with code; what the operator picks afterwards is not reviewed again.
+- **Checks.** `src/lib/poster/*.test.ts`, `src/lib/type/poster.test.ts` (every line of the audit songs × nine styles × three walls × three margins), `src/lib/stage/poster/shader.test.ts` (the GLSL read as a strict ES 1.00 compiler would),
+  `poster-choice.test.ts`, `poster-designer.test.ts`, `server/poster.test.ts`, `poster-model.test.ts`. `scripts/e2e-poster.cjs` against the Claude stub. The older browser checks that look for the design's own picture run with `LIVELYRICS_POSTER=off`.
+- **Not done.** No hand-drawn illustration and no live camera on the wall (many festival screens are mostly IMAG); the styles are nine recipes, not a designer's own artwork. The frame rate on a real GPU, a real LED wall or projector and
+  what real Claude answers have not been seen.
+
 ## Modules
 
 ### SERVER — `src/lib/server/**` (except `designer/`), `src/lib/lyrics/**`, `src/app/api/**`
