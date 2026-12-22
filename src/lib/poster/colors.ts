@@ -12,6 +12,9 @@ function inksOf(plan: Pick<DesignPlan, "poster"> | null | undefined): InkSet | n
   return p?.on ? (INK_SETS[p.inks as InkSetId] ?? null) : null;
 }
 
+/** A 音樂祭看板 is on the wall (the design's own scene, styles and transitions are not). */
+export const posterShown = (plan: Pick<DesignPlan, "poster"> | null | undefined): boolean => inksOf(plan) != null;
+
 /** How far a colour is from grey (0–1). */
 function chroma(hex: string): number {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);

@@ -7,7 +7,8 @@ import type { Sculpture } from "../stage/sculpture/spec";
 import { contrast } from "../type/poster";
 import { hash32, mixUnit } from "../type/rng";
 import { lineIndexAt, sectionIndexAt } from "../timeline";
-import type { DesignPlan } from "../types";
+import { BOTTOM_BAND } from "../type/frame";
+import type { DesignPlan, LyricSafeArea } from "../types";
 import type { PosterStyle } from "./spec";
 import { posterLookAt, type PosterLook } from "./state";
 import type { PosterView } from "./view";
@@ -33,6 +34,8 @@ export interface PosterDraw {
   shapeKind: number;
   /** -1 the words on the left, 1 on the right, 0 across the wall */
   side: number;
+  /** where the words' half ends (uv): across a wide wall, up a tall one (see `splitOf`) */
+  split: [number, number];
   /** words on the wall */
   words: boolean;
   vary: [number, number, number, number];
@@ -92,12 +95,23 @@ export function printedModel(s: Sculpture, turn: number, side: number): Sculptur
 
 type Room = [number, number, number, number];
 
+/**
+ * Where the two halves of a wall meet (uv, y up): the middle of what may be read, which is the box the
+ * type engine halves (type/poster.ts fieldOf). A venue whose set hides one side of the screen moves it.
+ */
+export function splitOf(safe: LyricSafeArea): [number, number] {
+  const high = 1 - safe.top - safe.bottom;
+  return [(safe.left + 1 - safe.right) / 2, 1 - safe.top - (high - Math.min(BOTTOM_BAND, high * 0.2)) / 2];
+}
+
 /** Where a sheet's words stand and what they leave for its picture (uv, y up): the wall's two halves, side by side, or over each other on a tall wall. */
-export function posterRoom(side: number, aspect: number): { words: Room; free: Room } {
+export function posterRoom(side: number, aspect: number, split: readonly [number, number] = [0.5, 0.5]): { words: Room; free: Room } {
   const tall = aspect < 0.8;
   if (side === 0) return { words: tall ? [0, -0.1, 1, 0] : [0, 0.4, 0.02, 0.6], free: [0, 0, 1, 1] };
-  if (tall) return side < 0 ? { words: [0.03, 0.5, 0.97, 0.97], free: [0, 0, 1, 0.485] } : { words: [0.03, 0.03, 0.97, 0.5], free: [0, 0.515, 1, 1] };
-  return side < 0 ? { words: [0.03, 0.1, 0.5, 0.9], free: [0.515, 0, 1, 1] } : { words: [0.5, 0.1, 0.97, 0.9], free: [0, 0, 0.485, 1] };
+  const [x, y] = split;
+  if (tall) return side < 0 ? { words: [0.03, y, 0.97, 0.97], free: [0, 0, 1, y - 0.015] } : { words: [0.03, 0.03, 0.97, y], free: [0, y + 0.015, 1, 1] };
+  // (never as wide as the sculpture's idea of a line across the wall: the model would go under it)
+  return side < 0 ? { words: [Math.max(0.03, x - 0.58), 0.1, x, 0.9], free: [x + 0.015, 0, 1, 1] } : { words: [x, 0.1, Math.min(0.97, x + 0.58), 0.9], free: [0, 0, x - 0.015, 1] };
 }
 
 const OPEN: Record<PosterLook["state"], number> = { calm: 0.5, rise: 0.62, loud: 0.85, flip: 0.85 };
@@ -188,6 +202,7 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     shape,
     shapeKind,
     side,
+    split: view.split,
     words,
     vary: [0, 1, 2, 3].map((i) => mixUnit(`v|${view.poster.vary}|${seed}|${i}`)) as PosterDraw["vary"],
     pitch: 1 / 78 + (1 / 26 - 1 / 78) * (alone ? look.coarse : 0),

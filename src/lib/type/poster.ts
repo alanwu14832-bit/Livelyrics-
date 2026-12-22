@@ -794,8 +794,9 @@ const EDITED: Partial<Record<ResolvedHint["recipe"], PosterLook["layout"]>> = {
 export function posterKey(inp: Omit<PosterInput, "measure">): string {
   const { look, hint: h, system: s, canvas: c } = inp;
   return [
-    "poster", inp.lineId, inp.lt.text, inp.lt.translation ?? "", look.style, look.state, look.pair.ground, look.pair.ink, look.pair.accent, look.pair.light, look.layout, look.side, look.tall, look.block ? 1 : 0, look.beat.toFixed(3), look.seed,
-    h.recipeFixed ? h.recipe : "", h.emphasis.join("\u0001"), h.motionWord, h.scale.toFixed(3), h.dx.toFixed(4), h.dy.toFixed(4), h.rotate.toFixed(2), s.fonts.cjk, s.fonts.latin, s.weight, c.width, c.height, `${c.safe.top},${c.safe.right},${c.safe.bottom},${c.safe.left}`,
+    // (a line re-timed word by word in an open show: its rows break elsewhere, its letters land at other moments)
+    "poster", inp.lineId, inp.lt.text, inp.lt.translation ?? "", [...inp.lt.wordStarts].join(), inp.lt.units.map((u) => u.t0.toFixed(2)).join(), look.style, look.state, look.pair.ground, look.pair.ink, look.pair.accent, look.pair.light, look.layout, look.side, look.tall, look.block ? 1 : 0, look.beat.toFixed(3), look.seed,
+    h.recipeFixed ? h.recipe : "", h.emphasis.join("\u0001"), h.motionWord, h.energy.toFixed(3), h.scale.toFixed(3), h.dx.toFixed(4), h.dy.toFixed(4), h.rotate.toFixed(2), s.fonts.cjk, s.fonts.latin, s.weight, c.width, c.height, `${c.safe.top},${c.safe.right},${c.safe.bottom},${c.safe.left}`,
   ].join("|");
 }
 

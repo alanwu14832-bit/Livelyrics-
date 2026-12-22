@@ -6,8 +6,10 @@ import { createDemoAnalysis, createDemoPlan, createDemoProject, DEMO_DURATION } 
 import type { RGB } from "../stage/color";
 import { LIBRARY_IDS } from "../stage/sculpture/library";
 import { beatPhaseAt, lineIndexAt, sectionIndexAt } from "../timeline";
-import type { LyricLine, Project } from "../types";
-import { posterFrame, PRINT_FPS, printedModel, WIPE_SECONDS, type PosterDraw, posterRoom } from "./frame";
+import { DEFAULT_OUTPUT } from "../output";
+import { stageRoom } from "../stage/sculpture/pose";
+import type { LyricLine, LyricSafeArea, Project } from "../types";
+import { posterFrame, PRINT_FPS, printedModel, WIPE_SECONDS, type PosterDraw, posterRoom, splitOf } from "./frame";
 import { INK_SET_IDS } from "./inks";
 import { POSTER_STYLES, type Poster } from "./spec";
 import { posterProject, posterViewOf } from "./view";
@@ -16,9 +18,9 @@ const PLAN = createDemoPlan();
 const BEATS = createDemoAnalysis();
 const T = DEMO_DURATION;
 
-function shown(lines: LyricLine[], poster: Partial<Poster>): Project {
+function shown(lines: LyricLine[], poster: Partial<Poster>, lyricSafe?: LyricSafeArea): Project {
   const p = createDemoProject();
-  return posterProject({ ...p, lyrics: { source: "user", synced: true, lines }, plan: { ...PLAN, poster: { on: true, style: "print", inks: "ember", subject: LIBRARY_IDS[0], glyph: "", vary: 0, ...poster } } });
+  return posterProject({ ...p, ...(lyricSafe ? { output: { ...DEFAULT_OUTPUT, lyricSafe } } : {}), lyrics: { source: "user", synced: true, lines }, plan: { ...PLAN, poster: { on: true, style: "print", inks: "ember", subject: LIBRARY_IDS[0], glyph: "", vary: 0, ...poster } } });
 }
 /** One frame as the stage asks for it (the words are there while their line is). */
 function frameAt(p: Project, t: number, over: { words?: number; master?: number } = {}): PosterDraw | null {
@@ -105,7 +107,7 @@ describe("posterFrame", () => {
       if (f.words) sides.add(f.side);
       // beside each other on a wide wall, over each other on a tall one: the picture's room and the words' never meet
       for (const aspect of [32 / 9, 16 / 9, 4 / 3, 9 / 16]) {
-        const { words, free } = posterRoom(f.side, aspect);
+        const { words, free } = posterRoom(f.side, aspect, f.split);
         for (const r of [words, free]) {
           expect(r[0]).toBeLessThan(r[2]);
           expect(r[1]).toBeLessThan(r[3]);
@@ -119,6 +121,28 @@ describe("posterFrame", () => {
     expect(alone.side).toBe(0);
     expect(alone.coarse).toBe(1);
     expect(alone.pitch).toBeCloseTo(1 / 26, 6);
+  });
+
+  it("a wall whose one side is hidden: the halves meet in the middle of what is seen, and the model stays beside the words", () => {
+    for (const [left, right] of [[0.05, 0.05], [0.02, 0.3], [0.3, 0.02], [0.3, 0.3], [0, 0.3]])
+      for (const [top, bottom] of [[0.05, 0.05], [0, 0.3], [0.3, 0], [0.3, 0.3]]) {
+        const split = splitOf({ top, right, bottom, left });
+        expect(split[0]).toBeCloseTo(left + (1 - left - right) / 2, 6);
+        expect(split[1]).toBeGreaterThan(0.3);
+        expect(split[1]).toBeLessThan(0.75);
+        for (const aspect of [32 / 9, 16 / 9, 4 / 3])
+          for (const side of [-1, 1]) {
+            const { words, free } = posterRoom(side, aspect, split);
+            const room = stageRoom(words, aspect);
+            expect(room.side, `${left} ${right} ${side}`).toBe(-side);
+            expect(room.x0).toBeGreaterThanOrEqual(free[0] - 0.001);
+            expect(room.x1).toBeLessThanOrEqual(free[2] + 0.001);
+          }
+      }
+    // the song's own margins reach the frame
+    const p = shown(auditLyrics(AUDIT_SONGS[0]).lines, { style: "print" }, { top: 0.05, right: 0.3, bottom: 0.05, left: 0.02 });
+    expect(frameAt(p, 20)!.split[0]).toBeCloseTo(0.36, 6);
+    expect(frameAt(shown(auditLyrics(AUDIT_SONGS[0]).lines, { style: "print" }), 20)!.split[0]).toBeCloseTo(0.5, 6);
   });
 
   it("the same moment gives the same frame, whatever was drawn before (live and in the export)", () => {

@@ -73,6 +73,17 @@ function functionsOf(code: string): Fn[] {
 }
 
 describe("posterFragment", () => {
+  // (smoothstep with its first edge above its second is undefined in GLSL: right on one driver, empty on the next)
+  each("%s: every smoothstep runs from the lower edge to the higher", (_style, code) => {
+    const at = (edge: string) => {
+      const js = edge.replace(/\.[xyzwrgb]{1,4}\b/g, "").replace(/[A-Za-z_]\w*(\s*\()?/g, (id, call) => (call ? ({ one: "one(", max: "Math.max(", min: "Math.min(", abs: "Math.abs(" }[id.replace(/\s*\($/, "")] ?? "half(") : id === "w" || id === "e" ? "0.01" : "0.3"));
+      return Number(new Function("one", "half", `return (${js});`)(() => 0.01, () => 0.5));
+    };
+    const edges = calls(code, "smoothstep");
+    expect(edges.length).toBeGreaterThan(0);
+    for (const [lo, hi] of edges) expect(at(lo), `smoothstep(${lo}, ${hi}, …)`).toBeLessThan(at(hi));
+  });
+
   it("has one program per style, no two alike", () => {
     expect(new Set(SOURCES.map(([, s]) => s)).size).toBe(POSTER_STYLES.length);
     expect(new Set(POSTER_UNIFORMS).size).toBe(POSTER_UNIFORMS.length);

@@ -3,6 +3,8 @@
 // audit songs, three canvases and three safe areas.
 
 import { beforeAll, describe, expect, it } from "vitest";
+import { posterRoom, splitOf } from "../poster/frame";
+import { INK_SETS } from "../poster/inks";
 import { POSTER_STYLES, type Poster, type PosterStyle } from "../poster/spec";
 import { posterTable, type PosterLook } from "../poster/state";
 import { TYPE_RECIPE_IDS } from "../schema";
@@ -307,6 +309,70 @@ describe("composePosterLine: every line of the audit songs on every style", () =
       ])
         expect(posterKey(other)).not.toBe(base);
     }
+  });
+
+  it("whatever changes the pieces changes the key: every field of the sheet, the edit, the faces, the wall and the words", () => {
+    const words = (text: string, at: number): LyricLine["words"] => [...text].map((c, k) => ({ text: c, start: at + k * 0.2, end: at + k * 0.2 + 0.2 }));
+    const line = (over: Partial<LyricLine> = {}): LyricLine[] => [{ id: "a", text: "我把昨天的雨留在你的窗邊", start: 10, end: 14, ...over }];
+    const canvas = { width: 1920, height: 1080, safe: EVEN };
+    // (the sheet a composition was made for rides along; only what is drawn counts)
+    const drawn = (inp: PosterInput) => {
+      const c = composePosterLine(inp);
+      return JSON.stringify({ ...c, poster: { ...c.poster!, look: null } });
+    };
+    const stale: string[] = [];
+    let changed = 0;
+    for (const style of POSTER_STYLES)
+      for (const layout of ["fill", "strip", "labels", "columns", "giant"] as const) {
+        const look: PosterLook = { ...posterTable(PLAN, line(), DEMO_DURATION, posterOf(style)).lines[0]!, layout, side: -1, beat: 0.5 };
+        const base = inputOf(style, line(), 0, look, canvas);
+        const [key, was] = [posterKey(base), drawn(base)];
+        const looks: Partial<PosterLook>[] = [{ side: 0 }, { side: 1 }, { tall: 0.5 }, { block: !look.block }, { beat: 0 }, { seed: look.seed + 1 }, { pair: INK_SETS.sky.loud, state: "loud" }, { turn: 77 }, { shape: 3 }, { coarse: 1 }, { style: style === "print" ? "wave" : "print" }];
+        const hints: Partial<ResolvedHint>[] = [{ recipe: "cross", recipeFixed: true } as Partial<ResolvedHint>, { emphasis: ["昨天"] }, { motionWord: "雨" }, { scale: 1.2 }, { dx: 0.1 }, { dy: 0.1 }, { rotate: 4 }, { energy: 1 }, { seed: 9 }, { orientation: "v" }];
+        const others: [string, PosterInput][] = [
+          ...looks.map((o): [string, PosterInput] => [`look ${Object.keys(o)}`, inputOf(style, line(), 0, { ...look, ...o }, canvas)]),
+          ...hints.map((o): [string, PosterInput] => [`hint ${Object.keys(o)}`, inputOf(style, line(), 0, look, canvas, o)]),
+          ["text", inputOf(style, line({ text: "我把昨天的雨留在你的門邊" }), 0, look, canvas)],
+          ["translation", inputOf(style, line({ translation: "I left the rain at your window" }), 0, look, canvas)],
+          ["emphasis", inputOf(style, line(), 0, look, canvas, { emphasis: ["昨天"] }, ["昨天"])],
+          ["timed words", inputOf(style, line({ words: words("我把昨天的雨留在你的窗邊", 10) }), 0, look, canvas)],
+          ["width", inputOf(style, line(), 0, look, { ...canvas, width: 1440 })],
+          ["height", inputOf(style, line(), 0, look, { ...canvas, height: 1200 })],
+          ["safe", inputOf(style, line(), 0, look, { ...canvas, safe: SAFES[2] })],
+          ["faces", { ...base, system: { ...base.system, fonts: { cjk: "chiron-hei-hk", latin: "anton" } } as ResolvedTypeSystem }],
+          ["weight", { ...base, system: { ...base.system, weight: 400 } }],
+        ];
+        for (const [what, inp] of others) {
+          if (drawn(inp) === was) continue;
+          changed++;
+          if (posterKey(inp) === key) stale.push(`${style}/${layout}: ${what}`);
+        }
+      }
+    expect(stale).toEqual([]);
+    expect(changed).toBeGreaterThan(300);
+  }, 60_000);
+
+  it("words that stand on a side keep to it, and leave the other half to the picture", () => {
+    const over: string[] = [];
+    let n = 0;
+    for (const m of ALL) {
+      if (!m.look.side) continue;
+      n++;
+      const { free } = posterRoom(m.look.side, m.frame.W / m.frame.H, splitOf(m.canvas.safe!));
+      // (uv runs up, the canvas down)
+      const box = { x0: free[0] * m.frame.W, x1: free[2] * m.frame.W, y0: (1 - free[3]) * m.frame.H, y1: (1 - free[1]) * m.frame.H };
+      for (const p of m.comp.pieces) {
+        if (!p.readable || p.role !== "main" || m.look.layout === "giant") continue;
+        for (const g of p.glyphs) {
+          const b = glyphBox(seen(g, p));
+          const w = Math.min(b.x + b.w, box.x1) - Math.max(b.x, box.x0);
+          const h = Math.min(b.y + b.h, box.y1) - Math.max(b.y, box.y0);
+          if (w > b.w * 0.25 && h > b.h * 0.25) over.push(m.at);
+        }
+      }
+    }
+    expect(n).toBeGreaterThan(500);
+    expect([...new Set(over)].slice(0, 5)).toEqual([]);
   });
 
   // (labels in five of the ink sets do not: inks.test.ts)

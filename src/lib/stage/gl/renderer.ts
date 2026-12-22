@@ -1420,7 +1420,7 @@ export class StageRenderer {
     let tex: WebGLTexture | null = null;
     const aspect = this.width / Math.max(1, this.height);
     try {
-      tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: posterRoom(p.side, aspect).words, aspect }, this.width, this.height);
+      tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: posterRoom(p.side, aspect, p.split).words, aspect }, this.width, this.height);
     } catch (e) {
       this.broken.add(s.parts);
       this.report("sculpture", `看板的主角無法繪製：${e instanceof Error ? e.message : String(e)}`);
@@ -1476,6 +1476,7 @@ export class StageRenderer {
     f3("uShapeC", p.shape);
     f1("uShape", p.shapeKind);
     f1("uSide", p.side);
+    f1("uSplit", p.side === 0 ? 0.5 : p.split[this.width < this.height * 0.8 ? 1 : 0]);
     f1("uWords", p.words ? 1 : 0);
     const v = L.get("uVary");
     if (v) gl.uniform4f(v, p.vary[0], p.vary[1], p.vary[2], p.vary[3]);
@@ -1489,7 +1490,7 @@ export class StageRenderer {
     f1("uPhotoOn", photo ? 1 : 0);
     if (photo && this.posterPhoto) {
       // the wall, or the half the words leave free (torn paper takes a little more of it: its edge is not straight)
-      const box = posterRoom(p.side, this.width / Math.max(1, this.height)).free;
+      const box = posterRoom(p.side, this.width / Math.max(1, this.height), p.split).free;
       const more = p.style === "collage" ? 0.07 : 0;
       const [x0, y0, x1, y1] = [Math.max(0, box[0] - more), Math.max(0, box[1] - more), Math.min(1, box[2] + more), Math.min(1, box[3] + more)];
       const room = ((x1 - x0) * this.width) / Math.max(1, (y1 - y0) * this.height);

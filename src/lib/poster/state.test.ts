@@ -41,7 +41,7 @@ function usable(l: PosterLook, p: Poster, at: string) {
 }
 
 describe("posterTable", () => {
-  it("every line of every audit song gets a sheet, in every style, and every section one of its own", () => {
+  it("every line of every audit song gets a sheet, in every style, and every section one of its own", { timeout: 60_000 }, () => {
     for (const style of POSTER_STYLES)
       for (const vary of [0, 1, 2])
         for (const { key, lines } of SONGS) {

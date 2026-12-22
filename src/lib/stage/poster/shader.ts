@@ -6,7 +6,7 @@
 import type { PosterStyle } from "../../poster/spec";
 
 export const POSTER_UNIFORMS = [
-  "uRes", "uT", "uBeat", "uBeatN", "uGround", "uFrom", "uWipe", "uInk", "uLight", "uDark", "uAcc", "uShapeC", "uShape", "uSide", "uWords",
+  "uRes", "uT", "uBeat", "uBeatN", "uGround", "uFrom", "uWipe", "uInk", "uLight", "uDark", "uAcc", "uShapeC", "uShape", "uSide", "uSplit", "uWords",
   "uVary", "uPitch", "uCoarse", "uPic", "uPicOn", "uPhoto", "uPhotoOn", "uPhotoFit", "uPhotoBox", "uPhotoLevels", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
 ] as const;
 
@@ -25,6 +25,7 @@ uniform vec3 uAcc;
 uniform vec3 uShapeC;
 uniform float uShape;    // the plain shape behind the picture (0 none)
 uniform float uSide;     // -1 the words on the left, 1 on the right, 0 across
+uniform float uSplit;    // where their half ends (uv; up a tall wall)
 uniform float uWords;    // words on the wall
 uniform vec4 uVary;
 uniform float uPitch;    // the screen's pitch (px)
@@ -54,14 +55,15 @@ float fbm(vec2 p) { return vnoise(p) * 0.5 + vnoise(p * 2.03 + 7.1) * 0.25 + vno
 // y -0.5 to 0.5, x by the frame's shape
 vec2 at(vec2 fc) { return (fc - 0.5 * uRes) / uRes.y; }
 float one() { return 1.0 / uRes.y; }
-// the wall's two halves: x runs from the words' half (below 0) to the picture's, y along the cut. On a tall
+// the wall's two parts: x runs from the words' (below 0) to the picture's, y along the cut. On a tall
 // wall the words lie over the picture, so x runs down it.
 bool tallWall() { return uRes.x < uRes.y * 0.8; }
 vec2 halves(vec2 p) {
   float dir = uSide > 0.5 ? -1.0 : 1.0;
-  return tallWall() ? vec2(-p.y * dir, p.x) : vec2(p.x * dir, p.y);
+  return tallWall() ? vec2((uSplit - 0.5 - p.y) * dir, p.x) : vec2((p.x - (uSplit - 0.5) * uRes.x / uRes.y) * dir, p.y);
 }
-float across() { return tallWall() ? 1.0 : uRes.x / uRes.y; }
+// twice the width of the picture's part
+float across() { return 2.0 * ((uSide > 0.5) == tallWall() ? 1.0 - uSplit : uSplit) * (tallWall() ? 1.0 : uRes.x / uRes.y); }
 float along() { return tallWall() ? uRes.x / uRes.y : 1.0; }
 // 1 inside (d < 0), one pixel of edge
 float inside(float d) { return 1.0 - smoothstep(-0.75 * one(), 0.75 * one(), d); }

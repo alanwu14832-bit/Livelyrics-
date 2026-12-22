@@ -57,6 +57,12 @@ function sampleLine(project: Project, section: SectionDesign | undefined): strin
   return project.lyrics.lines[0]?.text || project.meta.title;
 }
 
+/** A row's swatch: the sheet's ground and its ink on a 音樂祭看板, else the section's colourway. */
+function rowColors(plan: DesignPlan, s: SectionDesign): readonly string[] {
+  const sheet = sectionInks(plan, s.kind);
+  return sheet ? [sheet.ground, sheet.ink] : s.colorway;
+}
+
 const range = (s: SectionDesign) => `${formatTimeShort(s.start)}-${formatTimeShort(s.end)}`;
 const kindLabel = (s: SectionDesign) => {
   const k = SECTION_KIND_LABEL[s.kind];
@@ -234,7 +240,7 @@ export function KeyVisualSummary({
       <Reveal {...next()}>
         <InsetGroup header={posterOn ? "每段在牆上做什麼" : "每段設計理由"} footer={`${plan.sections.length} 個段落。點一列切換上方的預覽。`}>
           {plan.sections.map((s, i) => (
-            <SectionRow key={s.id} section={s} colors={sectionColors(plan, s)} wall={sectionWall(plan, i)} poster={posterOn} selected={i === selected} onSelect={() => setSelected(i)} />
+            <SectionRow key={s.id} section={s} colors={rowColors(plan, s)} wall={sectionWall(plan, i)} poster={posterOn} selected={i === selected} onSelect={() => setSelected(i)} />
           ))}
         </InsetGroup>
       </Reveal>

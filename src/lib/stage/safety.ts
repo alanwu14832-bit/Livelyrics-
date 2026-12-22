@@ -317,6 +317,8 @@ export function safetyReport(plan: DesignPlan | null | undefined, safety: Active
   const sections: SafetySectionReport[] = [];
   const notes: string[] = [];
   if (!safety.on || !plan || !Array.isArray(plan.sections)) return { sections, notes };
+  // a 音樂祭看板 has none of what is checked below: no white flash, no bloom, no pulse, and no saturated red ground
+  if (plan.poster?.on) return { sections, notes: ["音樂祭看板只有直接換張，沒有閃白與光暈；字列大約一秒才動一次"] };
   const impactLines = new Set((plan.lines ?? []).filter((l) => l?.styleOverride === "impact").map((l) => l.lineId));
   plan.sections.forEach((s, index) => {
     if (!s) return;
