@@ -10,7 +10,7 @@ import { POSTER_FONTS } from "../type/poster";
 import { VOICES } from "../type/vocab";
 import type { DesignPlan, LyricLine, Project, SceneProgram, SectionDesign, TypeSystem } from "../types";
 import { normalizePoster, type Poster } from "./spec";
-import { posterTable, type PosterTable } from "./state";
+import { posterTable, titleLook, type PosterLook, type PosterTable } from "./state";
 
 export interface PosterView {
   poster: Poster;
@@ -20,6 +20,8 @@ export interface PosterView {
   /** what is printed; null = the glyph, or shapes only */
   subject: Sculpture | null;
   glyph: string;
+  /** the sheet of the song's title card */
+  title: PosterLook | null;
 }
 
 type PosterPlan = DesignPlan & { posterView?: PosterView };
@@ -58,7 +60,9 @@ function subjectOf(plan: DesignPlan, poster: Poster): Sculpture | null {
 function derive(plan: DesignPlan, lines: readonly LyricLine[], duration: number, title: string, poster: Poster): PosterPlan {
   const table = posterTable(plan, lines, duration, poster);
   const subject = subjectOf(plan, poster);
-  const glyph = poster.glyph || ([...title].find((c) => /\p{Script=Han}/u.test(c)) ?? "");
+  // the giant character: the designer's, or the title's first one (a capital when it has no Chinese)
+  const letters = [...title];
+  const glyph = poster.glyph || (letters.find((c) => /\p{Script=Han}/u.test(c)) ?? letters.find((c) => /[\p{L}\p{N}]/u.test(c))?.toUpperCase() ?? "");
   const sections: SectionDesign[] = plan.sections.map((s, i) => {
     const p = table.sections[i].pair;
     return { ...s, colorway: [p.ground, p.light, p.accent], lyricColor: p.ink, transitionIn: "cut" };
@@ -88,7 +92,7 @@ function derive(plan: DesignPlan, lines: readonly LyricLine[], duration: number,
     keyMoment: own?.keyMoment ?? null,
     enabled: true,
   };
-  return { ...plan, sections, typeSystem, sceneProgram, posterView: { poster, table, lines, duration, subject, glyph } };
+  return { ...plan, sections, typeSystem, sceneProgram, posterView: { poster, table, lines, duration, subject, glyph, title: titleLook(table, poster.style, title, !!subject || poster.subject === "still") } };
 }
 
 const plans = new WeakMap<DesignPlan, { lines: readonly LyricLine[]; duration: number; title: string; out: PosterPlan }>();

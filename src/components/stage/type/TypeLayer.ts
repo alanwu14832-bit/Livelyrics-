@@ -23,6 +23,7 @@ import { titleLayoutKey } from "@/lib/title-material";
 import { compositionUniforms, mergeUniforms, type TypeClock } from "@/lib/type/animate";
 import { ORNAMENT_CHARS } from "@/lib/type/compose";
 import { EMPTY_BOX, pieceBox, unionBox, type Box, type CanvasSpec, type Composition } from "@/lib/type/model";
+import { posterViewOf } from "@/lib/poster/view";
 import { posterEdges } from "@/lib/type/poster";
 import { composeProjectLine } from "@/lib/type/prepare";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
@@ -428,7 +429,8 @@ export class TypeLayer {
     const composeAt = (scale: number) => composeProjectLine(titleCardLine(plan, text, window, scale).plan, titleCardLine(plan, text, window, scale).lines, 0, canvas, this.painter.measure, { duration, songTitle: "", generated: false });
     if (this.titleScale?.key !== scaleKey) {
       let chosen = 1;
-      for (const scale of TITLE_CARD_SCALES) {
+      // (a poster's card fills its part of the wall by itself)
+      for (const scale of posterViewOf(plan) ? [1] : TITLE_CARD_SCALES) {
         const b = composeAt(scale)?.comp.bounds;
         if (b && b.x >= rect.x0 - 1 && b.y >= rect.y0 - 1 && b.x + b.w <= rect.x1 + 1 && b.y + b.h <= rect.y1 + 1) {
           chosen = scale;
@@ -627,6 +629,7 @@ export class TypeLayer {
     const poster = sheet
       ? {
           dots: (sheet.dots / canvas.height) * H,
+          print: sheet.small ? ([sheet.small.x / canvas.width - 0.01, 1 - (sheet.small.y + sheet.small.h * 1.2) / canvas.height, (sheet.small.x + sheet.small.w) / canvas.width + 0.01, 1 - (sheet.small.y - sheet.small.h * 0.12) / canvas.height] as [number, number, number, number]) : null,
           warp: edges
             ? {
                 base: edges.base.map((y) => 1 - y / canvas.height),

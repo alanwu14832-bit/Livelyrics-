@@ -46,10 +46,9 @@ export interface PosterDraw {
   subject: Sculpture | null;
   /** print the song's AI 背景圖 instead */
   still: boolean;
-  /** the model's section state and the words' zone (uv, y up) */
+  /** the model's section state */
   open: number;
   songProgress: number;
-  zone: [number, number, number, number];
   glyph: string;
   /** which crop of the giant character */
   crop: number;
@@ -91,6 +90,16 @@ export function printedModel(s: Sculpture, turn: number, side: number): Sculptur
   return out;
 }
 
+type Room = [number, number, number, number];
+
+/** Where a sheet's words stand and what they leave for its picture (uv, y up): the wall's two halves, side by side, or over each other on a tall wall. */
+export function posterRoom(side: number, aspect: number): { words: Room; free: Room } {
+  const tall = aspect < 0.8;
+  if (side === 0) return { words: tall ? [0, -0.1, 1, 0] : [0, 0.4, 0.02, 0.6], free: [0, 0, 1, 1] };
+  if (tall) return side < 0 ? { words: [0.03, 0.5, 0.97, 0.97], free: [0, 0, 1, 0.485] } : { words: [0.03, 0.03, 0.97, 0.5], free: [0, 0.515, 1, 1] };
+  return side < 0 ? { words: [0.03, 0.1, 0.5, 0.9], free: [0.515, 0, 1, 1] } : { words: [0.5, 0.1, 0.97, 0.9], free: [0, 0, 0.485, 1] };
+}
+
 const OPEN: Record<PosterLook["state"], number> = { calm: 0.5, rise: 0.62, loud: 0.85, flip: 0.85 };
 
 export interface PosterFrameInput {
@@ -104,17 +113,20 @@ export interface PosterFrameInput {
   master: number;
   /** the words are on the wall now (0–1) */
   words: number;
+  /** …and they are the song's title card */
+  title?: boolean;
   color?: (hex: string) => RGB;
 }
 
 export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const { view, t } = f;
   const at = posterLookAt(view.table, view.lines, view.duration, f.sectionIndex, f.lineIndex, t);
-  const look = at.look;
+  const carded = !!f.title && at.line == null && !!view.title && f.words > 0.02;
+  const look = carded ? view.title : at.look;
   if (!look) return null;
   const color = f.color ?? parseHex;
   const p = look.pair;
-  const words = at.line != null && f.words > 0.02;
+  const words = carded || (at.line != null && f.words > 0.02);
   const ground = color(p.ground);
   const ink = color(p.ink);
 
@@ -163,7 +175,6 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const seed = look.seed;
   // between the words of a sheet the picture keeps its place; alone it takes the middle
   const side = alone ? 0 : look.side;
-  const zone: PosterDraw["zone"] = side < 0 ? [0.03, 0.1, 0.5, 0.9] : side > 0 ? [0.5, 0.1, 0.97, 0.9] : [0, 0.4, 0.02, 0.6];
   const subject = view.subject ? printedModel(view.subject, look.turn + (alone ? Math.floor(f.beatIndex / 8) : 0), side) : null;
   return {
     style: look.style,
@@ -188,7 +199,6 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     still: view.poster.subject === "still",
     open: OPEN[look.state],
     songProgress: view.duration > 0 ? Math.min(1, Math.max(0, t / view.duration)) : 0,
-    zone,
     glyph: view.glyph,
     // (every second bar: a whole wall of black and white must not change more often)
     crop: hash32(`crop|${seed}|${Math.floor(f.beatIndex / 8)}`) % 6,

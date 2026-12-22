@@ -157,6 +157,8 @@ export interface PosterMark {
   move: "beat" | "wave" | "still";
   /** the board's pitch (px): the words are shown by its lamps; 0 = printed */
   dots: number;
+  /** the small second row, which is too small for the lamps: printed over the board (null = none) */
+  small: Box | null;
 }
 
 /** The faces of each style. */
@@ -307,15 +309,20 @@ function accentUse(look: PosterLook): "ink" | "block" | "none" {
 
 /** One row across the wall, the letters set apart. Two when the line is too long for a readable size. */
 function layStrip(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid {
-  const want = f.ref * (hasSmall(inp) ? 0.115 : 0.15);
+  // (a line of words keeps its word spaces: letters are set larger instead of being pulled apart)
+  const words = items.every((it) => it.font !== "cjk");
+  const want = f.ref * (hasSmall(inp) ? 0.115 : words ? 0.19 : 0.15);
   let rows: Item[][] = [items];
   for (let n = 1; n <= 3; n++) {
     rows = splitRows(inp.lt, items, n)?.rows ?? rows;
     if (Math.max(...rows.map(rowW)) * want * 1.06 <= field.w) break;
   }
-  const h = Math.min(want, (field.w / Math.max(...rows.map(rowW))) * 0.96);
+  // several rows may need more height than a quiet sheet asked for, never more than the wall's readable part
+  const lines = rows.length + (rows.length - 1) * 0.42;
+  const h = Math.min(want, (field.w / Math.max(...rows.map(rowW))) * 0.96, fieldOf(f, { ...inp.look, tall: 1 }).h / lines);
   const lead = h * 0.42;
-  const total = rows.length * h + (rows.length - 1) * lead;
+  const total = lines * h;
+  if (total > field.h) field = fieldOf(f, inp.look, total);
   let y = field.y + (field.h - total) / 2;
   const pieces: Piece[] = [];
   let order = 0;
@@ -325,7 +332,7 @@ function layStrip(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid {
     const row = levelled(given, inp.system.fonts);
     const pauses: number[] = row.map((it, k) => (row[k + 1] ? (row[k + 1].unit - it.unit > 1 && it.font === "cjk" ? 2 : 1) : 0));
     const shares = pauses.reduce((a, b) => a + b, 0) || 1;
-    return { row, pauses, shares, each: clamp((field.w - rowW(row) * h) / shares, 0, h * 1.15) };
+    return { row, pauses, shares, each: clamp((field.w - rowW(row) * h) / shares, 0, h * (words ? 0.1 : 1.15)) };
   });
   const each = Math.min(...set.map((r) => r.each));
   for (const { row, pauses, shares } of set) {
@@ -627,6 +634,7 @@ export function composePosterLine(inp: PosterInput): Composition {
     rows,
     move: !rows ? "still" : style === "wave" ? "wave" : look.beat > 0.02 ? "beat" : "still",
     dots: style === "matrix" ? boardPitch(f.H) : 0,
+    small: pieces.some((q) => q.role === "translation") ? boxOf(pieces, (q) => q.role === "translation") : null,
   };
   return {
     lineIndex: inp.ctx.lineIndex,

@@ -4,8 +4,7 @@
 
 import { prepareLine } from "../stage/lyrics/model";
 import type { DesignPlan, LyricLine, TypeSystem } from "../types";
-import type { PosterLook } from "../poster/state";
-import { posterViewOf, type PosterView } from "../poster/view";
+import { posterViewOf } from "../poster/view";
 import { composeKey, composeLine } from "./compose";
 import { composePosterLine, posterKey } from "./poster";
 import type { CanvasSpec, Composition, Measure } from "./model";
@@ -16,12 +15,6 @@ export function prepareLineText(lines: readonly LyricLine[], index: number, emph
   const p = prepareLine(lines, index, { maxChars: 16, maxLines: 2, songDuration, emphasis });
   if (!p || !p.units.some((u) => u.kind === "cjk" || u.kind === "latin")) return null;
   return lineText(p.text, p.units, p.emphasis, p.translation, wordStartsOf(p.text, p.units, lines[index]?.words));
-}
-
-/** 歌名字卡 on a poster: the title fills the wall on the first section's ground. */
-function titleLook(view: PosterView): PosterLook {
-  const first = view.table.sections[0] ?? view.table.lines.find((l) => l != null)!;
-  return { ...first, layout: view.poster.style === "labels" ? "labels" : "fill", side: 0, tall: 0.86, beat: 0, block: false, shape: 0 };
 }
 
 export interface ComposeProjectOptions {
@@ -46,7 +39,8 @@ export function composeProjectLine(plan: DesignPlan & { typeSystem: TypeSystem }
   const system = resolveSystem(plan.typeSystem);
   // 音樂祭看板 (round 43): the line is a sheet of the flat look
   const view = posterViewOf(plan);
-  const look = view ? (view.lines === lines ? view.table.lines[index] : titleLook(view)) : null;
+  // (a line that is not one of the song's is its title card)
+  const look = view ? (view.lines === lines ? view.table.lines[index] : view.title) : null;
   if (look) {
     const sheet = { lt, lineId: lines[index].id, hint: res.hint, system, canvas, ctx: res.ctx, look };
     return { comp: composePosterLine({ ...sheet, measure }), res, key: posterKey(sheet) };

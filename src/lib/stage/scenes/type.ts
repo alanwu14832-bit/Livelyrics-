@@ -67,6 +67,7 @@ export const TYPE_UNIFORMS = [
   "uMaterialK",
   "uFlat",
   "uDots",
+  "uPrintBox",
   "uWarpN",
   "uWarpBase[0]",
   "uWarpShown[0]",
@@ -114,6 +115,7 @@ uniform sampler2D uMaterial;  // 字卡質感: the title card's lettering as a m
 uniform float uMaterialK;     // 0 = no material
 uniform float uFlat;          // 音樂祭看板 (round 43): printed type — the three plates as flat inks, nothing around them
 uniform float uDots;          // …shown by the lamps of a board this far apart (px; 0 = printed)
+uniform vec4 uPrintBox;       // …but for the small second row, too small for them (uv, y up)
 uniform float uWarpN;         // …rows whose edges move (0 = none)
 uniform float uWarpBase[6];   // where the edges are painted (uv, y up, top edge first)
 uniform float uWarpShown[6];  // …and where they are shown
@@ -219,8 +221,9 @@ vec3 materialInk(vec3 ink, vec3 floorC, vec3 m, float k, bool light, float soft,
 
 // 音樂祭看板: the plates as flat inks. A board shows them by its lamps: each takes the ink under its
 // middle, and shines as far as the ink covers it.
+bool printed(vec2 uv) { return uDots < 1.0 || (uv.x > uPrintBox.x && uv.y > uPrintBox.y && uv.x < uPrintBox.z && uv.y < uPrintBox.w); }
 vec4 flatPlates(vec2 fc) {
-  if (uDots < 1.0) return plates(fc / uRes);
+  if (printed(fc / uRes)) return plates(fc / uRes);
   vec2 mid = (floor(fc / uDots) + 0.5) * uDots;
   float o = uDots * 0.27;
   vec4 t = plates(mid / uRes) * 2.0 + plates((mid + vec2(o, o)) / uRes) + plates((mid - vec2(o, o)) / uRes) + plates((mid + vec2(o, -o)) / uRes) + plates((mid + vec2(-o, o)) / uRes);
@@ -247,7 +250,7 @@ void flatType(vec2 fc) {
   vec3 col = TEX(uScene, uv).rgb;
   // the legibility guarantee, printed: where what lies under the words is too near the ink, the letters
   // get an edge of the plain ground
-  if (uDots < 1.0 && uv.x >= uTypeArea.x && uv.y >= uTypeArea.y && uv.x <= uTypeArea.z && uv.y <= uTypeArea.w) {
+  if (printed(uv) && uv.x >= uTypeArea.x && uv.y >= uTypeArea.y && uv.x <= uTypeArea.z && uv.y <= uTypeArea.w) {
     float a = legInkOut(col, uSoften, uGain);
     float b = legInkOut(uInk, uSoften, uGain);
     if ((max(a, b) + 0.05) / (min(a, b) + 0.05) < uTarget) {

@@ -7,7 +7,7 @@ import type { PosterStyle } from "../../poster/spec";
 
 export const POSTER_UNIFORMS = [
   "uRes", "uT", "uBeat", "uBeatN", "uGround", "uFrom", "uWipe", "uInk", "uLight", "uDark", "uAcc", "uShapeC", "uShape", "uSide", "uWords",
-  "uVary", "uPitch", "uCoarse", "uPic", "uPicOn", "uPhoto", "uPhotoOn", "uPhotoFit", "uPhotoLevels", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
+  "uVary", "uPitch", "uCoarse", "uPic", "uPicOn", "uPhoto", "uPhotoOn", "uPhotoFit", "uPhotoBox", "uPhotoLevels", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
 ] as const;
 
 const COMMON = /* glsl */ `
@@ -33,7 +33,8 @@ uniform sampler2D uPic;  // the model: r light on it, g how light its paint is, 
 uniform float uPicOn;
 uniform sampler2D uPhoto; // …or a photograph (the band's, or an AI 背景圖), printed like everything else
 uniform float uPhotoOn;
-uniform vec4 uPhotoFit;   // its cover fit into its part of the wall: scale xy, that part's left and right (uv)
+uniform vec2 uPhotoFit;   // its cover fit…
+uniform vec4 uPhotoBox;   // …into its part of the wall (uv: left, bottom, right, top)
 uniform vec2 uPhotoLevels; // its own black and white
 uniform sampler2D uGlyph; // one character, white on nothing
 uniform float uGlyphOn;
@@ -53,6 +54,15 @@ float fbm(vec2 p) { return vnoise(p) * 0.5 + vnoise(p * 2.03 + 7.1) * 0.25 + vno
 // y -0.5 to 0.5, x by the frame's shape
 vec2 at(vec2 fc) { return (fc - 0.5 * uRes) / uRes.y; }
 float one() { return 1.0 / uRes.y; }
+// the wall's two halves: x runs from the words' half (below 0) to the picture's, y along the cut. On a tall
+// wall the words lie over the picture, so x runs down it.
+bool tallWall() { return uRes.x < uRes.y * 0.8; }
+vec2 halves(vec2 p) {
+  float dir = uSide > 0.5 ? -1.0 : 1.0;
+  return tallWall() ? vec2(-p.y * dir, p.x) : vec2(p.x * dir, p.y);
+}
+float across() { return tallWall() ? 1.0 : uRes.x / uRes.y; }
+float along() { return tallWall() ? uRes.x / uRes.y : 1.0; }
 // 1 inside (d < 0), one pixel of edge
 float inside(float d) { return 1.0 - smoothstep(-0.75 * one(), 0.75 * one(), d); }
 float lum(vec3 c) { return dot(c * c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -71,12 +81,12 @@ float screened(vec2 fc, float pitch, float d) {
 // ---- the picture: how much ink it wants here, and its cover
 vec4 picAt(vec2 uv) {
   if (uPhotoOn > 0.5) {
-    vec2 r = vec2((uv.x - uPhotoFit.z) / max(uPhotoFit.w - uPhotoFit.z, 0.001), uv.y);
-    vec3 q = TEX(uPhoto, clamp((r - 0.5) * uPhotoFit.xy + 0.5, 0.0, 1.0)).rgb;
+    vec2 r = (uv - uPhotoBox.xy) / max(uPhotoBox.zw - uPhotoBox.xy, vec2(0.001));
+    vec3 q = TEX(uPhoto, clamp((r - 0.5) * uPhotoFit + 0.5, 0.0, 1.0)).rgb;
     float l = clamp((dot(q, vec3(0.2126, 0.7152, 0.0722)) - uPhotoLevels.x) / max(uPhotoLevels.y - uPhotoLevels.x, 0.05), 0.0, 1.0);
-    float e = 0.75 / uRes.x;
-    float m = smoothstep(uPhotoFit.z - e, uPhotoFit.z + e, uv.x) * (1.0 - smoothstep(uPhotoFit.w - e, uPhotoFit.w + e, uv.x));
-    return vec4(mix(0.1, 0.72, l), 1.0, 0.0, m);
+    vec2 e = 0.75 / uRes;
+    vec2 m = smoothstep(uPhotoBox.xy - e, uPhotoBox.xy + e, uv) * (1.0 - smoothstep(uPhotoBox.zw - e, uPhotoBox.zw + e, uv));
+    return vec4(mix(0.1, 0.72, l), 1.0, 0.0, m.x * m.y);
   }
   vec4 c = TEX(uPic, clamp(uv, 0.0, 1.0));
   float a = max(c.a, 0.001);
@@ -120,8 +130,8 @@ float bigGlyph(vec2 p, out float shade) {
   if (uGlyphOn < 0.5) return 0.0;
   float k = floor(uCrop + 0.5);
   vec2 c = k < 0.5 ? vec2(0.12, 0.05) : k < 1.5 ? vec2(-0.3, -0.18) : k < 2.5 ? vec2(0.36, -0.1) : k < 3.5 ? vec2(-0.05, 0.22) : k < 4.5 ? vec2(0.25, 0.2) : vec2(-0.32, 0.12);
-  float s = k < 2.5 ? 1.5 : 2.1;
-  vec2 q = (p - c) / s + 0.5;
+  float s = (k < 2.5 ? 1.5 : 2.1) * (tallWall() ? 0.7 : 1.0);
+  vec2 q = (p - c * (tallWall() ? 0.6 : 1.0)) / s + 0.5;
   shade = clamp(0.5 + (p.x + p.y) * 0.5, 0.0, 1.0);
   if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return 0.0;
   float a = TEX(uGlyph, q).a;
@@ -131,13 +141,14 @@ float bigGlyph(vec2 p, out float shade) {
 
 // ---- the plain shapes behind the picture
 float shapeOf(vec2 p) {
-  float asp = uRes.x / uRes.y;
-  float x = p.x * (uSide > 0.5 ? -1.0 : 1.0); // the picture's half on the right
-  if (uSide == 0.0) x = p.x + asp * 0.25;
-  if (uShape < 1.5) return length(vec2(x - asp * 0.25, p.y - 0.02)) - 0.4;
-  if (uShape < 2.5) return 0.012 - x;
-  if (uShape < 3.5) return max(abs(x - asp * 0.27) - asp * 0.2, abs(p.y) - 0.385);
-  return dot(vec2(x, p.y), vec2(-0.9285, 0.3714)) + 0.03;
+  vec2 q = halves(p);
+  float w = across();
+  float h = along();
+  if (uSide == 0.0) q = vec2((tallWall() ? -p.y : p.x) + w * 0.25, tallWall() ? p.x : p.y);
+  if (uShape < 1.5) return length(vec2(q.x - w * 0.25, q.y - 0.02 * h)) - 0.4 * min(h * 1.1, 1.0);
+  if (uShape < 2.5) return 0.012 - q.x;
+  if (uShape < 3.5) return max(abs(q.x - w * 0.27) - w * 0.2, abs(q.y) - 0.385 * h);
+  return dot(q, vec2(-0.9285, 0.3714)) + 0.03;
 }
 
 vec3 laid(vec2 fc, vec3 col) {
@@ -206,14 +217,18 @@ vec3 over(vec3 col, float d, vec3 paper, float seed, vec2 p) {
 }
 vec3 sheet(vec2 fc) {
   vec2 p = at(fc);
-  float asp = uRes.x / uRes.y;
   float s = floor(uVary.x * 91.0);
   vec3 col = uGround;
-  float dir = uSide > 0.5 ? -1.0 : 1.0;
-  vec2 q = vec2(p.x * dir, p.y);
+  vec2 q = halves(p);
+  bool photo = uPhotoOn > 0.5 && uPicOn > 0.5;
+  // a photograph is itself one of the sheets: torn, under the others
+  if (photo && uSide == 0.0) col = laid(fc, col);
   if (uSide != 0.0) {
-    col = over(col, tear(q, normalize(vec2(-1.0, 0.12 * (uVary.y - 0.5))), -0.045, s), uShapeC, s, p);
-    col = over(col, tear(q, normalize(vec2(-0.42, uVary.z > 0.5 ? 1.0 : -1.0)), -0.33 - 0.09 * uVary.w, s + 3.0), uAcc, s + 3.0, p);
+    col = over(col, tear(q, normalize(vec2(-1.0, 0.12 * (uVary.y - 0.5))), -0.045, s), photo ? laid(fc, uShapeC) : uShapeC, s, p);
+    col = over(col, tear(q, normalize(vec2(-0.42, uVary.z > 0.5 ? 1.0 : -1.0)), (-0.33 - 0.09 * uVary.w) * mix(along(), 1.0, 0.2), s + 3.0), uAcc, s + 3.0, p);
+  } else if (photo && uWords < 0.5) {
+    col = over(col, tear(p, normalize(vec2(0.8, 0.5)), -0.6, s + 3.0), uAcc, s + 3.0, p);
+    col = over(col, tear(p, normalize(vec2(-0.34, 1.0)), -0.4, s), uGround, s, p);
   } else if (uWords < 0.5) {
     col = over(col, tear(p, normalize(vec2(-0.5, 1.0)), -0.12, s), uShapeC, s, p);
     col = over(col, tear(p, normalize(vec2(0.8, 0.5)), -0.52, s + 3.0), uAcc, s + 3.0, p);
@@ -222,6 +237,7 @@ vec3 sheet(vec2 fc) {
   }
   // the paper's fibres
   col *= 0.985 + 0.03 * vnoise(fc / uRes.y * vec2(420.0, 190.0));
+  if (photo) return col;
   if (uPicOn > 0.5) {
     float edge = nearPicture(fc, 0.0125);
     if (uWords < 0.5 || uSide != 0.0) col = mix(col, vec3(0.975, 0.965, 0.94), edge);

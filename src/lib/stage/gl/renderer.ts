@@ -40,7 +40,7 @@ import { monumentState, type MonumentPose, type MonumentState } from "../monumen
 import { SculpturePass } from "../sculpture/gl";
 import { LAY_FRAGMENT, LAY_UNIFORMS } from "../sculpture/shader";
 import type { Sculpture } from "../sculpture/spec";
-import type { PosterDraw } from "../../poster/frame";
+import { posterRoom, type PosterDraw } from "../../poster/frame";
 import { boardPitch } from "../../type/poster";
 import { POSTER_UNIFORMS, posterFragment } from "../poster/shader";
 import { MODE_CUT, blendProgramDraw, blendSlotColors, sameProgram } from "../program/runtime";
@@ -250,7 +250,7 @@ export interface TypeDraw {
    * 音樂祭看板 (round 43): printed type — the plates are flat inks over the sheet — and how its rows are
    * shown (edges in uv, y up, top first), or by the lamps of a board (`dots`, px)
    */
-  poster?: { dots: number; warp: { base: number[]; shown: number[]; open: number[]; box: [number, number]; wave: [number, number, number] } | null } | null;
+  poster?: { dots: number; print?: [number, number, number, number] | null; warp: { base: number[]; shown: number[]; open: number[]; box: [number, number]; wave: [number, number, number] } | null } | null;
 }
 
 export interface RenderRequest {
@@ -1418,8 +1418,9 @@ export class StageRenderer {
     const gl = this.gl;
     const pass = this.sculpturePass();
     let tex: WebGLTexture | null = null;
+    const aspect = this.width / Math.max(1, this.height);
     try {
-      tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: p.zone, aspect: this.width / Math.max(1, this.height) }, this.width, this.height);
+      tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: posterRoom(p.side, aspect).words, aspect }, this.width, this.height);
     } catch (e) {
       this.broken.add(s.parts);
       this.report("sculpture", `看板的主角無法繪製：${e instanceof Error ? e.message : String(e)}`);
@@ -1487,12 +1488,16 @@ export class StageRenderer {
     f1("uPicOn", pic || photo ? 1 : 0);
     f1("uPhotoOn", photo ? 1 : 0);
     if (photo && this.posterPhoto) {
-      // the wall, or the half the words leave free
-      const [x0, x1] = p.side < 0 ? [0.515, 1] : p.side > 0 ? [0, 0.485] : [0, 1];
-      const room = ((x1 - x0) * this.width) / Math.max(1, this.height);
+      // the wall, or the half the words leave free (torn paper takes a little more of it: its edge is not straight)
+      const box = posterRoom(p.side, this.width / Math.max(1, this.height)).free;
+      const more = p.style === "collage" ? 0.07 : 0;
+      const [x0, y0, x1, y1] = [Math.max(0, box[0] - more), Math.max(0, box[1] - more), Math.min(1, box[2] + more), Math.min(1, box[3] + more)];
+      const room = ((x1 - x0) * this.width) / Math.max(1, (y1 - y0) * this.height);
       const own = this.posterPhoto.width / Math.max(1, this.posterPhoto.height);
       const fit = L.get("uPhotoFit");
-      if (fit) gl.uniform4f(fit, own > room ? room / own : 1, own > room ? 1 : own / room, x0, x1);
+      if (fit) gl.uniform2f(fit, own > room ? room / own : 1, own > room ? 1 : own / room);
+      const ub = L.get("uPhotoBox");
+      if (ub) gl.uniform4f(ub, x0, y0, x1, y1);
       const levels = this.levelsOf(this.posterPhoto);
       const ul = L.get("uPhotoLevels");
       if (ul) gl.uniform2f(ul, levels[0], levels[1]);
@@ -1864,6 +1869,9 @@ export class StageRenderer {
     const poster = t.poster ?? null;
     f1("uFlat", poster ? 1 : 0);
     f1("uDots", poster?.dots ?? 0);
+    const small = poster?.print ?? [2, 2, 2, 2];
+    const upb = L.get("uPrintBox");
+    if (upb) gl.uniform4f(upb, small[0], small[1], small[2], small[3]);
     const warp = poster?.warp ?? null;
     f1("uWarpN", warp ? Math.min(5, warp.base.length - 1) : 0);
     if (warp) {

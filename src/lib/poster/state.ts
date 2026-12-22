@@ -165,6 +165,19 @@ export function posterTable(plan: Pick<DesignPlan, "sections">, lines: readonly 
   return { sections: sectionLooks, lines: out, sectionOf };
 }
 
+/**
+ * 歌名字卡 on a poster: the title on the first section's ground — beside what is printed when it is
+ * short enough for a half of the wall, else across it.
+ */
+export function titleLook(table: PosterTable, style: PosterStyle, title: string, pictured: boolean): PosterLook | null {
+  const first = table.sections[0] ?? table.lines.find((l) => l != null) ?? null;
+  if (!first) return null;
+  const n = roughEms(title);
+  const beside = pictured && n <= 12 && (style === "print" || style === "labels" || style === "collage" || style === "concrete");
+  const layout: PosterLayout = style === "labels" ? "labels" : style === "concrete" && n <= 12 ? "columns" : "fill";
+  return { ...first, layout, side: beside ? -1 : 0, tall: beside ? 0.94 : 0.86, beat: 0, block: false, shape: beside ? first.shape : 0, coarse: 0 };
+}
+
 /** After a line ends, its sheet stays this long (s) before the section's own picture takes the wall. */
 const LINGER = 2.4;
 
