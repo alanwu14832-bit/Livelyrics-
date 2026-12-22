@@ -12,6 +12,8 @@ export interface LibraryEntry {
   imagery: readonly string[];
   /** the backdrop it stands in */
   set: SetId;
+  /** how much of the usual height it takes (a broad, bright object needs less) */
+  size?: number;
   model: Record<string, unknown>;
 }
 

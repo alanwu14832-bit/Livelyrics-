@@ -457,6 +457,8 @@ export async function claudeDesign(req: DesignRequest, cb: Callbacks, opts: Clau
   const result = await runWithContinuations(opts.transport, designParams(req, opts.model), handlers, { signal: cb.signal });
 
   if (result.stopReason === "refusal") throw new ClaudeFailure(describeRefusal(result.message.stop_details));
+  // (Opus 5.6 / Sonnet 5.6) output that never matched the schema: a normal response with a cut-off text
+  if ((result.stopReason as string | null) === "schema_enforcement_failed") throw new ClaudeFailure("設計方案沒有照格式輸出，請再試一次");
   if (result.stopReason === "max_tokens" || result.stopReason === "model_context_window_exceeded") {
     throw new ClaudeFailure(`設計方案不完整：${describeStop(result.stopReason)}`);
   }

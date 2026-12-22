@@ -1123,7 +1123,6 @@ export class StageRenderer {
             open: pd.params[0],
             light: pd.params[2],
             turn: pd.turn ?? (pd.mode > 2.5 ? 1 : 0),
-            sectionProgress: pd.sectionProgress,
             songProgress: pd.songProgress,
             pulse: u.pulse,
             zone: pd.zone,

@@ -15,7 +15,7 @@ export function libraryModel(id: string): LibraryModel | null {
   if (hit === undefined) {
     const e = MODELS.find((m) => m.id === id);
     const p = e ? parseSculpture({ ...e.model, id: e.id, name: e.name }) : null;
-    hit = e && p?.ok ? { id: e.id, name: e.name, note: e.note, imagery: e.imagery, set: e.set, sculpture: p.sculpture } : null;
+    hit = e && p?.ok ? { id: e.id, name: e.name, note: e.note, imagery: e.imagery, set: e.set, ...(e.size ? { size: e.size } : {}), sculpture: p.sculpture } : null;
     cache.set(id, hit);
   }
   return hit;

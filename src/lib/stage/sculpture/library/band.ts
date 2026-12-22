@@ -91,6 +91,7 @@ const turntable: LibraryEntry = {
   note: "一台轉著的黑膠唱盤，溝槽上的光跟著轉；唱臂隨整首歌往內走。",
   imagery: ["memory", "dance", "summer"],
   set: "studio",
+  size: 0.94,
   model: {
     materials: {
       wood: { color: "acc", kind: "satin", tone: 0.2, rough: 0.4 },
@@ -169,6 +170,7 @@ const heart: LibraryEntry = {
   note: "一顆亮面的心形氣球，鼓鼓的，映著周圍的光，隨拍子輕輕漲。",
   imagery: ["heart", "embrace", "youth", "eyes"],
   set: "bloom",
+  size: 0.92,
   model: (() => {
     const at = (t: number, s: number): number[] => {
       const a = t * TAU;

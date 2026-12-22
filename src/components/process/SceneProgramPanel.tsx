@@ -18,6 +18,7 @@ import { formatTimeShort } from "@/lib/timeline";
 import type { Project, SceneProgram, TypeRelation } from "@/lib/types";
 import { reviewLine } from "@/lib/visual-review";
 import { saveThumb, useKeyStill } from "./key-still";
+import { SculpturePanel } from "./SculpturePanel";
 import { reviewPhaseLine, useVisualReview } from "./visual-review";
 
 const ENGINE_LABEL: Record<SceneProgram["engine"], string> = { claude: "Claude 撰寫", offline: "離線作曲器", example: "範例程式", manual: "手動貼上" };
@@ -29,7 +30,7 @@ export function programAuthor(program: Pick<SceneProgram, "engine" | "model">): 
   return model ? `Claude（${model}）` : "Claude";
 }
 const RELATION_LABEL: Record<TypeRelation, string> = { plain: "字在留白裡", knockout: "字切開畫面", behind: "字從形狀後面經過", lit: "畫面照亮字" };
-const SUGGESTIONS = ["要有立體空間感", "更安靜、留白更多", "主角形狀再小一點", "副歌的光再打開一些", "更貼近專輯封面的質感", "橋段換一個完全不同的規則"];
+const SUGGESTIONS = ["替這首歌做一個立體主角", "要有立體空間感", "更安靜、留白更多", "主角形狀再小一點", "副歌的光再打開一些", "更貼近專輯封面的質感", "橋段換一個完全不同的規則"];
 
 export interface SceneProgramActions {
   /** a pipeline run is in progress: the actions wait */
@@ -150,6 +151,7 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
               accessory={<Switch checked={program.enabled !== false} disabled={saving || actions?.disabled} onChange={(v) => void setEnabled(v)} aria-label="使用專屬畫面" data-testid="scene-toggle" />}
             />
           </InsetGroup>
+          {actions && <SculpturePanel project={project} disabled={actions.disabled || saving} onProject={actions.onProject} onRegenerate={actions.onRegenerate} />}
           <details className="mt-4">
             <summary className="cursor-pointer px-1 text-[13px] leading-5 text-label-2">每一段的畫面與字</summary>
             <ul className="mt-2 space-y-1 px-1 text-[13px] leading-5 text-label-2">

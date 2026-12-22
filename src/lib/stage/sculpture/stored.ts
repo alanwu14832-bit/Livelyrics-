@@ -10,10 +10,16 @@ export interface StoredSculpture {
   library?: string;
   /** a model made for this song (spec.ts) */
   data?: unknown;
+  /** its size on the wall, 0.6–1.3 (1 = as framed) */
+  size?: number;
 }
+
+export const SIZE_RANGE = [0.6, 1.3] as const;
+const sizeOf = (r: StoredSculpture) => (typeof r.size === "number" && Number.isFinite(r.size) ? Math.round(Math.min(SIZE_RANGE[1], Math.max(SIZE_RANGE[0], r.size)) * 100) / 100 : 1);
 
 const byText = new Map<string, Sculpture | null>();
 const byObject = new WeakMap<object, Sculpture | null>();
+const bySize = new Map<string, Sculpture>();
 
 /** The model a program stands in its picture, or null (none, or data that is refused). */
 export function storedSculpture(raw: unknown): Sculpture | null {
@@ -34,6 +40,15 @@ export function storedSculpture(raw: unknown): Sculpture | null {
       byText.set(text, out);
     }
   }
+  const size = sizeOf(r);
+  if (out && size !== 1) {
+    // one object per model and size: the renderer compares models by identity
+    const key = `${sculptureKey(raw)}`;
+    const same = bySize.get(key);
+    out = same && same.parts === out.parts ? same : { ...out, size };
+    if (bySize.size > 24) bySize.delete(bySize.keys().next().value!);
+    bySize.set(key, out);
+  }
   byObject.set(raw, out);
   return out;
 }
@@ -42,7 +57,8 @@ export function storedSculpture(raw: unknown): Sculpture | null {
 export function normalizeStored(raw: unknown): StoredSculpture | null {
   if (!storedSculpture(raw)) return null;
   const r = raw as StoredSculpture;
-  return typeof r.library === "string" ? { library: r.library } : { data: r.data };
+  const size = sizeOf(r);
+  return { ...(typeof r.library === "string" ? { library: r.library } : { data: r.data }), ...(size !== 1 ? { size } : {}) };
 }
 
 const keys = new WeakMap<object, string>();
@@ -56,7 +72,7 @@ export function sculptureKey(raw: unknown): string {
     const text = r.library ? `lib:${r.library}` : JSON.stringify(r.data ?? null);
     let h = 5381;
     for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
-    k = r.library ? text : `own:${h.toString(36)}`;
+    k = `${r.library ? text : `own:${h.toString(36)}`}@${sizeOf(r)}`;
     keys.set(raw, k);
   }
   return k;

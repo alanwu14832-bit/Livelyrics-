@@ -117,8 +117,17 @@ export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: 
   };
 }
 
+/**
+ * Round 41: the words change sides between these two states, so a model standing beside them would have
+ * to jump across the wall: such a change is two pictures under the compositor's transition.
+ */
+function changesRoom(a: readonly number[], b: readonly number[]): boolean {
+  return Math.abs(a[0] + a[2] - b[0] - b[2]) > 0.5 || Math.abs(a[1] + a[3] - b[1] - b[3]) > 0.5;
+}
+
 /** Both slots of a transition draw the same program (the case `blendProgramDraw` merges). */
 export function sameProgram(prev: { program?: ProgramDraw | null } | null | undefined, cur: { program?: ProgramDraw | null }): boolean {
+  if (prev?.program?.sculpture && cur.program?.sculpture && changesRoom(prev.program.zone, cur.program.zone)) return false;
   return !!prev?.program && !!cur.program && prev.program.key === cur.program.key && (prev.program.sculpture ?? null) === (cur.program.sculpture ?? null);
 }
 

@@ -3,6 +3,7 @@
 // pass their own fetch (the free research and its lookups take one).
 
 import { selfCheckConfig } from "@/lib/stage/program/self-check-config";
+import { sculptureConfig } from "@/lib/server/designer/sculpture-choice";
 
 const realFetch = globalThis.fetch;
 const BLOCKED = /(^|\.)(musicbrainz\.org|wikipedia\.org|wikimedia\.org|wikidata\.org|coverartarchive\.org|archive\.org|ytimg\.com|youtube\.com)$/i;
@@ -13,6 +14,9 @@ process.env.LIVELYRICS_VISUALS ??= "off";
 
 // round 28: the offline composer's self-check (a CPU render per program) is asked for by the tests of it, not run by every design
 selfCheckConfig.enabled = false;
+
+// round 41: the drawn forms are what most designer tests check; the tests of the 立體主角 library ask for the models
+sculptureConfig.enabled = false;
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;

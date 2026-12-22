@@ -23,6 +23,11 @@ import { probePlanProgram, type ProbeResult } from "@/lib/stage/program/probe";
 import { NEUTRAL_TUNE, offlineCheck, selfCheck, type SelfTune } from "@/lib/stage/program/self-check";
 import { selfCheckConfig } from "@/lib/stage/program/self-check-config";
 import { validateProgram } from "@/lib/stage/program/validate";
+import { composeSculptureProgram } from "@/lib/stage/sculpture/compose";
+import { SCULPTURE_DOC } from "@/lib/stage/sculpture/doc";
+import { libraryModel } from "@/lib/stage/sculpture/library";
+import { parseSculpture } from "@/lib/stage/sculpture/spec";
+import type { StoredSculpture } from "@/lib/stage/sculpture/stored";
 import type { DesignPlan, SceneId, SceneProgram } from "@/lib/types";
 import { hasDarkWord } from "@/lib/type/sensitive";
 import { hashString } from "./svg";
@@ -30,6 +35,7 @@ import { analyzeFindings, type Findings } from "./findings";
 import { recentFactor, recentUses, RECENT_USE_FACTORS, RECENT_WINDOW, type RecentLook } from "./recent";
 import { bibleBlock, energyCurveBlock, SENSITIVE_LYRICS_RULE, songBlock, trimBrief } from "./prompts";
 import { collectedBlock, leadPalette, leadTemperature } from "./collected";
+import { sculptureConfig, wallSculpture } from "./sculpture-choice";
 import { analyzeStructure } from "./structure";
 import type { DesignerInput, DesignRequest } from "./types";
 
@@ -530,15 +536,42 @@ export function spatialChoice(instruction: string | null | undefined, weights: R
   return { weights: Object.fromEntries(FORM_IDS.filter(keep).map((f) => [f, weights[f]])), fit: kept.length ? kept : FORM_IDS.filter(keep) };
 }
 
+/** 立體主角 (round 41): a library model on its backdrop, tuned by the same self-check as the drawn forms. */
+function offlineSculpture(req: DesignerInput, plan: DesignPlan, model: string, salt: number, lyrics: boolean, check?: boolean): SceneProgram | null {
+  const input = { model, sections: plan.sections.map((s) => ({ id: s.id, kind: s.kind, energy: s.energy })), seed: songSeed(req), salt, title: req.meta?.title, lyrics };
+  const make = (t: SelfTune): SceneProgram => {
+    const program = composeSculptureProgram({ ...input, tune: t, reroll: t.reroll })!;
+    const tagged = { ...program, recipe: `${program.recipe}#${salt}` };
+    return normalizeSceneProgram(tagged, { sections: plan.sections }) ?? tagged;
+  };
+  if (!composeSculptureProgram(input)) return null;
+  if (!(check ?? selfCheckConfig.enabled)) return make(NEUTRAL_TUNE);
+  const key = JSON.stringify(["model", input, plan.keyVisual.palette.map((p) => p.hex), plan.sections.map((s) => s.colorway.join())]);
+  const hit = CHECKED.get(key);
+  if (hit) return hit;
+  const checked = selfCheck(make, plan);
+  const result = offlineCheck(checked);
+  const program = result ? { ...checked.program, check: result } : checked.program;
+  if (CHECKED.size >= 48) CHECKED.delete(CHECKED.keys().next().value as string);
+  CHECKED.set(key, program);
+  return program;
+}
+
 /**
  * The offline composer's program for a request (salt: 「重新產生畫面」 without Claude draws another).
  * Round 28 (N3): unless `check` is false (default: on in production, off in the unit tests) the program is rendered on the CPU and measured by the same
  * critique Claude's programs get (stage/program/self-check.ts); the composer's knobs are walked
  * deterministically until it passes, and the result is recorded as `program.check` (the console line).
  */
-export function offlineSceneProgram(req: DesignerInput & { instruction?: string | null }, plan: DesignPlan, salt = 0, findings?: Findings, opts: { check?: boolean } = {}): SceneProgram {
+export function offlineSceneProgram(req: DesignerInput & { instruction?: string | null }, plan: DesignPlan, salt = 0, findings?: Findings, opts: { check?: boolean; models?: boolean } = {}): SceneProgram {
   const f = findings ?? analyzeFindings(req);
   const lyrics = (req.lyrics?.lines ?? []).some((l) => typeof l?.text === "string" && l.text.trim());
+  // round 41: a real thing from the lyric, standing in the picture (「平面」 and 「立體空間」 ask for something else)
+  if ((opts.models ?? sculptureConfig.enabled) && !depthWish(req.instruction)) {
+    const model = wallSculpture(f, { looks: req.recentLooks, ballad: isBallad(f), dark: isDarkSong(req), seed: songSeed(req), salt, instruction: req.instruction });
+    const program = model ? offlineSculpture(req, plan, model, salt, lyrics, opts.check) : null;
+    if (program) return program;
+  }
   const wopts: FormWeightOptions = { lyrics, recentForms: req.recentForms };
   const input = {
     seed: songSeed(req),
@@ -602,7 +635,8 @@ export function directionSceneProgram(req: DesignerInput, plan: DesignPlan, scen
  * runs once, on the one that is kept.)
  */
 export function redrawSalt(req: DesignerInput & { instruction?: string | null }, plan: DesignPlan, salt: number): number {
-  const formOf = (p: SceneProgram | null | undefined) => (p?.engine === "offline" ? p.recipe?.split("/")[0] : undefined);
+  // (a model is told apart by which one it is)
+  const formOf = (p: SceneProgram | null | undefined) => (p?.engine === "offline" ? p.recipe?.split("#")[0].split("/").slice(0, p.recipe.startsWith("model/") ? 2 : 1).join("/") : undefined);
   const worn = formOf(plan.sceneProgram);
   if (!worn || salt <= 0) return salt;
   const findings = analyzeFindings(req);
@@ -650,7 +684,8 @@ export const SceneProgramDraftSchema = z.object({
   title: z.string().describe("這個畫面的名字（繁體中文，2–8 字）"),
   concept: z.string().describe("畫面概念：一到兩句，這首歌在舞台上是什麼樣的一個畫面、為什麼（繁體中文）"),
   rationale: z.string().describe("設計理由：構圖、焦點、留白、質地與節制，從這首歌與這個樂團來（繁體中文，2–4 句）"),
-  source: z.string().describe("GLSL 函式本體：輔助函式加上 vec3 scene(vec2 fc)，依照 uniform 合約，只用 ASCII（註解可以中文）"),
+  sculpture: z.string().nullable().describe('立體主角：null（主角用 GLSL 畫）、"library:<id>"（模型庫），或你建的模型的 JSON 文字'),
+  source: z.string().describe("GLSL 函式本體：輔助函式加上 vec3 scene(vec2 fc)，依照 uniform 合約，只用 ASCII（註解可以中文）；有立體主角時只畫它背後的背景"),
   keyMoment: z.number().nullable().describe("主視覺靜止畫面的歌曲時間（秒），挑最能代表這首歌的一刻（通常是第一次副歌裡）；null = 系統挑"),
   sections: z
     .array(
@@ -700,6 +735,7 @@ export const SCENE_SYSTEM = `你是這個樂團的專職舞台視覺總監，也
    - 字後面要暗而安靜：副歌的主角長大越過字的位置時，用 col = mix(col, uBg, wordsMask(uv, 0.05)) 把它在字周圍羽化淡出；字的方塊裡亮部 ≤ 6%，不要有細條紋、圓環或邊緣穿過字。
    - 顏色在感知空間裡走：同色相改明度與彩度，換段走鄰近色相、不經過灰；暗部帶一點主色。
 12. 主角不必是山、日、柱：探照燈光束、從舞台看出去的人群剪影、城市天際線與窗格、漂浮的塵、放射的光芒都可以，依這首歌選；也可以是有鏡頭的立體空間（燈管長廊、光之門、被側光照亮的球體、斜光下的方塊），用下面的 sp 工具：先有一盞主燈和暗面，再有地面倒影與霧，用線性光算、最後 spShow 一次；主歌不一定把小物件放在中央，可以貼著邊、站在高處一角或橫跨一帶，副歌才打開成大畫面。
+13. 立體主角（sculpture）：你很擅長 3D。只要這首歌說得出一樣具體的東西，就替它建一個模型，讓舞台打光；歌詞只有抽象的情緒或場景時才用 GLSL 畫主角。有立體主角時，畫面的精緻度來自模型的輪廓、比例、細節與材質，source 只負責它背後的空氣。
 
 用繁體中文寫 title、concept、rationale 與每段的 note；程式碼只用 ASCII（註解可以中文）。`;
 
@@ -766,6 +802,13 @@ function shortSource(src: string): string {
     .split("\n")
     .filter((l) => l.trim() && !/^\s*\/\//.test(l))
     .join("\n");
+}
+
+/** The model the program under revision stands in its picture (a revision may keep it, change it or drop it). */
+function previousSculpture(p: SceneProgram): string[] {
+  const s = p.sculpture as StoredSculpture | null | undefined;
+  if (!s) return ["目前沒有立體主角（sculpture 是 null）。"];
+  return s.library ? [`目前的立體主角：library:${s.library}`] : ["目前的立體主角（要保留就原樣放回 sculpture，要改就交完整的一份）：", JSON.stringify(s.data)];
 }
 
 /** Two short examples (source and section states) chosen by the song's genre, as few-shot guidance. */
@@ -852,8 +895,8 @@ export function buildScenePrompt(req: DesignRequest, plan: DesignPlan, opts: { e
   const lyrics = (req.lyrics?.lines ?? []).some((l) => typeof l?.text === "string" && l.text.trim());
   const look = genreLookBlock(findings, lyrics);
   if (look) parts.push("", "# 曲風的畫面語言（優先於和其他歌不同）", look);
-  parts.push("", "# uniform 合約（逐字）", PROGRAM_CONTRACT_DOC, "", SPACE_KIT_DOC, "", "# 參考", exampleBlock(findings, songSeed(req)));
-  if (opts.previous) parts.push("", "# 目前的專屬畫面（要修改它，不是從頭再做，除非指示要求）", `「${opts.previous.title}」：${opts.previous.concept}`, "```glsl", opts.previous.source.slice(0, 9000), "```");
+  parts.push("", "# uniform 合約（逐字）", PROGRAM_CONTRACT_DOC, "", SPACE_KIT_DOC, "", "# 立體主角", SCULPTURE_DOC, "", "# 參考", exampleBlock(findings, songSeed(req)));
+  if (opts.previous) parts.push("", "# 目前的專屬畫面（要修改它，不是從頭再做，除非指示要求）", `「${opts.previous.title}」：${opts.previous.concept}`, "```glsl", opts.previous.source.slice(0, 9000), "```", ...previousSculpture(opts.previous));
   const instruction = req.instruction?.trim();
   if (instruction) parts.push("", "# 這次的指示（最優先）", instruction);
   if (opts.errors?.length) parts.push("", "# 上一次的程式沒有通過檢查，請修正這些問題後整個重寫", ...opts.errors.map((e) => `- ${e}`));
@@ -862,16 +905,31 @@ export function buildScenePrompt(req: DesignRequest, plan: DesignPlan, opts: { e
   // round 31: the designer looks at the real frames of the program above (attached before this text)
   if (opts.review) {
     parts.push("", "# 看成品（附在最前面的圖是上面這支程式實際算出來的畫面）", opts.review);
-    parts.push("", "請輸出 JSON：seen、verdict、notes、program（keep 時是 null；revise 時是完整的 title、concept、rationale、source、keyMoment、sections，每個段落一筆）。");
-  } else parts.push("", "請輸出 JSON：title、concept、rationale、source、keyMoment、sections（每個段落一筆）。");
+    parts.push("", "請輸出 JSON：seen、verdict、notes、program（keep 時是 null；revise 時是完整的 title、concept、rationale、sculpture、source、keyMoment、sections，每個段落一筆）。");
+  } else parts.push("", "請輸出 JSON：title、concept、rationale、sculpture、source、keyMoment、sections（每個段落一筆）。");
   return parts.filter((p) => p !== "").join("\n");
+}
+
+/** The draft's 立體主角 → what is stored, or why it is refused (round 41). */
+export function sculptureFromDraft(raw: unknown): { sculpture: StoredSculpture | null; errors: string[] } {
+  if (raw == null || (typeof raw === "string" && (!raw.trim() || /^(null|none|無)$/i.test(raw.trim())))) return { sculpture: null, errors: [] };
+  if (typeof raw === "string") {
+    const lib = /^library:\s*([a-z-]+)$/i.exec(raw.trim());
+    if (lib) return libraryModel(lib[1].toLowerCase()) ? { sculpture: { library: lib[1].toLowerCase() }, errors: [] } : { sculpture: null, errors: [`sculpture：模型庫裡沒有「${lib[1]}」`] };
+  }
+  // a fenced block or a sentence around the JSON is tolerated
+  const text = typeof raw === "string" ? raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1) || raw : raw;
+  const parsed = parseSculpture(text);
+  if (!parsed.ok) return { sculpture: null, errors: parsed.errors.map((e) => `sculpture：${e}`) };
+  return { sculpture: { data: typeof text === "string" ? JSON.parse(text) : text }, errors: [] };
 }
 
 /** Claude's draft → a stored program (null when the code is refused). */
 export function programFromDraft(raw: unknown, plan: DesignPlan, meta: { model: string; instruction?: string; now: Date }, repairs: string[] = []): { program: SceneProgram | null; errors: string[] } {
   const draft = raw && typeof raw === "object" ? (raw as Partial<SceneProgramDraft>) : {};
   const checked = validateProgram(draft.source);
-  if (!checked.ok) return { program: null, errors: checked.errors };
+  const model = sculptureFromDraft(draft.sculpture);
+  if (!checked.ok || model.errors.length) return { program: null, errors: [...(checked.ok ? [] : checked.errors), ...model.errors] };
   const program = normalizeSceneProgram(
     {
       version: 1,
@@ -882,6 +940,7 @@ export function programFromDraft(raw: unknown, plan: DesignPlan, meta: { model: 
       source: draft.source,
       sections: draft.sections,
       keyMoment: draft.keyMoment,
+      ...(model.sculpture ? { sculpture: model.sculpture } : {}),
       enabled: true,
       createdAt: meta.now.toISOString(),
       ...(meta.instruction ? { instruction: meta.instruction } : {}),

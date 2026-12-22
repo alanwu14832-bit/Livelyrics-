@@ -128,6 +128,11 @@ export function normalizeSceneProgram(raw: unknown, opts: NormalizeProgramOption
   const sculpture = normalizeStored(r.sculpture);
   if (sculpture) out.sculpture = sculpture;
   else if (r.sculpture) opts.repairs?.push("立體主角的模型沒有通過檢查，已拿掉");
+  // the picture that a model picked by hand replaced (one deep: never a chain)
+  if (sculpture && r.replaced && typeof r.replaced === "object") {
+    const before = normalizeSceneProgram({ ...(r.replaced as object), replaced: undefined }, { sections: opts.sections });
+    if (before) out.replaced = before;
+  }
   return out;
 }
 

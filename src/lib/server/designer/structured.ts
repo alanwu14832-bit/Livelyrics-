@@ -53,6 +53,8 @@ export async function claudeStructured(
     { signal: cb.signal },
   );
   if (result.stopReason === "refusal") throw new ClaudeFailure(describeRefusal(result.message.stop_details));
+  // Opus 5.6 / Sonnet 5.6: output that never matched the schema ends as a normal response with this reason; its text is cut off
+  if ((result.stopReason as string | null) === "schema_enforcement_failed") throw new ClaudeFailure(`${job.label}沒有照格式輸出，請再試一次`);
   if (result.stopReason === "max_tokens" || result.stopReason === "model_context_window_exceeded") throw new ClaudeFailure(`${job.label}不完整：${describeStop(result.stopReason)}`);
   cb.onLog(`${job.label}完成。${usageLine(result.usage)}`);
   const raw = parsePlanJson(textOf(result.content)) ?? parsePlanJson(textAfterLastFallback(result.content));

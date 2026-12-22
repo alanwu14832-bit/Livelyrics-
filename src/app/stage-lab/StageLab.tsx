@@ -17,6 +17,7 @@ import { VOICES } from "@/lib/type/vocab";
 import { exampleProgram, instantiateExample } from "@/lib/stage/program/examples";
 import { FORM_IDS, composeSceneProgram, type FormId } from "@/lib/stage/program/composer";
 import { hashString } from "@/lib/stage/motif";
+import { composeSculptureProgram } from "@/lib/stage/sculpture/compose";
 import type { LyricPlacement, LyricStyleId, Project, SceneId, TypeVoiceId } from "@/lib/types";
 import { isAiBackground, isTitleMaterial } from "@/lib/ai-background";
 
@@ -63,6 +64,12 @@ export interface StageLabInitial {
 function withProgram(p: Project, program: string | undefined): Project {
   if (!p.plan || !program || program === "plan") return p;
   if (program === "off") return { ...p, plan: { ...p.plan, sceneProgram: null } };
+  // model:<id>[:<salt>] — a library model on its backdrop
+  const thing = /^model:([a-z-]+)(?::(\d+))?$/.exec(program);
+  if (thing) {
+    const sceneProgram = composeSculptureProgram({ model: thing[1], seed: hashString(p.id), sections: p.plan.sections, title: p.meta.title, lyrics: p.lyrics.lines.length > 0, salt: Number(thing[2] ?? 0) });
+    return sceneProgram ? { ...p, plan: { ...p.plan, sceneProgram } } : p;
+  }
   // composer:<form>[:<salt>] — the offline composer with one form (the lab's view of every form)
   const m = /^composer:([a-z]+)(?::(\d+))?$/.exec(program);
   if (m && (FORM_IDS as readonly string[]).includes(m[1])) {

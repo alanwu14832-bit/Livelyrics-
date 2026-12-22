@@ -658,14 +658,15 @@ function hullOf(v: Float32Array, idx: readonly number[], detail: number): V3[] {
   return at;
 }
 
-const built = new WeakMap<Sculpture, SculptureMesh>();
+// by the model's parts: the same model at another size is the same mesh
+const built = new WeakMap<Sculpture["parts"], SculptureMesh>();
 
-/** The model's mesh (built once per model object). */
+/** The model's mesh (built once). */
 export function sculptureMesh(s: Sculpture): SculptureMesh {
-  let m = built.get(s);
+  let m = built.get(s.parts);
   if (!m) {
     m = build(s);
-    built.set(s, m);
+    built.set(s.parts, m);
   }
   return m;
 }

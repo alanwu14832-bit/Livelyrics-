@@ -146,6 +146,7 @@ const letter: LibraryEntry = {
   note: "一封封著蠟的信；副歌時信封打開，信紙升起來。",
   imagery: ["writing", "memory", "embrace", "tears"],
   set: "bloom",
+  size: 0.9,
   model: {
     materials: {
       paper: { color: "ink", tip: "ink", kind: "paper", tone: 0.5, tipTone: 0.6 },

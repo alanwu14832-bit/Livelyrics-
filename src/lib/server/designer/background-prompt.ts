@@ -26,6 +26,8 @@ import type { AiBackgroundShape, AiReferenceKind } from "@/lib/ai-background";
 import { MAX_AI_BACKGROUNDS } from "@/lib/ai-background";
 import { hexToOklch } from "@/lib/stage/oklch";
 import { FORM_IDS, type FormId } from "@/lib/stage/program/composer";
+import { SETS, type SetId } from "@/lib/stage/sculpture/sets";
+import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import { activeProgram } from "@/lib/stage/program/model";
 import type { Project, SectionDesign } from "@/lib/types";
 import { analyzeFindings } from "./findings";
@@ -248,6 +250,24 @@ function wallForm(project: Project): FormId | null {
   return id && (FORM_IDS as readonly string[]).includes(id) ? (id as FormId) : null;
 }
 
+/** 立體主角: an empty place in the mood of the model's backdrop. */
+const SET_PLACE: Record<SetId, string> = {
+  studio: "an empty dark room, one soft pool of light on a bare plaster wall, nothing standing in it",
+  night: "a wide open night sky with a few faint stars above a dark, empty horizon",
+  mist: "layers of low drifting mist over empty dark ground",
+  sea: "a calm, empty sea at dusk with a low horizon and a thin band of last light",
+  rays: "shafts of light falling through dusty air into a large empty hall",
+  rain: "an empty wet street at night, distant lights blurred by rain",
+  bloom: "large soft out-of-focus circles of light in darkness",
+};
+
+function modelPlace(project: Project): string | null {
+  const program = activeProgram(project.plan);
+  if (!storedSculpture(program?.sculpture)) return null;
+  const set = /^model\/[a-z-]+\/([a-z]+)/.exec(program?.recipe ?? "")?.[1];
+  return SET_PLACE[(SETS as readonly string[]).includes(set ?? "") ? (set as SetId) : "mist"];
+}
+
 /**
  * The prompt for still `index` (0, 1, 2: establishing, building, peak) of a song, for a canvas of
  * `shape`. Deterministic.
@@ -266,8 +286,10 @@ export function backgroundPrompt(project: Project, index: number, shape: AiBackg
 
   const form = wallForm(project);
   const imagery = findings.imagery.filter((m) => m.weight >= 2).map((m) => IMAGERY[m.family.id]).filter(Boolean);
-  const subject = form ? FORM_MOTIF[form] : imagery[0] ?? FAMILY_SUBJECT[family.id];
-  const atmosphere = form ? imagery[0] : imagery[1];
+  // round 41: a 3D model stands on the wall — the plate is the place it stands in, with nothing else in it
+  const place = modelPlace(project);
+  const subject = place ?? (form ? FORM_MOTIF[form] : imagery[0] ?? FAMILY_SUBJECT[family.id]);
+  const atmosphere = place ? undefined : form ? imagery[0] : imagery[1];
   const genre = findings.genre ? `, informed by ${findings.genre.id.replaceAll("-", " ")} music` : "";
 
   return [

@@ -14,6 +14,7 @@ import type { Findings } from "./findings";
 import { MOOD_VOCABULARY } from "./lexicon/moods";
 import type { SongStructure } from "./structure";
 import { hasDarkWord } from "@/lib/type/sensitive";
+import { libraryModel } from "@/lib/stage/sculpture/library";
 import type { ImageryHit } from "./imagery";
 import { artistWhere } from "./free-research";
 import { isBallad } from "./scene-program";
@@ -297,6 +298,9 @@ export interface WallFacts {
 /** The thing the wall shows, in words. */
 export function wallThing(w: Pick<WallFacts, "title" | "recipe">): string {
   const form = /^([a-z]+)\//.exec(w.recipe ?? "")?.[1];
+  // round 41: a model is the thing itself — its note opens with it (「一盞掛著的紙燈籠」)
+  const model = form === "model" ? libraryModel(/^model\/([a-z-]+)/.exec(w.recipe ?? "")?.[1] ?? "") : null;
+  if (model) return model.note.split(/[，：；。]/)[0];
   return (form && FORM_THING[form]) || `「${w.title}」`;
 }
 
@@ -325,7 +329,10 @@ export function wallSentence(c: ConceptContext, skeleton: SkeletonId, w: WallFac
   const small = ["小小地、安靜地站著", "退得很小，只佔畫面的一小塊", "安靜地待在畫面的一角"][v];
   const verse = w.builds ? `主歌時它${small}，進${w.climaxOnly ? "最強烈的那一句" : "副歌"}前慢慢長大` : `主歌時它${small}`;
   let chorus: string;
-  if (!w.chorusCount) chorus = `唱到最亮的那一段才長到最大${hook ? `，${hook}留在畫面上` : ""}`;
+  if (/^model\//.test(w.recipe ?? "") && w.chorusCount && !w.climaxOnly) {
+    const at = hook ? `唱到${hook}` : "";
+    chorus = [`副歌${at}時光整個打開，${short}站到最前面`, `${at ? `${at}，` : "副歌一到，"}${short}整個亮起來，過了副歌再換到畫面的另一邊`, `副歌${at}時${short}長到最高、最亮，一次比一次靠近`][v];
+  } else if (!w.chorusCount) chorus = `唱到最亮的那一段才長到最大${hook ? `，${hook}留在畫面上` : ""}`;
   else if (w.climaxOnly) chorus = `整首沒有重複的副歌，唱到最強烈的那一句時${short}才長到最大，不閃白、不硬切`;
   else if (skeleton === "chant") chorus = `每喊一次${hook ?? "口號"}${short}就放大一次，最後一次越出整面牆`;
   else if (skeleton === "ballad") chorus = `${hook ? `唱到${hook}` : "副歌"}${short}才慢慢漲滿畫面，整首不閃白、不硬切`;

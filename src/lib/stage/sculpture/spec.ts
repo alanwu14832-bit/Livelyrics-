@@ -114,6 +114,8 @@ export interface Sculpture {
   /** the stage's lamps on this model, 1 = as they are (a lantern wants a weak key: its own flame lights it) */
   light: { key: number; rim: number; fill: number };
   floor: FloorKind;
+  /** the operator's (and the self-check's) size of it on the wall, 1 = as framed */
+  size: number;
 }
 
 /** What a model may cost: the mesh is built on the operator's machine and drawn four times a frame. */
@@ -327,6 +329,7 @@ export function parseSculpture(raw: unknown): { ok: true; sculpture: Sculpture }
       camera: { yaw: num(c.yaw, -180, 180, 20), pitch: num(c.pitch, -20, 70, 8), focal: num(c.focal, 1.2, 5, 2.4), keep: c.keep === true, bleed: num(c.bleed, 1, 1.5, 1.14) },
       light: { key: num(li.key, 0.1, 1.6, 1), rim: num(li.rim, 0, 1.8, 1), fill: num(li.fill, 0.2, 2, 1) },
       floor: pick(r.floor, FLOORS, "mirror"),
+      size: 1,
     },
   };
 }

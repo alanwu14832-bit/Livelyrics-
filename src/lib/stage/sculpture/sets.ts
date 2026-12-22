@@ -20,7 +20,7 @@ float gate(float x) { float t = clamp((x - 0.3) / 0.5, 0.0, 1.0); return t * t *
 vec3 full(vec3 c) { return c / max(max(c.r, max(c.g, c.b)), 0.04); }
 // the middle of the room the model stands in: beside the words, or over / under them
 vec2 roomAt() {
-  if (aspect() < 0.8 || uZone.z - uZone.x > 0.62) return vec2(0.5, 1.0 - uZone.w >= uZone.y ? 0.5 * (uZone.w + 0.98) : 0.5 * (uZone.y + 0.02));
+  if (aspect() < 0.8 || uZone.z - uZone.x >= 0.6) return vec2(0.5, 1.0 - uZone.w >= uZone.y ? 0.5 * (uZone.w + 0.98) : 0.5 * (uZone.y + 0.02));
   return zoneCenter().x < 0.5 ? vec2(0.5 * (uZone.z + 0.99), 0.5) : vec2(0.5 * (uZone.x + 0.01), 0.5);
 }
 float away(vec2 uv, vec2 at) { vec2 d = (uv - at) * vec2(aspect(), 1.0); return length(d / (aspect() < 0.8 ? 0.62 : 1.0)); }
@@ -118,8 +118,11 @@ vec3 air(vec2 uv, vec2 at, float r, float open, float light) {
 };
 
 /** The backdrop's scene program for a set. */
-export function setSource(set: SetId): string {
+export function setSource(set: SetId, k: { verse?: number; chorus?: number } = {}): string {
+  const n = (x: number | undefined) => (Math.round(Math.min(2.4, Math.max(0.15, x ?? 1)) * 1000) / 1000).toFixed(3);
   return `// 立體主角的背景：${SET_LABEL[set]}
+const float K_VERSE = ${n(k.verse)};
+const float K_CHORUS = ${n(k.chorus)};
 ${COMMON}${BODY[set]}
 vec3 scene(vec2 fc) {
   vec2 uv = fc / uRes;
@@ -127,9 +130,9 @@ vec3 scene(vec2 fc) {
   float open = gate(uParams.x);
   float late = open * smoothstep(0.55, 0.9, uSongProgress);
   float turned = step(2.5, uMode);
-  float r = away(uv, at) / (1.0 + 0.22 * late);
+  float r = away(uv, at) / (1.0 + 0.1 * late);
   vec3 c = mix(uBg * 0.32, uBg * 0.62, smoothstep(0.0, 1.0, uv.y));
-  vec3 lit = air(uv, at, r, open, uParams.z) * (1.0 + 0.25 * late + 0.5 * turned * exp(-r * 3.0));
+  vec3 lit = air(uv, at, r, open, uParams.z) * mix(K_VERSE, K_CHORUS, open) * (1.0 + 0.12 * late + 0.5 * turned * exp(-r * 3.0));
   // held under the wall's lit ceiling: the model is the bright thing
   float l = max(lit.r, max(lit.g, lit.b));
   lit *= (1.0 - exp(-l * 1.6)) / max(l, 0.0001) * 0.78;

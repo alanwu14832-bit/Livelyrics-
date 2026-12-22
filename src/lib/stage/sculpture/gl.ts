@@ -4,36 +4,21 @@
 // the edges are harder there, everything else is the same.
 
 import type { RGB } from "../color";
+import { lampColors, roleColor, type SculptureColors } from "./colors";
 import { sculptureMesh, VERTEX_FLOATS, type SculptureMesh } from "./mesh";
 import { poseSculpture, type PoseInput, type SculpturePose } from "./pose";
 import { DEPTH_UNIFORMS, FLOOR_UNIFORMS, MAX_MATERIALS, SCULPTURE_UNIFORMS, depthShader, floorShader, sculptureShader } from "./shader";
-import { FLOORS, MATERIAL_KINDS, type ColorRole, type Sculpture, type V3 } from "./spec";
+import { FLOORS, MATERIAL_KINDS, type Sculpture, type V3 } from "./spec";
 
 type GL = WebGL2RenderingContext | WebGLRenderingContext;
 
 export interface SculptureDraw {
   sculpture: Sculpture;
   pose: PoseInput;
-  colors: { bg: RGB; pri: RGB; acc: RGB; ink: RGB; palette: readonly RGB[] };
+  colors: SculptureColors;
 }
 
 const SHADOW = 1024;
-
-/** A role's colour at full value (the hue is the song's; the material's tone sets how light it is). */
-export function roleColor(role: ColorRole, c: SculptureDraw["colors"]): RGB {
-  const raw = role === "bg" ? c.bg : role === "pri" ? c.pri : role === "acc" ? c.acc : role === "ink" ? c.ink : (c.palette[Number(role.slice(3))] ?? c.pri);
-  const m = Math.max(raw[0], raw[1], raw[2], 0.06);
-  return [raw[0] / m, raw[1] / m, raw[2] / m];
-}
-
-/** The lamps' colours in linear light: the key nearly white with the song's tint, the rim its accent. */
-export function lampColors(c: SculptureDraw["colors"]): { key: V3; rim: V3; fill: V3; bg: V3 } {
-  const lin = (x: RGB): V3 => [x[0] * x[0], x[1] * x[1], x[2] * x[2]];
-  const p = lin(roleColor("pri", c));
-  const a = lin(roleColor("acc", c));
-  const mix = (x: V3, y: V3, t: number): V3 => [0, 1, 2].map((i) => x[i] + (y[i] - x[i]) * t) as V3;
-  return { key: mix([1, 0.97, 0.92], mix(p, a, 0.35), 0.38), rim: mix([1, 1, 1], a, 0.82), fill: mix([1, 1, 1], p, 0.75), bg: lin(c.bg) };
-}
 
 interface Prog {
   program: WebGLProgram;
@@ -63,7 +48,7 @@ interface ShadowMap {
 
 export class SculpturePass {
   private progs: { depth: Prog; body: Prog; floor: Prog } | null | undefined;
-  private loaded = new Map<Sculpture, Loaded>();
+  private loaded = new Map<SculptureMesh, Loaded>();
   private surface: Surface | null = null;
   private maps: [ShadowMap, ShadowMap] | null = null;
   private disc: WebGLBuffer | null = null;
@@ -120,7 +105,8 @@ export class SculpturePass {
   }
 
   private load(s: Sculpture): Loaded | null {
-    const hit = this.loaded.get(s);
+    const mesh = sculptureMesh(s);
+    const hit = this.loaded.get(mesh);
     if (hit) return hit;
     const gl = this.gl;
     // two songs' models at most (a song change shows both); older ones go
@@ -130,7 +116,6 @@ export class SculpturePass {
       gl.deleteBuffer(old.ibo);
       this.loaded.delete(k);
     }
-    const mesh = sculptureMesh(s);
     const vbo = gl.createBuffer();
     const ibo = gl.createBuffer();
     if (!vbo || !ibo || !mesh.indices.length) return null;
@@ -139,7 +124,7 @@ export class SculpturePass {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
     const l = { mesh, vbo, ibo };
-    this.loaded.set(s, l);
+    this.loaded.set(mesh, l);
     return l;
   }
 

@@ -50,6 +50,7 @@ const peony: LibraryEntry = {
   note: "一朵花：主歌是收著的花苞，副歌一層一層打開，露出花心。",
   imagery: ["flower", "spring", "wither", "breath"],
   set: "bloom",
+  size: 0.88,
   model: {
     materials: {
       petal: { color: "pri", tip: "pri", kind: "paper", tone: 0.24, tipTone: 0.62, glow: 0.03 },
