@@ -6,6 +6,7 @@ import type { ProgramDraw } from "../gl/renderer";
 import type { StageLook } from "../resolve";
 import type { Project } from "../../types";
 import { RELATION_CODE, SECTION_KIND_CODE } from "./contract";
+import { storedSculpture } from "../sculpture/stored";
 import { activeProgram, canvasZone, planSection, programCode } from "./model";
 
 export interface ProgramFrameInput {
@@ -76,6 +77,8 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
     relation: RELATION_CODE[s.relation] ?? 0,
     typeBox: tb ? [tb[0], 1 - tb[3], tb[2], 1 - tb[1]] : [0, 0, 0, 0],
     typeAmt: clamp01(f.typeAmt),
+    turn: s.mode === 3 ? 1 : 0,
+    sculpture: storedSculpture(program.sculpture),
   };
 }
 
@@ -110,12 +113,13 @@ export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: 
     ink: lerpRgb(prev.ink, cur.ink, e),
     palette: cur.palette.map((c, i) => lerpRgb(prev.palette[i] ?? c, c, e)) as ProgramDraw["palette"],
     zone: lerp4(prev.zone, cur.zone, e),
+    turn: lerp(prev.turn ?? 0, cur.turn ?? 0, e),
   };
 }
 
 /** Both slots of a transition draw the same program (the case `blendProgramDraw` merges). */
 export function sameProgram(prev: { program?: ProgramDraw | null } | null | undefined, cur: { program?: ProgramDraw | null }): boolean {
-  return !!prev?.program && !!cur.program && prev.program.key === cur.program.key;
+  return !!prev?.program && !!cur.program && prev.program.key === cur.program.key && (prev.program.sculpture ?? null) === (cur.program.sculpture ?? null);
 }
 
 /** The colours of a merged slot: the scene uniforms tween like the program's. */

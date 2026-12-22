@@ -30,6 +30,7 @@ import { clamp, lyricLookAt, resolveLineDesign, resolveLook, type StageLook } fr
 import { resolveTypography, type StageTypography } from "@/lib/stage/typography";
 import { hasTypeSystem, typeModeActive } from "@/lib/type/resolve";
 import { activeProgram, programCode } from "@/lib/stage/program/model";
+import { sculptureKey, storedSculpture } from "@/lib/stage/sculpture/stored";
 import { programFrame, programLookKey } from "@/lib/stage/program/runtime";
 import type { ProgramDraw } from "@/lib/stage/gl/renderer";
 import type { Asset, LyricStyleId, Project, ProjectOutput, SceneId } from "@/lib/types";
@@ -557,12 +558,12 @@ export class StageEngine {
     const planScenes = (project?.plan?.sections ?? []).map((s) => s.scene);
     const program = activeProgram(project?.plan);
     const code = program ? programCode(program) : null;
-    const key = `${planScenes.join(",")}|${hasTypeSystem(project?.plan) ? "type" : ""}|${code?.key ?? ""}`;
+    const key = `${planScenes.join(",")}|${hasTypeSystem(project?.plan) ? "type" : ""}|${code?.key ?? ""}|${sculptureKey(program?.sculpture)}`;
     if (key === this.prewarmKey) return;
     this.prewarmKey = key;
     if (hasTypeSystem(project?.plan)) this.renderer.prewarmType();
     // 專屬畫面: the song's own program compiles first (the built-in scenes cover it until then)
-    if (code) this.renderer.prewarmProgram(code.key, code.code);
+    if (code) this.renderer.prewarmProgram(code.key, code.code, storedSculpture(program?.sculpture));
     // the plan's scenes first, then the rest so operator overrides never stall
     this.renderer.prewarm([...new Set<SceneId>([...planScenes, "gradient", ...SCENE_IDS])]);
     // LED 安全模式 is on by default: its passes go first (a safe frame needs them)

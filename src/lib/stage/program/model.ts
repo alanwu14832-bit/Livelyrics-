@@ -7,6 +7,7 @@
 import { SCENE_PROGRAM_ENGINES, SceneProgramCheckSchema, SceneProgramReviewSchema, TYPE_RELATIONS } from "../../schema";
 import type { DesignPlan, LyricLine, SceneProgram, SceneProgramSection, SectionDesign, SectionKind, TypeRelation, Zone } from "../../types";
 import { hasDarkWord } from "../../type/sensitive";
+import { normalizeStored } from "../sculpture/stored";
 import { programKey, validateProgram } from "./validate";
 
 const clamp = (x: unknown, lo: number, hi: number, fb: number) => (typeof x === "number" && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : fb);
@@ -123,6 +124,10 @@ export function normalizeSceneProgram(raw: unknown, opts: NormalizeProgramOption
   // round 31: so does the designer's look at its rendered frames
   const review = SceneProgramReviewSchema.safeParse(r.review);
   if (review.success) out.review = { ...review.data, notes: review.data.notes.slice(0, 400) };
+  // round 41: the model that stands in the picture
+  const sculpture = normalizeStored(r.sculpture);
+  if (sculpture) out.sculpture = sculpture;
+  else if (r.sculpture) opts.repairs?.push("立體主角的模型沒有通過檢查，已拿掉");
   return out;
 }
 

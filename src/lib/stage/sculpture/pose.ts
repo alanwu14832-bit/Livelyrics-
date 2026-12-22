@@ -1,0 +1,222 @@
+// 立體主角: where everything is at one moment. The same section state the scene program is drawn with
+// (how far the chorus is open, the bridge's turn, the words' zone) becomes a camera, a framing, two
+// lamps and every node's matrix. Pure: the live stage, the export and the server's check share it.
+
+import { axisTurn, euler, identity, mul, point, scaling, translate, type M4 } from "./math";
+import { sculptureMesh } from "./mesh";
+import type { Sculpture, SculptureMove, V3 } from "./spec";
+
+export interface PoseInput {
+  /** the look's own running time, seconds (what the scene program's T() reads) */
+  time: number;
+  /** 0–1: how open the section is (uParams.x) */
+  open: number;
+  /** 0–1: how much light (uParams.z) */
+  light: number;
+  /** 0–1: the bridge's state (its light comes from behind) */
+  turn: number;
+  /** 0–1 through the section, and through the song */
+  sectionProgress: number;
+  songProgress: number;
+  /** 0–1 soft beat envelope */
+  pulse: number;
+  /** the words' zone in uv (x0, y0, x1, y1; y up) */
+  zone: readonly number[];
+  aspect: number;
+}
+
+export interface SculpturePose {
+  /** projection · view, framed beside the words */
+  viewProj: M4;
+  /** the camera in the model's world */
+  eye: V3;
+  /** the key lamp's and the rim lamp's directions (toward the lamp) */
+  key: V3;
+  rim: V3;
+  keyPower: number;
+  rimPower: number;
+  /** ambient light and how strongly the model's own lamps burn */
+  fill: number;
+  glow: number;
+  /** each node's matrix from the rest pose */
+  nodes: M4[];
+  /** the model's own lamps in the world */
+  lamps: { at: V3; power: number }[];
+  /** the centre of the model and its radius (the shadow map's box) */
+  centre: V3;
+  radius: number;
+  /** where the model stands on screen: its box in uv (x0, y0, x1, y1; y up) */
+  box: [number, number, number, number];
+  open: number;
+}
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+export const ease = (x: number) => {
+  const t = clamp(x, 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const RAD = Math.PI / 180;
+
+/** uParams.x 0.3 (a verse) – 0.85 (a chorus) → 0–1. */
+export const openOf = (x: number): number => ease((x - 0.3) / 0.5);
+
+function moved(moves: readonly SculptureMove[], copy: number, p: PoseInput, open: number): M4 | null {
+  let m: M4 | null = null;
+  for (const v of moves) {
+    let a: M4;
+    if (v.kind === "spin") a = axisTurn(v.axis, (p.time / 60) * 360 * v.amount + copy * v.stagger * 360);
+    else if (v.kind === "sway") a = axisTurn(v.axis, v.amount * Math.sin((p.time / v.period + copy * v.stagger) * Math.PI * 2));
+    else if (v.kind === "bob") {
+      const k = v.amount * Math.sin((p.time / v.period + copy * v.stagger) * Math.PI * 2);
+      a = translate(v.at.map((x) => x * k));
+    } else if (v.kind === "beat") {
+      const k = 1 + v.amount * p.pulse * (0.3 + 0.7 * open);
+      a = scaling([k, k, k]);
+    } else {
+      // open: later copies follow the first ones; song: once through, evenly
+      const k = (v.kind === "song" ? clamp(p.songProgress * (1 + v.stagger) - copy * v.stagger, 0, 1) : ease(clamp(open * (1 + v.stagger) - copy * v.stagger, 0, 1))) * v.amount;
+      const s = lerp(v.from, v.scale, Math.abs(k));
+      a = mul(mul(translate(v.at.map((x) => x * k)), euler(v.rot.map((x) => x * k))), scaling([Math.max(s, 0.001), Math.max(s, 0.001), Math.max(s, 0.001)]));
+    }
+    m = m ? mul(m, a) : a;
+  }
+  return m;
+}
+
+/** The part of the frame the model may stand in (uv, y up): beside the words, or over / under a wide line. */
+export function stageRoom(zone: readonly number[], aspect: number): { x0: number; y0: number; x1: number; y1: number; side: -1 | 0 | 1 } {
+  const [zx0, zy0, zx1, zy1] = zone;
+  const wide = zx1 - zx0 > 0.62;
+  if (aspect < 0.8 || wide) {
+    // the half above or below the words
+    if (1 - zy1 >= zy0) return { x0: 0.04, y0: Math.min(zy1 + 0.02, 0.8), x1: 0.96, y1: 0.96, side: 0 };
+    return { x0: 0.04, y0: 0.05, x1: 0.96, y1: Math.max(zy0 - 0.02, 0.2), side: 0 };
+  }
+  if ((zx0 + zx1) / 2 < 0.5) return { x0: Math.min(zx1 + 0.02, 0.7), y0: 0.05, x1: 0.97, y1: 0.95, side: 1 };
+  return { x0: 0.03, y0: 0.05, x1: Math.max(zx0 - 0.02, 0.3), y1: 0.95, side: -1 };
+}
+
+/** How much of its room the model's height takes: withdrawn in a verse, tall in a chorus, tallest at the end. */
+export const FILL = { verse: 0.66, chorus: 1.0, last: 0.1 } as const;
+
+export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
+  const mesh = sculptureMesh(s);
+  const open = openOf(p.open);
+  const late = ease((p.songProgress - 0.55) / 0.35) * open;
+  const turn = clamp(p.turn, 0, 1);
+
+  // the scene graph: each group's motion about its own frame, then each node's about its part's
+  const groups: M4[] = [];
+  s.groups.forEach((g, i) => {
+    const a = moved(g.move, 0, p, open);
+    const f = mesh.groups[i];
+    const own = a ? mul(mul(f.rest, a), f.inverse) : identity();
+    const parent = g.parent ? groups[s.groups.findIndex((x) => x.id === g.parent)] : null;
+    groups.push(parent ? mul(parent, own) : own);
+  });
+  const nodes = mesh.nodes.map((n) => {
+    const a = n.moves.length ? moved(n.moves, n.copy, p, open) : null;
+    const own = a ? mul(mul(n.rest, a), n.inverse) : null;
+    const up = n.group >= 0 ? groups[n.group] : null;
+    return own && up ? mul(up, own) : (own ?? up ?? identity());
+  });
+
+  const centre: V3 = [(mesh.min[0] + mesh.max[0]) / 2, (mesh.min[1] + mesh.max[1]) / 2, (mesh.min[2] + mesh.max[2]) / 2];
+  const radius = Math.max(0.05, Math.hypot(mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]) / 2);
+
+  // the camera: a slow orbit, a little further round in each section, lower in a chorus (the model looms)
+  const room = stageRoom(p.zone, p.aspect);
+  const yaw = (s.camera.yaw * (room.side < 0 ? -1 : 1) + 7 * Math.sin(p.time * 0.13) + 10 * (p.sectionProgress - 0.5) + 26 * turn) * RAD;
+  const pitch = clamp(s.camera.pitch - 3 * open + 1.6 * Math.sin(p.time * 0.09 + 1), -20, 75) * RAD;
+  const focal = s.camera.focal;
+  const dist = radius * focal * 1.15 + radius;
+  const back: V3 = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+  const eye: V3 = [centre[0] + back[0] * dist, centre[1] + back[1] * dist, centre[2] + back[2] * dist];
+  const right: V3 = [Math.cos(yaw), 0, -Math.sin(yaw)];
+  const up: V3 = [-Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), -Math.cos(yaw) * Math.sin(pitch)];
+  const view = identity();
+  for (let k = 0; k < 3; k++) {
+    view[k * 4] = right[k];
+    view[k * 4 + 1] = up[k];
+    view[k * 4 + 2] = back[k];
+  }
+  view[12] = -(right[0] * eye[0] + right[1] * eye[1] + right[2] * eye[2]);
+  view[13] = -(up[0] * eye[0] + up[1] * eye[1] + up[2] * eye[2]);
+  view[14] = -(back[0] * eye[0] + back[1] * eye[1] + back[2] * eye[2]);
+
+  // where the model reaches on screen (in units of the frame's height), spinning parts at rest
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  const alone = mesh.nodes.every((n) => n.aside);
+  mesh.nodes.forEach((n, i) => {
+    if (n.aside && !alone) return;
+    const still = n.moves.some((m) => m.kind === "spin" || m.kind === "beat") || (n.group >= 0 && s.groups[n.group].move.some((m) => m.kind === "spin"));
+    for (const h of n.hull) {
+      const w = still ? h : point(nodes[i], h[0], h[1], h[2]);
+      const c = point(view, w[0], w[1], w[2]);
+      const k = focal / Math.max(0.05, -c[2]);
+      x0 = Math.min(x0, c[0] * k);
+      x1 = Math.max(x1, c[0] * k);
+      y0 = Math.min(y0, c[1] * k);
+      y1 = Math.max(y1, c[1] * k);
+    }
+  });
+  const w = Math.max(1e-3, x1 - x0);
+  const h = Math.max(1e-3, y1 - y0);
+  const roomH = room.y1 - room.y0;
+  const roomW = (room.x1 - room.x0) * p.aspect;
+  const want = lerp(FILL.verse, FILL.chorus, open) + FILL.last * late;
+  // as tall as its share of the room; a wide model may run off the frame's far edge (never into the words)
+  const bleed = room.side === 0 ? 1.04 : lerp(1.0, 1.32, open);
+  const size = Math.min((want * roomH) / h, (bleed * roomW * lerp(0.9, 1, open)) / w);
+  const over = Math.max(0, size * w - roomW);
+  const cx = ((room.x0 + room.x1) / 2) * p.aspect + (room.side * over) / 2;
+  // stands on its floor: a little below the room's middle in a verse
+  const cy = (room.y0 + room.y1) / 2 - 0.02 * (1 - open);
+  // uv(height units) → clip
+  const sx = (2 * size) / p.aspect;
+  const sy = 2 * size;
+  const tx = (2 * (cx - size * ((x0 + x1) / 2))) / p.aspect - 1;
+  const ty = 2 * (cy - size * ((y0 + y1) / 2)) - 1;
+  const near = Math.max(0.05, dist - radius * 3.2);
+  const far = dist + radius * 14;
+  const proj = new Float64Array(16);
+  proj[0] = focal * sx;
+  proj[5] = focal * sy;
+  proj[8] = -tx;
+  proj[9] = -ty;
+  proj[10] = (far + near) / (near - far);
+  proj[11] = -1;
+  proj[14] = (2 * far * near) / (near - far);
+
+  // the lamps, fixed to the camera so the picture keeps its light while it turns: a large key from
+  // above on the words' side, a rim from behind on the other; the bridge swaps their weight
+  const from = room.side === 0 ? -1 : -room.side;
+  const lampDir = (x: number, y: number, z: number): V3 => {
+    const l = Math.hypot(x, y, z);
+    return [0, 1, 2].map((k) => (right[k] * x + (k === 1 ? y : 0) + (k === 1 ? 0 : (back[k] / Math.max(0.2, Math.cos(pitch))) * z)) / l) as V3;
+  };
+  const key = lampDir(from * lerp(1.15, 0.8, open), lerp(0.95, 1.05, open), lerp(0.25, 0.85, open) - 0.9 * turn);
+  const rim = lampDir(-from * 0.95, 0.55, -0.9);
+  const l = p.light;
+  return {
+    viewProj: mul(proj, view),
+    eye,
+    key,
+    rim,
+    keyPower: lerp(0.8, 1.32, open) * (0.55 + 0.75 * l) * (1 - 0.55 * turn) * s.light.key,
+    rimPower: lerp(0.9, 1.5, open) * (0.6 + 0.6 * l) * (1 + 0.7 * turn) * s.light.rim,
+    fill: lerp(0.09, 0.2, open) * (0.7 + 0.5 * l) * (1 - 0.3 * turn) * s.light.fill,
+    glow: lerp(0.5, 1, open) * (0.7 + 0.4 * l) * (1 + 0.06 * p.pulse),
+    nodes,
+    lamps: s.lights.map((q) => {
+      const g = q.group ? s.groups.findIndex((x) => x.id === q.group) : -1;
+      const rest = g >= 0 ? point(mesh.groups[g].rest, q.at[0], q.at[1], q.at[2]) : q.at;
+      return { at: g >= 0 ? point(groups[g], rest[0], rest[1], rest[2]) : rest, power: q.power };
+    }),
+    centre,
+    radius,
+    box: [(cx - (size * w) / 2) / p.aspect, cy - (size * h) / 2, (cx + (size * w) / 2) / p.aspect, cy + (size * h) / 2],
+    open,
+  };
+}
