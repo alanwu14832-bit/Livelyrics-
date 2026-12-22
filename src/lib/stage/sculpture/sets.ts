@@ -30,8 +30,10 @@ const BODY: Record<SetId, string> = {
   studio: `
 vec3 air(vec2 uv, vec2 at, float r, float open, float light) {
   float lamp = exp(-r * r * mix(9.0, 3.4, open));
-  float ring = exp(-pow((r - mix(0.3, 0.52, open)) * 16.0, 2.0)) * 0.22;
-  return mix(uPri, uAcc, 0.3 * lamp) * (lamp * (0.16 + 0.5 * open) + ring * open) * (0.55 + 0.6 * light);
+  // a second, lower lamp from the far side: the wall is never one flat pool
+  vec2 d = (uv - at - vec2(at.x > 0.5 ? 0.16 : -0.16, -0.3)) * vec2(aspect(), 1.0);
+  float low = exp(-dot(d, d) * 7.0) * 0.4;
+  return mix(uPri, uAcc, 0.3 * lamp + 0.4 * low) * (lamp * (0.16 + 0.5 * open) + low * (0.1 + 0.4 * open)) * (0.55 + 0.6 * light);
 }`,
   night: `
 vec3 air(vec2 uv, vec2 at, float r, float open, float light) {

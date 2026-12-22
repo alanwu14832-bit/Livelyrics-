@@ -308,13 +308,22 @@ function extrude(outline0: readonly [number, number][], depth: number, bevel: nu
     const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
     return [(q[1] - p[1]) / l, -(q[0] - p[0]) / l] as [number, number];
   });
-  const inset = pts.map((p, i) => {
-    const a = edge[(i + n - 1) % n];
-    const b = edge[i];
-    const m = [a[0] + b[0], a[1] + b[1]];
-    const k = Math.min(2, 2 / Math.max(0.2, m[0] * m[0] + m[1] * m[1]));
-    return [p[0] - m[0] * k * bevel, p[1] - m[1] * k * bevel] as [number, number];
+  /** the outline moved inward by d (mitred corners) */
+  const inward = (d: number) =>
+    pts.map((p, i) => {
+      const a = edge[(i + n - 1) % n];
+      const b = edge[i];
+      const m = [a[0] + b[0], a[1] + b[1]];
+      const k = Math.min(2, 2 / Math.max(0.2, m[0] * m[0] + m[1] * m[1]));
+      return [p[0] - m[0] * k * d, p[1] - m[1] * k * d] as [number, number];
+    });
+  const ROUND = bevel > 0.0005 ? 4 : 0;
+  // the edge as a quarter round: how far in, how far out toward the face, and which way it looks
+  const steps = Array.from({ length: ROUND + 1 }, (_, k) => {
+    const a = ROUND ? ((k / ROUND) * Math.PI) / 2 : 0;
+    return { pts: inward(bevel * (1 - Math.cos(a))), out: bevel * Math.sin(a), side: Math.cos(a), face: Math.sin(a) };
   });
+  const inset = steps[ROUND].pts;
   const ys = pts.map((p) => p[1]);
   const lo = Math.min(...ys);
   const span = Math.max(1e-6, Math.max(...ys) - lo);
@@ -339,16 +348,14 @@ function extrude(outline0: readonly [number, number][], depth: number, bevel: nu
     };
     const na = soft(edge[(i + n - 1) % n]);
     const nb = soft(edge[j]);
-    const strip = (a: [number, number], za: number, b: [number, number], zb: number, tilt: number) => {
-      const nn = (q: [number, number]): V3 => norm([q[0] * (1 - Math.abs(tilt)), q[1] * (1 - Math.abs(tilt)), tilt]);
-      const [a2, b2] = a === pts[i] ? [pts[i], pts[j]] : [inset[i], inset[j]];
-      const [a3, b3] = b === pts[i] ? [pts[i], pts[j]] : [inset[i], inset[j]];
-      quad(o, vert(o, [a2[0], a2[1], za], nn(na), g(a2)), vert(o, [b2[0], b2[1], za], nn(nb), g(b2)), vert(o, [b3[0], b3[1], zb], nn(nb), g(b3)), vert(o, [a3[0], a3[1], zb], nn(na), g(a3)));
+    const strip = (A: (typeof steps)[number], za: number, B: (typeof steps)[number], zb: number, s: number) => {
+      const nn = (q: [number, number], t: (typeof steps)[number]): V3 => norm([q[0] * t.side, q[1] * t.side, s * t.face]);
+      quad(o, vert(o, [...A.pts[i], za], nn(na, A), g(A.pts[i])), vert(o, [...A.pts[j], za], nn(nb, A), g(A.pts[j])), vert(o, [...B.pts[j], zb], nn(nb, B), g(B.pts[j])), vert(o, [...B.pts[i], zb], nn(na, B), g(B.pts[i])));
     };
-    strip(pts[i], -(z - bevel), pts[i], z - bevel, 0);
-    if (bevel > 0.0005) {
-      strip(pts[i], z - bevel, inset[i], z, 0.5);
-      strip(inset[i], -z, pts[i], -(z - bevel), -0.5);
+    strip(steps[0], -(z - bevel), steps[0], z - bevel, 1);
+    for (let k = 0; k < ROUND; k++) {
+      strip(steps[k], z - bevel + steps[k].out, steps[k + 1], z - bevel + steps[k + 1].out, 1);
+      strip(steps[k + 1], -(z - bevel + steps[k + 1].out), steps[k], -(z - bevel + steps[k].out), -1);
     }
   }
   return o;

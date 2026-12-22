@@ -127,7 +127,7 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
 
   // the camera: a slow orbit, a little further round in each section, lower in a chorus (the model looms)
   const room = stageRoom(p.zone, p.aspect);
-  const yaw = (s.camera.yaw * (room.side < 0 ? -1 : 1) + 7 * Math.sin(p.time * 0.13) + 10 * (p.sectionProgress - 0.5) + 26 * turn) * RAD;
+  const yaw = (s.camera.yaw * (room.side < 0 && !s.camera.keep ? -1 : 1) + 7 * Math.sin(p.time * 0.13) + 10 * (p.sectionProgress - 0.5) + 26 * turn) * RAD;
   const pitch = clamp(s.camera.pitch - 3 * open + 1.6 * Math.sin(p.time * 0.09 + 1), -20, 75) * RAD;
   const focal = s.camera.focal;
   const dist = radius * focal * 1.15 + radius;
@@ -167,7 +167,7 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   const roomW = (room.x1 - room.x0) * p.aspect;
   const want = lerp(FILL.verse, FILL.chorus, open) + FILL.last * late;
   // as tall as its share of the room; a wide model may run off the frame's far edge (never into the words)
-  const bleed = room.side === 0 ? 1.04 : lerp(1.0, 1.32, open);
+  const bleed = room.side === 0 ? 1.04 : lerp(1.0, s.camera.bleed, open);
   const size = Math.min((want * roomH) / h, (bleed * roomW * lerp(0.9, 1, open)) / w);
   const over = Math.max(0, size * w - roomW);
   const cx = ((room.x0 + room.x1) / 2) * p.aspect + (room.side * over) / 2;

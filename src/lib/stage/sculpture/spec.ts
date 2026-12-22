@@ -109,7 +109,8 @@ export interface Sculpture {
   parts: SculpturePart[];
   /** lamps inside the model (a lantern's flame): at most two */
   lights: SculptureLight[];
-  camera: { yaw: number; pitch: number; focal: number };
+  /** yaw is mirrored when the words stand on the other side, unless `keep`; `bleed` = how far a wide model may run off the frame's outer edge in a chorus (1 = not at all) */
+  camera: { yaw: number; pitch: number; focal: number; keep: boolean; bleed: number };
   /** the stage's lamps on this model, 1 = as they are (a lantern wants a weak key: its own flame lights it) */
   light: { key: number; rim: number; fill: number };
   floor: FloorKind;
@@ -122,7 +123,7 @@ export const LIMITS = {
   groups: 12,
   materials: 10,
   lights: 2,
-  copies: 400,
+  copies: 500,
   /** copies that move on their own (each is its own draw) */
   movers: 120,
   triangles: 90_000,
@@ -323,7 +324,7 @@ export function parseSculpture(raw: unknown): { ok: true; sculpture: Sculpture }
       groups,
       parts,
       lights,
-      camera: { yaw: num(c.yaw, -180, 180, 20), pitch: num(c.pitch, -20, 70, 8), focal: num(c.focal, 1.2, 5, 2.4) },
+      camera: { yaw: num(c.yaw, -180, 180, 20), pitch: num(c.pitch, -20, 70, 8), focal: num(c.focal, 1.2, 5, 2.4), keep: c.keep === true, bleed: num(c.bleed, 1, 1.5, 1.14) },
       light: { key: num(li.key, 0.1, 1.6, 1), rim: num(li.rim, 0, 1.8, 1), fill: num(li.fill, 0.2, 2, 1) },
       floor: pick(r.floor, FLOORS, "mirror"),
     },
