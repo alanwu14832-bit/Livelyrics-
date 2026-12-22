@@ -20,7 +20,7 @@ import type { OutputStatus } from "@/lib/console/link";
 import { formatTimeShort } from "@/lib/timeline";
 import { SAFETY_PRESETS, activeSafety, normalizeSafety, safetyCapsuleLabel, safetyReport, type SafetyPatch } from "@/lib/stage/safety";
 import type { OutputSafety, Project, SafetyPresetId } from "@/lib/types";
-import { aiStills, STILLS_NEED_FLASH_LIMIT, stillsCanShow } from "@/lib/console/ai-backgrounds";
+import { aiStills, STILLS_NEED_FLASH_LIMIT, stillsGate, stillsGateNote } from "@/lib/console/ai-backgrounds";
 import { Footnote, Group, GroupTitle } from "./ui";
 
 /** The project's LED safety settings (old files without them: safe mode on). */
@@ -127,7 +127,8 @@ export function SafetySettings({ project, onChange, output }: { project: Project
   const on = safety.enabled;
   // AI 背景圖 are drawn only through the LED safety pass with its flash limiter
   const stills = aiStills(project.assets).length > 0;
-  const stillsHidden = stills && (!stillsCanShow(project) || view.degraded);
+  const gate = stillsGate(project);
+  const stillsHidden = stills && (gate !== "open" || view.degraded);
   const counted = Object.entries(view.bySection)
     .map(([i, n]) => ({ index: Number(i), n }))
     .filter((x) => x.n > 0)
@@ -191,7 +192,7 @@ export function SafetySettings({ project, onChange, output }: { project: Project
         <SwitchRow id="led-safe-flash" label="閃爍限制" hint="任何一秒內最多 3 次大面積閃爍（WCAG 2.3.1）" checked={safety.flashLimit} onChange={(flashLimit) => onChange({ flashLimit })} disabled={!on} />
         {stills && (
           <p className={cx("-mt-1.5 text-c-footnote", stillsHidden ? "text-orange-text" : "text-label-2")} data-ai-safety-note={stillsHidden ? "hidden" : "shown"}>
-            {stillsHidden ? `${STILLS_NEED_FLASH_LIMIT}現在不會顯示。` : STILLS_NEED_FLASH_LIMIT}
+            {gate === "piece" ? stillsGateNote(project)!.note : stillsHidden ? `${STILLS_NEED_FLASH_LIMIT}現在不會顯示。` : STILLS_NEED_FLASH_LIMIT}
           </p>
         )}
         <SwitchRow id="led-safe-red" label="紅閃保護" hint="飽和紅色的明暗變化另外計數並減弱" checked={safety.redProtect} onChange={(redProtect) => onChange({ redProtect })} disabled={!on} />

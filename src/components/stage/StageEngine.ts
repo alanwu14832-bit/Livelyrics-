@@ -30,6 +30,7 @@ import { clamp, lyricLookAt, resolveLineDesign, resolveLook, type StageLook } fr
 import { resolveTypography, type StageTypography } from "@/lib/stage/typography";
 import { hasTypeSystem, typeModeActive } from "@/lib/type/resolve";
 import { activeProgram, programCode } from "@/lib/stage/program/model";
+import { monumentKey, storedMonument } from "@/lib/stage/monument/spec";
 import { sculptureKey, storedSculpture } from "@/lib/stage/sculpture/stored";
 import { programFrame, programLookKey } from "@/lib/stage/program/runtime";
 import type { ProgramDraw } from "@/lib/stage/gl/renderer";
@@ -64,6 +65,8 @@ export interface StageStats {
 export interface ProgramStatus {
   state: "pending" | "ready" | "failed" | "slow" | "override";
   title: string;
+  /** the song's 雕塑畫面 cannot be drawn on this machine: its flat stand-in shows */
+  flat?: boolean;
   /** the compiler's log (failed) */
   log?: string;
 }
@@ -96,7 +99,7 @@ export interface SafetyStats {
 
 export interface StageEngineOptions {
   forceWebGL1?: boolean;
-  /** leave the song's 立體主角 out of the picture, the words laid out as if it stood there (the grey legibility probe) */
+  /** leave the song's 立體主角 or 雕塑畫面 out of the picture, the words laid out as if it stood there (the grey legibility probe) */
   hideModel?: boolean;
 }
 
@@ -133,6 +136,8 @@ export class StageEngine {
   /** an inspection stage (the lab): anchored transitions hold their moment while paused */
   private inspect = false;
   private quality = 1;
+  /** 雕塑畫面: the share of the frame the piece is drawn at */
+  private pieceScale = 1;
   private onStats: ((s: StageStats) => void) | null = null;
 
   private raf = 0;
@@ -485,7 +490,13 @@ export class StageEngine {
     if (s !== this.renderScale) {
       this.renderScale = s;
       this.sizeDirty = true;
+      this.tunePiece();
     }
+  }
+
+  /** 雕塑畫面: the share of its full quality this stage has the time for; a small preview is drawn no finer than it is shown. */
+  private tunePiece() {
+    this.renderer?.setMonumentQuality(this.pieceScale, this.renderScale < 1 ? "preview" : "live");
   }
 
   setAdaptive(on: boolean) {
@@ -493,6 +504,10 @@ export class StageEngine {
     if (!on && this.quality !== 1) {
       this.quality = 1;
       this.sizeDirty = true;
+    }
+    if (!on && this.pieceScale !== 1) {
+      this.pieceScale = 1;
+      this.tunePiece();
     }
   }
 
@@ -560,12 +575,13 @@ export class StageEngine {
     const planScenes = (project?.plan?.sections ?? []).map((s) => s.scene);
     const program = activeProgram(project?.plan);
     const code = program ? programCode(program) : null;
-    const key = `${planScenes.join(",")}|${hasTypeSystem(project?.plan) ? "type" : ""}|${code?.key ?? ""}|${sculptureKey(program?.sculpture)}`;
+    const key = `${planScenes.join(",")}|${hasTypeSystem(project?.plan) ? "type" : ""}|${code?.key ?? ""}|${sculptureKey(program?.sculpture)}|${monumentKey(program?.monument)}`;
     if (key === this.prewarmKey) return;
     this.prewarmKey = key;
     if (hasTypeSystem(project?.plan)) this.renderer.prewarmType();
     // 專屬畫面: the song's own program compiles first (the built-in scenes cover it until then)
     if (code) this.renderer.prewarmProgram(code.key, code.code, storedSculpture(program?.sculpture));
+    this.renderer.prewarmMonument(storedMonument(program?.monument));
     // the plan's scenes first, then the rest so operator overrides never stall
     this.renderer.prewarm([...new Set<SceneId>([...planScenes, "gradient", ...SCENE_IDS])]);
     // LED 安全模式 is on by default: its passes go first (a safe frame needs them)
@@ -579,10 +595,17 @@ export class StageEngine {
     if (this.frameTimes.length > 30) this.frameTimes.shift();
     if (this.frameTimes.length < 20) return;
     const avg = this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length;
+    // 雕塑畫面: the piece is drawn smaller first (it is smooth; the words stay sharp), the whole frame after that
+    const piece = this.renderer.monumentState === "drawn";
     if (avg > 0.024) {
       this.fastSince = 0;
       if (!this.slowSince) this.slowSince = now;
-      if (now - this.slowSince > 1500 && this.quality > 0.5) {
+      if (piece && now - this.slowSince > 1200 && this.pieceScale > 0.52) {
+        this.pieceScale = Math.max(0.52, this.pieceScale * 0.84);
+        this.tunePiece();
+        this.slowSince = now;
+        this.frameTimes = [];
+      } else if (now - this.slowSince > 1500 && this.quality > 0.5) {
         this.quality = Math.max(0.5, this.quality * 0.85);
         this.slowSince = now;
         this.frameTimes = [];
@@ -596,6 +619,11 @@ export class StageEngine {
         this.fastSince = now;
         this.frameTimes = [];
         this.sizeDirty = true;
+      } else if (piece && now - this.fastSince > 6000 && this.pieceScale < 1) {
+        this.pieceScale = Math.min(1, this.pieceScale * 1.12);
+        this.tunePiece();
+        this.fastSince = now;
+        this.frameTimes = [];
       }
     } else {
       this.slowSince = 0;
@@ -737,7 +765,7 @@ export class StageEngine {
       disabled: this.programOffKeys,
       color: (hex) => this.color(hex),
     });
-    return draw && this.opts.hideModel ? { ...draw, sculpture: null } : draw;
+    return draw && this.opts.hideModel ? { ...draw, sculpture: null, monument: null } : draw;
   }
 
   /** After a render: a program that failed to compile, or runs over budget, is switched off here. */
@@ -812,11 +840,11 @@ export class StageEngine {
         this.slowFor = 0;
       }
     } else this.slowFor = Math.max(0, this.slowFor - dt);
-    this.setProgramStatus({ state: st.state === "ready" ? "ready" : "pending", title: program.title });
+    this.setProgramStatus({ state: st.state === "ready" ? "ready" : "pending", title: program.title, ...(r.monumentState === "failed" ? { flat: true } : {}) });
   }
 
   private setProgramStatus(s: ProgramStatus | null) {
-    const key = s ? `${s.state}|${s.title}|${s.log ?? ""}` : "";
+    const key = s ? `${s.state}|${s.title}|${s.flat ? "flat" : ""}|${s.log ?? ""}` : "";
     if (key === this.programStatusKey) return;
     this.programStatusKey = key;
     this.programStatus = s;
@@ -1066,7 +1094,7 @@ export class StageEngine {
 
     // AI 背景圖 (e2e, legibility runs): "on" = this frame drew a still (a leaving one fading out included),
     // "off" = the song has stills but none drew
-    const bgFlag = this.backgrounds.length || background ? (background && limiter && this.blackAmt < 1 && backend !== "fallback" && backend !== "lost" ? "on" : "off") : "";
+    const bgFlag = this.backgrounds.length || background ? (background && limiter && this.blackAmt < 1 && backend !== "fallback" && backend !== "lost" && r?.monumentState !== "drawn" ? "on" : "off") : "";
     if (bgFlag !== this.bgFlag) {
       this.bgFlag = bgFlag;
       if (bgFlag) this.root.dataset.stageBackground = bgFlag;
@@ -1108,6 +1136,7 @@ export class StageEngine {
       const finishState = r && finishEnabled(project.output) ? r.finishState() : null;
       this.root.dataset.stageFinish = !finishState ? "off" : finishState === "ready" ? "on" : finishState === "failed" ? "failed" : "pending";
       if (r) this.root.dataset.sceneSculpture = r.sculptureState;
+      if (r) this.root.dataset.sceneMonument = r.monumentState;
       this.root.dataset.safety = safety.on ? String(Math.round(safety.brightness * 100)) : "off";
       this.root.dataset.transition = df.transition ? `${df.transition.kind}:${df.transition.progress.toFixed(2)}` : "none";
       this.root.dataset.limiter = damping ? "damping" : limiter ? "idle" : "off";

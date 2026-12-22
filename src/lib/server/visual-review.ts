@@ -128,6 +128,7 @@ function liveProcessing(project: Project): boolean {
 export function reviewRefusal(project: Project, processing: boolean): string | null {
   const program = project.plan?.sceneProgram;
   if (!program) return "這首歌還沒有專屬畫面。";
+  if (program.monument) return "雕塑畫面由舞台直接算出，沒有程式需要修正。";
   if (program.engine !== "claude" && program.engine !== "manual") return "這個畫面由離線作曲器產生；先用「重新產生畫面」請 Claude 寫一個，才能請它看成品。";
   if (program.enabled === false) return "專屬畫面目前關閉（投影用內建場景），打開後才能看成品。";
   if (processing) return "這首歌正在處理中，完成後才能看成品。";

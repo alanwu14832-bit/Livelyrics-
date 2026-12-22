@@ -466,6 +466,8 @@ export async function critiqueAndFix(
   signal?: AbortSignal,
 ): Promise<{ program: SceneProgram; model?: string }> {
   const measure = (p: SceneProgram) => {
+    // round 42: a 雕塑畫面 is drawn by the stage; its GLSL is only the spare picture
+    if (p.monument) return null;
     try {
       return critiqueProgram(p, plan);
     } catch {
@@ -634,6 +636,8 @@ export async function reviewSceneProgram(
   });
   if (!d.configured) return { ...current, review: stamp("failed", "沒有連接 Claude，無法看成品。") };
   const measure = (p: SceneProgram) => {
+    // round 42: a 雕塑畫面 is drawn by the stage; its GLSL is only the spare picture
+    if (p.monument) return null;
     try {
       return critiqueProgram(p, plan);
     } catch {

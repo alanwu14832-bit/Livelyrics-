@@ -85,6 +85,7 @@ node scripts/e2e-plate.cjs              # AI 背景圖 as the main picture, agai
 node scripts/e2e-title-card.cjs         # 歌名字卡 and the display faces (no AI service)
 node scripts/e2e-space.cjs              # 立體空間: the four places, 「要有立體空間感」 (no AI service)
 node scripts/e2e-sculpture.cjs          # 立體主角: pick, size, remove, export, a model from Claude (claude-stub.cjs, never the real API)
+node scripts/e2e-piece.cjs              # 雕塑畫面: the panel, the song's curve, export, the loop file, a piece from Claude (claude-stub.cjs, never the real API)
 node scripts/e2e-title-material.cjs     # 字卡質感, against image-stub.cjs (never the real API)
 node scripts/e2e-designer-pick.cjs      # 請設計師挑一張, against claude-stub.cjs and image-stub.cjs (never the real APIs)
 ```

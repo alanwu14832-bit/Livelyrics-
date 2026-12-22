@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultOutput } from "@/lib/output";
-import type { Asset, ProjectOutput } from "@/lib/types";
-import { aiStills, anyStillOn, errorText, stillsCanShow, stillsGate, stillsTileSub, withStillsOnStage } from "./ai-backgrounds";
+import type { Asset, DesignPlan, ProjectOutput } from "@/lib/types";
+import { aiStills, anyStillOn, errorText, stillsCanShow, stillsGate, stillsGateNote, stillsTileSub, withStillsOnStage } from "./ai-backgrounds";
 
 function asset(id: string, extra: Partial<Asset> = {}): Asset {
   return { id, kind: "image", name: id, mimeType: "image/jpeg", file: `${id}.jpg`, width: 1536, height: 864, bytes: 1000, createdAt: "2026-01-01T00:00:00.000Z", ...extra };
@@ -37,6 +37,20 @@ describe("AI 背景圖 on the operator's side", () => {
     expect(stillsTileSub({ output: defaultOutput(), assets: withStillsOnStage(assets, false) })).toBe("已關閉");
     expect(stillsTileSub({ output: output({ flashLimit: false }), assets })).toBe("閃爍限制關閉時不顯示");
     expect(stillsTileSub({ output: output({ enabled: false }), assets })).toBe("LED 安全關閉時不顯示");
+  });
+
+  it("a 雕塑畫面 that is on hides them, and the note says what brings them back", () => {
+    const plan = (enabled: boolean, monument: unknown) => ({ sections: [], sceneProgram: { version: 1, engine: "offline", title: "", concept: "", source: "x", sections: [], enabled, monument } }) as unknown as DesignPlan;
+    const on = { output: defaultOutput(), plan: plan(true, { form: "ribbon" }), assets: [still("a")] };
+    expect(stillsGate(on)).toBe("piece");
+    expect(stillsCanShow(on)).toBe(false);
+    expect(stillsTileSub(on)).toBe("雕塑畫面開著時不顯示");
+    expect(stillsGateNote(on)!.until).toContain("雕塑畫面");
+    // switched off, or another picture: they show. LED safety off is the first reason to give
+    expect(stillsGateNote({ ...on, plan: plan(false, { form: "ribbon" }) })).toBeNull();
+    expect(stillsGateNote({ ...on, plan: plan(true, undefined) })).toBeNull();
+    expect(stillsGate({ ...on, output: output({ enabled: false }) })).toBe("safety-off");
+    expect(stillsGateNote({ output: output({ flashLimit: false }) })!.until).toContain("LED");
   });
 
   it("switches every still on or off and leaves other assets alone", () => {

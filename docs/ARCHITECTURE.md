@@ -2940,6 +2940,64 @@ model of a song's own. No dependency, no asset files: a model is a few kilobytes
 - **Not done.** No imported files (glTF) and no textures; one model per song; the frame rate on a real GPU was not measured (30 000 to
   60 000 triangles, two 1024² shadow maps, 4× multisampling per frame).
 
+### Round 42: 雕塑畫面 (one lit 3D piece is the song's whole picture)
+
+The owner's brief for a festival wall: a monumental ribbon of liquid silver and smoked glass in a black room, moving with
+the song's phrases. This round builds that as a kind of picture every song can use, drawn live: seven forms, six materials,
+two light tones. It is not a video and not a GLSL scene; `src/lib/stage/monument/` is its own small renderer (no dependency).
+
+- **Where it is stored.** `plan.sceneProgram.monument = { form, material, tone, mirror?, vary }` (`spec.ts`: anything unknown is repaired,
+  an unknown form is dropped). The program's `source` is a flat drawing (`FLAT_SOURCE`) for a machine that cannot draw the piece
+  (no WebGL2 float targets); `replaced` keeps the picture it took the place of, one deep. A program shows a piece or a 立體主角, never
+  both. While a piece is drawn there is no AI 背景圖 behind it, no 後製 over it and no section transition across it (the piece itself moves
+  from one section to the next).
+- **The forms** (`forms.ts`): 緞帶, 帷幕, 圓環, 海芋, 羽翼, 迴環, 螺旋. A form is one GLSL function, `vec3 mid(float s, float a)`: the middle of a
+  sheet along `s` and across `a`, given the slow phase and how open it is. `vary` (four numbers from the song's id) bends each one, so two songs with the
+  same form do not match. The sheet gets a thickness, a rounded bead along its edge and, toward the edges, a coating that thins from metal into glass.
+- **The song's curve** (`state.ts`, pure). `monumentTrack(sections)` is one continuous function of song time: it rests in a verse, gathers before a
+  chorus, opens once in 1.3 to 2.4 s, holds (the last chorus opens furthest), comes down over 2.6 to 6.5 s; a bridge or breakdown is lit from
+  behind, the ending goes dark. `surge` is the air: it lights up with the opening and clears in the next seconds, so the words stand on black again.
+  The pose of any moment is the same however it is reached (playing, seeking, export); a slow drift under it runs on the scene clock, so a paused
+  stage is never a photograph (two exports are the same frame for frame). The music only stirs the reflections; a run of light passes through the
+  metal every two bars.
+- **One frame** (`gl.ts`, `shader.ts`). Shape as a texture of positions, its normals, how open each patch is to the room; the far piece small and blurred;
+  the room's haze; at half size the lit metal, the light it reflects from itself (rays walked over that picture at a quarter of the size, settled twice), the far side
+  of the glass, blurred; at full size with 4x multisampling the metal, then the glass that bends what is behind it; a small spill of light; tone,
+  vignette, quiet ground under the words. There is no environment map: `light.ts` hangs six lamps (their colours come from the song's palette, held back,
+  or 冰藍), and silver is what it reflects beside what is left dark. `camera.ts` keeps a long lens and moves it a little.
+- **Edges.** A wall shows a pixel as a dot of light, so nothing may be a pixel wide: normals are interpolated with a cubic (a mirror shows every crease of a
+  mesh), a highlight gets rougher where the skin turns fast inside a pixel, a rim or horizon a pixel wide is held back, the last pass smooths along edges, and frames under
+  1920 x 1080 (怡仁堂's projector shows 1024 x 576) are drawn finer than they are shown (`FINE_PIXELS`). 帷幕 and 羽翼 do not reflect themselves: their
+  sheets lie so close that it is only noise. A sheet has no open end: both ends swell and round off (`shapeFragment`), and the normals run on over them
+  to the other skin; left open, one looks in between the two skins (the 海芋 looked cut in two). The far side of the glass fades before it turns over,
+  and the far piece is blurred in two steps with its rim melted: each of these showed as beads or a comb of lines on a wall.
+- **Words.** The camera composes the piece on one side and the words on the other (`compose.ts`), and the ground under the words is held quiet. A word that
+  would run off the wall (`bleed`) stays in its own zone as a `giant-word` beside a piece or a 3D model (`restrain(…, solid)` in `src/lib/type/compose.ts`, `solid-zone.test.ts`):
+  letters across a solid object made both unreadable.
+- **Opening a song.** A piece is a dozen and a half passes to compile. Until they are ready the live stage shows a dark room, then the piece comes up in 0.9 s;
+  the flat stand-in is only for a machine that can never draw it. An export waits for the piece (up to 60 s) before its first frame.
+- **Speed.** The live stage first lowers the piece's own size (100 % to 52 %), then the whole frame, then the existing budget probe switches to the
+  built-in scene. Previews are drawn no finer than they are shown. Measured only on software GL (one 1280 x 720 frame about 0.46 s, the older 3D models
+  about the same); **no figure from a real GPU yet**.
+- **Which song gets one.** `designer/piece-choice.ts` ranks the forms by the lyric's images, then the genre, away from what the library's last songs wear;
+  the material by temperature, genre and mood. The offline designer leads with a piece when the lyric names no thing the model library has, or when the last
+  two songs both showed a model; otherwise it is the second press of 「重新產生畫面」, and every third one after that. An instruction with 「雕塑」 asks for one (「液態銀的
+  緞帶雕塑」 names its parts), 「不要雕塑」 refuses. Claude can choose one: `PIECE_DOC` is in the scene prompt and `sculpture: "piece:ribbon/silver"` in the answer;
+  the stage then keeps its own composition and Claude's words. A piece is not measured by the flat-picture critique and not sent to 看成品. Existing songs do not change.
+- **By hand.** 「雕塑畫面」 on the design overview (`MonumentPanel.tsx`, `piece-model.ts`), also for a song without a picture of its own: form, material, light, side,
+  another pose, back to the first picture. The sheet stays open and shows the song's own chorus with every pick. None of it asks Claude or costs anything.
+  (The overview used to be rebuilt on every save, which closed the sheet and restarted the stage preview; its key is now the design, not the save.)
+- **AI 背景圖 and a piece.** `stillsGate` answers `piece`: the panel, the console tiles and the confirmation before a paid still say that it will not show, and
+  what brings it back.
+- **循環檔.** The export page writes the piece alone as a seamless loop (完整起伏, 安靜 or 副歌; whole bars, about 5 to 30 s) at the output's size, without words or
+  sound. `loopState(kind, u, waves)` is a pure function of u, so the frame after the last one is the first.
+- **Checks.** `monument.test.ts` (27: the curve, stored pieces, composition, closed ends, every form evaluated on the CPU for finite values and clear of the words),
+  `piece-choice.test.ts` (8), `piece-model.test.ts` (4). `scripts/e2e-piece.cjs` (against the Claude stub: the panel, the song's curve on the real stage, WebGL1, 390 px, a
+  switched-off picture, a song without one, the export twice, the loop file's seam, a piece Claude chooses). `scripts/legibility.cjs` with a piece on each of its
+  four songs (海芋, 羽翼, 迴環, 帷幕): all 52 lines pass, the worst 5.1:1 (an orange chorus word on black), nothing lit behind the words.
+- **Not done.** No imported geometry; one piece per song; no caustics or shadows on a floor (there is no floor); the look on a real LED wall and the frame rate on a real GPU
+  have not been seen.
+
 ## Modules
 
 ### SERVER — `src/lib/server/**` (except `designer/`), `src/lib/lyrics/**`, `src/app/api/**`

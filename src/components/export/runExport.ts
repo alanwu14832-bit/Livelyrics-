@@ -7,6 +7,7 @@ import { buildCueSheet, buildReadme, type ReadmeFile } from "@/lib/export/cueshe
 import { ClipWriter, decodeSongAudio, planAudioCodec, planVideoCodec, sliceAudio, type AudioCodecChoice, type VideoPlan } from "@/lib/export/encode";
 import { FRAME_RATES, frameCount, frameTime, fpsOf, type FrameRateId } from "@/lib/export/frames";
 import { VARIANT_INFO, exportBaseName, songDuration, targetBitrate, variantFileName, type ExportSettings, type ExportVariant, type VideoCodecChoice } from "@/lib/export/settings";
+import type { LoopKind } from "@/lib/stage/monument/state";
 import type { Project } from "@/lib/types";
 import { OfflineStage, RenderCanceled } from "@/components/stage/export/OfflineStage";
 
@@ -55,6 +56,78 @@ export interface ExportJob {
 export class ExportCanceled extends Error {
   constructor() {
     super("已取消匯出");
+  }
+}
+
+export interface LoopJob {
+  project: Project;
+  /** the piece at rest, open, or a whole phrase (rest, gather, open, come back) */
+  kind: LoopKind;
+  seconds: number;
+  /** runs of light in one round */
+  waves: number;
+  rate: ExportSettings["rate"];
+  plan: VideoPlan;
+  dir: FileSystemDirectoryHandle | null;
+  signal: AbortSignal;
+  onProgress: (p: ExportProgress) => void;
+}
+
+/**
+ * 循環檔 (round 42): the song's 雕塑 alone as a seamless loop, for a media server or a VJ. The last frame
+ * leads into the first; nothing in it needs the song.
+ */
+export async function runLoopExport(job: LoopJob): Promise<ExportResult> {
+  const started = performance.now();
+  const { project, dir, signal, rate, plan } = job;
+  const fps = fpsOf(rate);
+  const total = Math.max(2, Math.round(job.seconds * fps));
+  job.onProgress({ phase: "prepare", frame: 0, total, fps: 0, eta: null, t: 0 });
+  const stage = new OfflineStage(project);
+  let writer: ClipWriter | null = null;
+  let made: string | null = null;
+  try {
+    const report = await stage.prepare();
+    if (signal.aborted) throw new ExportCanceled();
+    if (!stage.renderLoopFrame(0, job)) throw new Error("這台電腦畫不出雕塑畫面，沒辦法匯出循環檔。請換一台有獨立顯示卡的電腦，或更新瀏覽器。");
+    const base = exportBaseName(project.meta?.title || project.meta?.fileName || "livelyrics", stage.width, stage.height, rate);
+    let name = `${base}_loop-${job.kind}-${Math.round(job.seconds)}s.${plan.container}`;
+    let sink: ConstructorParameters<typeof ClipWriter>[0]["sink"] = { kind: "buffer" };
+    if (dir) {
+      const file = await createFile(dir, name, project.id);
+      name = file.name;
+      made = name;
+      sink = { kind: "stream", writable: await file.handle.createWritable() };
+    }
+    writer = new ClipWriter({ width: stage.width, height: stage.height, rate, plan, audio: null, sink, keyFrameInterval: 1, title: project.meta?.title });
+    await writer.start();
+    let last = performance.now();
+    for (let i = 0; i < total; i++) {
+      if (signal.aborted) throw new ExportCanceled();
+      if (!stage.renderLoopFrame(i / total, job)) throw new Error("畫到一半時顯示卡停止回應，循環檔沒有完成。");
+      writer.ctx.globalAlpha = 1;
+      writer.ctx.globalCompositeOperation = "source-over";
+      writer.ctx.drawImage(stage.sceneCanvas, 0, 0);
+      await writer.addFrame(i);
+      const now = performance.now();
+      if (i === total - 1 || now - last > 120) {
+        const speed = ((i + 1) * 1000) / (now - started);
+        job.onProgress({ phase: "render", frame: i + 1, total, fps: speed, eta: (total - i - 1) / Math.max(speed, 0.01), t: i / fps });
+        await yieldTask();
+        last = performance.now();
+      }
+    }
+    job.onProgress({ phase: "finalize", frame: total, total, fps: 0, eta: 0, t: job.seconds });
+    const blob = await writer.finish();
+    let bytes = blob?.size ?? 0;
+    if (!blob && dir) bytes = await dir.getFileHandle(name).then((h) => h.getFile()).then((f) => f.size, () => 0);
+    return { files: [{ name, blob, kind: "video", label: "循環檔", bytes }], frames: total, seconds: total / fps, warnings: report.warnings, elapsed: (performance.now() - started) / 1000 };
+  } catch (e) {
+    await writer?.cancel();
+    if (dir && made) await dir.removeEntry(made).catch(() => {});
+    throw e;
+  } finally {
+    stage.destroy();
   }
 }
 

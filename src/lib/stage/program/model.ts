@@ -7,6 +7,7 @@
 import { SCENE_PROGRAM_ENGINES, SceneProgramCheckSchema, SceneProgramReviewSchema, TYPE_RELATIONS } from "../../schema";
 import type { DesignPlan, LyricLine, SceneProgram, SceneProgramSection, SectionDesign, SectionKind, TypeRelation, Zone } from "../../types";
 import { hasDarkWord } from "../../type/sensitive";
+import { normalizeMonument, storedMonument } from "../monument/spec";
 import { normalizeStored, storedSculpture } from "../sculpture/stored";
 import { programKey, validateProgram } from "./validate";
 
@@ -125,11 +126,14 @@ export function normalizeSceneProgram(raw: unknown, opts: NormalizeProgramOption
   const review = SceneProgramReviewSchema.safeParse(r.review);
   if (review.success) out.review = { ...review.data, notes: review.data.notes.slice(0, 400) };
   // round 41: the model that stands in the picture
-  const sculpture = normalizeStored(r.sculpture);
+  // round 42: the piece that is the whole picture (it leaves no room for a model beside it)
+  const monument = normalizeMonument(r.monument);
+  if (monument) out.monument = monument;
+  const sculpture = monument ? null : normalizeStored(r.sculpture);
   if (sculpture) out.sculpture = sculpture;
-  else if (r.sculpture) opts.repairs?.push("立體主角的模型沒有通過檢查，已拿掉");
+  else if (r.sculpture && !monument) opts.repairs?.push("立體主角的模型沒有通過檢查，已拿掉");
   // the picture that a model picked by hand replaced (one deep: never a chain)
-  if (sculpture && r.replaced && typeof r.replaced === "object") {
+  if ((sculpture || monument) && r.replaced && typeof r.replaced === "object") {
     const before = normalizeSceneProgram({ ...(r.replaced as object), replaced: undefined }, { sections: opts.sections });
     if (before) out.replaced = before;
   }
@@ -203,7 +207,7 @@ export function sectionComposition(plan: DesignPlan | null | undefined, index: n
   const section = plan?.sections?.[index];
   if (!section) return null;
   const s = planSection(plan, program, section, index);
-  return { zone: canvasZone(s.zone, aspect), relation: s.relation, solid: !!storedSculpture(program.sculpture) };
+  return { zone: canvasZone(s.zone, aspect), relation: s.relation, solid: !!storedSculpture(program.sculpture) || !!storedMonument(program.monument) };
 }
 
 /** Round 20 (m7): the key still waits this long after a line starts (its entrance and the previous line's exit are done). */
