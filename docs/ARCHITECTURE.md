@@ -2923,7 +2923,7 @@ model of a song's own. No dependency, no asset files: a model is a few kilobytes
   「平面」 and 「立體空間」 give a drawn wall, a song about death or blood only gets a quiet one. Existing songs do not change.
 - **Claude's own models.** `SCULPTURE_DOC` is part of the scene prompt, the answer has a `sculpture` field, and a model with a fault goes back with
   the reasons (the same repair round as a faulty shader). This step and 看成品 use `LIVELYRICS_SCENE_MODEL`, else
-  `LIVELYRICS_MODEL`, else `claude-opus-5-6` (built for this kind of work; $4/$20 per million tokens against $2/$10 for the
+  `LIVELYRICS_MODEL`, else `claude-opus-5-6` (this is the hardest thing the site asks of Claude; $4/$20 per million tokens against $2/$10 for the
   model every other step keeps using; Anthropic keeps its requests for 30 days). An account that may not use it (data retention off, a
   key limited to other models) gets the same job on the design model, with a line in the log (`onSceneModel`, `modelRefused`).
   `schema_enforcement_failed` is handled as a failed answer.

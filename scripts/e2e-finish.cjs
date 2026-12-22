@@ -84,7 +84,8 @@ async function labFrame(page, query, name) {
     null,
     { timeout: WAIT },
   );
-  await page.waitForTimeout(3000);
+  // the fade to 全黑 runs in stage frames: on a busy machine without a GPU it takes longer than its 0.4 s
+  await page.waitForTimeout(/blackout=1/.test(query) ? 8000 : 3000);
   const png = await page.screenshot();
   if (SHOTS && name) {
     fs.mkdirSync(SHOTS, { recursive: true });
@@ -161,9 +162,9 @@ function compare(page, a, b) {
     const made = await api("GET", `/api/projects/${id}`);
     check("a new song has the finish on (nothing stored)", made.output?.finish === undefined, JSON.stringify(made.output?.finish));
 
-    // an evenly lit frame gains nothing: the song's program swapped for the flat-grey legibility probe
+    // an evenly lit frame gains nothing: the song's program swapped for the flat-grey legibility probe (without its 立體主角)
     const plan = made.plan;
-    const probe = { ...(plan.sceneProgram ?? { version: 1, engine: "manual", concept: "", sections: [], enabled: true }), source: PROBE_PROGRAM, title: "灰階探針" };
+    const probe = { ...(plan.sceneProgram ?? { version: 1, engine: "manual", concept: "", sections: [], enabled: true }), source: PROBE_PROGRAM, title: "灰階探針", sculpture: null };
     await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: probe } });
     try {
       const flatOff = await labFrame(page, `project=${id}&program=plan&t=34&finish=0`, "flat-before");

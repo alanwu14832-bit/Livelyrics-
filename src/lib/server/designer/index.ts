@@ -67,8 +67,8 @@ export function modelName(): string {
 
 /**
  * Round 41: the model that writes a song's picture and its 立體主角, and looks at the result (看成品).
- * Opus 5.6 draws in 3D markedly better than the model the rest of the design runs on, and costs twice
- * as much, so only this step uses it. `LIVELYRICS_SCENE_MODEL` names another one; an operator who set
+ * It is the hardest thing the site asks of Claude, so it gets the current Opus; that costs twice what the
+ * model the rest of the design runs on does, so only this step uses it. `LIVELYRICS_SCENE_MODEL` names another one; an operator who set
  * `LIVELYRICS_MODEL` chose one model for everything, and keeps it.
  */
 export function sceneModelName(env: Record<string, string | undefined> = process.env): string {
