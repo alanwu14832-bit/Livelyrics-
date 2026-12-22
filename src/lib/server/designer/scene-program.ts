@@ -595,6 +595,21 @@ export function directionSceneProgram(req: DesignerInput, plan: DesignPlan, scen
   return normalizeSceneProgram({ ...program, recipe: `${program.recipe}#0` }, { sections: plan.sections }) ?? program;
 }
 
+/**
+ * Round 40: the salt a redraw really uses — the first from `salt` on whose form is not the one the song wears
+ * now. The salt walks a weighted order, but the library's rotation can reorder it between two presses, and
+ * 「重新產生畫面」 that comes back with the same picture reads as broken. (Composing is cheap; the self-check
+ * runs once, on the one that is kept.)
+ */
+export function redrawSalt(req: DesignerInput & { instruction?: string | null }, plan: DesignPlan, salt: number): number {
+  const formOf = (p: SceneProgram | null | undefined) => (p?.engine === "offline" ? p.recipe?.split("/")[0] : undefined);
+  const worn = formOf(plan.sceneProgram);
+  if (!worn || salt <= 0) return salt;
+  const findings = analyzeFindings(req);
+  for (let k = 0; k < 6; k++) if (formOf(offlineSceneProgram(req, plan, salt + k, findings, { check: false })) !== worn) return salt + k;
+  return salt;
+}
+
 /** The composer's salt of an offline program (「重新產生畫面」 without Claude draws salt + 1). */
 export function composerSalt(program: SceneProgram | null | undefined): number {
   const m = /#(\d+)$/.exec(program?.recipe ?? "");

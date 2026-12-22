@@ -2853,10 +2853,11 @@ Claude can write with them too.
   reflection, satellites that pass behind and shade each other), `blocks` 升起的方塊 (a 5 × 5 field walked cell by cell,
   a near lamp with falloff, two shadow rays toward a lamp with a size). They read the same grammar as the other forms
   (`OPEN/BUILD/ESC/SC/SONG`, `focalUv`, `wordsMask`), so the self-check, the layouts and the instrumental variant
-  apply unchanged. `GENRE` rows, the ballad table and eleven imagery entries weigh them.
+  apply unchanged. `FORM_WEIGHTS_BY_GENRE`, the ballad table and eleven imagery entries weigh them.
 - **Asking for depth.** `depthWish(instruction)`: 「立體／空間感／3D／縱深」 in 「重新產生畫面」 keeps the offline draw among the four
   places, 「平面／不要立體」 keeps them out (`spatialChoice`); the genre and the rotation order what is left. The sheet offers
-  「要有立體空間感」 as its first suggestion. Existing songs do not change until they are regenerated.
+  「要有立體空間感」 as its first suggestion. Existing songs do not change until they are regenerated. `redrawSalt`: an
+  offline redraw never comes back with the form the song wears (the library's rotation could reorder the draw between two presses).
 - **The finish's light** (`scenes/finish.ts`, every song, no setting of its own: it is part of 後製).
   - *Shafts.* `finish-center` finds the light-weighted centre of the mist and how gathered it is (a 2 × 1 target,
     16 bits a coordinate, no readback, no state: the export and the live stage agree); `finish-shaft` walks 24 steps from each
@@ -2868,8 +2869,13 @@ Claude can write with them too.
 - **Cost.** Per pixel under software GL at 960 × 540: hall 87 ms, gate, spheres and blocks about 46 ms, against 51 ms for
   the heaviest older form (strata) and 20 to 41 ms for the rest; the finish adds five quarter-size passes. On the
   CPU probe a place costs what strata does. Frame rate on a real GPU was not measured here.
-- **Checks.** `space.test.ts` (13), three new finish tests, the form audits now cover 17 forms; `legibility.cjs` on
-  four songs regenerated as places (numbers in the pull request).
+- **A type fault found on the way.** A chorus line that comes round again and cannot grow takes the accent plate
+  (round 23); under 疊影 the trail is the accent too, so the word drowned in it (3.99 : 1 on a real frame, on the old
+  horizon as well). The word now stays the lyric colour there (`compose.ts`, `recipes.ts`): 6.27 : 1.
+- **Checks.** `space.test.ts` (14), three new finish tests, one type test; every per-form audit of rounds 12 to 28 runs
+  for the four places in `spatial-audit-*.test.ts` (one file each, in parallel); `scripts/e2e-space.cjs` (10: the
+  suggestion on the design overview, the four places on the GPU, the export twice the same, 「平面」 back).
+  `legibility.cjs`: hall 14/14, gate 9/9, spheres 25/25, blocks 11/11 lines.
 - **Not done.** No depth for the AI still (a parallax needs a depth map), no reflections between blocks, one shadow lamp.
 
 ## Modules

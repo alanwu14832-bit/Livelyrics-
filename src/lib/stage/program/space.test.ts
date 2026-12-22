@@ -8,7 +8,9 @@ import { compileForCpu, type Uniforms } from "./glsl-eval";
 import { SPACE_KIT_DOC, SPACE_NAMES, spaceHelpersOf, withSpaceKit } from "./space";
 import { SPATIAL_FORM_IDS, isSpatialForm } from "./spatial-forms";
 import { validateProgram } from "./validate";
-import { depthWish, spatialChoice } from "@/lib/server/designer/scene-program";
+import { offlineDesign } from "@/lib/server/designer/offline";
+import { AUDIT_SONGS, auditInput } from "@/lib/server/designer/testing/audit-songs";
+import { composerSalt, depthWish, offlineSceneProgram, redrawSalt, spatialChoice } from "@/lib/server/designer/scene-program";
 
 const U: Uniforms = {
   uRes: [320, 180], uTime: 10, uClock: 1, uSongTime: 10, uSongProgress: 0.3, uSeed: 3, uBeat: 0, uBeatN: 0, uBar: 0, uTempo: 2, uPulse: 0, uEnergy: 0.5, uLevel: 0, uBass: 0, uOnset: 0,
@@ -152,5 +154,18 @@ describe("asking for depth", () => {
     expect(Object.keys(flat.weights).some(isSpatialForm)).toBe(false);
     expect(spatialChoice("更安靜", weights, ["hall"])).toEqual({ weights, fit: ["hall"] });
     for (let salt = 0; salt < 8; salt++) expect(isSpatialForm(composeSceneProgram({ seed: 77, forms: ["horizon"], ...spatial, salt, sections }).recipe!.split("/")[0])).toBe(true);
+  });
+
+  it("a redraw never comes back with the form the song wears, even when the library's rotation changed in between", () => {
+    const input = auditInput(AUDIT_SONGS.find((x) => x.key === "demo")!);
+    let plan = offlineDesign(input);
+    const form = () => plan.sceneProgram!.recipe!.split("/")[0];
+    for (const recentForms of [[], ["hall", "gate"], ["blocks", "spheres", "hall"], ["gate"], ["spheres", "spheres"], ["blocks"]]) {
+      const req = { ...input, recentForms, instruction: "要有立體空間感" };
+      const worn = form();
+      plan = { ...plan, sceneProgram: offlineSceneProgram(req, plan, redrawSalt(req, plan, composerSalt(plan.sceneProgram) + 1)) };
+      expect(isSpatialForm(form())).toBe(true);
+      expect(form()).not.toBe(worn);
+    }
   });
 });

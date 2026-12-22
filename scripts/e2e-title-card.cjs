@@ -103,16 +103,20 @@ async function stageAt(page, id, t, extra = "") {
   return { ...info, png: await page.screenshot() };
 }
 
-async function difference(page, a, b) {
+/** `shrink` > 1 averages blocks of pixels first: a scene's grain cancels out, a different letter shape does not. */
+async function difference(page, a, b, shrink = 1) {
   return page.evaluate(
-    async ([x, y]) => {
+    async ([x, y, k]) => {
       const load = async (b64) => createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/png" }));
       const [ia, ib] = await Promise.all([load(x), load(y)]);
       const read = (bitmap) => {
-        const c = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const w = Math.round(bitmap.width / k);
+        const h = Math.round(bitmap.height / k);
+        const c = new OffscreenCanvas(w, h);
         const g = c.getContext("2d", { willReadFrequently: true });
-        g.drawImage(bitmap, 0, 0);
-        return g.getImageData(0, 0, bitmap.width, bitmap.height).data;
+        g.imageSmoothingQuality = "high";
+        g.drawImage(bitmap, 0, 0, w, h);
+        return g.getImageData(0, 0, w, h).data;
       };
       const da = read(ia);
       const db = read(ib);
@@ -126,7 +130,7 @@ async function difference(page, a, b) {
       const n = da.length / 4;
       return { changed: changed / n, mean: sum / n };
     },
-    [a.toString("base64"), b.toString("base64")],
+    [a.toString("base64"), b.toString("base64"), shrink],
   );
 }
 const fmt = (d) => `changed ${(d.changed * 100).toFixed(2)}% mean ${d.mean.toFixed(3)}`;
@@ -240,13 +244,14 @@ async function exportPage(context, id) {
 
     // --- 5. the five display faces: named by the song's type system, loaded, and drawing the card
     const plan = (await api("GET", `/api/projects/${id}`)).plan;
+    const calm = (await difference(lab, card.png, (await stageAt(lab, id, 4)).png, 6)).mean;
     let previous = card.png;
     for (const [font, family] of FACES) {
       await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, typeSystem: { ...plan.typeSystem, fonts: { ...plan.typeSystem.fonts, cjk: font } } } });
       const shown = await stageAt(lab, id, 4);
       const loaded = shown.faces.filter((f) => family.test(f));
-      const changed = await difference(lab, previous, shown.png);
-      check(`${font}: the face is loaded and the card is redrawn in it`, shown.text === TITLE && loaded.length > 0 && changed.mean > 1.3 * noise, `${loaded[0] ?? "not loaded"}, ${fmt(changed)}, noise ${noise.toFixed(3)}`);
+      const changed = await difference(lab, previous, shown.png, 6);
+      check(`${font}: the face is loaded and the card is redrawn in it`, shown.text === TITLE && loaded.length > 0 && changed.mean > 1.5 * calm, `${loaded[0] ?? "not loaded"}, ${fmt(changed)}, noise ${calm.toFixed(3)}`);
       if (SHOTS) fs.writeFileSync(path.join(SHOTS, `card-font-${font}.png`), shown.png);
       previous = shown.png;
     }
