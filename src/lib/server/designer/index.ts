@@ -33,7 +33,7 @@ import { backupModelName, withRetries, type RetryOptions } from "./retry";
 import { hasApiKey, storedApiKey } from "@/lib/server/api-key";
 import { normalizePlan } from "./normalize";
 import { isGrave, posterFromDraft, posterInput, printsPicture, withPoster, type PosterInput } from "./poster-choice";
-import { ALREADY_SO, asksForNothing, CINEMA_ONLY, leavesPoster, namesPoster, posterByWords, posterDifference, posterForArc, readWords, refusesPrinted, thingAsked, withoutNames } from "./poster-words";
+import { ALREADY_SO, asksForNothing, CINEMA_ONLY, leavesPoster, namesPoster, posterByWords, posterDifference, posterForArc, readWords, refusesPoster, refusesPrinted, switchNote, thingAsked, withoutNames } from "./poster-words";
 import { buildPosterReviewPrompt, buildPosterScenePrompt, ownModelProgram, POSTER_REVIEW_SYSTEM, POSTER_SCENE_SYSTEM, PosterReviewDraftSchema, PosterSceneDraftSchema, type PosterReviewDraft } from "./poster-scene";
 import { INK_SETS } from "@/lib/poster/inks";
 import { normalizePoster, POSTER_STYLE_INFO, type Poster } from "@/lib/poster/spec";
@@ -269,14 +269,16 @@ function offlinePlan(req: DesignRequest, cb: SafeCallbacks, claudeFailed: boolea
       const turn = posterTurn(req, "edit");
       const { plan, changes } = applyInstruction(previous, wordsForDesign(instruction, req, poster), req);
       const asked = turn === "new" ? ["換成音樂祭看板"] : turn === "edit" && poster ? posterDifference(poster, askedPoster(poster, wordsOf(req), posterInput(req, previous))) : [];
+      const refused = !!poster?.on && refusesPoster(wordsOf(req));
       if (changes.length || asked.length) {
         cb.onLog(`離線設計師依指示調整目前的方案：${[...changes, ...asked].join("；")}`);
-        if (poster?.on && !asked.length && sheetsOf(req, plan) === sheetsOf(req, previous)) cb.onLog(CINEMA_ONLY);
+        const same = !!poster?.on && !asked.length && sheetsOf(req, plan) === sheetsOf(req, previous);
+        if (refused || same) cb.onLog(refused ? switchNote(same) : CINEMA_ONLY);
         cb.onDelta(planSummary(plan));
         return { plan, made: "edit" };
       }
       const already = poster?.on && readWords(poster, wordsOf(req), posterInput(req, previous)).understood;
-      cb.onLog(already ? ALREADY_SO : "離線設計師看不懂這個指示，保留目前的設計。在首頁的「設定」加入 Anthropic API 金鑰後，就能用一句話重新設計。");
+      cb.onLog(refused ? switchNote(true) : already ? ALREADY_SO : "離線設計師看不懂這個指示，保留目前的設計。在首頁的「設定」加入 Anthropic API 金鑰後，就能用一句話重新設計。");
     } else {
       cb.onLog("保留目前的設計方案（已重新對齊歌曲長度與歌詞）。");
     }
@@ -356,7 +358,7 @@ function posterTurn(req: DesignRequest, by: MadeBy): "none" | "keep" | "edit" | 
   if (!req.previous || (by !== "edit" && asksNewDirection(words))) return "new";
   const before = normalizePoster(req.previous.poster);
   if (!before) return !req.keepLook && namesPoster(words) ? "new" : "none";
-  if (req.keepWorld || req.keepLook || leavesPoster(words)) return "keep";
+  if (req.keepWorld || req.keepLook || leavesPoster(words) || refusesPoster(words)) return "keep";
   // one that is switched off is not on the wall: only words that name it are about it
   if (words) return before.on || namesPoster(words) ? "edit" : "keep";
   return by === "claude" && !req.arc ? "new" : "keep";
@@ -374,6 +376,8 @@ function posterFor(req: DesignRequest, plan: DesignPlan, cbs: SafeCallbacks, by:
     // a new direction is another poster too: as if the look it replaces were the library's latest song
     const away = req.previous && asksNewDirection(words) ? { looks: [lookOfPlan(req.previous), ...(req.recentLooks ?? [])] } : {};
     out = withPoster(req, plan, { proposed: opts.proposed, awaiting, asked: (p, song) => askedPoster(p, words, song), ...(req.arc ? { energy: req.arc.energy } : {}), ...away });
+    // the song's first one, asked for by name, is for the wall whatever new designs start with; turned down it is not
+    if (!normalizePoster(req.previous?.poster) && (namesPoster(words) || refusesPoster(words))) out = { ...out, poster: { ...out.poster!, on: namesPoster(words) } };
   } else if (turn === "keep") {
     out = withPoster(req, plan, { keep: true, asked: (p, song) => (req.arc && p.on ? posterForArc(p, req.arc.energy, song) : p) });
   } else if (by === "claude") {
@@ -386,6 +390,7 @@ function posterFor(req: DesignRequest, plan: DesignPlan, cbs: SafeCallbacks, by:
     out = withPoster(req, plan, { keep: true, asked: (p, song) => askedPoster(p, words, song) });
   }
   const poster = normalizePoster(out.poster);
+  if (by === "claude" && poster?.on && refusesPoster(words)) cbs.onLog(switchNote(!!req.previous && sheetsOf(req, plan) === sheetsOf(req, req.previous)));
   if (poster && !opts.quiet) {
     const inks = INK_SETS[poster.inks].label;
     const look = `「${POSTER_STYLE_INFO[poster.style].label}」配「${inks}」${poster.on ? "" : "（目前關閉，牆上是電影感的設計）"}`;

@@ -14,8 +14,12 @@ import { sculptureWish } from "./sculpture-choice";
 
 /** Said (and looked for by the design overview) when an instruction was understood and the wall is what it was. */
 export const CINEMA_ONLY = "這個指示只改了電影感；牆上的看板沒有變，風格與墨色可以在「畫面風格」直接換。";
-/** …and when there was nothing to change at all. */
+/** …when there was nothing to change at all, */
 export const ALREADY_SO = "看板已經是這樣了：牆上的看板沒有變。";
+/** …and when the words would switch the poster off, which no run does (`same`: nor did it change the wall otherwise). */
+export const switchNote = (same: boolean) => `${same ? "牆上的看板沒有變" : "看板沒有關掉"}：要換回原本的設計，請在「畫面風格」選「電影感」。`;
+/** One of the sentences above: they are repeated where only a run's result is read. */
+export const isWallNote = (message: string): boolean => [CINEMA_ONLY, ALREADY_SO, switchNote(true), switchNote(false)].includes(message);
 
 // ---------------------------------------------------------------------------
 // names
@@ -73,6 +77,10 @@ function asksFor(words: string): { text: string; refused: string[]; push: number
 
 /** 「看板不要動」: whatever else the words say is about the design. */
 export const leavesPoster = (words: string): boolean => /看板[^，,。；;！!？?\n]{0,4}(?:(?:不要?|別)[動變改換](?!成)|保持|維持|照舊)|(?:不要?|別)[動改換]到?看板/.test(words);
+
+/** 「不要看板」「把看板關掉」「換回電影感」: the poster itself, not something about it. */
+export const refusesPoster = (words: string): boolean =>
+  /(?:不要|不用|別用|拿掉|取消|去掉|關掉|移除)(?:用|放|這[個張])?(?:音樂祭)?看板(?=了|$|[，,。；;！!？?\n])|看板(?:拿掉|取消|去掉|關掉|移除|不要)了?(?=$|[，,。；;！!？?\n])|(?:換回|改回|變回|回到|恢復|換成|改成|改用)[^，,。；;！!？?\n]{0,3}電影感/.test(words);
 
 /** The words ask for a 音樂祭看板, by name or by one of its styles' (so a song without one gets it). */
 export function namesPoster(words: string): boolean {

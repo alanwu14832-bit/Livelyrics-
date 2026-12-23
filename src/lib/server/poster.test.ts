@@ -433,6 +433,13 @@ describe("an adopted direction", () => {
     expect(green.poster).toEqual({ ...shown, inks: "acid" });
     expect(green.plan.poster).toEqual(worn);
     expect(green.logs).not.toContain("沒有變");
+    await again({ name: "港口", pitch: "潮水的聲音" });
+    for (const [note, line] of [["用青苔", "這個方向的看板已經是這樣了"], ["不要看板", "這個方向的看板沒有拿掉"]]) {
+      const same = await revise(note);
+      expect(same.poster, note).toEqual(shown);
+      expect(same.logs, note).toContain(line);
+      expect(same.logs, note).not.toContain("牆上");
+    }
   });
 });
 

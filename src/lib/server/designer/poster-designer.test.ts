@@ -20,7 +20,7 @@ import { checkPlan } from "./manual-reply";
 import { buildManualPrompt } from "./manual";
 import { jsonOutputFormat } from "./output-schema";
 import { choosePoster, posterInput } from "./poster-choice";
-import { ALREADY_SO, CINEMA_ONLY } from "./poster-words";
+import { ALREADY_SO, CINEMA_ONLY, switchNote } from "./poster-words";
 import { buildPosterScenePrompt, modelFormat, POSTER_REVIEW_SYSTEM, POSTER_SCENE_SYSTEM, PosterReviewDraftSchema, PosterSceneDraftSchema } from "./poster-scene";
 import { SCENE_SYSTEM } from "./scene-program";
 import type { SceneReviewFrame } from "./scene-review";
@@ -163,7 +163,7 @@ describe("a plan and its poster", () => {
 
   it("without Claude the words reach the wall; when they were understood and it is what it was, the log says so", async () => {
     const previous = withIt({ style: "wave", inks: "sky" });
-    for (const instruction of ["黑白", "整體藍一點", "主歌用直排歌詞", "副歌更熱血一點", "整體更安靜、留白多一點", "最後一次副歌要最炸", "換成撕紙拼貼", "用螢光綠", "更大聲", "不要立體主角", "主角換成雨傘", "減少歌詞", "換一個新方向"]) {
+    for (const instruction of ["黑白", "整體藍一點", "主歌用直排歌詞", "副歌更熱血一點", "整體更安靜、留白多一點", "最後一次副歌要最炸", "換成撕紙拼貼", "用螢光綠", "更大聲", "不要立體主角", "主角換成雨傘", "減少歌詞", "換一個新方向", "換成橘色系的配色"]) {
       const { plan, logs } = await offline(previous, { instruction });
       expect(wall(plan), instruction).not.toBe(wall(previous));
       expect(logs, instruction).not.toContain(CINEMA_ONLY);
@@ -232,10 +232,38 @@ describe("a plan and its poster", () => {
     expect((await offline(off, { arc: { ...arc, energy: 0.2 } })).logs.join()).not.toContain("看板的墨色");
   });
 
+  it("no run switches a poster: 「不要看板」 changes nothing, and the log says where the switch is", async () => {
+    for (const instruction of ["不要看板", "把看板關掉", "換回電影感"]) {
+      const { plan, logs } = await offline(withIt(), { instruction });
+      expect(plan.poster, instruction).toEqual(poster());
+      expect(logs, instruction).toContain(switchNote(true));
+      expect(logs.join(), instruction).not.toContain("看不懂");
+      const said: string[] = [];
+      const t = fakeTransport([answer(draftPlan(collage))]);
+      expect((await designSong(req({ previous: withIt(), instruction }), { onLog: (m) => said.push(m) }, deps(t))).poster, instruction).toEqual(poster());
+      expect(said, instruction).toContain(switchNote(true));
+    }
+    // …said once, next to what else was asked for; and only where there is one to switch
+    const both = await offline(withIt(), { instruction: "不要看板，字大一點" });
+    expect(both.logs.filter((l) => l === CINEMA_ONLY || l === switchNote(true))).toEqual([switchNote(true)]);
+    expect((await offline(withIt(), { instruction: "不要看板，減少歌詞" })).logs).toContain(switchNote(false));
+    for (const previous of [bare, withIt({ on: false })]) expect((await offline(previous, { instruction: "不要看板" })).logs.join()).not.toContain("看板");
+    expect((await offline(withIt(), { instruction: "不要看板的紅色，改成藍色系" })).plan.poster).toEqual(poster({ inks: "cobalt" }));
+  });
+
   it("LIVELYRICS_POSTER=off: new designs keep a poster that is not shown", async () => {
     vi.stubEnv("LIVELYRICS_POSTER", "off");
     expect((await designSong(req(), {}, free)).poster!.on).toBe(false);
     expect((await designSong(req(), {}, deps(fakeTransport([answer(draftPlan({ style: "collage", inks: "moss", subject: "none", glyph: "", reason: "" }))])))).poster).toMatchObject({ on: false, style: "collage" });
+    // …until the operator asks for one by name: that one is for the wall
+    for (const previous of [bare, null]) {
+      expect((await designSong(req({ previous, instruction: "換成撕紙拼貼" }), {}, free)).poster).toMatchObject({ on: true, style: "collage" });
+      expect((await claude({ previous, instruction: "換成撕紙拼貼" })).poster).toMatchObject({ on: true, style: "collage" });
+    }
+    expect((await designSong(req({ previous: bare, instruction: "換一個新方向" }), {}, free)).poster!.on).toBe(false);
+    vi.unstubAllEnvs();
+    // …and the first design of a song whose operator wants none starts without it on the wall
+    expect((await designSong(req({ instruction: "不要看板" }), {}, free)).poster!.on).toBe(false);
   });
 });
 
