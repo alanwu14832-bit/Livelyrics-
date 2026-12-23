@@ -221,7 +221,8 @@ function imageStats(page, selector) {
     );
     check("2–3 directions proposed", dirs.length >= 2 && dirs.length <= 3, dirs.map((d) => `${d.letter}「${d.name}」`).join(" "));
     check("the directions are distinct (names and palettes)", new Set(dirs.map((d) => d.name)).size === dirs.length && new Set(dirs.map((d) => d.swatches.join())).size === dirs.length);
-    const moodHues = MOOD.map((m) => hsl(m.parts[0][0]).h);
+    // every colour on the board (the gold is two fifths of the third picture), not its near-blacks and creams
+    const moodHues = MOOD.flatMap((m) => m.parts.map(([hex]) => hsl(hex))).filter((c) => c.s > 0.2 && c.l > 0.12 && c.l < 0.92).map((c) => c.h);
     const reflects = dirs.map((d) => d.swatches.some((hex) => {
       const c = hsl(hex);
       return c.s > 0.2 && c.l > 0.12 && c.l < 0.92 && moodHues.some((h) => hueDist(c.h, h) < 25);

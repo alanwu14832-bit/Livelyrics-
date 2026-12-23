@@ -36,6 +36,8 @@ export interface PosterInput {
   energy?: number;
   /** already taken by the directions beside this one */
   taken?: { styles: readonly PosterStyle[]; inks: readonly InkSetId[] };
+  /** colours the band itself gave (its visual bible, its mood board): the inks stay in them */
+  given?: readonly string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -209,21 +211,55 @@ export const SOBER: readonly InkSetId[] = ["concrete", "mono", "cobalt", "teal",
 const FESTIVE: ReadonlySet<PosterStyle> = new Set<PosterStyle>(["showtime", "labels"]);
 const CALM_INKS: ReadonlySet<InkSetId> = new Set<InkSetId>(["concrete", "mono", "cobalt", "teal", "lavender"]);
 
+/** What reads as a colour from the back of a field: a tinted black or a cream paper does not. */
+const coloured = (hex: string): boolean => {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  return Math.max(...c) - Math.min(...c) >= 0.2;
+};
+
 /**
- * The song's own colours: the palette's main one, or its most coloured, then the others it has (what a mood board
+ * The song's own colours: the palette's main one, then the others it has, the strongest first (what a mood board
  * brought, an accent). Empty = a grey palette, also one with a single accent: 黑白極簡 is not a pink poster.
  */
 function ownHues(plan: PosterPlan): number[] {
-  const palette = plan.keyVisual?.palette ?? [];
+  const palette = (plan.keyVisual?.palette ?? []).filter((p) => typeof p?.hex === "string" && /^#[0-9a-f]{6}$/i.test(p.hex));
   const lead = palette.find((p) => p.role?.includes("主色")) ?? palette[1];
-  const seen = [lead, ...palette].filter((p) => typeof p?.hex === "string" && /^#[0-9a-f]{6}$/i.test(p.hex)).map((p) => hexToHsl(p!.hex));
-  const vivid = (c: { s: number; l: number }) => c.s >= 0.15 && c.l > 0.08 && c.l < 0.92;
-  const coloured = seen.slice(1).filter(vivid).sort((a, b) => b.s - a.s);
-  if (seen[0] && vivid(seen[0])) return [seen[0].h, ...coloured.filter((c) => c.s >= 0.3).map((c) => c.h)];
-  return coloured.length > 1 ? coloured.map((c) => c.h) : [];
+  const main = lead && hexToHsl(lead.hex);
+  const others = palette.filter((p) => coloured(p.hex)).map((p) => hexToHsl(p.hex)).sort((a, b) => b.s - a.s).map((c) => c.h);
+  if (main && main.s >= 0.15 && main.l > 0.08 && main.l < 0.92) return [main.h, ...others];
+  return others.length > 1 ? others : [];
 }
 /** How near a ground is to them (0–1): the main one counts most. */
 const nearHue = (hues: readonly number[], h: number) => Math.max(...hues.map((own, i) => (i ? 0.75 : 1) * Math.exp(-((hueDistance(own, h) / 40) ** 2))));
+
+/**
+ * What the band itself gave: its visual bible's colours, else its mood board's (a colour that fills a tenth of a
+ * picture). Not the design's palette, which adds highlights of its own to them.
+ */
+function bandColours(req: Pick<DesignerInput, "bible" | "moodboard">): string[] {
+  const bible = (req.bible?.palette ?? []).map((c) => c?.hex);
+  const board = (req.moodboard ?? []).flatMap((m) => (m.stats?.palette ?? []).filter((_, i) => (m.stats?.weights?.[i] ?? 1) >= 0.1));
+  return (bible.length ? bible : board).filter((hex) => typeof hex === "string" && /^#[0-9a-f]{6}$/i.test(hex) && coloured(hex));
+}
+
+/** Colours the band gave are kept this close (degrees): red-orange may be an orange wall, not a pink one. */
+const IN_COLOUR = 25;
+/**
+ * The sets whose walls stand in the colours the band gave: at least half of a set's coloured grounds, the chorus
+ * counted twice; a set without a coloured ground (黑白珊瑚) goes by its accent. Null = nothing was given, or no set
+ * is near it (those near the design's own colours lead then, as for any song).
+ */
+export function givenInks(input: Pick<PosterInput, "given">): ReadonlySet<InkSetId> | null {
+  const hues = (input.given ?? []).map((hex) => hexToHsl(hex).h);
+  if (!hues.length) return null;
+  const near = (hex: string) => hues.some((h) => hueDistance(h, hexToHsl(hex).h) <= IN_COLOUR);
+  const fits = INK_SET_IDS.filter((id) => {
+    const { calm, rise, loud, flip } = INK_SETS[id];
+    const walls = [calm.ground, rise.ground, loud.ground, loud.ground, flip.ground].filter(coloured);
+    return walls.length ? walls.filter(near).length * 2 >= walls.length : near(loud.accent);
+  });
+  return fits.length ? new Set(fits) : null;
+}
 
 /** The ink sets that fit the song in this style, best first. */
 export function rankInks(input: PosterInput, style: PosterStyle): InkSetId[] {
@@ -234,6 +270,9 @@ function inksOf(input: PosterInput, song: Song, style: PosterStyle): InkSetId[] 
   const hues = ownHues(input.plan);
   const seed = songSeed(input);
   const taken = new Set(input.taken?.inks ?? []);
+  const own = givenInks(input);
+  /** other directions' sets come last, sets outside the band's own colours before those */
+  const rank = (id: InkSetId) => (taken.has(id) ? 2 : own && !own.has(id) ? 1 : 0);
   const pool = INK_SET_IDS.filter((id) => !song.grave || SOBER.includes(id));
   const ranked = pool
     .map((id) => {
@@ -247,10 +286,9 @@ function inksOf(input: PosterInput, song: Song, style: PosterStyle): InkSetId[] 
       if (id === "night") x *= style === "matrix" ? 1.7 : 0.7;
       if (id === "concrete") x *= style === "concrete" ? 1.35 : 0.9;
       if (song.quiet) x *= CALM_INKS.has(id) ? 1.4 : set.heat > 0.6 ? 0.45 : 1;
-      if (taken.has(id)) x *= 0.01;
       return { id, x: x * wornFactor(input.looks, "inks", id) * (0.93 + 0.14 * hashUnit(`inks|${seed}|${id}`)) };
     })
-    .sort((a, b) => b.x - a.x);
+    .sort((a, b) => rank(a.id) - rank(b.id) || b.x - a.x);
   return ranked.map((r) => r.id);
 }
 
@@ -314,11 +352,14 @@ export function choosePoster(input: PosterInput): Poster {
   const styles = stylesOf(input, song);
   const style = styles[salt % styles.length];
   const inks = inksOf(input, song, style);
+  // another suggestion walks through the best six, or through the band's own colours
+  const own = givenInks(input);
+  const choices = (own && inks.filter((id) => own.has(id)).length) || Math.min(6, inks.length);
   return {
     on: true,
     style,
     // (a second round over the styles must not bring the same pairs back)
-    inks: inks[(salt + Math.floor(salt / styles.length)) % Math.min(6, inks.length)],
+    inks: inks[(salt + Math.floor(salt / styles.length)) % choices],
     subject: subjectOf(input, song, style),
     glyph: chooseGlyph(input),
     vary: hash32(`vary|${songSeed(input)}|${salt}`) % 1000,
@@ -365,7 +406,7 @@ function keptSubject(poster: Poster, previous: DesignPlan | null | undefined, pl
 }
 
 export function posterInput(req: DesignerInput, plan: PosterPlan, over: Partial<Pick<PosterInput, "salt" | "energy" | "taken" | "looks" | "findings">> = {}): PosterInput {
-  return { findings: over.findings ?? analyzeFindings(req), meta: req.meta, lyrics: req.lyrics, songId: req.songId, plan, looks: req.recentLooks, ...over };
+  return { findings: over.findings ?? analyzeFindings(req), meta: req.meta, lyrics: req.lyrics, songId: req.songId, plan, looks: req.recentLooks, given: bandColours(req), ...over };
 }
 
 /** An id as a designer writes one (claude.ai answers have no enforced schema: 「Print」, "library:umbrella"). */

@@ -9,7 +9,7 @@ import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import type { DesignPlan } from "@/lib/types";
 import { hexToHsl, hueDistance } from "./color";
 import { parseInstruction } from "./instruction";
-import { isGrave, rankStyles, SOBER, type PosterInput } from "./poster-choice";
+import { givenInks, isGrave, rankStyles, SOBER, type PosterInput } from "./poster-choice";
 import { sculptureWish } from "./sculpture-choice";
 
 /** Said (and looked for by the design overview) when an instruction was understood and the wall is what it was. */
@@ -150,11 +150,19 @@ function inkPool(poster: Poster, song: PosterInput): InkSetId[] {
   return INK_SET_IDS.filter((id) => (id !== "show" || poster.style === "showtime") && (id !== "night" || poster.style === "matrix") && (!grave || SOBER.includes(id)));
 }
 
+/** …and of those the ones in the colours the band gave, when hotter or calmer is all that was asked for. */
+function ownPool(poster: Poster, song: PosterInput): InkSetId[] {
+  const own = givenInks(song);
+  const pool = inkPool(poster, song);
+  const kept = own ? pool.filter((id) => own.has(id)) : pool;
+  return kept.length ? kept : pool;
+}
+
 /** A step hotter or calmer, as near in colour as one gets; the present set when it is the last on that side. */
 function inksStep(poster: Poster, song: PosterInput, up: boolean): InkSetId {
   const from = heatOf(poster.inks);
   const aim = up ? from + 0.3 : from - 0.25;
-  const side = inkPool(poster, song).filter((id) => (up ? heatOf(id) - from : from - heatOf(id)) > 0.09);
+  const side = ownPool(poster, song).filter((id) => (up ? heatOf(id) - from : from - heatOf(id)) > 0.09);
   return nearest(side, (id) => Math.abs(heatOf(id) - aim) / 0.25 + apart(poster.inks, id) / 120) ?? poster.inks;
 }
 
@@ -172,7 +180,7 @@ export function posterForArc(poster: Poster, energy: number, song: PosterInput):
   const aim = 0.2 + 0.75 * Math.min(1, Math.max(0, energy));
   const off = (id: InkSetId) => Math.abs(heatOf(id) - aim);
   if (off(poster.inks) <= ARC_REACH) return poster;
-  const pool = inkPool(poster, song);
+  const pool = ownPool(poster, song);
   const near = pool.filter((id) => off(id) <= ARC_REACH);
   const inks = near.length ? nearest(near, (id) => apart(poster.inks, id)) : nearest(pool, (id) => off(id) * 1000 + apart(poster.inks, id));
   return { ...poster, inks: inks ?? poster.inks };

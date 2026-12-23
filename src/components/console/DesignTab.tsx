@@ -48,7 +48,7 @@ const POSTER_LYRIC_OPTIONS: typeof TYPE_LYRIC_OPTIONS = [{ value: "show", label:
 const hiddenStyles = new Map<string, LyricStyleId>();
 
 /** 音樂祭看板 on the wall: its style and inks in place of the 字體語言, which only sets 電影感. */
-function PosterCard({ controller, facts }: { controller: ConsoleController; facts: PosterFacts }) {
+function PosterCard({ controller, facts, design }: { controller: ConsoleController; facts: PosterFacts; design: string }) {
   return (
     <section aria-labelledby="kv-poster">
       <GroupTitle id="kv-poster">音樂祭看板</GroupTitle>
@@ -63,6 +63,8 @@ function PosterCard({ controller, facts }: { controller: ConsoleController; fact
           </span>
           <KeyValues
             items={[
+              // (which design this is: the poster is printed over it)
+              ...(design ? [{ key: "設計", value: design }] : []),
               { key: "墨色", value: facts.inks },
               { key: "主角", value: facts.subject || "不放" },
               { key: "字體", value: `${FONTS[facts.fonts.cjk].label}＋${FONTS[facts.fonts.latin].label}` },
@@ -485,7 +487,7 @@ function DesignTabImpl({ controller, project, redesigning, onRedesign }: { contr
 
   return (
     <div className="flex flex-col gap-5 px-3 pt-1 pb-4">
-      {poster ? <PosterCard controller={controller} facts={poster} /> : <KeyVisualCard controller={controller} plan={plan} sampleText={sampleText} />}
+      {poster ? <PosterCard controller={controller} facts={poster} design={plan.keyVisual.title} /> : <KeyVisualCard controller={controller} plan={plan} sampleText={sampleText} />}
       {/* round 25: Claude's program was rendered and checked (and maybe corrected once) */}
       {!poster && plan.sceneProgram?.check?.summary && (
         <div className="-mt-3 px-1" data-testid="design-scene-check">

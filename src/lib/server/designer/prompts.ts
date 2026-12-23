@@ -357,6 +357,7 @@ export function posterGuide(): string {
     "油墨 inks（底色依序是 主歌／推進／副歌／副歌的另一面）：",
     ...INK_SET_IDS.map((id) => `- ${id}（${INK_SETS[id].label}）：${INK_STATES.map((s) => INK_SETS[id][s].ground).join("／")}`),
     `subject："own"＝替這首歌做的 3D 主角（歌裡有具體的東西就用它）；或模型庫：${MODELS.map((m) => `${m.id} ${m.name}`).join("、")}；或 "none"。`,
+    "有樂團視覺聖經或情緒板時，油墨要選副歌底色最接近那些顏色的一組：看的人要認得出這是同一個樂團。",
     "唱到死亡、失去的歌不用粉、桃紅、螢光、市場招牌這些熱鬧的油墨，也不用標籤貼紙和街頭招牌。",
   ].join("\n");
 }

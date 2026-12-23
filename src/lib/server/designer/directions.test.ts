@@ -38,6 +38,17 @@ function hues(hexes: string[]) {
 }
 
 describe("offline directions", () => {
+  it("print their posters in the mood board's colours, whatever the song", () => {
+    const board = [mood("a00000000001", ["#e8452c", "#15151c"]), mood("a00000000002", ["#1fa3a8", "#f2efe8"]), mood("a00000000003", ["#1b2a6b", "#f0b429"])];
+    for (let i = 0; i < 16; i++) {
+      const r = req({ moodboard: board, songId: `mood-${i}`, analysis: null });
+      const posters = buildDirections(offlineDirectionSpecs(r), r, { engine: "offline", now: "2026-09-29T00:00:00.000Z" }).map((d) => d.plan.poster!);
+      expect(new Set(posters.map((p) => p.inks)).size, `song ${i}`).toBe(3);
+      // red-orange, teal, deep blue and gold are on the board: no pink, purple or acid green wall
+      for (const p of posters) expect(["blush", "magenta", "acid", "violet", "lavender"], `song ${i}`).not.toContain(p.inks);
+    }
+  });
+
   it("are three valid, clearly different plans (palette, scenes, lyric styles, type)", () => {
     const r = req();
     const specs = offlineDirectionSpecs(r);

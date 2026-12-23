@@ -40,15 +40,10 @@ import { monumentName } from "@/lib/stage/monument/spec";
 import { loopLengths, type LoopKind } from "@/lib/stage/monument/state";
 import { safetySummary } from "@/lib/stage/safety";
 import { formatTime, formatTimeShort } from "@/lib/timeline";
+import type { SongHeader } from "@/lib/server/song-header";
 import type { Project } from "@/lib/types";
 import { ExportCanceled, debugExportToOpfs, debugStage, renderPreview, runExport, runLoopExport, type DebugExportOptions, type ExportProgress, type ExportResult } from "./runExport";
 import { PreviewRunner } from "./preview-runner";
-
-export interface ExportHeaderInfo {
-  title: string;
-  artist: string;
-  palette: string[];
-}
 
 type Load = { kind: "loading" } | { kind: "ok" } | { kind: "error"; message: string; notFound: boolean };
 
@@ -104,7 +99,7 @@ function defaultPreviewTime(project: Project, initial: number | null): number {
   return first?.start != null ? Math.min(first.start + 1.5, Math.max(0, d - 0.05)) : Math.min(10, d / 2);
 }
 
-export function ExportClient({ id, initial, initialTime }: { id: string; initial: ExportHeaderInfo | null; initialTime: number | null }) {
+export function ExportClient({ id, initial, initialTime }: { id: string; initial: SongHeader | null; initialTime: number | null }) {
   const [project, setProject] = useState<Project | null>(null);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
 
@@ -387,7 +382,7 @@ export function ExportClient({ id, initial, initialTime }: { id: string; initial
       title={titleOverride}
       heading={
         titleOverride == null && (project || initial) ? (
-          <ProjectHeading id={id} title={project?.meta.title || initial?.title || "載入中…"} subtitle={(project?.meta.artist ?? initial?.artist) || undefined} palette={project ? songColors(project.plan) : (initial?.palette ?? [])} />
+          <ProjectHeading id={id} title={project?.meta.title || initial?.title || "載入中…"} subtitle={(project?.meta.artist ?? initial?.artist) || undefined} palette={project ? songColors(project.plan) : (initial?.palette ?? [])} still={initial} />
         ) : undefined
       }
       actions={actions}

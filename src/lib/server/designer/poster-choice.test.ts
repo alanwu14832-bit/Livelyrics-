@@ -111,6 +111,32 @@ describe("the inks", () => {
     }
   });
 
+  it("stay in the colours the band gave (its visual bible, a mood board), every suggestion of them", () => {
+    const withLight = (hex: string) => ({ ...planOf(hex), keyVisual: { palette: [...planOf(hex).keyVisual!.palette, { hex: "#fbf556", role: "高光", name: "" }] } }) as ReturnType<typeof planOf>;
+    const IN: Array<[string, InkSetId[]]> = [
+      ["#e8452c", ["ember", "concrete", "peach", "mono"]],
+      ["#1fa3a8", ["teal", "moss", "sky", "night"]],
+      ["#1b2a6b", ["cobalt", "night"]],
+      ["#7a3cff", ["violet", "lavender"]],
+    ];
+    const board = (hex: string) => [{ stats: { palette: [hex, "#ff6a9c", "#15151c"], weights: [0.7, 0.05, 0.25] } }] as unknown as DesignerInput["moodboard"];
+    const bible = (hex: string) => ({ palette: [{ hex: "#0b1020", role: "背景" }, { hex, role: "主色" }, { hex: "#f0eadc", role: "歌詞" }] }) as unknown as DesignerInput["bible"];
+    for (const [hex, sets] of IN)
+      for (const [title, tags, level] of [["熱", ["punk"], 1], ["夜", ["ambient"], 0.4], ["信", ["indie rock"], 1]] as const)
+        for (const given of [{ moodboard: board(hex) }, { bible: bible(hex) }])
+          // (the design's own palette adds a highlight, #fbf556: nobody gave that one)
+          for (let salt = 0; salt < 12; salt++) expect(sets, `${hex} ${title} ${salt}`).toContain(pick({ ...song(title, [...tags], PLAIN, level), ...given }, { salt }, withLight(hex)).inks);
+    // a colour no set is near: the nearest ones still lead, and a song that gave none has its free choice
+    const green = pick({ ...song("草", ["folk"]), moodboard: board("#1f9a2e") }, {}, planOf("#1f9a2e"));
+    expect(["moss", "acid"]).toContain(green.inks);
+    const free = Array.from({ length: 12 }, (_, i) => pick(song(`自由${i}`, ["pop"]), {}, planOf("#e8452c")).inks);
+    expect(new Set(free).size).toBeGreaterThan(1);
+    // directions side by side: an own colour before another, and nobody's twice
+    const s = { ...song("信", ["indie rock"]), moodboard: board("#1b2a6b") };
+    const second = pick(s, { taken: { styles: [], inks: ["cobalt"] } }, planOf("#1b2a6b"));
+    expect(second.inks).toBe("night");
+  });
+
   it("a black and white design with one accent is a black and white poster, not one in the accent's neighbours", () => {
     const grey = (over: { hex: string; role: string }[]) => ({ ...planOf(), keyVisual: { palette: [{ hex: "#060607", role: "背景", name: "" }, { hex: "#8a8a8f", role: "主色", name: "" }, ...over.map((c) => ({ ...c, name: "" })), { hex: "#f4f4f2", role: "文字", name: "" }] } }) as never;
     const s = song("海邊的信", ["pop"]);

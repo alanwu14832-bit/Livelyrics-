@@ -13,6 +13,7 @@
 // re-design) arrive as `project` messages and are taken in when nothing here is unsaved. A 音樂祭看板
 // is the design overview's: picks made there are shown here, and the saves leave it out.
 
+import { currentThumb } from "@/lib/plan-hash";
 import { songColors } from "@/lib/poster/colors";
 import { activePoster } from "@/lib/poster/view";
 import { sectionComposition } from "@/lib/stage/program/model";
@@ -32,6 +33,7 @@ import * as E from "@/lib/type/edit";
 import { drawnHint } from "@/lib/type/prepare";
 import { resolveLine } from "@/lib/type/resolve";
 import { RECIPES, VOICES } from "@/lib/type/vocab";
+import type { SongHeader } from "@/lib/server/song-header";
 import type { DesignPlan, Project, TypeSystem, TypeVoiceId } from "@/lib/types";
 import { posterFacts } from "@/components/process/poster-model";
 import { canRedo, canUndo, historyFrom, historyReducer } from "./history";
@@ -40,12 +42,6 @@ import { POSTER_RECIPES, posterPlan, posterRecipe } from "./poster-lines";
 import { TypePreview } from "./TypePreview";
 
 type Load = { kind: "loading" } | { kind: "ok"; project: Project } | { kind: "error"; message: string; notFound: boolean };
-
-export interface TypeEditorHeaderInfo {
-  title: string;
-  artist: string;
-  palette: string[];
-}
 
 const SAVE_DEBOUNCE_MS = 700;
 const LEAVE_MESSAGE = "排版有尚未儲存的變更，確定要離開嗎？";
@@ -58,7 +54,7 @@ function randomId(): string {
   }
 }
 
-export function TypeEditorClient({ id, initial }: { id: string; initial: TypeEditorHeaderInfo | null }) {
+export function TypeEditorClient({ id, initial }: { id: string; initial: SongHeader | null }) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   useEffect(() => {
     let live = true;
@@ -83,7 +79,7 @@ export function TypeEditorClient({ id, initial }: { id: string; initial: TypeEdi
   }, [id]);
 
   if (load.kind === "ok" && load.project.plan) return <TypeEditor key={load.project.id} initialProject={load.project} />;
-  const heading = initial ? <ProjectHeading id={id} title={initial.title || "排版"} subtitle={initial.artist || undefined} palette={initial.palette} /> : undefined;
+  const heading = initial ? <ProjectHeading id={id} title={initial.title || "排版"} subtitle={initial.artist || undefined} palette={initial.palette} still={initial} /> : undefined;
   return (
     <div className="flex min-h-dvh flex-col bg-bg text-label">
       <AppHeader back={{ href: processHref(id), label: "設計總覽" }} width="full" heading={load.kind === "error" && load.notFound ? undefined : heading} title={load.kind === "error" && load.notFound ? NOT_FOUND_HEADER_TITLE : heading ? undefined : "排版"} />
@@ -140,6 +136,8 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
   const [editorId] = useState(randomId);
   /** the latest project known here (its plan's non-type parts follow a console's edits) */
   const [base, setBase] = useState(initialProject);
+  /** the wall as the editor opened with it: an edit here does not swap the picture beside the title */
+  const [still] = useState(() => ({ palette: songColors(initialProject.plan), thumb: currentThumb(initialProject) }));
   const [history, dispatch] = useReducer(historyReducer, initialProject.plan?.typeSystem, historyFrom);
   const system = history.edits?.present ?? null;
   const posterOn = activePoster(base.plan) != null;
@@ -451,6 +449,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
           title={base.meta.title || base.meta.fileName || "排版"}
           subtitle={<span>排版{facts ? `・${facts.style}` : system ? `・${VOICES[system.voice].label}` : ""}</span>}
           palette={songColors(plan)}
+          still={still}
           accessory={<span className="hidden shrink-0 text-[12px] leading-4 text-label-2 sm:inline" data-testid="save-status" data-status={status}>{saveLabel}</span>}
         />
       }

@@ -9,11 +9,13 @@
 import { useEffect, useState } from "react";
 import { OfflineStage } from "@/components/stage/export/OfflineStage";
 import { enqueueRender, frameSize } from "@/components/directions/style-frames";
+import { noteWallThumb } from "@/components/home/wall-thumb";
 import { keyMomentOf } from "@/lib/stage/program/model";
 import { backgroundsKey } from "@/lib/stage/media/background";
 import { withoutMotion } from "@/lib/ai-background";
 import { api } from "@/lib/api-client";
 import { planHash } from "@/lib/plan-hash";
+import { songColors } from "@/lib/poster/colors";
 import { THUMB_MAX_CHARS, type Project } from "@/lib/types";
 
 export interface KeyStill {
@@ -147,6 +149,7 @@ export async function saveThumb(project: Project, still: KeyStill): Promise<stri
     if (url.length > THUMB_MAX_CHARS) url = canvas.toDataURL("image/jpeg", 0.5);
     if (url.length > THUMB_MAX_CHARS) return null;
     await api.updateProject(project.id, { thumb: { url, plan } });
+    noteWallThumb(project.id, url, songColors(project.plan));
     return url;
   } catch (err) {
     if (savedThumbs.get(project.id) === plan) savedThumbs.delete(project.id);

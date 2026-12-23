@@ -10,7 +10,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { AssetLibrary } from "@/components/assets/AssetLibrary";
 import { MoodBoard } from "@/components/moodboard/MoodBoard";
 import { BandArt, bandHref } from "@/components/home/BandShelf";
-import { ProjectArt, validPalette } from "@/components/home/ProjectArt";
+import { ProjectArt } from "@/components/home/ProjectArt";
 import { PUSH } from "@/components/home/transitions";
 import { processHref } from "@/components/process/steps";
 import { Alert, AppHeader, Banner, Button, EmptyState, InsetGroup, ListRow, Menu, MenuItem, MenuSeparator, Sheet, Skeleton, SkeletonGroup, Spinner, Tag, TextField, cx, pageContainerClass } from "@/components/ui";
@@ -365,7 +365,7 @@ function SongCard({ project: p }: { project: ProjectSummary }) {
     <li className="min-w-0">
       <Link href={href} transitionTypes={PUSH} className="group/song block min-w-0 rounded-xl outline-offset-4">
         <span className="block rounded-xl transition-[transform,box-shadow] duration-200 ease-out group-hover/song:scale-[1.02] group-hover/song:shadow-lift group-active/song:scale-[.98] motion-reduce:group-hover/song:scale-100">
-          <ProjectArt id={p.id} palette={validPalette(p.palette)} className="aspect-[16/10] rounded-xl" />
+          <ProjectArt id={p.id} palette={p.palette} thumb={p.thumb} className="aspect-[16/10] rounded-xl" />
         </span>
         <span className="mt-3 block truncate text-[17px] leading-6 font-semibold text-label">{p.title}</span>
         <span className="flex min-w-0 items-center gap-2 text-[12px] leading-[18px] text-label-2">
@@ -730,7 +730,7 @@ function AddSongsSheet({ open, candidates, onClose, onAdd }: { open: boolean; ca
           {sorted.map((p) => (
             <ListRow
               key={p.id}
-              leading={<ProjectArt id={p.id} palette={validPalette(p.palette)} placeholderIconSize={14} className="size-8 rounded-[7px]" />}
+              leading={<ProjectArt id={p.id} palette={p.palette} thumb={p.thumb} placeholderIconSize={14} className="size-8 rounded-[7px]" />}
               title={p.title}
               subtitle={[p.artist, p.duration > 0 ? formatTimeShort(p.duration) : null].filter(Boolean).join("，") || undefined}
               accessory={picked.has(p.id) ? "check" : undefined}

@@ -41,14 +41,8 @@ import { ControllerSheet } from "./sync/ControllerSheet";
 import { useMidiCommands } from "./sync/hooks";
 import { Timeline } from "./Timeline";
 import { TopBar } from "./TopBar";
+import type { SongHeader } from "@/lib/server/song-header";
 import { useConsoleHotkeys } from "./useConsoleHotkeys";
-
-/** What the server already knows about the song, so the loading state shows its title and art. */
-export interface ConsoleIntro {
-  title: string;
-  artist: string;
-  palette: string[];
-}
 
 /** The show console's hooks into the song console. */
 export interface ShowSlots {
@@ -66,7 +60,7 @@ const HELP_PASSTHROUGH = new Set<HotkeyAction["type"]>(["blackout", "lyrics", "f
 /** narrower than the desktop console can be laid out in (live; false on the server) */
 const usePhoneWidth = () => useMediaQuery("(max-width: 899px)");
 
-export function ConsoleApp({ id, intro }: { id: string; intro?: ConsoleIntro | null }) {
+export function ConsoleApp({ id, intro }: { id: string; intro?: SongHeader | null }) {
   const controller = useConsoleController(id);
   return <SongConsole controller={controller} intro={intro} />;
 }
@@ -80,7 +74,7 @@ function ColumnState({ icon, title, description }: { icon: UiIcon | ReactNode; t
   );
 }
 
-export function SongConsole({ controller, intro, show }: { controller: ConsoleController; intro?: ConsoleIntro | null; show?: ShowSlots }) {
+export function SongConsole({ controller, intro, show }: { controller: ConsoleController; intro?: SongHeader | null; show?: ShowSlots }) {
   const id = controller.id;
   const snap = useConsoleSnapshot(controller);
   const [helpOpen, setHelpOpen] = useState(false);

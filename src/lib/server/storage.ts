@@ -45,7 +45,7 @@ import { restorePickState } from "./ai-background-pick-state";
 import { restoreBackgroundState } from "./ai-background-state";
 import { readMotionState, restoreMotionState, writeMotionState } from "./ai-motion-state";
 import { restoreReviewState } from "./visual-review-state";
-import { planHash } from "@/lib/plan-hash";
+import { currentThumb } from "@/lib/plan-hash";
 
 export { StorageError, type StorageErrorCode } from "./store/errors";
 export { dataDir, isNodeError, moveFile, withLock, writeJsonAtomic } from "./store/local-fs";
@@ -316,7 +316,8 @@ function summarize(project: Project): ProjectSummary {
     if (Object.keys(look).length) summary.look = look;
   }
   // only a still of the current plan: after a re-design the card falls back to the drawn artwork
-  if (project.thumb && project.plan && project.thumb.plan === planHash(project.plan)) summary.thumb = project.thumb.url;
+  const thumb = currentThumb(project);
+  if (thumb) summary.thumb = thumb;
   return summary;
 }
 

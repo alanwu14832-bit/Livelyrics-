@@ -17,10 +17,12 @@ import { selectOverrides, useStageValue } from "@/lib/console/hooks";
 import { untimedCount } from "@/lib/console/navigation";
 import { estimatedCount } from "@/lib/lyrics/lrc";
 import Link from "next/link";
+import { currentThumb } from "@/lib/plan-hash";
 import { songColors } from "@/lib/poster/colors";
 import { designStatusLabel } from "@/lib/research-labels";
 import { formatTime } from "@/lib/timeline";
 import { ProjectHeading } from "@/components/home/ProjectHeading";
+import type { HeadingStill } from "@/components/home/wall-thumb";
 import { useStorageMode } from "@/components/home/use-storage-mode";
 import { capsuleItems } from "./feedback";
 import { SafetyCapsule } from "./SafetyControls";
@@ -53,8 +55,8 @@ function TimeReadout({ controller, duration }: { controller: ConsoleController; 
 
 /** The thumbnail + title pair, also rendered by the loading skeleton (same view-transition names
  *  and the same geometry as the design overview and the lyrics editor headers). */
-export function TitleBlock({ id, title, subtitle, palette }: { id: string; title: string; subtitle?: ReactNode; palette: readonly string[] }) {
-  return <ProjectHeading dense id={id} title={title} subtitle={subtitle} palette={palette} />;
+export function TitleBlock({ id, title, subtitle, palette, still }: { id: string; title: string; subtitle?: ReactNode; palette: readonly string[]; still?: HeadingStill | null }) {
+  return <ProjectHeading dense id={id} title={title} subtitle={subtitle} palette={palette} still={still} />;
 }
 
 /** A red text button in the subtitle slot (the only alerts: another console, save failed). */
@@ -210,6 +212,8 @@ export function TopBar({
   const ov = useStageValue(controller.store, selectOverrides);
   const capsules = capsuleItems(ov, snap);
   const palette = songColors(project?.plan);
+  // the wall as the console opened with it: a cue or a lyric edited here does not swap the picture
+  const [still] = useState(() => (project ? { palette, thumb: currentThumb(project) } : null));
   // on air (a projection window answers): the preparation tools step back to icons so the top bar
   // is about the show — mode, transport, clock, safety, output and 黑場. On a laptop's 1280 px they always
   // do: with their labels the song's title and the override capsules lay under the transport
@@ -252,7 +256,7 @@ export function TopBar({
             }}
           />
         )}
-        <TitleBlock id={controller.id} title={project?.meta?.title || "未命名歌曲"} palette={palette} subtitle={<Subtitle controller={controller} snap={snap} />} />
+        <TitleBlock id={controller.id} title={project?.meta?.title || "未命名歌曲"} palette={palette} still={still} subtitle={<Subtitle controller={controller} snap={snap} />} />
         <StatusCapsules items={capsules} className="ml-auto shrink-0" aria-label="目前狀態" />
       </div>
 

@@ -10,6 +10,7 @@ import { AppHeader, Banner, Button, Disclosure, EmptyState, Skeleton, SkeletonGr
 import { ExportIcon, FileTextIcon, MonitorPlayIcon, PencilSimpleIcon, ProjectorScreenIcon, SparkleIcon, SwatchesIcon, TextAaIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { api, type ProcessRequest } from "@/lib/api-client";
 import { retryFrom } from "@/lib/process-runner";
+import type { SongHeader } from "@/lib/server/song-header";
 import type { Asset, DesignPlan, PipelineEvent, Project } from "@/lib/types";
 import { isAiStill, referenceCandidates } from "@/lib/ai-background";
 import { titleMaterialOf } from "@/lib/title-material";
@@ -53,13 +54,6 @@ import { CollectedVisuals } from "./CollectedVisuals";
 import { StepTimeline } from "./StepTimeline";
 import { PROCESS_STEPS, processHref, stepsFrom, type ProcessStep } from "./steps";
 import { StreamPanel } from "./StreamPanel";
-
-/** What the server page already knows, so the header (and its shared-element morph) renders at once. */
-export interface ProcessHeaderInfo {
-  title: string;
-  artist: string;
-  palette: string[];
-}
 
 type LoadState = { kind: "loading" } | { kind: "ok" } | { kind: "error"; message: string; notFound: boolean };
 
@@ -114,7 +108,7 @@ export function ProcessClient({
   steps?: ProcessStep[];
   instruction?: string;
   keepLook?: boolean;
-  initial?: ProcessHeaderInfo | null;
+  initial?: SongHeader | null;
   aiBackgroundsEnabled?: boolean;
 }) {
   const [project, setProject] = useState<Project | null>(null);
@@ -341,7 +335,7 @@ export function ProcessClient({
       title={titleOverride}
       heading={
         titleOverride == null && (project || initial) ? (
-          <ProjectHeading id={id} title={headerTitle || "載入中…"} subtitle={headerArtist || undefined} palette={headerPalette} />
+          <ProjectHeading id={id} title={headerTitle || "載入中…"} subtitle={headerArtist || undefined} palette={headerPalette} still={initial} />
         ) : undefined
       }
       actions={actions}

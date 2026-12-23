@@ -41,6 +41,7 @@ import { api } from "@/lib/api-client";
 import { normalizeLyrics, toLrc } from "@/lib/lyrics/lrc";
 import { TIMING_CHANGE_TITLE, timingChangeDetail, timingChanged } from "@/lib/lyrics/timing-change";
 import { songColors } from "@/lib/poster/colors";
+import type { SongHeader } from "@/lib/server/song-header";
 import type { AudioAnalysis, Lyrics, Project } from "@/lib/types";
 import { formatRelativeTime } from "@/components/home/relative-time";
 import { LYRICS_SOURCE_LABEL } from "@/components/process/labels";
@@ -151,14 +152,7 @@ function lrcHeaderValue(s: string): string {
   return s.replace(/[\r\n\]]+/g, " ").trim();
 }
 
-/** Server-read header info, so the thumbnail and title are in the first paint (shared elements). */
-export interface EditorHeaderInfo {
-  title: string;
-  artist: string;
-  palette: string[];
-}
-
-export function LyricsEditorClient({ id, initial = null }: { id: string; initial?: EditorHeaderInfo | null }) {
+export function LyricsEditorClient({ id, initial = null }: { id: string; initial?: SongHeader | null }) {
   const [project, setProject] = useState<Project | null>(null);
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [state, dispatch] = useReducer(editorReducer, undefined, initialEditorState);
@@ -772,7 +766,7 @@ export function LyricsEditorClient({ id, initial = null }: { id: string; initial
         <AppHeader
           back
           width="full"
-          heading={initial ? <ProjectHeading id={id} title={initial.title} subtitle={initial.artist || undefined} palette={initial.palette} /> : undefined}
+          heading={initial ? <ProjectHeading id={id} title={initial.title} subtitle={initial.artist || undefined} palette={initial.palette} still={initial} /> : undefined}
           title={initial ? undefined : <span className="text-label-2">載入中…</span>}
         />
         <SkeletonGroup label="載入歌詞" className="flex min-h-0 flex-1 flex-col gap-4 px-(--page-gutter) pt-2">
@@ -985,6 +979,7 @@ export function LyricsEditorClient({ id, initial = null }: { id: string; initial
             title={project.meta.title}
             subtitle={project.meta.artist || undefined}
             palette={songColors(project.plan)}
+            still={initial}
             accessory={dirty ? <span className="shrink-0 text-[12px] leading-4 text-label-2">尚未儲存</span> : undefined}
           />
         }
