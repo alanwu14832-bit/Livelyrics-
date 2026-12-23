@@ -4,6 +4,7 @@ import { z } from "zod";
 import { normalizeLyrics } from "@/lib/lyrics/lrc";
 import type { ProcessRequest } from "@/lib/api-client";
 import { DesignPlanSchema } from "@/lib/schema";
+import { normalizePoster } from "@/lib/poster/spec";
 import { validateProgram } from "@/lib/stage/program/validate";
 import { MAX_NAME, MAX_NOTE, MAX_TAGS, isAssetKind, sanitizeAssetName, sanitizeNote, sanitizeTags } from "@/lib/assets";
 import { OUTPUT_MAX_PX, OUTPUT_MIN_PX, SAFE_MAX, patchOutput } from "@/lib/output";
@@ -274,6 +275,8 @@ export function parsePlanPatch(raw: unknown): DesignPlan {
     const checked = validateProgram(plan.sceneProgram.source);
     if (!checked.ok) throw new HttpError(400, `專屬畫面的程式沒有通過檢查：${checked.errors.slice(0, 4).join("；")}`);
   }
+  // 音樂祭看板: the schema knows its styles; an unknown ink set, subject or glyph becomes a usable one, as in PATCH { poster }
+  if (plan.poster) plan.poster = normalizePoster(plan.poster);
   return plan;
 }
 

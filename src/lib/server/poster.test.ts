@@ -6,8 +6,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/projects/[id]/poster/route";
+import { POST as PROCESS } from "@/app/api/projects/[id]/process/route";
 import { PATCH } from "@/app/api/projects/[id]/route";
 import { planHash } from "@/lib/plan-hash";
+import { INK_SET_IDS } from "@/lib/poster/inks";
 import type { Poster } from "@/lib/poster/spec";
 import { normalizeSceneProgram } from "@/lib/stage/program/model";
 import { composeSculptureProgram } from "@/lib/stage/sculpture/compose";
@@ -21,11 +23,22 @@ import { runPipeline } from "./pipeline";
 import { createProject, getProject, listRecentLooks, updateProject } from "./storage";
 import { reviewStamp, runVisualReview, visualReviewStatus } from "./visual-review";
 
+// (real runs with a picture rendered on the CPU after each step)
+vi.setConfig({ testTimeout: 30_000 });
+
 const input = demoInput();
 const base = offlineDesign(input);
 const bare: DesignPlan = { ...base, poster: undefined };
 const worn: Poster = { on: true, style: "print", inks: "ember", subject: "tram", glyph: "歌", vary: 3 };
 const NOW = new Date();
+/** A picture Claude might write: one disc on the right, cleared under the words (cheap to render on the CPU). */
+const DISC = `vec3 scene(vec2 fc) {
+  float d = sdCircle(centered(fc) - vec2(0.35, 0.0), uParams.x * 0.6);
+  vec3 col = mix(uBg * 0.6, vec3(0.62, 0.55, 0.5), fill(d));
+  return mix(col, uBg * 0.6, wordsMask(fc / uRes, 0.05));
+}`;
+/** The designer itself, whatever a test puts in its place. */
+const real = { designSong: designer.designSong, designSceneProgram: designer.designSceneProgram };
 
 let root: string;
 beforeEach(async () => {
@@ -61,6 +74,11 @@ const projectOf = async (r: Response) => {
   const body = (await r.json()) as Project | { project: Project };
   return "project" in body ? body.project : body;
 };
+
+const patchSong = (id: string, body: unknown) => PATCH(new Request(`http://localhost/api/projects/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+const stored = async (id: string) => (await getProject(id))!;
+/** 看成品 would start on its own. */
+const auto = (p: Project, now?: number) => visualReviewStatus(p, { configured: true, now }).auto;
 
 describe("POST /api/projects/[id]/poster", () => {
   it("lays a poster over an old design, which stays as it was; saved, with a card in its inks", async () => {
@@ -116,7 +134,7 @@ describe("the pipeline", () => {
     });
     await runPipeline(song.id, { steps: ["design"], free: true }).run.finished;
     expect((await getProject(song.id))!.plan!.poster!.on).toBe(false);
-  }, 30_000);
+  });
 
   it("saves what the scene step decided, with the operator's switch as it is by then; a step that is not needed is skipped", async () => {
     vi.spyOn(designer, "isClaudeConfigured").mockReturnValue(true);
@@ -147,6 +165,119 @@ describe("the pipeline", () => {
   });
 });
 
+describe("a run that is not about the poster", () => {
+  /** Claude through the real designer, with scripted answers. */
+  const claude = (...answers: unknown[]) => {
+    vi.spyOn(designer, "isClaudeConfigured").mockReturnValue(true);
+    const t = fakeTransport(answers.map((body) => (body instanceof Error ? body : message([text(JSON.stringify(body))], "end_turn", { model: "m1" }))));
+    const deps = { transport: t, configured: true, model: "m1" };
+    vi.spyOn(designer, "designSong").mockImplementation((req, cb, d) => real.designSong(req, cb, { ...d, ...deps }));
+    vi.spyOn(designer, "designSceneProgram").mockImplementation((req, plan, cb, d, o) => real.designSceneProgram(req, plan, cb, { ...d, ...deps }, o));
+    vi.spyOn(designer, "researchSong").mockResolvedValue({ brief: "# 研究", sources: [], engine: "claude", model: "m1", createdAt: NOW.toISOString() });
+    return t;
+  };
+  const scene = { title: "一片海", concept: "海。", rationale: "", sculpture: null, source: DISC, keyMoment: null, sections: base.sections.map((s) => ({ sectionId: s.id, mode: 0, params: [0.5, 0.5, 0.5, 0.5], zone: { x: 0.05, y: 0.2, w: 0.4, h: 0.6 }, relation: "plain", note: "" })) };
+  const lighthouse = { sculpture: JSON.stringify({ name: "燈塔", materials: { wall: { color: "ink", kind: "matte", tone: 0.9 } }, parts: [{ shape: "cylinder", mat: "wall", r: 0.5, h: 2.2 }] }), concept: "燈塔。", poster: { style: "labels", inks: "taxi", glyph: "燈" } };
+  const messages = async (id: string, body: Parameters<typeof runPipeline>[1]) => {
+    const out: string[] = [];
+    const run = runPipeline(id, body);
+    run.subscribe((e) => {
+      if (e.type === "log") out.push(e.message);
+      if (e.type === "step" && e.message) out.push(`${e.step} ${e.status} ${e.message}`);
+    });
+    await run.run.finished;
+    return out;
+  };
+
+  it("「重新產生畫面」 under 電影感的設定 draws the design's own picture: the same request as without a poster, which stays as it is", async () => {
+    const withPoster = await makeSong({ ...bare, poster: { ...worn, subject: "none" } });
+    const without = await makeSong(bare);
+    const t = claude(...Array.from({ length: 12 }, () => scene));
+    for (const instruction of ["更安靜、留白更多", "不要立體主角，主角用畫的"]) {
+      const at = t.calls.length;
+      await messages(withPoster.id, { steps: ["scene"], scene: "cinema", instruction });
+      const mine = t.calls.slice(at);
+      await messages(without.id, { steps: ["scene"], instruction });
+      const theirs = t.calls.slice(at + mine.length);
+      expect(mine.length, instruction).toBe(theirs.length);
+      // (the song's id seeds the examples in the prompt: the rules and the answer's shape are the GLSL picture's)
+      expect(mine[0].system, instruction).toEqual(theirs[0].system);
+      expect(mine[0].output_config, instruction).toEqual(theirs[0].output_config);
+    }
+    const after = await stored(withPoster.id);
+    expect(after.plan!.poster).toEqual({ ...worn, subject: "none" });
+    expect(after.plan!.sceneProgram).toMatchObject({ engine: "claude", title: "一片海", source: DISC });
+    // it is not on the wall: nobody pays for a look at the poster, nor at the picture when 電影感 is pressed
+    expect(auto(after)).toBe(false);
+    expect(auto(await projectOf(await patchSong(withPoster.id, { poster: { ...worn, on: false } })))).toBe(false);
+    // while without a poster the picture is looked at once, as ever
+    expect(auto(await stored(without.id))).toBe(true);
+  });
+
+  it("…and without Claude another drawing of the composer's, not another arrangement of the sheets", async () => {
+    const song = await makeSong({ ...bare, poster: worn });
+    await messages(song.id, { steps: ["scene"], scene: "cinema", free: true });
+    const after = (await stored(song.id)).plan!;
+    expect(after.poster).toEqual(worn);
+    expect(after.sceneProgram!.recipe).not.toBe(base.sceneProgram!.recipe);
+  });
+
+  it("two redraws in a row are two runs: a poster run is not answered with the 電影感 one, nor the other way", async () => {
+    const song = await makeSong({ ...bare, poster: worn });
+    const a = runPipeline(song.id, { steps: ["scene"], scene: "cinema", free: true });
+    await a.run.finished;
+    expect(runPipeline(song.id, { steps: ["scene"], scene: "cinema", free: true }).run.runId).toBe(a.run.runId);
+    const b = runPipeline(song.id, { steps: ["scene"], free: true });
+    expect(b.run.runId).not.toBe(a.run.runId);
+    await b.run.finished;
+    const c = runPipeline(song.id, { steps: ["scene"], free: true, keepLook: true });
+    expect(c.run.runId).not.toBe(b.run.runId);
+    await c.run.finished;
+  });
+
+  it("a page that joins a run is told whether it is its own: the look and the 電影感 redraw count", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.spyOn(designer, "designSceneProgram").mockImplementation(async (_req, plan) => gate.then(() => ({ program: plan.sceneProgram!, engine: "offline" as const })));
+    const song = await makeSong({ ...bare, poster: worn });
+    const first = runPipeline(song.id, { steps: ["scene"], scene: "cinema" });
+    const join = async (body: unknown) => {
+      const r = await PROCESS(new Request(`http://localhost/api/projects/${song.id}/process`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ id: song.id }) });
+      const reader = r.body!.getReader();
+      let seen = "";
+      while (!seen.includes("sameRequest")) seen += new TextDecoder().decode((await reader.read()).value);
+      await reader.cancel();
+      return /"sameRequest":(true|false)/.exec(seen)?.[1];
+    };
+    try {
+      expect(await join({ steps: ["scene"], scene: "cinema" })).toBe("true");
+      expect(await join({ steps: ["scene"] })).toBe("false");
+      expect(await join({ steps: ["scene"], scene: "cinema", keepLook: true })).toBe("false");
+    } finally {
+      release();
+      await first.run.finished;
+    }
+  });
+
+  it("「重新研究並設計」 keeps the poster with the world: no model is bought for it, and no other one is announced", async () => {
+    const hand: Poster = { ...worn, subject: "umbrella" };
+    for (const keepLook of [false]) {
+      const song = await makeSong({ ...bare, poster: hand });
+      const t = claude(JSON.parse(JSON.stringify({ ...bare, sceneProgram: undefined, poster: { style: "wave", inks: "sky", subject: "own", glyph: "", reason: "" } })), lighthouse);
+      const log = await messages(song.id, keepLook ? { steps: ["design", "scene"], keepLook } : { steps: ["research", "design", "scene"] });
+      expect(t.calls, String(keepLook)).toHaveLength(1);
+      expect((await stored(song.id)).plan!.poster, String(keepLook)).toEqual(hand);
+      expect(log.join("\n"), String(keepLook)).toContain("scene skipped 保留目前的看板「網點海報」與它的主角");
+      expect(log.join("\n"), String(keepLook)).not.toContain("波浪字");
+    }
+    // without Claude too: the fresh design's own poster is thrown away with it, so the log does not name it
+    const free = await makeSong({ ...bare, poster: hand });
+    const log = await messages(free.id, { steps: ["research", "design", "scene"], free: true });
+    expect((await stored(free.id)).plan!.poster).toEqual(hand);
+    expect(log.filter((l) => l.includes("音樂祭看板：") && !l.includes("「網點海報」配「橘火」"))).toEqual([]);
+  });
+});
+
 describe("an adopted direction", () => {
   it("brings its poster; one from before there were posters gets its own; the song's switch decides whether it shows", async () => {
     const song = await makeSong({ ...bare, poster: { ...worn, on: false } });
@@ -163,32 +294,94 @@ describe("an adopted direction", () => {
   });
 });
 
-describe("PATCH { poster }", () => {
-  const patch = (id: string, body: unknown) => PATCH(new Request(`http://localhost/api/projects/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+describe("PATCH { poster } and { plan }", () => {
   it("changes the poster alone: what another window saved in the plan meanwhile stays", async () => {
     const song = await makeSong({ ...bare, poster: worn });
     // the console renamed a section after the design overview had loaded the song
     await updateProject(song.id, (p) => {
       p.plan = { ...p.plan!, sections: p.plan!.sections.map((s, i) => (i ? s : { ...s, label: "開場" })) };
     });
-    const r = await patch(song.id, { poster: { ...worn, inks: "teal" } });
+    const r = await patchSong(song.id, { poster: { ...worn, inks: "teal" } });
     expect(r.status).toBe(200);
-    const saved = (await getProject(song.id))!;
+    const saved = await stored(song.id);
     expect(saved.plan!.poster).toEqual({ ...worn, inks: "teal" });
     expect(saved.plan!.sections[0].label).toBe("開場");
   });
+
   it("refuses what is no poster, and a song without a design", async () => {
     const song = await makeSong();
-    for (const poster of [null, "print", { style: "disco" }]) expect((await patch(song.id, { poster })).status).toBe(400);
-    expect((await patch((await makeSong(null)).id, { poster: worn })).status).toBe(409);
+    for (const poster of [null, "print", { style: "disco" }]) expect((await patchSong(song.id, { poster })).status).toBe(400);
+    expect((await patchSong((await makeSong(null)).id, { poster: worn })).status).toBe(409);
+  });
+
+  it("a plan without the key keeps the stored poster: the console never writes its old copy back", async () => {
+    const song = await makeSong({ ...bare, poster: worn });
+    const { poster, ...console_ } = song.plan!;
+    expect(poster).toEqual(worn);
+    await patchSong(song.id, { poster: { ...worn, inks: "moss" } });
+    const labelled = { ...console_, sections: console_.sections.map((s, i) => (i ? s : { ...s, label: "開場" })) };
+    const saved = (await projectOf(await patchSong(song.id, { plan: labelled }))).plan!;
+    expect(saved.poster).toEqual({ ...worn, inks: "moss" });
+    expect(saved.sections[0].label).toBe("開場");
+    // a plan that has one lays it on; one that says there is none takes it away; an old song stays without
+    expect((await projectOf(await patchSong(song.id, { plan: { ...labelled, poster: worn } }))).plan!.poster).toEqual(worn);
+    expect((await projectOf(await patchSong(song.id, { plan: { ...labelled, poster: null } }))).plan!.poster ?? null).toBeNull();
+    expect("poster" in (await projectOf(await patchSong((await makeSong()).id, { plan: labelled }))).plan!).toBe(false);
+  });
+
+  it("the poster in a plan is cleaned like one on its own: no unknown ink set, nothing unbounded", async () => {
+    const song = await makeSong({ ...bare, poster: worn });
+    for (const inks of ["constructor", "__proto__", "toString", "nope", "x".repeat(2_000_000)]) {
+      const r = await patchSong(song.id, { plan: { ...bare, poster: { ...worn, inks, subject: inks, glyph: inks, vary: 1e9 + 7 } } });
+      expect(r.status, inks.slice(0, 12)).toBe(200);
+      const saved = (await projectOf(r)).plan!.poster!;
+      const alone = (await projectOf(await patchSong(song.id, { poster: { ...worn, inks, subject: inks, glyph: inks, vary: 1e9 + 7 } }))).plan!.poster!;
+      expect(saved, inks.slice(0, 12)).toEqual(alone);
+      expect(INK_SET_IDS).toContain(saved.inks);
+      expect(JSON.stringify(saved).length).toBeLessThan(120);
+    }
+    expect((await listRecentLooks())[0]).toMatchObject({ inks: "ember" });
+    expect((await patchSong(song.id, { plan: { ...bare, poster: { ...worn, style: "disco" } } })).status).toBe(400);
+  });
+
+  it("a pick during a run is refused, in the design step and in the scene step; the rest of a PATCH is not", async () => {
+    vi.spyOn(designer, "isClaudeConfigured").mockReturnValue(true);
+    const song = await makeSong({ ...bare, poster: worn });
+    const answers: string[] = [];
+    const press = async (step: string) => {
+      const r = await patchSong(song.id, { poster: { ...worn, on: false, inks: "cobalt" } });
+      answers.push(`${step} ${r.status} ${((await r.json()) as { error?: string }).error}`);
+      expect((await patchSong(song.id, { meta: { title: "新歌名" } })).status).toBe(200);
+    };
+    vi.spyOn(designer, "designSong").mockImplementation(async () => {
+      await press("design");
+      return { ...bare, poster: { ...worn, on: false } };
+    });
+    vi.spyOn(designer, "designSceneProgram").mockImplementation(async (_req, plan) => {
+      await press("scene");
+      return { program: plan.sceneProgram!, engine: "claude", model: "m1", poster: { ...worn, subject: "own" } };
+    });
+    await runPipeline(song.id, { steps: ["design", "scene"] }).run.finished;
+    expect(answers).toEqual(["design", "scene"].map((s) => `${s} 409 這首歌正在處理中，完成後再換看板。`));
+    // (nor does a run turn the poster on or off)
+    expect((await stored(song.id)).plan!.poster).toEqual({ ...worn, subject: "own" });
+    expect((await patchSong(song.id, { poster: { ...worn, inks: "cobalt" } })).status).toBe(200);
+  });
+
+  it("a step that ends writes only what it changed over the poster of that moment", async () => {
+    vi.spyOn(designer, "isClaudeConfigured").mockReturnValue(true);
+    const song = await makeSong({ ...bare, poster: worn });
+    // a whole plan saved from another device while Claude builds the model
+    vi.spyOn(designer, "designSceneProgram").mockImplementation(async (_req, plan) => {
+      expect((await patchSong(song.id, { plan: { ...bare, poster: { ...worn, on: false, style: "collage", inks: "cobalt", glyph: "夜" } } })).status).toBe(200);
+      return { program: plan.sceneProgram!, engine: "claude", model: "m1", poster: { ...worn, inks: "taxi", subject: "own" } };
+    });
+    await runPipeline(song.id, { steps: ["scene"] }).run.finished;
+    expect((await stored(song.id)).plan!.poster).toEqual({ on: false, style: "collage", inks: "taxi", subject: "own", glyph: "夜", vary: 3 });
   });
 });
 
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(120, 7)]).toString("base64");
-const patchSong = (id: string, body: unknown) => PATCH(new Request(`http://localhost/api/projects/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
-const stored = async (id: string) => (await getProject(id))!;
-const auto = (p: Project, now?: number) => visualReviewStatus(p, { configured: true, now }).auto;
-
 /** Claude's design step on a stored song, through the pipeline: it answers `plan` and says so in the log. */
 async function claudeDesigns(id: string, plan: DesignPlan, body: Parameters<typeof runPipeline>[1] = { steps: ["design"] }): Promise<Project> {
   vi.spyOn(designer, "isClaudeConfigured").mockReturnValue(true);
@@ -209,7 +402,7 @@ async function claudePaints(id: string, program: SceneProgram, poster?: Poster, 
   return stored(id);
 }
 /** A picture Claude wrote a moment ago (電影感). */
-const written = (over: Partial<SceneProgram> = {}): SceneProgram => ({ ...base.sceneProgram!, engine: "claude", model: "m1", title: "Claude 的畫面", createdAt: NOW.toISOString(), ...over });
+const written = (over: Partial<SceneProgram> = {}): SceneProgram => ({ ...base.sceneProgram!, source: DISC, engine: "claude", model: "m1", title: "Claude 的畫面", createdAt: NOW.toISOString(), ...over });
 /** What a pick in 立體主角 or 雕塑畫面 lays on the plan (SculpturePanel.tsx, piece-model.ts). */
 const picked = (now: SceneProgram, over: Partial<SceneProgram>): SceneProgram => ({ ...composeSculptureProgram({ model: "umbrella", sections: base.sections, seed: 7 })!, replaced: { ...now, replaced: undefined }, ...over });
 
