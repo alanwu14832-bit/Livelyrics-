@@ -11,9 +11,9 @@ import { lineIndexAt, sectionIndexAt } from "../timeline";
 import { BOTTOM_BAND } from "../type/frame";
 import type { DesignPlan, LyricSafeArea } from "../types";
 import { sculptureMesh } from "../stage/sculpture/mesh";
-import { apart, contrast, printsOn, type Pair } from "./inks";
+import { apart, contrast, inksFor, printsOn, type Pair } from "./inks";
 import type { PosterStyle } from "./spec";
-import { lineShown, posterLookAt, sheetLine, type PosterLook } from "./state";
+import { lineShown, plateAt, posterLookAt, sheetLine, type BeatGrid, type PosterLook } from "./state";
 import type { PosterView } from "./view";
 
 /** Pictures a second of the printed things. */
@@ -85,34 +85,41 @@ export interface PosterDraw {
   glyph: string;
   /** which crop of the giant character */
   crop: number;
+  /** nothing sung: which plate of the section's picture this is (state.ts plateAt; 0 = its first, and wherever the wall has words) */
+  plate: number;
   master: number;
 }
 
 const lum = (c: RGB) => 0.2126 * c[0] ** 2.2 + 0.7152 * c[1] ** 2.2 + 0.0722 * c[2] ** 2.2;
 
 const posed = new WeakMap<object, Map<string, Sculpture>>();
-const plain = new WeakMap<Sculpture["parts"], Sculpture["parts"]>();
-/** What of a model is printed: the people behind a tram's windows come out as the icon of a user account. */
-function partsOf(s: Sculpture): Sculpture["parts"] {
-  let out = plain.get(s.parts);
+const plain = [new WeakMap<Sculpture["parts"], Sculpture["parts"]>(), new WeakMap<Sculpture["parts"], Sculpture["parts"]>()];
+/**
+ * What of a model is printed: the people behind a tram's windows come out as the icon of a user account. Beside
+ * words its accompaniment is left out as well (`alone` false): the rails and the wire a tram runs on are not part
+ * of what is framed, and ran on across the words' half of the wall.
+ */
+function partsOf(s: Sculpture, alone: boolean): Sculpture["parts"] {
+  const cache = plain[alone ? 1 : 0];
+  let out = cache.get(s.parts);
   if (!out) {
-    const kept = s.parts.filter((p) => p.mat !== "person");
-    plain.set(s.parts, (out = kept.length && kept.length < s.parts.length ? kept : s.parts));
+    const kept = s.parts.filter((p) => p.mat !== "person" && (alone || !p.aside));
+    cache.set(s.parts, (out = kept.length && kept.length < s.parts.length ? kept : alone ? s.parts : partsOf(s, true)));
   }
   return out;
 }
 
-/** The model as it is printed: no floor, turned for this sheet, `scale` times its room (the wall crops it). */
-export function printedModel(s: Sculpture, turn: number, scale: number): Sculpture {
+/** The model as it is printed: no floor, turned for this sheet, `scale` times its room (the wall crops it). `alone`: it has the wall to itself. */
+export function printedModel(s: Sculpture, turn: number, scale: number, alone = true): Sculpture {
   let held = posed.get(s);
   if (!held) posed.set(s, (held = new Map()));
-  const key = `${turn}|${scale}`;
+  const key = `${turn}|${scale}|${alone ? 1 : 0}`;
   let out = held.get(key);
   if (!out) {
     if (held.size > 64) held.clear();
     const yaw = (mixUnit(`yaw|${turn}`) - 0.5) * 64;
     const lift = (mixUnit(`lift|${turn}`) - 0.5) * 16;
-    out = { ...s, parts: partsOf(s), floor: "none", size: s.size * scale, camera: { ...s.camera, yaw: s.camera.yaw + yaw, pitch: s.camera.pitch + lift, bleed: Math.max(1.3, s.camera.bleed) } };
+    out = { ...s, parts: partsOf(s, alone), floor: "none", size: s.size * scale, camera: { ...s.camera, yaw: s.camera.yaw + yaw, pitch: s.camera.pitch + lift, bleed: Math.max(1.3, s.camera.bleed) } };
     held.set(key, out);
   }
   return out;
@@ -174,6 +181,18 @@ export function fieldColor(p: Pair): string {
 
 const OPEN: Record<PosterLook["state"], number> = { calm: 0.5, rise: 0.62, loud: 0.85, flip: 0.85 };
 
+/** The crops of the giant character in the order the plates take them: a wide one, then a near one. */
+const CROPS = [0, 3, 1, 4, 2, 5];
+/** How far a model alone may fill the wall (frame.ts `fill`): whole, and on every second plate from nearer. */
+const FILL = { whole: [1.12, 1.26], near: [1.38, 1.54], lamps: [0.94, 0.94] } as const;
+
+const PARTNER: Record<PosterLook["state"], PosterLook["state"]> = { calm: "rise", rise: "calm", loud: "flip", flip: "loud" };
+/** The other inks a section's picture is printed in: those of the state beside its own, where the picture's dark ink is seen on that ground. */
+function otherInks(view: PosterView, look: PosterLook): Pair | null {
+  const pair = inksFor(view.poster.style, view.poster.inks)[PARTNER[look.state]];
+  return pair && (look.style === "matrix" || printsOn(pair)) ? pair : null;
+}
+
 export interface PosterFrameInput {
   view: PosterView;
   plan: DesignPlan;
@@ -196,6 +215,8 @@ export interface PosterFrameInput {
   clock?: number;
   beat: number;
   beatIndex: number;
+  /** the song's own beat grid at this moment, where its clock runs (null = none: the stage's own count, or a song without one) */
+  grid?: BeatGrid | null;
   master: number;
   /** the song's title card is what is on the wall */
   title?: boolean;
@@ -209,7 +230,13 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const look = carded ? view.title : at.look;
   if (!look) return null;
   const color = f.color ?? parseHex;
-  const p = look.pair;
+  const alone = look.layout === "none";
+  // nothing sung: the wall goes through the section's plates, cut on the bar (state.ts plateAt). Two of a kind, then
+  // two in the sheet's other inks; the second of each pair is the same thing from nearer. (Without the song's own
+  // grid the wall keeps to one plate, and its picture turns with the stage's own count of beats.)
+  const plate = alone && !carded && at.alone && f.grid ? plateAt(f.grid, at.alone, look.state === "loud" || look.state === "flip") : null;
+  const n = plate ?? 0;
+  const p = ((n >> 1) % 2 === 1 ? otherInks(view, look) : null) ?? look.pair;
   const words = carded || at.line != null;
   const ground = color(p.ground);
   const ink = color(p.ink);
@@ -232,17 +259,17 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     }
   }
 
-  const alone = look.layout === "none";
   // a sheet that gave the wall, or the towering character, to its words prints nothing else, with them or after them
   const pictured = alone || (look.side !== 0 && look.layout !== "giant");
   const hasPicture = !!view.subject || view.poster.subject === "still";
   // (behind one character as tall as the wall only a cut of the whole ground reads: a disc shows through its strokes)
   const shapeKind = !pictured || (!hasPicture && look.shape === 1) ? 0 : look.shape;
-  const seed = look.seed;
+  // (every plate is another print: its torn edges, its boards, which of three stands on which ground)
+  const seed = look.seed + n * 131;
   const step = Math.floor((f.clock ?? t) * PRINT_FPS) / PRINT_FPS;
   // alone it takes a new angle every second bar, and three of a slender one share the wall
   // (a board of lamps shows the song's character as well as its picture: in turn, section by section)
-  const letter = look.style === "matrix" && alone && !!view.glyph && seed % 2 === 1;
+  const letter = look.style === "matrix" && alone && !!view.glyph && (look.seed + n) % 2 === 1;
   const model = pictured && !letter ? view.subject : null;
   const signs = look.style === "showtime" && alone;
   const aspect = view.aspect > 0 ? view.aspect : 16 / 9;
@@ -264,7 +291,7 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const scale = !alone ? 1.24 : copies > 1 ? 1.16 : 1.3;
   // cropped by the wall, but never past knowing what it is. (A board of lamps has few of them: there the whole
   // outline is what is recognized)
-  const fill: PosterDraw["fill"] = !alone || copies > 1 || (signs && aspect >= 0.8) ? null : look.style === "matrix" ? [0.94, 0.94] : [1.12, 1.26];
+  const fill: PosterDraw["fill"] = !alone || copies > 1 || (signs && aspect >= 0.8) ? null : look.style === "matrix" ? [...FILL.lamps] : n % 2 === 1 ? [...FILL.near] : [...FILL.whole];
   const zone = signs && aspect >= 0.8 ? ([sign, 0.1, sign + 0.55, 0.9] as Room) : copies > 1 ? ([-0.05, 0.4, -0.01, 0.6] as Room) : posterRoom(look.side, aspect, view.split).words;
   return {
     style: look.style,
@@ -298,14 +325,16 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     time: step,
     beat: f.beat,
     beatIndex: f.beatIndex,
-    subject: model ? printedModel(model, look.turn + (alone ? Math.floor(f.beatIndex / 8) : 0), scale) : null,
+    subject: model ? printedModel(model, look.turn + (alone ? (plate ?? Math.floor(f.beatIndex / 8)) : 0), scale, alone) : null,
     still: pictured && !letter && view.poster.subject === "still",
     open: alone ? 1 : OPEN[look.state],
     songProgress: view.duration > 0 ? Math.min(1, Math.max(0, t / view.duration)) : 0,
-    // (the character stands alone, or on the board beside the picture; never as the leftover of a sheet of words)
-    glyph: alone ? view.glyph : "",
-    // (every second bar: a whole wall of black and white must not change more often)
-    crop: hash32(`crop|${seed}|${Math.floor(f.beatIndex / 8)}`) % 6,
+    // (the character stands alone, or on the board beside the picture; never as the leftover of a sheet of words.
+    // Plate after plate the title's other characters take its place, each for two)
+    glyph: !alone ? "" : plate != null && view.glyphs?.length ? view.glyphs[(n >> 1) % view.glyphs.length] : view.glyph,
+    // (with the plate; where there are none, every second bar: a whole wall of black and white must not change more often)
+    crop: plate != null ? CROPS[(CROPS.indexOf(hash32(`crop|${look.seed}|0`) % 6) + n) % 6] : hash32(`crop|${look.seed}|${Math.floor(f.beatIndex / 8)}`) % 6,
+    plate: n,
     master: f.master,
   };
 }

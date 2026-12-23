@@ -23,6 +23,19 @@ export function mayTower(c: string, text = c): boolean {
 }
 
 /**
+ * The characters that stand as tall as the wall in turn while nothing is sung: the song's own (`first`), then the
+ * others of its title that may, in the title's order and round to its beginning — the wall spells the title, a
+ * character every few bars. Four at most.
+ */
+export function towerGlyphs(title: string, first: string): string[] {
+  if (!first) return [];
+  const may = [...new Set([...title].filter((c) => mayTower(c, title)))];
+  const at = may.indexOf(first);
+  const rest = at < 0 ? may : [...may.slice(at + 1), ...may.slice(0, at)];
+  return [first, ...rest].slice(0, 4);
+}
+
+/**
  * The title's own: its first character that is a picture, else its first that is not a function word;
  * without Chinese its first letter as a capital. "" when nothing in it may tower.
  */

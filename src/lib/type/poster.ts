@@ -5,13 +5,13 @@
 // warp the type pass applies (`posterEdges`): a line is painted once and still moves every frame. Pure and
 // deterministic.
 
-import { contrast, type Pair } from "../poster/inks";
+import { contrast, luminance, type Pair } from "../poster/inks";
 import type { Poster } from "../poster/spec";
 import type { PosterLook } from "../poster/state";
 import { tokenizeLyric } from "../stage/lyrics/tokenize";
 import type { FontId } from "../types";
 import { makeFrame, type Frame } from "./frame";
-import { EMPTY_BOX, glyphBox, unionBox, type Box, type Composition, type FontRole, type GlyphBox, type Piece } from "./model";
+import { EMPTY_BOX, glyphBox, unionBox, type Box, type Composition, type FontRole, type GlyphBox, type Piece, type PlateId } from "./model";
 import { breakCost, itemsOf, rowW, type Item } from "./poster-items";
 import { boardPitch, fieldOf, layBoards, layColumns, layFill, layGiant, layHero, layLabels, layLamps, layRagged, layStrip, turned, type Laid, type PosterInput, type PosterRows } from "./poster-layouts";
 import { hash32, mixUnit } from "./rng";
@@ -29,6 +29,13 @@ export interface PosterMark {
   colors: { ground: string; ink: string; accent: string; spot: string };
   /** rows the type pass uncovers and moves; null = the words stand as they are painted */
   rows: PosterRows | null;
+  /**
+   * The sheet's parts (its rows, or its labels, boards, columns: the pieces of one `group`) that come up one after
+   * the other, with the voice: when the first word of each is sung (s since the sheet came up). `timed`: the words
+   * have times of their own, else they are reckoned from the line's length. `mixed`: some parts are lighter than the
+   * sheet's ground and some darker (`sheetTimes`). null = all of the sheet at once.
+   */
+  arrive: { sung: number[]; timed: boolean; mixed: boolean } | null;
   /** how the rows' edges move */
   move: "beat" | "wave" | "still";
   /** the board's pitch (px): the words are shown by its lamps; 0 = printed */
@@ -183,7 +190,7 @@ export function composePosterLine(inp: PosterInput): Composition {
   const cut = partCut(inp, items);
   if (!cut) return composeSheet(inp, f, items, "");
   // (the second sheet is another arrangement on the same ground)
-  const then = composeSheet({ ...inp, look: { ...look, seed: look.seed + 3 } }, f, items.slice(cut.k), "#2");
+  const then = composeSheet({ ...inp, look: { ...look, seed: look.seed + 3 } }, f, items.slice(cut.k), "#2", cut.at);
   const first = composeSheet(inp, f, items.slice(0, cut.k), "#1");
   return { ...first, poster: { ...first.poster!, then: { at: cut.at, comp: then } } };
 }
@@ -232,7 +239,28 @@ function moved(pieces: readonly Piece[], f: Frame, c: { x: number; y: number }, 
   });
 }
 
-function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string): Composition {
+/** Whether what a sheet prints changes its wall both ways: some of it lighter than the ground, some of it darker. */
+function bothWays(pieces: readonly Piece[], colors: PosterMark["colors"]): boolean {
+  const ground = luminance(colors.ground);
+  const of = (plate: PlateId) => (plate === "ink" ? colors.ink : plate === "accent" ? colors.accent : colors.spot);
+  let up = false;
+  let down = false;
+  const see = (plate: PlateId) => {
+    // (a tenth of the wall's whole range is the least the flash rules count; a little under it, to be sure)
+    const d = luminance(of(plate)) - ground;
+    if (d >= 0.08) up = true;
+    else if (d <= -0.08) down = true;
+  };
+  for (const p of pieces) {
+    // (what is cut out shows the ground: no change at all)
+    if (p.role === "translation" || p.knockout) continue;
+    if (p.rect) see(p.plate);
+    for (const plate of new Set(p.glyphs.map((g) => g.plate))) see(plate);
+  }
+  return up && down;
+}
+
+function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string, from = 0): Composition {
   const { look, hint, system } = inp;
   const style = look.style;
   const field = fieldOf(f, look);
@@ -273,6 +301,9 @@ function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string): 
     };
     rows = rows && !rot ? { ...rows, edges: rows.edges.map((e) => to(e, "y")), x0: to(rows.x0, "x"), x1: to(rows.x1, "x") } : null;
   }
+  // the parts that come with the voice: the rows the type pass uncovers (it moves five at most), else groups of pieces
+  const sung = laid.sung && laid.sung.length >= 2 && laid.sung.every(Number.isFinite) && inp.lineId !== TITLE_CARD_LINE_ID ? laid.sung : null;
+  const parted = !!sung && (laid.rows ? !!rows && rows.edges.length - 1 === sung.length && sung.length <= 5 : true);
   // the marker has one thin weight: on a wall it needs a broader pen
   if (style === "collage") for (const p of pieces) for (const g of p.glyphs) if (g.font === "cjk") g.bold = 0.045;
   const readBounds = boxOf(pieces, (p) => p.readable);
@@ -283,6 +314,7 @@ function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string): 
     look,
     colors: colorsOf(look.pair),
     rows,
+    arrive: parted ? { sung: sung!.map((t) => Math.max(0, t - from)), timed: inp.lt.wordStarts.size > 0, mixed: bothWays(pieces, colorsOf(look.pair)) } : null,
     move: !rows ? "still" : style === "wave" ? "wave" : look.beat > 0.02 && (rows.up > 1.02 || rows.down < 0.98) ? "beat" : "still",
     dots: style === "matrix" && !laid.printed ? boardPitch(f.W, f.H) : 0,
     small: pieces.some((q) => q.role === "translation") ? boxOf(pieces, (q) => q.role === "translation") : null,
@@ -397,14 +429,23 @@ export interface PosterWarp {
 const UNCOVER = 0.12;
 const UNCOVER_STEP = 0.04;
 
+/** A part of a sheet comes up on the beat before its first word where that beat is this near (s), else this long before the word… */
+const ARRIVE_BEAT = 0.35;
+const ARRIVE_EARLY = 0.2;
+/** …and where the words' times are only reckoned from the line's length, at this share of the reckoned time, on the beat before it: early rather than late. */
+const ARRIVE_RECKONED = 0.6;
 /**
- * Where the rows' edges are at a moment. A line enters by being uncovered, row after row, behind a hard
- * edge: every spot of the wall changes once (letters that grew into place passed over it several times,
- * which the LED flash limiter rightly took for flicker). In a chorus every bar gives one row more of
- * the wall and the others less (as far as letters keep their shape; the block never moves); the wave
- * style lets its inner edges run. The clock is the line's and the song's: a frame is the same live and
- * in the export.
+ * How near two changes of a sheet may be (s). The LED flash rules count how often a part of the wall goes from dark
+ * to light or back, and three in a second is all they allow; a cut to a new sheet may be two of them. Parts that are
+ * all lighter than the ground, or all darker, are one change between them however many come (changes one way count
+ * once until one goes the other way). Where some are lighter and some darker each is a change like a cut: those keep
+ * a second clear of the cut and of each other.
  */
+const ARRIVE_GAP = { same: 0.3, mixed: 1.05 } as const;
+/** Every part is up this long before its sheet goes (s): there to be read, and the cut is the only change of its second. */
+const ARRIVE_CLEAR = 1.05;
+
+/** The clock of a sheet on the wall. */
 export interface SheetClock {
   /** seconds since the sheet came up */
   since: number;
@@ -414,8 +455,76 @@ export interface SheetClock {
   left?: number;
   /** the song's beat grid at this moment: the beat now, and when any beat falls (s); null without one */
   grid?: { index: number; start(index: number): number } | null;
+  /** the song brings this sheet's line by itself: its parts come with the voice (a line cued by hand, and one of a song that stands still, comes at once) */
+  voice?: boolean;
+  /** a still picture of the sheet: all of it is up */
+  whole?: boolean;
+  /** this many of its parts are up for good, whatever the clock says now (a live stage: the operator moved the sheet's end) */
+  up?: number;
 }
 
+/**
+ * When each part of a sheet is up, in seconds since the sheet came up: with the voice, so a line is read as it is
+ * sung and the wall has something happening on it between two cuts. The first part comes with the sheet. Each later
+ * one comes on the beat before its first word; one that would come too near the change before it comes with that
+ * one (early, never late), and all of them in time to be read before the sheet goes. null = all at once.
+ */
+export function sheetTimes(m: PosterMark, c: SheetClock): number[] | null {
+  const a = m.arrive;
+  if (!a || !c.voice || c.whole || Number.isNaN(c.since)) return null;
+  const gap = a.mixed ? ARRIVE_GAP.mixed : ARRIVE_GAP.same;
+  // (the sheet's whole time on the wall, where it is known)
+  const last = c.since + (c.left ?? Infinity) - ARRIVE_CLEAR;
+  if (!(last >= gap)) return null;
+  const t0 = c.t - c.since;
+  const grid = c.grid ?? null;
+  /** the last beat at or before `x` (s since the sheet came up) */
+  const beatBefore = (x: number): number | null => {
+    if (!grid) return null;
+    const at = t0 + x + 1e-6;
+    let k = grid.index;
+    // (beats of a real song lie more than a tenth of a second apart: the walk ends)
+    for (let guard = 0; guard < 4096 && grid.start(k + 1) <= at; guard++) k++;
+    for (let guard = 0; guard < 4096 && grid.start(k) > at; guard++) k--;
+    return grid.start(k) - t0;
+  };
+  const out: number[] = [0];
+  let event = 0;
+  for (let i = 1; i < a.sung.length; i++) {
+    const s = a.sung[i];
+    let own: number;
+    if (a.timed) {
+      const b = beatBefore(s);
+      own = b != null && s - b <= ARRIVE_BEAT ? b : s - ARRIVE_EARLY;
+    } else {
+      const e = s * ARRIVE_RECKONED;
+      own = beatBefore(e) ?? e;
+    }
+    const x = Math.min(Math.max(own, event), last);
+    if (x - event >= gap) event = x;
+    out.push(event);
+  }
+  return event > 0 ? out : null;
+}
+
+/** How many of a sheet's parts are up at this moment (all of them where they come at once). */
+export function partsUp(m: PosterMark, c: SheetClock): number {
+  const n = m.arrive?.sung.length ?? 0;
+  const times = sheetTimes(m, c);
+  if (!times) return n;
+  let up = 0;
+  while (up < n && times[up] <= c.since) up++;
+  return Math.max(up, Math.min(n, c.up ?? 0));
+}
+
+/**
+ * Where the rows' edges are at a moment. A line enters by being uncovered, row after row, behind a hard
+ * edge: every spot of the wall changes once (letters that grew into place passed over it several times,
+ * which the LED flash limiter rightly took for flicker). In a chorus every bar gives one row more of
+ * the wall and the others less (as far as letters keep their shape; the block never moves); the wave
+ * style lets its inner edges run. The clock is the line's and the song's: a frame is the same live and
+ * in the export.
+ */
 export function posterEdges(comp: Composition, c: SheetClock): PosterWarp | null {
   const m = comp.poster;
   if (!m?.rows || m.rows.edges.length < 2) return null;
@@ -424,6 +533,9 @@ export function posterEdges(comp: Composition, c: SheetClock): PosterWarp | null
   const top = base[0];
   const height = base.map((e, i) => (i ? e - base[i - 1] : 0)).slice(1);
   let shown = height;
+  const times = sheetTimes(m, c);
+  const rowTimes = times && times.length === n ? times : null;
+  const settled = rowTimes ? rowTimes[n - 1] : 0;
   if (m.move === "beat" && n >= 2) {
     // the first beat of a bar gives the rows new shares, at once: letters that grew over a few frames passed
     // over every spot several times, which is a flicker to the flash rules. Never within a second of the
@@ -436,7 +548,8 @@ export function posterEdges(comp: Composition, c: SheetClock): PosterWarp | null
     const share = (): number[] => {
       for (let b = Math.floor(index / every) * every; ; b -= every) {
         const ago = -start(b);
-        if (ago > c.since - 1.05) return height;
+        // (…nor within one of the last row's coming)
+        if (ago > c.since - settled - 1.05) return height;
         if ((c.left ?? Infinity) + ago < 1.05) continue;
         // one row after the other is the loud one; letters keep within the shape they may have
         const loud = (Math.round(b / every) + (hash32(`row|${m.look.seed}`) % n) + 4096 * n) % n;
@@ -453,7 +566,13 @@ export function posterEdges(comp: Composition, c: SheetClock): PosterWarp | null
   }
   const out = [top];
   for (let i = 0; i < n; i++) out.push(out[i] + shown[i]);
-  const open = height.map((_, i) => clamp((c.since - i * UNCOVER_STEP) / UNCOVER, 0, 1));
+  // rows that come together are uncovered one right after the other
+  let rank = 0;
+  const open = height.map((_, i) => {
+    rank = rowTimes ? (i && rowTimes[i] === rowTimes[i - 1] ? rank + 1 : 0) : i;
+    if (c.whole || i < (c.up ?? 0)) return 1;
+    return clamp((c.since - (rowTimes ? rowTimes[i] : 0) - rank * UNCOVER_STEP) / UNCOVER, 0, 1);
+  });
   // (at its full height from the first frame: letters that swell into place change the wall over and over)
   const waveK = m.move === "wave" ? 1 : 0;
   const least = Math.min(...height);

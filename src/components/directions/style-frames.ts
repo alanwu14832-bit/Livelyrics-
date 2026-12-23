@@ -89,7 +89,8 @@ async function render(project: Project, direction: DesignDirection): Promise<Sty
   const out = project.output && project.output.width > 0 ? project.output : DEFAULT_OUTPUT;
   // the same project (ids, media, lyrics, safety) with the direction's plan on a preview-size canvas
   const staged: Project = { ...withoutMotion(project), plan: direction.plan, output: { ...out, width, height } };
-  const stage = new OfflineStage(staged);
+  // (still pictures: every sheet complete)
+  const stage = new OfflineStage(staged, { whole: true });
   try {
     await stage.prepare();
     if (!stage.webgl) throw new Error(stage.error ?? "這台電腦無法使用 WebGL，無法算出畫面");

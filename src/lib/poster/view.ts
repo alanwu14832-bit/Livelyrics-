@@ -15,7 +15,7 @@ import { VOICES } from "../type/vocab";
 import type { DesignPlan, LyricLine, Project, SceneProgram, SectionDesign, TypeSystem } from "../types";
 import { splitOf } from "./frame";
 import { INK_SETS } from "./inks";
-import { titleGlyph } from "./glyph";
+import { titleGlyph, towerGlyphs } from "./glyph";
 import { normalizePoster, type Poster } from "./spec";
 import { posterTable, sheetLine, titleLook, type PosterLook, type PosterTable } from "./state";
 
@@ -27,6 +27,8 @@ export interface PosterView {
   /** what is printed; null = the glyph, or shapes only */
   subject: Sculpture | null;
   glyph: string;
+  /** …and the characters that take its place in turn, plate by plate, while nothing is sung (the first is `glyph`) */
+  glyphs: string[];
   /** the sheet of the song's title card */
   title: PosterLook | null;
   /** where the words' half of the wall ends (frame.ts splitOf) */
@@ -113,7 +115,7 @@ function derive(plan: DesignPlan, lines: readonly LyricLine[], duration: number,
     keyMoment: own?.keyMoment ?? null,
     enabled: true,
   };
-  return { ...plan, sections, typeSystem, sceneProgram, posterView: { poster, table, lines, duration, subject, glyph, title: titleLook(table, poster.style, title, pictured), split, aspect, lamp } };
+  return { ...plan, sections, typeSystem, sceneProgram, posterView: { poster, table, lines, duration, subject, glyph, glyphs: towerGlyphs(title, glyph), title: titleLook(table, poster.style, title, pictured), split, aspect, lamp } };
 }
 
 const plans = new WeakMap<DesignPlan, { lines: readonly LyricLine[]; duration: number; title: string; split: string; out: PosterPlan }>();

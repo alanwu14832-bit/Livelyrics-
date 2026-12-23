@@ -5,6 +5,7 @@ import { parseHex, type RGB } from "../color";
 import type { ProgramDraw } from "../gl/renderer";
 import type { StageLook } from "../resolve";
 import type { Project } from "../../types";
+import { beatStarts } from "../media/model";
 import { RELATION_CODE, SECTION_KIND_CODE } from "./contract";
 import { storedMonument } from "../monument/spec";
 import { monumentPose, monumentSeed, type MonumentPose } from "../monument/state";
@@ -107,7 +108,9 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
 function posterOf(f: ProgramFrameInput, plan: NonNullable<Project["plan"]>): ProgramDraw["poster"] {
   const view = posterViewOf(plan);
   if (!view) return null;
-  return posterFrame({ view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, muted: f.muted, crossed: f.crossed, t: f.t, read: f.read, running: f.running, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.gridBeat ?? f.beatIndex, master: f.master, title: f.title, color: f.color });
+  // (the song's own grid, where its clock runs: the plates of a picture that stands alone are cut on its bars)
+  const starts = f.gridBeat != null ? beatStarts(f.project.analysis) : null;
+  return posterFrame({ grid: starts ? { index: f.gridBeat!, start: starts } : null, view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, muted: f.muted, crossed: f.crossed, t: f.t, read: f.read, running: f.running, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.gridBeat ?? f.beatIndex, master: f.master, title: f.title, color: f.color });
 }
 
 /** 雕塑畫面 (round 42): the piece and where the song has it now (null = the program's own picture). */

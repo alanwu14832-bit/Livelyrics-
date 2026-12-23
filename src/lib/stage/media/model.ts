@@ -73,6 +73,20 @@ export function beatAt(analysis: AudioAnalysis | null | undefined, t: number): B
   return null;
 }
 
+/**
+ * When any beat of the song falls (s), by the index `beatAt` gives it: the grid carried on before its first
+ * beat and after its last one. null = the song has no grid.
+ */
+export function beatStarts(analysis: AudioAnalysis | null | undefined): ((index: number) => number) | null {
+  if (!analysis) return null;
+  const beats = Array.isArray(analysis.beats) ? analysis.beats : [];
+  const bpm = Number.isFinite(analysis.bpm) && analysis.bpm > 0 ? analysis.bpm : 0;
+  if (beats.length < 2) return bpm ? (i) => (i * 60) / bpm : null;
+  const last = beats.length - 1;
+  const period = bpm > 30 && bpm < 300 ? 60 / bpm : Math.max(0.2, (beats[last] - beats[0]) / last);
+  return (i) => (i < 0 ? beats[0] + i * period : i > last ? beats[last] + (i - last) * period : beats[i]);
+}
+
 /** Small integer hash -> 0..1 (stable across platforms). */
 export function hash01(n: number, salt = 0): number {
   let h = (Math.imul((n | 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(salt | 0, 0xc2b2ae35)) >>> 0;

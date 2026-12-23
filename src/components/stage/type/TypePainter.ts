@@ -26,6 +26,8 @@ export interface PaintItem {
   clock: TypeClock;
   /** 0..1 (the lyrics-visible ramp) */
   alpha: number;
+  /** 音樂祭看板: this many of the sheet's parts are up (the pieces of the groups below it; a piece of no group always is); undefined = all */
+  parts?: number;
 }
 
 interface Sprite {
@@ -274,6 +276,8 @@ export class TypePainter {
     const ctx = this.ctx;
     for (const p of it.comp.pieces) {
       if (it.clock.since < p.delay || (it.clock.exit ?? 0) > 0) continue;
+      // (a part that has not come yet: its label, its board, its column is not on the wall at all)
+      if (it.parts != null && p.group != null && p.group >= it.parts) continue;
       ctx.globalCompositeOperation = "source-over";
       ctx.globalAlpha = Math.min(1, it.alpha * p.alpha);
       if (p.rect) {
