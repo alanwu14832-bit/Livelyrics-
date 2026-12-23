@@ -282,12 +282,14 @@ describe("composePosterLine: every line of the audit songs on every style", () =
     const texts = [
       ...["99朵玫瑰", "1999年的夏天", "凌晨3點半的便利商店", "K歌之王", "Baby 的眼淚", "穿著T恤 走過第1個路口", "我在 IG 上看見你", "搭上 10 點的末班車", "California 的海邊"],
       ...["第 1 次說我愛你", "K 歌之王", "我的 T 恤還留著你的味道", "９９朵玫瑰", "走了 3 年半的路", "10 年後的我們", "KTV 裡唱著歌", "「愛」的證明", "你說的「永遠」的意義", "這首叫《孤單》的歌", "Oh 了不起的你"],
+      // (a particle with nothing after it leans over a space; a shout inside quotes ends nothing; k歌 as people type it)
+      ...["OK 啦", "Sorry 啦 我先走了", "k歌之王", "「走吧！」的聲音", "你說「愛我嗎？」的那天", "他說「再見」了嗎"],
     ];
     const wrong = everywhere(texts).flatMap((m) =>
       rowBreaks(m).flatMap(([a, b]) => {
         const [x, y] = [m.lt.units[a].text, m.lt.units[b].text];
         const bad =
-          (/[的了著嗎]/.test(y) && x !== "Oh") || (x === "了" && y === "不") || (/[0-9０-９]$/.test(x) && /[朵年點個次]/.test(y)) || (x === "年" && /[半後]/.test(y)) || x === "K" || x === "T" || x === "第" || (x === "IG" && y === "上") || (x === "KTV" && y === "裡");
+          (/[的了著嗎]/.test(y) && x !== "Oh") || (x === "了" && y === "不") || (/[0-9０-９]$/.test(x) && /[朵年點個次]/.test(y)) || (x === "年" && /[半後]/.test(y)) || /^[KTk]$/.test(x) || y === "啦" || x === "第" || (x === "IG" && y === "上") || (x === "KTV" && y === "裡");
         return bad ? [`${m.at} ${x}｜${y}`] : [];
       }),
     );
@@ -314,6 +316,11 @@ describe("composePosterLine: every line of the audit songs on every style", () =
       ["5 4 3 2 1 時間到", "時間", "1時"],
       ["3 2 1 天亮了", "天亮", "1天"],
       ["Apollo 11 月球漫步", "月球", "11月"],
+      ["Plan B 我們走", "", "B我"],
+      ["Vitamin C 給我勇氣", "", "C給"],
+      // a written comma is a breath
+      ["今年 18，天空很藍", "天空", "18天"],
+      ["3、2、1、天亮了", "天亮", "1天"],
     ];
     const wrong = everywhere(lines.map(([text]) => text)).flatMap((m) => {
       const rule = lines.find(([text]) => text === m.line.text)!;
@@ -726,11 +733,12 @@ describe("the layouts", () => {
   });
 
   it("street signs: the line inside a board never runs through the second language, also on a wall that is used to its edges", () => {
-    const lines = timed(["把你的名字 一字一字放回心裡來", "Midnight avenida, llévame contigo", "拆掉這面牆"]).map((l) => ({ ...l, translation: "Let me lie down where the water is slow" }));
+    const long = "Let me lie down where the water is slow, and never let me leave again, until the morning finds us both";
+    const lines = timed(["把你的名字 一字一字放回心裡來", "Midnight avenida, llévame contigo", "拆掉這面牆"]).map((l, i) => ({ ...l, translation: i ? long : "Let me lie down where the water is slow" }));
     const table = posterTable(PLAN, lines, DEMO_DURATION, posterOf("showtime"));
     let met = 0;
     for (const size of SIZES)
-      for (const area of [safe(0, 0, 0, 0), safe(0, 0, 0.01, 0), safe(0, 0, 0.02, 0), EVEN])
+      for (const area of [safe(0, 0, 0, 0), safe(0.01, 0.01, 0.01, 0.01), safe(0.03, 0.03, 0.03, 0.03), safe(0, 0, 0.02, 0), EVEN])
         for (const tall of [0.7, 1])
           for (const seed of [1, 2, 3])
             lines.forEach((_, i) => {

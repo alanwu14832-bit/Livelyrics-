@@ -196,6 +196,8 @@ function heldMixed(units: LineText["units"], a: number, b: number): number {
   if (!A || !B || (A.kind === "cjk") === (B.kind === "cjk")) return 0;
   const tight = b === a + 1;
   const at = (i: number) => (units[i]?.kind === "cjk" ? units[i].text : "");
+  // a written comma is a breath, whatever stands on either side of it (今年 18，天空很藍)
+  if (units.slice(a + 1, b).some((u) => u.kind === "punct" && !MARKS.test(u.text))) return 0;
   if (A.kind === "cjk") return A.text === "第" ? 7 : 0;
   const next = at(b + 1);
   const before = units[a - 1]?.kind === "space" ? units[a - 2] : null;
@@ -209,10 +211,10 @@ function heldMixed(units: LineText["units"], a: number, b: number): number {
   }
   const phrase = !tight && (splitsWord(units, b) || B.text === next);
   if (!phrase) {
-    if ((tight ? LEANERS : PARTICLES).test(B.text) && !OPENERS.has(B.text + next)) return 8;
+    if ((tight || !next ? LEANERS : PARTICLES).test(B.text) && !OPENERS.has(B.text + next)) return 8;
     if (/[上下中內外旁前後]/u.test(B.text) && !splitsWord(units, b) && (tight || !/[一個次首站天我你妳他她它了著]/u.test(next))) return 5;
   }
-  return (/^[A-ZＡ-Ｚ]$/.test(A.text) && before?.kind !== "latin") || (tight && /^[A-Z]{2,3}$/.test(A.text)) ? 7 : 0;
+  return ((tight ? /^[A-ZＡ-Ｚ]$/i : /^[A-ZＡ-Ｚ]$/).test(A.text) && before?.kind !== "latin") || (tight && /^[A-Z]{2,3}$/.test(A.text)) ? 7 : 0;
 }
 
 /** A shout that ends what is before it: it closes a row and never opens one. */
@@ -224,7 +226,8 @@ export function breakCost(lt: LineText, items: readonly Item[], k: number): numb
   const b = items[k + 1].unit;
   const units = lt.units;
   if (SHOUT.test(items[k + 1].ch)) return 9;
-  if (SHOUT.test(items[k].ch)) return -4;
+  // (「走吧！」的聲音: a shout inside quotes ends nothing)
+  if (SHOUT.test(items[k].ch)) return b - a > 1 && PARTICLES.test(units[b].text) && !OPENERS.has(units[b].text + (units[b + 1]?.text ?? "")) && units.slice(a + 1, b).every((u) => MARKS.test(u.text)) ? 8 : -4;
   // a pause the lyric was written with is where a singer breathes: the row ends there. (第 1 次 is one word however it
   // is spaced, and quotes are no pause)
   if (b - a > 1 && units[a].kind === "cjk") {

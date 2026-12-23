@@ -570,6 +570,7 @@ export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box)
   const low = Math.min(f.safe.y + f.safe.h, H * 0.975);
   // (a wall whose edge is hidden behind the set: the boards reach it, their words do not)
   const right = f.safe.x + f.safe.w;
+  const inner = [Math.max(f.safe.x, H * 0.025), Math.min(right, W - H * 0.025)];
   const [lo, hi] = shapeOf(items);
   /** The boards these phrases would hang on: the last one upright beside the others when it is short and all characters. */
   const enough = Math.max(f.minRead * 1.2, H * 0.075);
@@ -659,7 +660,7 @@ export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box)
     pieces.push(main(setRow(row, left, y0 + (most - h) / 2, h, s, system.weight, order), "ink", extra));
     order += row.length;
   });
-  return { pieces, rows: null, recipe: "poster", ...(second ? { floor: loud ? low - rows2 : floor + pad * 0.6, room: { x: f.safe.x, w: f.safe.w } } : {}) };
+  return { pieces, rows: null, recipe: "poster", ...(second ? { floor: loud ? low - rows2 : floor + pad * 0.6, room: { x: inner[0], w: inner[1] - inner[0] } } : {}) };
 }
 
 // ---------------------------------------------------------------- the lamp board

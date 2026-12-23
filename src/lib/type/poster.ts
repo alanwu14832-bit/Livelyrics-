@@ -98,7 +98,7 @@ function secondRows(inp: PosterInput, f: Frame, width: number, most = Infinity):
   const parts = font === "cjk" ? partsOf(text) : text.split(/\s+/);
   const glue = font === "cjk" ? "" : " ";
   let best: { rows: string[]; size: number } | null = null;
-  for (let n = 1; n <= Math.min(4, parts.length); n++) {
+  for (let n = 1; n <= Math.min(6, parts.length); n++) {
     // as even as the words allow: each row takes parts until it is as long as its share of what is left
     const rows: string[] = [];
     let at = 0;
@@ -246,7 +246,7 @@ function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string): 
     const room = laid.room ?? { x: field.x, w: field.w };
     // …nor larger than the words
     const least = Math.min(...pieces.flatMap((p) => (p.readable && p.role === "main" ? p.glyphs.map((g) => g.h) : [])));
-    const own = room.w < field.w * 0.98 || second.size > least * 0.9 ? secondRows(inp, f, room.w, least * 0.9) : second;
+    const own = room.w < field.w - 1 || second.size > least * 0.9 ? secondRows(inp, f, room.w, least * 0.9) : second;
     // (a leaning paper reaches lower than its letters)
     const papers = pieces.map((p) => (p.rect && p.tilt != null ? p.rect.y + p.rect.h / 2 + (p.rect.h / 2) * Math.cos(p.tilt) + Math.abs((p.rect.w / 2) * Math.sin(p.tilt)) : 0));
     const y = laid.floor ?? Math.max(b.y + b.h, ...papers);
