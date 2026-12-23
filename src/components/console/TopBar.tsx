@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BackLink, Button, SegmentedControl, StatusCapsules, Tooltip, cx } from "@/components/ui";
+import { useMediaQuery } from "@/components/ui/use-media-query";
 import { ExportIcon, MoonIcon, PauseIcon, SpeakerHighIcon, SpeakerSlashIcon, PlayIcon, ProjectorScreenIcon, QuestionIcon, SkipBackIcon, SkipForwardIcon, SparkleIcon, TextAaIcon } from "@/components/ui/Icon";
 import type { ConsoleController, ConsoleSnapshot, OutputStatus } from "@/lib/console/controller";
 import { selectOverrides, useStageValue } from "@/lib/console/hooks";
@@ -210,8 +211,10 @@ export function TopBar({
   const capsules = capsuleItems(ov, snap);
   const palette = songColors(project?.plan);
   // on air (a projection window answers): the preparation tools step back to icons so the top bar
-  // is about the show — mode, transport, clock, safety, output and 黑場
-  const prep = compact || snap.output.connected;
+  // is about the show — mode, transport, clock, safety, output and 黑場. On a laptop's 1280 px they always
+  // do: with their labels the song's title and the override capsules lay under the transport
+  const narrow = useMediaQuery("(max-width: 1399px)");
+  const prep = compact || snap.output.connected || narrow;
 
   const status = snap.timecode.following
     ? live

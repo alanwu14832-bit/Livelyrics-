@@ -15,9 +15,10 @@
 // MIDI controllers (phase 5a) run the same actions as the keys, through the same dispatch and HUD
 // (plus the faders, the ProPresenter-style line notes and the section notes); X is 回到手動.
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Banner, Button, EmptyState, Spinner, ToastStack, type HudHandle, type ToastItem } from "@/components/ui";
 import { MusicNotesIcon, WarningCircleIcon, type UiIcon } from "@/components/ui/Icon";
+import { useMediaQuery } from "@/components/ui/use-media-query";
 import type { ConsoleController } from "@/lib/console/controller";
 import { useConsoleController, useConsoleSnapshot } from "@/lib/console/hooks";
 import { PhoneConsole } from "./PhoneConsole";
@@ -62,21 +63,8 @@ export interface ShowSlots {
 /** Hotkeys that also work while the shortcut help sheet is open (it only explains them). */
 const HELP_PASSTHROUGH = new Set<HotkeyAction["type"]>(["blackout", "lyrics", "freeze", "scene", "followPlan", "offset", "tap", "mode", "hold", "loop", "manual"]);
 
-const PHONE_QUERY = "(max-width: 899px)";
-function subscribePhone(cb: () => void) {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
-  const mq = window.matchMedia(PHONE_QUERY);
-  mq.addEventListener("change", cb);
-  return () => mq.removeEventListener("change", cb);
-}
 /** narrower than the desktop console can be laid out in (live; false on the server) */
-function usePhoneWidth(): boolean {
-  return useSyncExternalStore(
-    subscribePhone,
-    () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(PHONE_QUERY).matches,
-    () => false,
-  );
-}
+const usePhoneWidth = () => useMediaQuery("(max-width: 899px)");
 
 export function ConsoleApp({ id, intro }: { id: string; intro?: ConsoleIntro | null }) {
   const controller = useConsoleController(id);
