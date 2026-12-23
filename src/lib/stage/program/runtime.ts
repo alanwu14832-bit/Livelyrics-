@@ -29,8 +29,13 @@ export interface ProgramFrameInput {
   /** 音樂祭看板: the line that is seen (null between lines, and while the words are off), and the title card in its place */
   lineIndex?: number | null;
   title?: boolean;
-  /** …the operator holds the section on stage */
+  /** …the operator holds the section on stage, or switched the words off */
   held?: boolean;
+  muted?: boolean;
+  /** …the song played into this section (false after a jump, on a loop's pass and while it stands still) */
+  crossed?: boolean;
+  /** …the beat of the song's own grid, where its clock runs: the picture's angle and crop follow it, so every window shows the same */
+  gridBeat?: number | null;
   /** …the picture's own clock (s) where it is not the song's */
   clock?: number;
   /** program keys this stage switched off (compile failure, over budget) */
@@ -99,7 +104,7 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
 function posterOf(f: ProgramFrameInput, plan: NonNullable<Project["plan"]>): ProgramDraw["poster"] {
   const view = posterViewOf(plan);
   if (!view) return null;
-  return posterFrame({ view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, t: f.t, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.beatIndex, master: f.master, title: f.title, color: f.color });
+  return posterFrame({ view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, muted: f.muted, crossed: f.crossed, t: f.t, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.gridBeat ?? f.beatIndex, master: f.master, title: f.title, color: f.color });
 }
 
 /** 雕塑畫面 (round 42): the piece and where the song has it now (null = the program's own picture). */

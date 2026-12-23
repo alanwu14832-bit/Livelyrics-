@@ -4,11 +4,12 @@ import { POSTER_STYLES, type Poster } from "@/lib/poster/spec";
 import { posterViewOf } from "@/lib/poster/view";
 import { TYPE_RECIPE_IDS } from "@/lib/schema";
 import { DEFAULT_OUTPUT } from "@/lib/output";
-import { createTypeSystem, nudgeTo, setRecipe, type EditContext } from "@/lib/type/edit";
+import { createTypeSystem, nudgeTo, setRecipe, setRotate, type EditContext } from "@/lib/type/edit";
 import type { Composition } from "@/lib/type/model";
-import { composeProjectLine } from "@/lib/type/prepare";
+import { composeProjectLine, drawnHint } from "@/lib/type/prepare";
+import { resolveLine } from "@/lib/type/resolve";
 import type { Project, TypeSystem } from "@/lib/types";
-import { giantFits, POSTER_RECIPE_IDS, posterPlan, posterRecipe, type PosterRecipe } from "./poster-lines";
+import { insteadOfGiant, POSTER_RECIPE_IDS, posterPlan, posterRecipe, posterRecipeIds, type PosterRecipe } from "./poster-lines";
 
 const lyrics = testLyrics();
 lyrics.lines[0].text = "我們在大雨裡跳舞";
@@ -49,7 +50,6 @@ describe("排版 on a 音樂祭看板", () => {
   it("each of the seven picks is set as its tile says, and every stored 構圖 as the engine sets it", () => {
     // 一字頂天 stands on one side of the wall: a sheet that has one
     const { project, system, ctx } = make({ style: "monolith" });
-    expect(giantFits(project, system, 0, ctx, canvas)).toBe(true);
     for (const id of POSTER_RECIPE_IDS) {
       const got = line(project, setRecipe(system, "l0", id, ctx));
       expect(got.shown).toBe(id);
@@ -69,12 +69,57 @@ describe("排版 on a 音樂祭看板", () => {
     }
   });
 
-  it("says when a giant character does not fit: a Latin line; a sheet that takes the whole wall makes room for one", () => {
+  it("says what a line gets where a giant character does not fit (a Latin one), and a sheet that takes the whole wall makes room for one", () => {
     for (const style of POSTER_STYLES) {
       const { project, system, ctx } = make({ style });
-      expect(giantFits(project, system, 1, ctx, canvas), style).toBe(false);
-      expect(giantFits(project, system, 0, ctx, canvas), style).toBe(true);
+      const giant = (index: number) => line(project, setRecipe(system, `l${index}`, "giant-word", ctx), index).comp;
+      expect(insteadOfGiant(giant(1)), style).toBe(laidAs(giant(1)));
+      expect(["poster", "split"], style).toContain(insteadOfGiant(giant(1)));
+      expect(insteadOfGiant(giant(0)), style).toBeNull();
     }
+  });
+
+  it("every layout a style offers gives the line another sheet than the others", () => {
+    for (const style of POSTER_STYLES) {
+      const { project, system, ctx } = make({ style });
+      const seen = posterRecipeIds(style).map((id) => JSON.stringify(line(project, setRecipe(system, "l0", id, ctx)).comp.pieces.map((p) => [p.role, p.glyphs.map((g) => [g.ch, Math.round(g.x), Math.round(g.y), Math.round(g.h)])])));
+      expect([style, new Set(seen).size]).toEqual([style, seen.length]);
+    }
+  });
+
+  it("a repeat on the other side of the wall shows, and starts from, the nudge that is on the wall", () => {
+    const again = { ...lyrics, lines: lyrics.lines.map((l, i) => (i === 2 || i === 3 ? { ...l, text: lyrics.lines[0].text } : l)) };
+    let met = 0;
+    let moved = 0;
+    for (const style of POSTER_STYLES)
+      for (const vary of [0, 1, 2, 3]) {
+        const { project: base, system, ctx: c } = make({ style, vary });
+        const project = { ...base, lyrics: again } as Project;
+        const ctx = { ...c, lines: again.lines };
+        const nudged = nudgeTo(system, "l0", 0.1, 0, ctx);
+        const plan = posterPlan(project, nudged)!;
+        const table = posterViewOf(plan)!.table.lines;
+        const index = [2, 3].find((i) => table[i]!.side !== table[0]!.side);
+        if (index == null) continue;
+        met++;
+        const id = again.lines[index].id;
+        const at = `${style} ${vary} ${table[0]!.side} → ${table[index]!.side}`;
+        const res = resolveLine(plan, again.lines, index, { duration: 40 })!;
+        const drawn = drawnHint(plan, again.lines, index, res);
+        expect(drawn.dx, at).toBe(table[index]!.side === -table[0]!.side ? -0.1 : 0);
+        const mid = (ts: TypeSystem) => {
+          const b = composeProjectLine(posterPlan(project, ts)!, again.lines, index, canvas, measure, { duration: 40 })!.comp.readBounds;
+          return b.x + b.w / 2;
+        };
+        const own = { ...ctx, drawnDx: drawn.dx };
+        // an arrow moves it that way, from where it is (or not at all, at the wall's edge); another edit leaves it there
+        const left = mid(nudgeTo(nudged, id, drawn.dx - 0.02, 0, own));
+        expect(left, at).toBeLessThanOrEqual(mid(nudged));
+        if (left < mid(nudged) - 10) moved++;
+        expect(mid(setRotate(nudged, id, 1, own)), at).toBeCloseTo(mid(nudged), -1);
+      }
+    expect(met).toBeGreaterThan(3);
+    expect(moved).toBeGreaterThan(1);
   });
 
   it("the tiles' plan carries the sheet's own inks; a nudge moves the words", () => {

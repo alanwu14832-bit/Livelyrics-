@@ -18,6 +18,8 @@ export interface EditContext {
   lines: readonly LyricLine[];
   sections: readonly SectionDesign[];
   duration: number;
+  /** the sideways nudge the line is drawn with, where that is not the one it takes over from its first occurrence (see drawnHint) */
+  drawnDx?: number;
 }
 
 const clamp = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi : x);
@@ -203,7 +205,8 @@ function cleanEdit(e: TypeLineEdit): TypeLineEdit | null {
 export function editLine(ts: TypeSystem, lineId: string, patch: Partial<Record<keyof TypeLineEdit, unknown>>, ctx: EditContext): TypeSystem {
   const index = ctx.lines.findIndex((l) => l.id === lineId);
   const firstIdx = index >= 0 ? firstOccurrence(ctx.lines, index) : index;
-  const inherited = firstIdx >= 0 && firstIdx !== index ? (lineHint(ts, ctx.lines[firstIdx].id)?.edit ?? null) : null;
+  const first = firstIdx >= 0 && firstIdx !== index ? (lineHint(ts, ctx.lines[firstIdx].id)?.edit ?? null) : null;
+  const inherited = first && ctx.drawnDx !== undefined ? { ...first, dx: ctx.drawnDx } : first;
   return withLine(ts, lineId, ctx, (l) => {
     const merged = { ...(l.edit ?? inherited ?? {}) } as Record<string, unknown>;
     for (const [k, v] of Object.entries(patch)) {

@@ -270,6 +270,42 @@ describe("composePosterLine: every line of the audit songs on every style", () =
     expect(leaning(list)).toEqual([]);
   });
 
+  /** Every line on every style's sheets, on the three walls, a verse's and a chorus's among them. */
+  const everywhere = (texts: readonly string[], more: Partial<LyricLine> = {}) => {
+    const lines = Array.from({ length: 4 }, () => texts).flat().map((text, i): LyricLine => ({ id: `l${i}`, text, start: 4 + i * 5, end: null, ...more }));
+    return POSTER_STYLES.flatMap((style) =>
+      posterTable(PLAN, lines, DEMO_DURATION, posterOf(style)).lines.flatMap((look, i) => (look ? SIZES.flatMap((size) => split(make(style, lines, i, look, size, EVEN))) : [])),
+    );
+  };
+
+  it("a number stays with what it counts, a word with the particle it carries, letters with the word they are written into", () => {
+    const texts = ["99朵玫瑰", "1999年的夏天", "凌晨3點半的便利商店", "K歌之王", "Baby 的眼淚", "穿著T恤 走過第1個路口", "我在 IG 上看見你", "搭上 10 點的末班車", "California 的海邊"];
+    const wrong = everywhere(texts).flatMap((m) =>
+      rowBreaks(m).flatMap(([a, b]) => {
+        const [x, y] = [m.lt.units[a].text, m.lt.units[b].text];
+        const bad = /[的了著嗎]/.test(y) || (/[0-9]$/.test(x) && /[朵年點個]/.test(y)) || x === "K" || x === "T" || x === "第" || (x === "IG" && y === "上");
+        return bad ? [`${m.at} ${x}｜${y}`] : [];
+      }),
+    );
+    expect(wrong).toEqual([]);
+    // …and the large phrase of a chorus is never what was cut off from it
+    const heroes = everywhere(texts).filter((m) => m.look.layout === "hero" && m.comp.recipe === "split");
+    expect(heroes.length).toBeGreaterThan(0);
+    for (const m of heroes) {
+      const large = mains(m.comp).reduce((a, b) => (b.glyphs[0].h > a.glyphs[0].h ? b : a));
+      expect(large.glyphs[0].ch, m.at).not.toMatch(/^[的了著嗎年朵點]/);
+    }
+  }, 60_000);
+
+  it("a row never starts with a shout: it closes the row it ends", () => {
+    const texts = ["愛我嗎？還是不愛？", "加油！不要放棄！", "Are you ready? Let's go!", "你說什麼？！再說一次", "Hey! Hey! 一起唱"];
+    const wrong = everywhere(texts).flatMap((m) => {
+      const starts = [letters(m.comp)[0]?.ch, ...rowBreaks(m).map(([, b]) => m.lt.units[b].text)];
+      return starts.some((ch) => /^[！？!?]/.test(ch ?? "")) ? [m.at] : [];
+    });
+    expect(wrong).toEqual([]);
+  }, 60_000);
+
   // words timed one by one (as an aligner cuts them) or by the character: a word start is no licence to break a phrase
   it("… nor on a line whose words are timed", () => {
     const cut = (text: string, by: "word" | "char") => (by === "char" ? [...text] : [...new Intl.Segmenter("zh-Hant", { granularity: "word" }).segment(text)].map((x) => x.segment)).filter((w) => w.trim());
@@ -467,6 +503,21 @@ describe("composePosterLine: accent, translation, mixed scripts", () => {
           }
   });
 
+  it("a Latin word in the second language is never cut", () => {
+    const lines: LyricLine[] = ["讓我躺在水流緩慢的地方 sunshine 永遠不要讓我離開", "今晚抱緊我 Midnight City 直到天亮（oh baby）再說"].map((translation, i) => ({ id: `l${i}`, text: "Lay me down, hold on to me", translation, start: 10 + i * 6, end: 15 + i * 6 }));
+    for (const style of POSTER_STYLES)
+      posterTable(PLAN, lines, DEMO_DURATION, posterOf(style)).lines.forEach((look, i) => {
+        for (const size of SIZES)
+          for (const m of split(make(style, lines, i, look!, size, EVEN))) {
+            const rows = m.comp.pieces.filter((p) => p.role === "translation").flatMap((p) => p.glyphs.map((g) => g.ch));
+            expect(rows.length, m.at).toBeGreaterThan(0);
+            expect(rows.join("").replace(/ /g, ""), m.at).toBe(lines[i].translation!.replace(/ /g, ""));
+            for (const w of lines[i].translation!.match(/[A-Za-z]+/g)!) expect(rows.some((r) => r.includes(w)), `${m.at} ${w}: ${rows.join(" / ")}`).toBe(true);
+            expect(rows.filter((r) => /^[）)]|[（(]$/.test(r)), m.at).toEqual([]);
+          }
+      });
+  });
+
   it("a Latin word in an upright line lies along its column (「在 California 的海邊等你回來」)", () => {
     const m = make("concrete", timed(["在 California 的海邊等你回來"]), 0, sheetOf("concrete", { layout: "columns", side: 0 }), SIZES[0], EVEN);
     expect(m.comp.orientation).toBe("v");
@@ -631,6 +682,27 @@ describe("the layouts", () => {
           for (const p of m.comp.pieces.filter((q) => q.role === "main"))
             for (const g of p.glyphs) for (const l of lines) expect(depth(seen(g, p), { x: l.rect!.x + l.rect!.w / 2, y: l.rect!.y + l.rect!.h / 2, w: l.rect!.w, h: l.rect!.h, rotate: 0 }), m.at).toBeLessThanOrEqual(0);
         }
+  });
+
+  it("street signs: every phrase stays large enough to read, also with a second language and a wall partly behind the set", () => {
+    const texts = ["Oh, lay me down where the water's slow", "Midnight avenida, llévame contigo", "如果思念是一場雨 我願淋成一片海", "拆掉這面牆 拆掉這面牆 不要再回頭"];
+    for (const translation of [undefined, "讓我躺在水流緩慢的地方，永遠不要讓我離開"])
+      for (const area of [EVEN, safe(0.15, 0.05, 0.15, 0.05), safe(0.05, 0.05, 0.2, 0.05), safe(0.25, 0.05, 0.25, 0.05), WIDEST])
+        for (const size of SIZES)
+          for (const seed of [1, 2, 3]) {
+            const lines = timed(texts).map((l) => ({ ...l, translation }));
+            const table = posterTable(PLAN, lines, DEMO_DURATION, posterOf("showtime"));
+            lines.forEach((_, i) => {
+              for (const tall of [0.7, 1]) {
+                const m = make("showtime", lines, i, { ...table.lines[i]!, layout: "boards", side: 0, tall, seed }, size, area);
+                const least = Math.min(...mains(m.comp).flatMap((p) => p.glyphs.map((g) => g.h)));
+                const second = m.comp.pieces.find((p) => p.role === "translation")?.glyphs[0].h ?? 0;
+                // (of what is left between the margins)
+                expect(least, m.at).toBeGreaterThan(Math.min(m.frame.safe.w, m.frame.safe.h) * 0.05);
+                expect(least, m.at).toBeGreaterThan(second * 0.98);
+              }
+            });
+          }
   });
 
   it("the lamp board: letters stand on its grid, whole lamps high, a character at least 15 of them", () => {

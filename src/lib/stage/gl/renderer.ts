@@ -40,8 +40,8 @@ import { monumentState, type MonumentPose, type MonumentState } from "../monumen
 import { SculpturePass } from "../sculpture/gl";
 import { LAY_FRAGMENT, LAY_UNIFORMS } from "../sculpture/shader";
 import type { Sculpture } from "../sculpture/spec";
-import { posterRoom, type PosterDraw } from "../../poster/frame";
-import { POSTER_UNIFORMS, posterFragment, programStyle } from "../poster/shader";
+import { photoFit, posterRoom, SIGN_SPLIT, type PosterDraw } from "../../poster/frame";
+import { POSTER_UNIFORMS, posterFragment, posterVertex, programStyle } from "../poster/shader";
 import { MODE_CUT, blendProgramDraw, blendSlotColors, sameProgram } from "../program/runtime";
 
 type GL = WebGL2RenderingContext | WebGLRenderingContext;
@@ -130,6 +130,8 @@ export interface MediaLayerDraw {
   treatment: number;
   blend: number;
   contain: boolean;
+  /** the band's logo: a 音樂祭看板 prints it whole, in flat ink */
+  logo?: boolean;
   /** texUV = (screenUV - 0.5) * scale + 0.5 + offset */
   uv: { sx: number; sy: number; ox: number; oy: number };
   colorway: [RGB, RGB, RGB];
@@ -496,7 +498,7 @@ export class StageRenderer {
   // -------------------------------------------------------------------------
   // programs
 
-  private compile(key: string, fragment: string, uniforms: readonly string[]): ProgramEntry {
+  private compile(key: string, fragment: string, uniforms: readonly string[], vertex: string = buildVertex(this.gl2)): ProgramEntry {
     const gl = this.gl;
     const entry: ProgramEntry = { program: null, vs: null, fs: null, state: "pending", names: uniforms, locations: new Map() };
     this.programs.set(key, entry);
@@ -507,7 +509,7 @@ export class StageRenderer {
       entry.state = "failed";
       return entry;
     }
-    gl.shaderSource(vs, buildVertex(this.gl2));
+    gl.shaderSource(vs, vertex);
     gl.compileShader(vs);
     gl.shaderSource(fs, fragment);
     gl.compileShader(fs);
@@ -751,7 +753,8 @@ export class StageRenderer {
   /** 音樂祭看板: a style's program. */
   private posterProgram(style: PosterDraw["style"]): ProgramEntry | null {
     const key = `poster:${programStyle(style)}`;
-    return this.entryFor(key, () => this.compile(key, buildFragmentWithHeader(posterFragment(style), this.gl2), POSTER_UNIFORMS));
+    const fetch = this.gl2 || (this.gl.getParameter(this.gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) as number) > 0;
+    return this.entryFor(key, () => this.compile(key, buildFragmentWithHeader(posterFragment(style), this.gl2), POSTER_UNIFORMS, posterVertex(this.gl2, fetch)));
   }
 
   posterState(style: PosterDraw["style"]): "ready" | "pending" | "failed" {
@@ -1382,32 +1385,19 @@ export class StageRenderer {
   }
 
   /** 音樂祭看板: this frame's photograph (band media, or an AI 背景圖 when the poster prints one), or null */
-  private posterPhoto: Pick<MediaLayerDraw, "key" | "source" | "version" | "width" | "height" | "hold"> | null = null;
-  private photoLevels = new Map<string, [number, number]>();
+  private posterPhoto: (Pick<MediaLayerDraw, "key" | "source" | "version" | "width" | "height"> & Partial<Pick<MediaLayerDraw, "hold" | "contain" | "logo">>) | null = null;
+  /** …and which picture of a clip is on the texture: printed things change on the print's own clock */
+  private posterStep: { key: string; time: number } | null = null;
 
-  /** A photograph's own black and white (its darkest and lightest tenth), measured once per picture: a dim still prints as clearly as a bright one. */
-  private levelsOf(photo: { key: string; source: TexImageSource | null }): [number, number] {
-    const hit = this.photoLevels.get(photo.key);
-    if (hit) return hit;
-    let out: [number, number] = [0.04, 0.85];
-    try {
-      const c = document.createElement("canvas");
-      c.width = c.height = 24;
-      const x = c.getContext("2d", { willReadFrequently: true })!;
-      x.drawImage(photo.source as CanvasImageSource, 0, 0, 24, 24);
-      const d = x.getImageData(0, 0, 24, 24).data;
-      const l: number[] = [];
-      for (let i = 0; i < d.length; i += 4) l.push((0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255);
-      l.sort((a, b) => a - b);
-      const lo = l[Math.floor(l.length * 0.1)];
-      const hi = l[Math.floor(l.length * 0.92)];
-      if (hi - lo > 0.02) out = [Math.max(0, lo), Math.min(1, hi)];
-    } catch {
-      // a picture that may not be read (another origin) prints with the usual levels
-    }
-    if (this.photoLevels.size > 24) this.photoLevels.clear();
-    this.photoLevels.set(photo.key, out);
-    return out;
+  /** 音樂祭看板: the photograph's texture on unit 3. A clip takes a new picture with each step of the print, not with each frame. */
+  private photoTexture(time: number): MediaTexture | null {
+    const photo = this.posterPhoto;
+    if (!photo?.source) return null;
+    const held = this.posterStep?.key === photo.key && this.posterStep.time === time && this.mediaTex.has(photo.key);
+    const tex = this.mediaTexture(held ? { ...photo, hold: true } : photo, 3);
+    // (one that is still seeking shows its old picture: the new one is taken as soon as it is there)
+    if (tex && !held && !photo.hold) this.posterStep = { key: photo.key, time };
+    return tex;
   }
 
   /** 音樂祭看板: the model in print (its tone picture), or null when it cannot be drawn. */
@@ -1444,7 +1434,7 @@ export class StageRenderer {
       gl.clear(gl.COLOR_BUFFER_BIT);
       return true;
     }
-    const photo = p.pictured && this.posterPhoto?.source ? this.mediaTexture(this.posterPhoto, 3) : null;
+    const photo = p.pictured ? this.photoTexture(p.time) : null;
     const pic = photo ? null : this.posterPicture(p);
     // (a street sign has room for both: the picture on one board, the character on another)
     const glyph = (pic || photo) && p.style !== "showtime" ? null : this.glyphTexture(p.glyphImage);
@@ -1484,8 +1474,11 @@ export class StageRenderer {
     f1("uSplit", p.side === 0 ? 0.5 : p.split[this.width < this.height * 0.8 ? 1 : 0]);
     f1("uWords", p.words ? 1 : 0);
     f1("uAlone", p.alone ? 1 : 0);
-    f1("uCopies", p.copies);
-    f1("uSign", p.sign);
+    // (a photograph is one picture, whatever the song's model is like, and takes the wide board of the street signs)
+    const boards = p.style === "showtime" && p.alone && this.width >= this.height * 0.8;
+    const sign = photo ? SIGN_SPLIT.wide : p.sign;
+    f1("uCopies", photo ? 1 : p.copies);
+    f1("uSign", sign);
     const v = L.get("uVary");
     if (v) gl.uniform4f(v, p.vary[0], p.vary[1], p.vary[2], p.vary[3]);
     f1("uPitch", Math.max(2.5, p.pitch * this.height));
@@ -1494,21 +1487,19 @@ export class StageRenderer {
     f1("uCrop", p.crop);
     f1("uMaster", p.master);
     f1("uPicOn", pic || photo ? 1 : 0);
-    f1("uPhotoOn", photo ? 1 : 0);
+    f1("uPhotoOn", !photo ? 0 : this.posterPhoto?.logo ? 2 : 1);
+    f3("uMark", p.mark);
     if (photo && this.posterPhoto) {
       // the wall, or the half the words leave free (torn paper takes a little more of it: its edge is not straight)
-      const box = posterRoom(p.side, this.width / Math.max(1, this.height), p.split).free;
-      const more = p.style === "collage" ? 0.07 : 0;
+      const box = boards ? [0, 0, sign, 1] : posterRoom(p.side, this.width / Math.max(1, this.height), p.split).free;
+      const more = p.style === "collage" && !this.posterPhoto.logo ? 0.07 : 0;
       const [x0, y0, x1, y1] = [Math.max(0, box[0] - more), Math.max(0, box[1] - more), Math.min(1, box[2] + more), Math.min(1, box[3] + more)];
       const room = ((x1 - x0) * this.width) / Math.max(1, (y1 - y0) * this.height);
       const own = this.posterPhoto.width / Math.max(1, this.posterPhoto.height);
       const fit = L.get("uPhotoFit");
-      if (fit) gl.uniform2f(fit, own > room ? room / own : 1, own > room ? 1 : own / room);
+      if (fit) gl.uniform2f(fit, ...photoFit(room, own, this.posterPhoto.logo ? (p.alone && !boards ? 0.62 : 0.8) : this.posterPhoto.contain ? 1 : 0));
       const ub = L.get("uPhotoBox");
       if (ub) gl.uniform4f(ub, x0, y0, x1, y1);
-      const levels = this.levelsOf(this.posterPhoto);
-      const ul = L.get("uPhotoLevels");
-      if (ul) gl.uniform2f(ul, levels[0], levels[1]);
     }
     f1("uGlyphOn", glyph ? 1 : 0);
     gl.activeTexture(gl.TEXTURE1);
@@ -1608,7 +1599,7 @@ export class StageRenderer {
     const poster = req.current.program?.poster ?? null;
     const given = (req.media?.layers ?? []).filter((l) => l.weight > 0.001 && l.source).slice(0, 2);
     // 音樂祭看板: a photograph is printed in the sheet's inks by the poster itself, never laid over it
-    this.posterPhoto = !poster ? null : (given.find((l) => l.weight > 0.5) ?? (poster.still && dest && req.safety?.measure && req.background?.source && req.background.amount >= 0.01 ? req.background : null));
+    this.posterPhoto = !poster ? null : (given[0] ?? (poster.still && dest && req.safety?.measure && req.background?.source && req.background.amount >= 0.01 ? req.background : null));
     const layers = poster ? [] : given;
     // The image can only reach the safety input framebuffer with an active flash detector.
     // 雕塑畫面 is the whole picture, lit and finished by its own pass: no still behind it, no second glow

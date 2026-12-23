@@ -169,6 +169,11 @@ export class StageEngine {
   private dprRaw = 0;
   private audio: StageAudioFrame | null = null;
   private beatN = 0;
+  /** the project as the page gave it, and whether an operator's override takes its poster off the wall */
+  private given: Project | null = null;
+  private forced = false;
+  /** 音樂祭看板: where the song was in the last frame, whether it played into the section it is in, and the beat of its own grid */
+  private posterRun: { section: number | null; t: number; crossed: boolean; beat: number | null } = { section: null, t: 0, crossed: false, beat: null };
   private lastBeat = 0;
   private media = new MediaSources();
   private assetMap = new Map<string, Asset>();
@@ -289,8 +294,13 @@ export class StageEngine {
   // inputs
 
   setProject(given: Project | null) {
-    // 音樂祭看板: the stage draws the poster over the design (the stored plan never changes)
-    const project = posterProject(given);
+    this.given = given;
+    this.lay();
+  }
+
+  /** 音樂祭看板: the stage draws the poster over the design (the stored plan never changes); a scene or a lyric style that the operator forces stands over the design itself. */
+  private lay() {
+    const project = this.forced ? this.given : posterProject(this.given);
     const previousId = this.project?.id ?? null;
     this.project = project;
     if (!project) return;
@@ -646,9 +656,9 @@ export class StageEngine {
     return { index: this.beatN, phase: audio.beat, start: t - audio.beat * 0.5 };
   }
 
-  private mediaLayer(layer: MediaLayerState, t: number, beat: BeatInfo, playing: boolean, now: number): MediaLayerDraw | null {
+  private mediaLayer(layer: MediaLayerState, t: number, beat: BeatInfo, playing: boolean, now: number, printed: boolean): MediaLayerDraw | null {
     const isVideo = isVideoAsset(layer);
-    const wanted = mediaVideoTime(layer, t, beat);
+    const wanted = mediaVideoTime(layer, t, beat, printed);
     const src = this.media.frame(layer.asset, now, isVideo ? { wanted, playing } : undefined);
     return mediaLayerDraw(layer, t, beat, src, outputAspect(this.output), (hex) => this.color(hex));
   }
@@ -711,7 +721,9 @@ export class StageEngine {
       this.fadeOk = continuous;
     }
     this.lastMediaT = mt;
-    const frame = resolveMediaFrame(project.plan, this.assetMap, look.sectionIndex, mt, look.colorway, this.fadeOk);
+    // (音樂祭看板: a new sheet is a new sheet, its photograph is on it from the first frame)
+    const printed = !!posterViewOf(project.plan);
+    const frame = resolveMediaFrame(project.plan, this.assetMap, look.sectionIndex, mt, look.colorway, this.fadeOk && !printed);
     if (!frame.current && !frame.previous) {
       this.mediaLayers = 0;
       this.media.idle(now);
@@ -722,7 +734,7 @@ export class StageEngine {
     const layers: MediaLayerDraw[] = [];
     for (const l of [frame.current, frame.previous]) {
       if (!l) continue;
-      const d = this.mediaLayer(l, mt, beat, playing, now);
+      const d = this.mediaLayer(l, mt, beat, playing, now, printed);
       if (d) layers.push(d);
     }
     this.media.idle(now);
@@ -767,7 +779,7 @@ export class StageEngine {
   }
 
   /** 專屬畫面: this frame's program values (null = the built-in scene). */
-  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, words: { line: number | null; title: boolean; held: boolean } = { line: null, title: false, held: false }): ProgramDraw | null {
+  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, words: { line: number | null; title: boolean; held: boolean; muted?: boolean; crossed?: boolean; gridBeat?: number | null } = { line: null, title: false, held: false }): ProgramDraw | null {
     if (!activeProgram(project.plan)) return null;
     const draw = programFrame({
       project,
@@ -783,6 +795,9 @@ export class StageEngine {
       lineIndex: words.line,
       title: words.title,
       held: words.held,
+      muted: words.muted,
+      crossed: words.crossed,
+      gridBeat: words.gridBeat,
       clock: this.printClock,
     });
     if (draw?.poster) {
@@ -899,6 +914,12 @@ export class StageEngine {
 
   private frame(now: number) {
     const store = this.store;
+    const overrides = store?.get().overrides;
+    const forced = overrides?.scene != null || overrides?.lyricStyle != null;
+    if (forced !== this.forced) {
+      this.forced = forced;
+      this.lay();
+    }
     const project = this.project;
     if (!store || !project) return;
     // animation steps are capped so a stall does not jump the scene; the blackout uses real time
@@ -956,7 +977,16 @@ export class StageEngine {
     // from the last frame: the first frame of a line would show the picture without its words
     if (!frozen) this.printClock = state.mode === "track" || this.inspect ? t : this.printClock + dt;
     const line = this.seenLine(project, state, lyricLook, typeModeActive(project.plan, ov));
-    const words = { line, title: line == null && ov?.lyricsVisible !== false && titleCardShowing(project, t, state.lineIndex), held: state.sectionHeld === true };
+    // …and a section's strips are drawn only while the song plays into it: after a jump, on a loop's next pass and
+    // in a song that stands still the wall is the section's at once
+    const run = this.posterRun;
+    const section = look.sectionIndex ?? null;
+    if (section !== run.section) run.crossed = run.section != null && t > run.t && t - run.t < 0.5;
+    if (!state.playing) run.crossed = false;
+    run.section = section;
+    run.t = t;
+    if (!frozen) run.beat = state.mode === "track" ? (beatAt(project.analysis, t)?.index ?? null) : null;
+    const words = { line, title: line == null && ov?.lyricsVisible !== false && titleCardShowing(project, t, state.lineIndex), held: state.sectionHeld === true, muted: ov?.lyricsVisible === false, crossed: run.crossed, gridBeat: run.beat };
 
     // 專屬畫面: the song's program for this frame (null = the section's built-in scene)
     const pd = this.renderer && !this.renderer.lost ? this.programDraw(project, look, t, audio, words) : null;
@@ -1097,7 +1127,7 @@ export class StageEngine {
     this.applyCssCap(safety, r != null && !r.lost && safety.on && r.safetyState() === "failed");
     const bare = backend === "fallback" || backend === "lost";
     const view = bare ? posterViewOf(project.plan) : null;
-    this.updateFallback(look, bare, view ? (posterLookAt(view.table, view.lines, view.duration, look.sectionIndex, line, t, words.held).look?.pair.ground ?? null) : null);
+    this.updateFallback(look, bare, view ? (posterLookAt(view.table, view.lines, view.duration, look.sectionIndex, line, t, words.held, words.muted).look?.pair.ground ?? null) : null);
     this.canvas.style.visibility = backend === "fallback" || backend === "lost" ? "hidden" : "visible";
 
     if (!typeMode)

@@ -8,6 +8,7 @@
 import { contrast, type Pair } from "../poster/inks";
 import type { Poster } from "../poster/spec";
 import type { PosterLook } from "../poster/state";
+import { tokenizeLyric } from "../stage/lyrics/tokenize";
 import type { FontId } from "../types";
 import { makeFrame, type Frame } from "./frame";
 import { EMPTY_BOX, glyphBox, unionBox, type Box, type Composition, type FontRole, type GlyphBox, type Piece } from "./model";
@@ -74,15 +75,27 @@ interface Second {
   h: number;
 }
 
+/** What the second language may be broken between: its characters, its Latin words, never the mark that ends either. */
+function partsOf(text: string): string[] {
+  const out: string[] = [];
+  for (const u of tokenizeLyric(text)) {
+    if (out.length && (u.kind === "space" || (u.kind === "punct" && !/^[（(「『《【〈“‘"]$/.test(u.text)))) out[out.length - 1] += u.text;
+    else if (out.length && /[（(「『《【〈“‘]$/.test(out[out.length - 1])) out[out.length - 1] += u.text;
+    else out.push(u.text);
+  }
+  return out;
+}
+
 /** The second language as rows of one size: one when it fits the width, more when it would be too small to read. */
-function secondRows(inp: PosterInput, f: Frame, width: number): Second | null {
+function secondRows(inp: PosterInput, f: Frame, width: number, most = Infinity): Second | null {
   const text = inp.lt.translation?.trim();
   if (!text) return null;
   const font: FontRole = CJK.test(text) ? "cjk" : "latin";
   // (on the song's title card it is the band's name, which the wall is there to say)
-  const want = Math.max(f.minRead * 0.85, f.ref * (inp.lineId === TITLE_CARD_LINE_ID ? 0.082 : 0.046));
+  const want = Math.min(Math.max(f.minRead * 0.85, f.ref * (inp.lineId === TITLE_CARD_LINE_ID ? 0.082 : 0.046)), Math.max(f.minRead * 0.6, most));
   const em = (t: string) => Math.max(0.1, inp.measure(t, font, 700));
-  const parts = font === "cjk" ? [...text] : text.split(/\s+/);
+  // (characters one by one, a Latin word in it whole; the space after it goes with it and is dropped at a row's end)
+  const parts = font === "cjk" ? partsOf(text) : text.split(/\s+/);
   const glue = font === "cjk" ? "" : " ";
   let best: { rows: string[]; size: number } | null = null;
   for (let n = 1; n <= Math.min(4, parts.length); n++) {
@@ -93,7 +106,7 @@ function secondRows(inp: PosterInput, f: Frame, width: number): Second | null {
       const share = em(parts.slice(at).join(glue)) / (n - r);
       let end = at + 1;
       while (end < parts.length - (n - r - 1) && (r === n - 1 || em(parts.slice(at, end + 1).join(glue)) <= share * 1.06 || /^[，。、；：！？）」』…,.;:!?)]/.test(parts[end]))) end++;
-      rows.push(parts.slice(at, end).join(glue));
+      rows.push(parts.slice(at, end).join(glue).trim());
       at = end;
     }
     const size = Math.min(want, width / Math.max(...rows.map(em)));
@@ -231,7 +244,9 @@ function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string): 
     const b = boxOf(pieces, (p) => p.readable && p.role === "main");
     // it keeps to the words' part of the wall: never through the character or the picture on the other side
     const room = laid.room ?? { x: field.x, w: field.w };
-    const own = room.w < field.w * 0.98 ? secondRows(inp, f, room.w) : second;
+    // …nor larger than the words
+    const least = Math.min(...pieces.flatMap((p) => (p.readable && p.role === "main" ? p.glyphs.map((g) => g.h) : [])));
+    const own = room.w < field.w * 0.98 || second.size > least * 0.9 ? secondRows(inp, f, room.w, least * 0.9) : second;
     // (a leaning paper reaches lower than its letters)
     const papers = pieces.map((p) => (p.rect && p.tilt != null ? p.rect.y + p.rect.h / 2 + (p.rect.h / 2) * Math.cos(p.tilt) + Math.abs((p.rect.w / 2) * Math.sin(p.tilt)) : 0));
     const y = laid.floor ?? Math.max(b.y + b.h, ...papers);

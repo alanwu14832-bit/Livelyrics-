@@ -580,8 +580,9 @@ export class OfflineStage {
     const beatIndex = beatIndexAt(this.project, t);
     const s = this.safety;
     const limiter = chain === 1 ? this.bgLimiter : this.limiter;
-    // 專屬畫面: the program for the section (and the outgoing one during a transition)
-    const words = chain === 0 ? this.wordsOf(frame, t) : null;
+    // 專屬畫面: the program for the section (and the outgoing one during a transition). 音樂祭看板: the background
+    // file is the sheet the line stands on, without its words, so that 背景 + 歌詞 give the full picture
+    const words = this.wordsOf(frame, t);
     const pd = this.programDraw(frame.look, t, audio, beatIndex, words);
     const prevPd = frame.previous ? this.programDraw(frame.previousLook, t, audio, beatIndex, words) : null;
     let typeDraw: TypeDraw | null = this.typeMode && chain === 0 && this.typeDraw ? { ...this.typeDraw, relation: pd ? pd.relation : 0 } : null;
@@ -733,13 +734,14 @@ export class OfflineStage {
   private async mediaDraw(frame: OfflineSceneFrame, audio: StageAudioFrame, t: number): Promise<MediaDraw | null> {
     const project = this.project;
     const { look, lyricLook, state } = frame;
-    const m = resolveMediaFrame(project.plan, this.assetMap, look.sectionIndex, t, look.colorway, true);
+    const printed = !!posterViewOf(project.plan);
+    const m = resolveMediaFrame(project.plan, this.assetMap, look.sectionIndex, t, look.colorway, !printed);
     if (!m.current && !m.previous) return null;
     const beat: BeatInfo = beatAt(project.analysis, t) ?? { index: 0, phase: audio.beat, start: t - audio.beat * 0.5 };
     const layers: MediaLayerDraw[] = [];
     for (const l of [m.current, m.previous]) {
       if (!l) continue;
-      const src = await this.media.frame(l.asset, mediaVideoTime(l, t, beat));
+      const src = await this.media.frame(l.asset, mediaVideoTime(l, t, beat, printed));
       const d = mediaLayerDraw(l, t, beat, src, outputAspect(this.output), (hex) => this.color(hex));
       if (d) layers.push(d);
     }

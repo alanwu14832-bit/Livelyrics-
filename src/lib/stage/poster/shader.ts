@@ -9,8 +9,54 @@ import type { PosterStyle } from "../../poster/spec";
 
 export const POSTER_UNIFORMS = [
   "uRes", "uT", "uBeat", "uBeatN", "uGround", "uFrom", "uWipe", "uInk", "uLight", "uDark", "uAcc", "uShapeC", "uShape", "uLean", "uField", "uFieldOn", "uRim", "uSide", "uSplit", "uWords", "uAlone",
-  "uCopies", "uSign", "uVary", "uPitch", "uPic", "uPicOn", "uPhoto", "uPhotoOn", "uPhotoFit", "uPhotoBox", "uPhotoLevels", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
+  "uCopies", "uSign", "uVary", "uPitch", "uPic", "uPicOn", "uPhoto", "uPhotoOn", "uPhotoFit", "uPhotoBox", "uMark", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
 ] as const;
+
+/**
+ * The vertex stage: the wall, and what the photograph on it is like (vPhoto): its own black and white, how much
+ * of it is clear, and how light its edge is where that is one flat tone (-1 where it is not). Asked of the
+ * picture that is drawn, every time: a dim one prints as clearly as a bright one, and a clip that cuts from
+ * night to day is right in its first frame, on the wall as in the file.
+ */
+const VERTEX = /* glsl */ `
+ATTR vec2 aPos;
+VARY vec4 vPhoto;
+uniform sampler2D uPhoto;
+vec2 toneAt(vec2 uv) {
+  vec4 c = TEX(uPhoto, uv);
+  return vec2(dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)), step(0.5, c.a));
+}
+void main() {
+  gl_Position = vec4(aPos, 0.0, 1.0);
+  vec3 sum = vec3(0.0);
+  for (int j = 0; j < 16; j++) {
+    for (int i = 0; i < 16; i++) {
+      vec2 t = toneAt((vec2(float(i), float(j)) + 0.5) / 16.0);
+      sum += vec3(t.x, t.x * t.x, 1.0) * t.y;
+    }
+  }
+  vec3 rim = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    float s = (float(i) + 0.5) / 8.0;
+    vec2 a = toneAt(vec2(s, 0.015));
+    vec2 b = toneAt(vec2(s, 0.985));
+    vec2 c = toneAt(vec2(0.015, s));
+    vec2 d = toneAt(vec2(0.985, s));
+    rim += vec3(a.x + b.x + c.x + d.x, a.x * a.x + b.x * b.x + c.x * c.x + d.x * d.x, a.y + b.y + c.y + d.y) / 32.0;
+  }
+  float n = max(sum.z, 1.0);
+  float mid = sum.x / n;
+  float wide = 1.3 * sqrt(max(sum.y / n - mid * mid, 0.0));
+  bool flat_ = rim.z > 0.97 && rim.y - rim.x * rim.x < 0.004;
+  vPhoto = sum.z < 2.0 ? vec4(0.0, 0.8, 1.0, -1.0) : vec4(max(mid - wide, 0.0), min(mid + wide, 1.0), 1.0 - sum.z / 256.0, flat_ ? rim.x : -1.0);
+}
+`;
+
+/** `fetch`: this machine's vertex stage may read textures (every WebGL 2 one can). */
+export function posterVertex(gl2: boolean, fetch = true): string {
+  const head = gl2 ? "#version 300 es\n#define ATTR in\n#define VARY out\n#define TEX texture\n" : "#define ATTR attribute\n#define VARY varying\n#define TEX texture2D\n";
+  return head + (fetch ? VERTEX : "ATTR vec2 aPos;\nVARY vec4 vPhoto;\nvoid main() { gl_Position = vec4(aPos, 0.0, 1.0); vPhoto = vec4(0.04, 0.85, 0.0, -1.0); }\n");
+}
 
 const COMMON = /* glsl */ `
 uniform vec2 uRes;
@@ -41,10 +87,11 @@ uniform float uPitch;    // the screen's pitch (px)
 uniform sampler2D uPic;  // the model: r light on it, g how light its paint is, b how far back, a cover (premultiplied)
 uniform float uPicOn;
 uniform sampler2D uPhoto; // …or a photograph (the band's, or an AI 背景圖), printed like everything else
-uniform float uPhotoOn;
-uniform vec2 uPhotoFit;   // its cover fit…
+uniform float uPhotoOn;   // 0 none, 1 a photograph, 2 a logo
+uniform vec2 uPhotoFit;   // how it is fitted…
 uniform vec4 uPhotoBox;   // …into its part of the wall (uv: left, bottom, right, top)
-uniform vec2 uPhotoLevels; // its own black and white
+uniform vec3 uMark;       // a logo's second ink
+VARY vec4 vPhoto;         // what it is like (posterVertex)
 uniform sampler2D uGlyph; // one character, white on nothing
 uniform float uGlyphOn;
 uniform float uCrop;
@@ -81,19 +128,26 @@ vec3 lighter(vec3 a, vec3 b) { return lum(a) > lum(b) ? a : b; }
 // three side by side: each third of the wall shows the middle third of the picture
 float third(vec2 uv) { return uCopies > 1.5 ? min(floor(uv.x * 3.0), 2.0) : -1.0; }
 vec2 framed(vec2 uv) { return uCopies > 1.5 ? vec2(0.5 + (fract(clamp(uv.x, 0.0, 0.99999) * 3.0) - 0.5) / 3.0, uv.y) : uv; }
-float photoAt(vec2 uv) {
-  vec2 r = (uv - uPhotoBox.xy) / max(uPhotoBox.zw - uPhotoBox.xy, vec2(0.001));
-  return dot(TEX(uPhoto, clamp((r - 0.5) * uPhotoFit + 0.5, 0.0, 1.0)).rgb, vec3(0.2126, 0.7152, 0.0722));
+vec2 photoUv(vec2 uv) { return ((uv - uPhotoBox.xy) / max(uPhotoBox.zw - uPhotoBox.xy, vec2(0.001)) - 0.5) * uPhotoFit + 0.5; }
+vec4 photoAt(vec2 uv) { return TEX(uPhoto, clamp(photoUv(uv), 0.0, 1.0)); }
+float grey(vec4 c) { return dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)); }
+// where there is any of it: inside its part of the wall and inside its own edges (times how clear it is there)
+float photoRoom(vec2 uv) {
+  vec2 e = 0.75 / uRes;
+  vec2 m = smoothstep(uPhotoBox.xy - e, uPhotoBox.xy + e, uv) * (1.0 - smoothstep(uPhotoBox.zw - e, uPhotoBox.zw + e, uv));
+  vec2 q = abs(photoUv(uv) - 0.5);
+  e = e * uPhotoFit / max(uPhotoBox.zw - uPhotoBox.xy, vec2(0.001));
+  vec2 own = 1.0 - smoothstep(vec2(0.5), 0.5 + 2.0 * e, q);
+  return m.x * m.y * own.x * own.y;
 }
 vec4 picAt(vec2 uv) {
   if (uPhotoOn > 0.5) {
     // (what is finer than a dot is grain: it would come out as specks)
     vec2 g = 0.2 * uPitch / uRes;
-    float y = 0.4 * photoAt(uv) + 0.15 * (photoAt(uv + g) + photoAt(uv - g) + photoAt(uv + vec2(g.x, -g.y)) + photoAt(uv + vec2(-g.x, g.y)));
-    float l = clamp((y - uPhotoLevels.x) / max(uPhotoLevels.y - uPhotoLevels.x, 0.05), 0.0, 1.0);
-    vec2 e = 0.75 / uRes;
-    vec2 m = smoothstep(uPhotoBox.xy - e, uPhotoBox.xy + e, uv) * (1.0 - smoothstep(uPhotoBox.zw - e, uPhotoBox.zw + e, uv));
-    return vec4(mix(0.1, 0.72, l), 1.0, 0.0, m.x * m.y);
+    vec4 c = photoAt(uv);
+    float y = 0.4 * grey(c) + 0.15 * (grey(photoAt(uv + g)) + grey(photoAt(uv - g)) + grey(photoAt(uv + vec2(g.x, -g.y))) + grey(photoAt(uv + vec2(-g.x, g.y))));
+    float l = clamp((y - vPhoto.x) / max(vPhoto.y - vPhoto.x, 0.05), 0.0, 1.0);
+    return vec4(mix(0.1, 0.72, l), 1.0, 0.0, photoRoom(uv) * c.a);
   }
   vec4 c = TEX(uPic, clamp(framed(uv), 0.0, 1.0));
   float a = max(c.a, 0.001);
@@ -152,17 +206,31 @@ vec2 picture(vec2 fc) {
   k *= 0.25;
   return vec2(max(k.x, seam(fc)), k.y);
 }
-// how near the picture's edge is: 1 on it and within r (height units) of it
+float coverAt(vec2 uv) { return uPhotoOn > 0.5 ? photoRoom(uv) * photoAt(uv).a : TEX(uPic, clamp(framed(uv), 0.0, 1.0)).a; }
+// how near the picture's edge is: 1 on it and within r (height units) of it (a whole photograph has none)
 float nearPicture(vec2 fc, float r) {
-  if (uPhotoOn > 0.5) return 0.0;
+  if (uPhotoOn > 0.5 && vPhoto.z < 0.02) return 0.0;
   float m = 0.0;
   for (int i = 0; i < 12; i++) {
     float a = float(i) * 0.52359878;
     vec2 o = vec2(cos(a), sin(a)) * r * uRes.y;
-    m = max(m, TEX(uPic, clamp(framed((fc + o) / uRes), 0.0, 1.0)).a);
-    m = max(m, TEX(uPic, clamp(framed((fc + o * 0.55) / uRes), 0.0, 1.0)).a);
+    m = max(m, max(coverAt((fc + o) / uRes), coverAt((fc + o * 0.55) / uRes)));
   }
   return smoothstep(0.35, 0.65, m);
+}
+// a logo is printed in flat ink, whole. x where it is, y where it takes the second ink: one of light and dark
+// parts would lose half of itself in a single one. On a plate of one flat tone the plate is left out
+vec2 logoAt(vec2 uv) {
+  vec4 c = photoAt(uv);
+  float on = photoRoom(uv) * c.a;
+  float y = grey(c);
+  if (vPhoto.w > -0.5) return vec2(on * smoothstep(0.1, 0.24, abs(y - vPhoto.w)), 0.0);
+  float half_ = 0.5 * (vPhoto.x + vPhoto.y);
+  return vec2(smoothstep(0.35, 0.65, on), vPhoto.y - vPhoto.x > 0.4 ? smoothstep(half_ - 0.06, half_ + 0.06, y) : 0.0);
+}
+vec3 logo(vec2 fc, vec3 col, vec3 ink, vec3 second) {
+  vec2 k = logoAt(fc / uRes);
+  return mix(col, mix(ink, second, k.y), k.x);
 }
 vec3 printed(vec2 fc, vec3 col, vec3 paper) {
   if (uPicOn < 0.5) return col;
@@ -207,6 +275,7 @@ vec3 groundAt(vec2 p) {
 vec3 poster(vec2 fc) {
   vec2 p = at(fc);
   vec3 col = groundAt(p);
+  if (uPhotoOn > 1.5) return logo(fc, col, uInk, uMark);
   vec3 paper = uLight;
   if (uCopies > 1.5) {
     // three of one thing, each on its own ground
@@ -214,7 +283,8 @@ vec3 poster(vec2 fc) {
     bool odd = distance(uAcc, uShapeC) > 0.15 && distance(uAcc, uGround) > 0.15 && lum(uAcc) > lum(uDark) + 0.12;
     col = k > 0.5 && k < 1.5 ? uShapeC : k > 1.5 && odd ? uAcc : uGround;
     paper = k > 0.5 && k < 1.5 ? lighter(uInk, uGround) : uShapeC;
-  } else if (uShape > 0.5) col = mix(col, uShapeC, inside(shapeOf(p)));
+    // (a whole photograph has its half of the wall to itself: a disc or a slant would only peep out from under it)
+  } else if (uShape > 0.5 && (uPhotoOn < 0.5 || vPhoto.z > 0.02)) col = mix(col, uShapeC, inside(shapeOf(p)));
   if (uPicOn > 0.5) return printed(fc, col, paper);
   return mix(col, uInk, bigGlyph(p));
 }
@@ -249,6 +319,7 @@ vec3 sheet(vec2 fc) {
   float s = floor(uVary.x * 91.0);
   vec3 col = uGround;
   vec2 q = halves(p);
+  if (uPhotoOn > 1.5) return poster(fc);
   bool photo = uPhotoOn > 0.5 && uPicOn > 0.5;
   // a photograph is itself one of the sheets: torn, under the others
   if (photo && uSide == 0.0) col = printed(fc, col, uLight);
@@ -277,12 +348,17 @@ vec3 sheet(vec2 fc) {
   // a board of lamps, black wherever none is lit: a picture is three brightnesses of lamp
   matrix: /* glsl */ `
 vec3 sheet(vec2 fc) {
-  float b = max(uBoard, 2.0);
+  // (a logo is small for a board of lamps: its part of the wall has them twice as close)
+  vec2 fine = step(uPhotoBox.xy * uRes, fc) * step(fc, uPhotoBox.zw * uRes);
+  float b = max(uBoard * (uPhotoOn > 1.5 ? 1.0 - 0.5 * fine.x * fine.y : 1.0), 2.0);
   vec2 mid = (floor(fc / b) + 0.5) * b;
   float w = clamp(0.8 / b, 0.02, 0.4);
   float lamp = 1.0 - smoothstep(0.35 - w, 0.35 + w, length(fc - mid) / b);
   float k = 0.0;
-  if (uPicOn > 0.5) {
+  if (uPhotoOn > 1.5) {
+    vec2 m = logoAt(mid / uRes);
+    k = m.x > 0.45 ? 1.0 - 0.45 * m.y : 0.0;
+  } else if (uPicOn > 0.5) {
     vec4 q = picAt(mid / uRes);
     float d = toneOf(q);
     k = q.a < 0.5 ? 0.0 : d > 0.68 ? 0.24 : d > 0.3 ? 0.55 : 1.0;
@@ -312,7 +388,9 @@ vec3 sheet(vec2 fc) {
   vec3 dark = lum(uInk) < lum(uGround) ? uInk : uDark;
   vec3 light = lighter(uInk, uGround);
   vec3 col = board(p, vec4(-half_, -0.5, cut, 0.5), uGround, uShapeC, dark, on);
-  if (uPicOn > 0.5) col = mix(col, printed(fc, col, distance(light, uShapeC) > 0.15 ? light : uGround), on);
+  light = distance(light, uShapeC) > 0.15 ? light : uGround;
+  if (uPhotoOn > 1.5) col = mix(col, logo(fc, col, dark, light), on);
+  else if (uPicOn > 0.5) col = mix(col, printed(fc, col, light), on);
   else col = mix(col, dark, bigGlyph(p + vec2(half_ - 0.5 * (cut + half_), 0.0)) * on);
   col = board(p, vec4(cut, low, half_, 0.5), col, uAcc, dark, on);
   // the character fills its board
@@ -324,7 +402,7 @@ vec3 sheet(vec2 fc) {
   wave: /* glsl */ `
 vec3 sheet(vec2 fc) {
   vec2 p = at(fc);
-  if (uAlone < 0.5) return poster(fc);
+  if (uAlone < 0.5 || uPhotoOn > 1.5) return poster(fc);
   float asp = uRes.x / uRes.y;
   float y = p.y + 0.085 * sin(6.2831853 * (p.x / asp * 1.15 + uT * 0.12 + uVary.x)) + 0.03 * sin(6.2831853 * (p.x / asp * 2.3 - uT * 0.09));
   float n = 4.5;
@@ -343,7 +421,7 @@ vec3 sheet(vec2 fc) {
   vec3 col = poster(fc);
   if (uSide == 0.0 || uShape > 0.5) return col;
   float d = abs(halves(at(fc)).x) - 0.0016;
-  return mix(col, mix(uGround, uDark, 0.28), inside(d) * (1.0 - (uPicOn > 0.5 ? picture(fc).y : 0.0)));
+  return mix(col, mix(uGround, uDark, 0.28), inside(d) * (1.0 - (uPhotoOn > 1.5 ? logoAt(fc / uRes).x : uPicOn > 0.5 ? picture(fc).y : 0.0)));
 }`,
 };
 

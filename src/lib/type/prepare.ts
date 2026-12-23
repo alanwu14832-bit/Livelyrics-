@@ -4,7 +4,7 @@
 
 import { prepareLine } from "../stage/lyrics/model";
 import type { DesignPlan, LyricLine, TypeSystem } from "../types";
-import { lineLook } from "../poster/state";
+import { lineLook, type PosterLook } from "../poster/state";
 import { posterViewOf } from "../poster/view";
 import { composeKey, composeLine } from "./compose";
 import { composePosterLine, posterKey } from "./poster";
@@ -33,6 +33,20 @@ export interface ProjectLineComposition {
   key: string;
 }
 
+/**
+ * The hint a line is drawn with. A repeat takes over the nudge of the first time it is sung; where a 音樂祭看板 has
+ * it on the other side of the wall it goes the other way, and across the whole wall it is not nudged at all. The
+ * 排版 editor shows and starts from this one, not from the stored one.
+ */
+export function drawnHint(plan: DesignPlan & { typeSystem: TypeSystem }, lines: readonly LyricLine[], index: number, res: LineResolution, look?: PosterLook | null): LineResolution["hint"] {
+  const view = posterViewOf(plan);
+  if (!res.hint.dx || res.sourceIndex === index || !view || view.lines !== lines) return res.hint;
+  const from = view.table.lines[res.sourceIndex];
+  const to = look ?? view.table.lines[index];
+  if (!from || !to || from.side === to.side) return res.hint;
+  return { ...res.hint, dx: from.side === -to.side ? -res.hint.dx : 0 };
+}
+
 /** The composition of line `index` of a plan with a type system (null for an empty line). */
 export function composeProjectLine(plan: DesignPlan & { typeSystem: TypeSystem }, lines: readonly LyricLine[], index: number, canvas: CanvasSpec, measure: Measure, opts: ComposeProjectOptions): ProjectLineComposition | null {
   const res = resolveLine(plan, lines, index, { duration: opts.duration, songTitle: opts.songTitle, generated: opts.generated });
@@ -46,10 +60,7 @@ export function composeProjectLine(plan: DesignPlan & { typeSystem: TypeSystem }
   const own = view?.lines === lines;
   const look = view ? (own ? lineLook(view.table, index, { section: null, ...opts.stage, bare: opts.generated }) : view.title) : null;
   if (look) {
-    // a repeat takes over the first one's nudge; on the other side of the wall it goes the other way
-    const from = own && res.sourceIndex !== index ? view!.table.lines[res.sourceIndex] : null;
-    const hint = from && res.hint.dx && from.side !== look.side ? { ...res.hint, dx: from.side === -look.side ? -res.hint.dx : 0 } : res.hint;
-    const sheet = { lt, lineId: lines[index].id, hint, system, canvas, ctx: res.ctx, look };
+    const sheet = { lt, lineId: lines[index].id, hint: drawnHint(plan, lines, index, res, look), system, canvas, ctx: res.ctx, look };
     return { comp: composePosterLine({ ...sheet, measure }), res, key: posterKey(sheet) };
   }
   const input = { lt, lineId: lines[index].id, hint: res.hint, system, canvas, ctx: res.ctx, measure };

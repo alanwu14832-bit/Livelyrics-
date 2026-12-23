@@ -36,6 +36,7 @@ precision highp int;
 out vec4 outColor;
 #define FRAG outColor
 #define TEX texture
+#define VARY in
 `
     : `#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
@@ -44,6 +45,7 @@ precision mediump float;
 #endif
 #define FRAG gl_FragColor
 #define TEX texture2D
+#define VARY varying
 `;
 }
 

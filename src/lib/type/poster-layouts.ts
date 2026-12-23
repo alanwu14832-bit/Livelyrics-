@@ -385,7 +385,7 @@ export function layHero(inp: PosterInput, f: Frame, items: Item[], field: Box): 
   edges.push(y - gap / 2);
   if (rest[1]) minor(rest[1]);
   // (the type pass moves at most five rows)
-  return { pieces, rows: edges.length <= 6 ? { edges, x0: Math.min(field.x, f.safe.x) - gap, x1: right + gap, up: 1, down: 1 } : null, recipe: "poster" };
+  return { pieces, rows: edges.length <= 6 ? { edges, x0: Math.min(field.x, f.safe.x) - gap, x1: right + gap, up: 1, down: 1 } : null, recipe: "split" };
 }
 /** The large phrase in the sheet's second ink, on some sheets, where it reads. */
 function accentHero(look: PosterLook): PlateId | null {
@@ -561,46 +561,59 @@ export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box)
   const start = hash32(`board|${look.seed}`);
   const u = rowW(items);
   const portrait = f.aspect < 1;
-  // the phrases: as many as the line has breath for
-  let rows: Item[][] = [items];
+  const line = Math.max(2, H * 0.006);
+  const pad = H * 0.05;
+  const second = !!inp.lt.translation?.trim();
+  // (its rows stand in the middle of a board that reaches the wall's edge, or of what is seen of one)
+  const rows2 = second ? fieldOf(f, look).h - field.h : 0;
+  const low = f.safe.y + f.safe.h;
+  // (a wall whose edge is hidden behind the set: the boards reach it, their words do not)
+  const right = f.safe.x + f.safe.w;
+  const [lo, hi] = shapeOf(items);
+  /** The boards these phrases would hang on: the last one upright beside the others when it is short and all characters. */
+  const enough = Math.max(f.minRead * 1.2, H * 0.075);
+  const hang = (rows: Item[][], stand = true): { rows: Item[][]; last: Item[]; upright: boolean; floor: number; flat: Item[][]; wide: number; air: number; head: number; wish: number[]; share: number; least: number } => {
+    const last = rows[rows.length - 1];
+    const upright = stand && !portrait && rows.length >= 2 && last.every((it) => it.font === "cjk") && last.length >= 2 && last.length <= 5;
+    // (the lowest board of a quiet sheet is empty: the band stands in front of it)
+    const floor = second ? Math.min(loud ? Math.max(2 * low - rows2 - H, low - rows2 * 1.7) : H * (QUIET_FLOOR + 0.05), field.y + field.h) : loud && rows.length > 1 ? H : H * (QUIET_FLOOR + 0.05);
+    const colW = upright ? clamp((floor - Math.max(pad, f.safe.y) - pad) / (last.length * 1.08) + pad * 2, f.safe.w * 0.17, f.safe.w * 0.32) : 0;
+    const flat = upright ? rows.slice(0, -1) : rows;
+    const wide = upright ? Math.min(W, right + pad) - colW : W;
+    const room = Math.min(wide - pad, right) - Math.max(pad, f.safe.x);
+    // the air round each phrase comes off first; what is left is shared as the phrases would like it
+    const air = Math.min(pad * 0.8, ((Math.min(floor, low) - f.safe.y) * 0.25) / flat.length);
+    const head = Math.max(0, f.safe.y - air);
+    const foot = Math.max(0, floor - low - air);
+    const long = flat.map((r) => rowW(levelled(r, system.fonts)));
+    const wish = long.map((w) => clamp(room / w, H * 0.12, H * 0.62));
+    const share = (floor - head - foot - 2 * air * flat.length) / wish.reduce((a, b) => a + b, 0);
+    // (what stands upright has the boards' whole height for its characters: too low a wall lays it down)
+    const tall = upright ? (Math.min(floor - air, low) - Math.max(air, f.safe.y)) / (last.length * 1.08 - 0.08) : Infinity;
+    if (tall < enough) return hang(rows, false);
+    const least = Math.min(tall, ...wish.map((w, i) => Math.min(w * share, room / long[i] / lo)));
+    return { rows, last, upright, floor, flat, wide, air, head, wish, share, least };
+  };
+  // the phrases: as many as the line has breath for, and as the wall has height for
+  let at = hang([items]);
   let score = Infinity;
   // (one board is no row of shops: a chorus has two wherever the line allows it)
   const want = clamp(u / (portrait ? 4.2 : 4.7), loud && u >= 3.5 ? 2 : 1, loud ? 4 : 3);
   for (let n = 1; n <= 4; n++) {
     const sp = splitRows(inp.lt, items, n, 0.7);
     if (!sp) break;
-    const c = sp.cost + sp.hard * 2 + 1.3 * Math.abs(n - want);
+    const to = hang(sp.rows);
+    const c = sp.cost + sp.hard * 2 + 1.3 * Math.abs(n - want) + 40 * Math.max(0, Math.log(enough / Math.max(1, to.least)));
     if (c < score) {
       score = c;
-      rows = sp.rows;
+      at = to;
     }
   }
-  // the last phrase stands upright beside the others when it is short and all characters
-  const last = rows[rows.length - 1];
-  const upright = !portrait && rows.length >= 2 && last.every((it) => it.font === "cjk") && last.length >= 2 && last.length <= 5;
-  const line = Math.max(2, H * 0.006);
-  const pad = H * 0.05;
+  const { last, upright, floor, flat, wide, air, head, wish, share } = at;
   const boards: { box: Box; row: Item[] | null; tall: boolean }[] = [];
-  // (the lowest board of a quiet sheet is empty: the band stands in front of it)
-  const second = !!inp.lt.translation?.trim();
-  // (its rows stand in the middle of a board that reaches the wall's edge)
-  const rows2 = second ? fieldOf(f, look).h - field.h : 0;
-  const low = f.safe.y + f.safe.h;
-  const floor = second ? Math.min(loud ? 2 * low - rows2 - H : H * (QUIET_FLOOR + 0.05), field.y + field.h) : loud && rows.length > 1 ? H : H * (QUIET_FLOOR + 0.05);
-  // (a wall whose edge is hidden behind the set: the boards reach it, their words do not)
-  const right = f.safe.x + f.safe.w;
-  const colW = upright ? clamp((floor - Math.max(pad, f.safe.y) - pad) / (last.length * 1.08) + pad * 2, f.safe.w * 0.17, f.safe.w * 0.32) : 0;
-  const flat = upright ? rows.slice(0, -1) : rows;
-  const wide = upright ? Math.min(W, right + pad) - colW : W;
-  // each board as high as its phrase wants to be
-  const room = Math.min(wide - pad, right) - Math.max(pad, f.safe.x);
-  const wish = flat.map((r) => clamp(room / rowW(levelled(r, system.fonts)), H * 0.12, H * 0.62) + pad * 1.6);
-  const all = wish.reduce((a, b) => a + b, 0);
-  const head = Math.max(0, f.safe.y - pad * 0.8);
-  const foot = Math.max(0, floor - f.safe.y - f.safe.h - pad * 0.8);
   let y = 0;
   flat.forEach((row, i) => {
-    const h = i === flat.length - 1 ? floor - y : (wish[i] / all) * (floor - head - foot) + (i === 0 ? head : 0);
+    const h = i === flat.length - 1 ? floor - y : wish[i] * share + 2 * air + (i === 0 ? head : 0);
     boards.push({ box: { x: 0, y, w: wide, h }, row, tall: false });
     y += h;
   });
@@ -610,7 +623,6 @@ export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box)
   const colours: (Paper | null)[] = [null, ...papers];
   const pieces: Piece[] = [];
   let order = 0;
-  const [lo, hi] = shapeOf(items);
   boards.forEach((b, i) => {
     // (the second language is printed on the ground itself: its board is the last, and plain)
     const plain = second && !b.row;
@@ -622,8 +634,8 @@ export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box)
     // the letters keep to the safe area as well as to their board
     const x0 = Math.max(b.box.x + pad, f.safe.x);
     const x1 = Math.min(b.box.x + b.box.w - pad, f.safe.x + f.safe.w);
-    const y0 = Math.max(b.box.y + pad * 0.8, f.safe.y);
-    const y1 = Math.min(b.box.y + b.box.h - pad * 0.8, f.safe.y + f.safe.h);
+    const y0 = Math.max(b.box.y + air, f.safe.y);
+    const y1 = Math.min(b.box.y + b.box.h - air, low);
     if (b.tall) {
       const step = 1.08;
       const size = Math.min((y1 - y0) / (b.row.length * step - (step - 1)), (x1 - x0) / Math.max(...b.row.map((it) => it.w)));
@@ -675,7 +687,8 @@ export function layLamps(inp: PosterInput, f: Frame, items: Item[], field: Box):
     const rows = sp.rows.map((r) => levelled(r, system.fonts));
     let n = Math.floor(Math.min((lines - lead * (k - 1)) / k, latin ? 20 : 30));
     while (n > 1 && Math.max(...rows.map((r) => long(r, n))) > cols) n--;
-    const v = 2.8 * Math.log(Math.max(1, n)) - sp.cost * 0.6 - sp.hard * PARTED - (n < (latin ? 9 : 15) ? 3 : 0);
+    // (a word cut in two, or a number without what it counts, is worse than letters printed on the board)
+    const v = 2.8 * Math.log(Math.max(1, n)) - sp.cost * 0.6 - sp.hard * PARTED - sp.torn * 4 - (n < (latin ? 9 : 15) ? 3 : 0);
     if (v > top) {
       top = v;
       best = { rows, n };

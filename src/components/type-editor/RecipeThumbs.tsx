@@ -4,8 +4,8 @@
 // (the same engine as the stage: composeProjectLine + the canvas painter in colour mode), on the
 // section's background colour, at the output canvas's aspect. Repainted when the line, the system
 // or the faces change; each tile is a button (big enough for a thumb).
-// With a 音樂祭看板 on the wall: its five layouts, composed from the plan as the stage derives it and
-// painted flat, in the sheet's own inks on its own ground.
+// With a 音樂祭看板 on the wall: the layouts its style draws, composed from the plan as the stage derives it and
+// painted flat, in the sheet's own inks on its own ground (a line of two sheets: both of them).
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cx } from "@/components/ui";
@@ -22,7 +22,8 @@ import { resolveSystem } from "@/lib/type/resolve";
 import { RECIPES, SEAL_COLOR } from "@/lib/type/vocab";
 import type { TypeClock } from "@/lib/type/animate";
 import type { Project, TypeRecipeId, TypeSystem } from "@/lib/types";
-import { giantFits, POSTER_RECIPE_IDS, POSTER_RECIPES, posterPlan, type PosterRecipe } from "./poster-lines";
+import { posterViewOf } from "@/lib/poster/view";
+import { insteadOfGiant, POSTER_RECIPES, posterPlan, posterRecipeIds, type PosterRecipe } from "./poster-lines";
 
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 /** the composition settled: after its entrance, no motion, no exit */
@@ -35,6 +36,7 @@ export function RecipeThumbs({
   current,
   ctx,
   onPick,
+  onSheets,
 }: {
   project: Project;
   system: TypeSystem;
@@ -43,17 +45,18 @@ export function RecipeThumbs({
   current: TypeRecipeId;
   ctx: EditContext;
   onPick: (recipe: TypeRecipeId) => void;
+  /** 音樂祭看板: when the line's second sheet comes (s after its start; null = it is one) */
+  onSheets?: (lineId: string, at: number | null) => void;
 }) {
   const line = project.lyrics.lines[lineIndex];
   const latin = !CJK.test(line?.text ?? "");
   const sheet = useMemo(() => posterPlan(project, system), [project, system]);
   const poster = sheet != null;
-  const recipes = useMemo<readonly TypeRecipeId[]>(() => (poster ? POSTER_RECIPE_IDS : TYPE_RECIPE_IDS.filter((id) => !(latin && RECIPES[id].cjkOnly))), [latin, poster]);
+  const style = posterViewOf(sheet)?.poster.style;
+  const recipes = useMemo<readonly TypeRecipeId[]>(() => (poster ? posterRecipeIds(style) : TYPE_RECIPE_IDS.filter((id) => !(latin && RECIPES[id].cjkOnly))), [latin, poster, style]);
   const output = project.output ?? DEFAULT_OUTPUT;
-  const noGiant = useMemo(
-    () => poster && !giantFits(project, system, lineIndex, ctx, { width: output.width, height: output.height, safe: output.lyricSafe ?? DEFAULT_OUTPUT.lyricSafe }),
-    [poster, project, system, lineIndex, ctx, output.width, output.height, output.lyricSafe],
-  );
+  /** what 一字頂天 came out as, where the line has no room for one */
+  const [instead, setInstead] = useState<{ lineId: string; recipe: PosterRecipe } | null>(null);
   const tileW = 168;
   const tileH = Math.round(Math.min(168, Math.max(56, tileW / Math.max(0.3, output.width / Math.max(1, output.height)))));
   const refs = useRef(new Map<TypeRecipeId, HTMLCanvasElement>());
@@ -140,23 +143,47 @@ export function RecipeThumbs({
         console.warn("[Livelyrics] 構圖縮圖失敗：", err);
       }
       if (!composed) continue;
+      if (poster && id === "giant-word") {
+        const got = insteadOfGiant(composed.comp);
+        setInstead((was) => (!got ? null : was?.lineId === line.id && was.recipe === got ? was : { lineId: line.id, recipe: got }));
+      }
       const inks = composed.comp.poster?.colors;
       if (inks) {
         c2.fillStyle = inks.ground;
         c2.fillRect(0, 0, W, H);
       }
       p.resize(W, H);
+      const then = composed.comp.poster?.then?.comp;
+      if (inks && then) {
+        // both sheets, each half as large, in the order they are sung
+        c2.fillStyle = "#1c1c1e";
+        c2.fillRect(0, 0, W, H);
+        [composed.comp, then].forEach((comp, i) => {
+          const own = comp.poster?.colors ?? inks;
+          const [x, y, w, h] = [i ? W * 0.485 : W * 0.015, i ? H * 0.485 : H * 0.015, W * 0.5, H * 0.5];
+          c2.fillStyle = own.ground;
+          c2.fillRect(x, y, w, h);
+          p.resize(W, H);
+          p.paint([{ comp, clock: HOLD, alpha: 1 }], W / output.width, "color", own);
+          c2.drawImage(p.canvas, x, y, w, h);
+        });
+        continue;
+      }
       p.paint([{ comp: composed.comp, clock: HOLD, alpha: 1 }], W / output.width, "color", inks ?? { ink, accent, spot: SEAL_COLOR });
       c2.drawImage(p.canvas, 0, 0);
     }
-  }, [project, system, lineIndex, line, recipes, ctx, output.width, output.height, output.lyricSafe, tileW, tileH, fontsReady, backdrop, poster]);
+    // the line as it stands: one sheet or two
+    const wall = poster ? posterPlan(project, system) : null;
+    const now = wall && composeProjectLine(wall, project.lyrics.lines, lineIndex, canvas, p.measure, { duration: project.meta.duration, songTitle: project.meta.title });
+    onSheets?.(line.id, now?.comp.poster?.then?.at ?? null);
+  }, [project, system, lineIndex, line, recipes, ctx, output.width, output.height, output.lyricSafe, tileW, tileH, fontsReady, backdrop, poster, onSheets]);
 
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label={poster ? "版面" : "構圖"}>
       {recipes.map((id) => {
         const on = id === current;
         const label = poster ? POSTER_RECIPES[id as PosterRecipe].label : RECIPES[id].label;
-        const same = noGiant && id === "giant-word";
+        const same = poster && id === "giant-word" && instead?.lineId === line?.id ? (instead?.recipe ?? null) : null;
         return (
           <button
             key={id}
@@ -164,7 +191,7 @@ export function RecipeThumbs({
             role="radio"
             aria-checked={on}
             onClick={() => onPick(id)}
-            title={same ? "這一句佔滿整面牆，或沒有中文字：放不下一個頂天的字，出來會跟滿版一樣。" : undefined}
+            title={same ? `這一句佔滿整面牆，或沒有中文字：放不下一個頂天的字，出來是「${POSTER_RECIPES[same].label}」。` : undefined}
             data-testid="recipe-thumb"
             data-recipe={id}
             className={cx(
@@ -181,7 +208,7 @@ export function RecipeThumbs({
               style={{ aspectRatio: `${tileW} / ${tileH}` }}
               aria-hidden="true"
             />
-            <span className={cx("truncate px-1 pb-0.5 text-[12px] leading-4", on ? "font-semibold text-tint-text" : "text-label")}>{same ? `${label}（同滿版）` : label}</span>
+            <span className={cx("truncate px-1 pb-0.5 text-[12px] leading-4", on ? "font-semibold text-tint-text" : "text-label")}>{same ? `${label}（同${POSTER_RECIPES[same].label}）` : label}</span>
           </button>
         );
       })}

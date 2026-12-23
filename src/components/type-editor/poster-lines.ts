@@ -3,11 +3,10 @@
 // song that goes back to 電影感 keeps a sensible composition, and one that comes from there keeps what was
 // picked. Everything is asked of the plan as the wall shows it (posterProject). Pure.
 
-import { roughEms, type PosterLayout } from "@/lib/poster/state";
+import type { PosterStyle } from "@/lib/poster/spec";
+import type { PosterLayout } from "@/lib/poster/state";
 import { posterProject, posterViewOf } from "@/lib/poster/view";
-import { setRecipe, type EditContext } from "@/lib/type/edit";
-import type { CanvasSpec } from "@/lib/type/model";
-import { composeProjectLine } from "@/lib/type/prepare";
+import type { Composition } from "@/lib/type/model";
 import { hasTypeSystem } from "@/lib/type/resolve";
 import type { DesignPlan, Project, TypeSystem } from "@/lib/types";
 
@@ -50,10 +49,11 @@ export function posterRecipe(plan: DesignPlan, index: number): PosterRecipe {
   return OF_LAYOUT[posterViewOf(plan)?.table.lines[index]?.layout ?? "fill"];
 }
 
-/** A character taller than the wall needs a side of it and a Han character: without them 一字頂天 comes out as 滿版. */
-export function giantFits(project: Project, system: TypeSystem, index: number, ctx: EditContext, canvas: CanvasSpec): boolean {
-  const line = project.lyrics.lines[index];
-  const plan = line ? posterPlan(project, setRecipe(system, line.id, "giant-word", ctx)) : null;
-  const made = plan && composeProjectLine(plan, project.lyrics.lines, index, canvas, roughEms, { duration: project.meta.duration, songTitle: project.meta.title });
-  return !!made?.comp.pieces.some((p) => p.role === "giant");
+/** The layouts a style draws: a board of lamps has one size of letter, so all but the towering character come out the same. */
+export const posterRecipeIds = (style: PosterStyle | undefined): PosterRecipe[] => (style === "matrix" ? ["poster", "giant-word"] : POSTER_RECIPE_IDS);
+
+/** A character taller than the wall needs a side of it and a Han character: what 一字頂天 came out as without them (null = it is one). */
+export function insteadOfGiant(comp: Composition): PosterRecipe | null {
+  if (comp.pieces.some((p) => p.role === "giant")) return null;
+  return comp.recipe !== "giant-word" && comp.recipe in POSTER_RECIPES ? (comp.recipe as PosterRecipe) : "poster";
 }

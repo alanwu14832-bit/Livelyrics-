@@ -39,6 +39,8 @@ export interface PosterDraw {
   light: RGB;
   dark: RGB;
   accent: RGB;
+  /** a logo is printed in the ink; one of light and dark parts takes this as its second */
+  mark: RGB;
   /** the plain shape behind the picture: 0 none, 1 a disc, 2 a half of the wall, 3 the same on a diagonal */
   shape: RGB;
   shapeKind: number;
@@ -147,7 +149,20 @@ export function posterRoom(side: number, aspect: number, split: readonly [number
 }
 
 /** 街頭招牌, nobody singing: the picture's board is this much of the wall (a slender thing's is narrow), the others stand beside it. */
-const SIGN_SPLIT = { wide: 0.64, slender: 0.4 } as const;
+export const SIGN_SPLIT = { wide: 0.64, slender: 0.4 } as const;
+
+/** How a photograph lies in its room (uv scale; both shapes as width / height): `whole` 0 fills it and its edges are cut, else all of it is seen, that large a part of the room. */
+export function photoFit(room: number, own: number, whole: number): [number, number] {
+  const wide = own > room;
+  if (!(whole > 0)) return wide ? [room / own, 1] : [1, own / room];
+  return wide ? [1 / whole, own / room / whole] : [room / own / whole, 1 / whole];
+}
+
+/** A logo's second ink: the sheet's colour that leaves both its ground and its ink most clearly. */
+export function markColor(p: Pair): string {
+  const seen = (c: string) => Math.min(apart(c, p.ground), apart(c, p.ink));
+  return [p.light, p.accent, p.dark].reduce((a, b) => (seen(b) > seen(a) ? b : a));
+}
 
 /** The flat colour of a quiet sheet's lower third: the second colour that leaves the ground most clearly. */
 export function fieldColor(p: Pair): string {
@@ -165,6 +180,10 @@ export interface PosterFrameInput {
   lineIndex: number | null;
   /** the operator holds this section (保持段落) */
   held?: boolean;
+  /** the operator switched the words off: the picture has the wall all through */
+  muted?: boolean;
+  /** the song has just played from the section before into this one: only then is that one's sheet still being covered (not after a jump, in a loop, or while the song stands still) */
+  crossed?: boolean;
   /** song time (s) */
   t: number;
   /** the picture's own clock (s) where it is not the song's: a frozen stage, a song that waits for a cue */
@@ -179,7 +198,7 @@ export interface PosterFrameInput {
 
 export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const { view, t } = f;
-  const at = posterLookAt(view.table, view.lines, view.duration, f.sectionIndex, f.lineIndex, t, f.held);
+  const at = posterLookAt(view.table, view.lines, view.duration, f.sectionIndex, f.lineIndex, t, f.held, f.muted);
   const carded = !!f.title && at.line == null && !!view.title;
   const look = carded ? view.title : at.look;
   if (!look) return null;
@@ -195,9 +214,9 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   let from = ground;
   let wipe = 1;
   // (words that enter with the section get a plain cut: covered twice in a moment, the wall would flicker)
-  if (!words && !f.held && section && f.sectionIndex! > 0 && since >= 0 && since < WIPE_SECONDS) {
+  if (f.crossed !== false && !words && !f.held && section && f.sectionIndex! > 0 && since >= 0 && since < WIPE_SECONDS) {
     const t0 = section.start - 0.05;
-    const before = posterLookAt(view.table, view.lines, view.duration, sectionIndexAt(f.plan, t0), lineIndexAt({ lines: view.lines as never } as never, t0, view.duration), t0).look;
+    const before = posterLookAt(view.table, view.lines, view.duration, sectionIndexAt(f.plan, t0), f.muted ? null : lineIndexAt({ lines: view.lines as never } as never, t0, view.duration), t0, false, f.muted).look;
     if (before && before.pair.ground !== p.ground) {
       from = color(before.pair.ground);
       wipe = since / WIPE_SECONDS;
@@ -210,12 +229,6 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const hasPicture = !!view.subject || view.poster.subject === "still";
   // (behind one character as tall as the wall only a cut of the whole ground reads: a disc shows through its strokes)
   const shapeKind = !pictured || (!hasPicture && look.shape === 1) ? 0 : look.shape;
-  // behind the picture a shape takes its colour and the picture the paper of whichever of the sheet's inks is lighter
-  let light = color(p.light);
-  const shape = light;
-  // (torn paper is always behind it)
-  if (shapeKind > 0 || look.style === "collage") light = lum(ink) > lum(ground) ? ink : ground;
-
   const seed = look.seed;
   const step = Math.floor((f.clock ?? t) * PRINT_FPS) / PRINT_FPS;
   // alone it takes a new angle every second bar, and three of a slender one share the wall
@@ -225,6 +238,18 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const signs = look.style === "showtime" && alone;
   const aspect = view.aspect > 0 ? view.aspect : 16 / 9;
   const copies = alone && model && !signs && aspect >= 0.8 && look.style !== "matrix" && look.style !== "wave" && look.style !== "collage" && slender(model) ? 3 : 1;
+  // behind the picture a shape takes its colour, and the picture the paper of whichever of the sheet's inks is
+  // lighter (torn paper is always behind it, and one of three copies). Where a set writes in that very colour the
+  // two would be one: there the shape is the accent, or else the paper the ground
+  let paper = p.light;
+  let back = p.light;
+  if (shapeKind > 0 || look.style === "collage" || copies > 1) {
+    paper = lum(ink) > lum(ground) ? p.ink : p.ground;
+    if (apart(paper, back) < 0.15) {
+      if (apart(p.accent, paper) >= 0.15 && apart(p.accent, p.ground) >= 0.15 && printsOn({ ...p, ground: p.accent })) back = p.accent;
+      else paper = p.ground;
+    }
+  }
   const thin = !!model && slender(model);
   const sign = thin ? SIGN_SPLIT.slender : SIGN_SPLIT.wide;
   // (a board of lamps has few of them: there the whole outline is what is recognized)
@@ -236,10 +261,11 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     from,
     wipe,
     ink,
-    light,
+    light: color(paper),
     dark: color(p.dark),
     accent: color(p.accent),
-    shape,
+    mark: color(markColor(p)),
+    shape: color(back),
     shapeKind,
     // it passes the lower end of the words with a little air, and leans in under them where they end high
     lean: look.side === 0 ? [0.42, 0.06] : look.tall >= 0.95 ? [0.2, 0.108] : look.tall >= 0.9 ? [0.3, 0.108] : [0.42, 0.095],

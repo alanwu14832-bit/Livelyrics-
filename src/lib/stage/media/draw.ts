@@ -7,6 +7,7 @@ import type { MediaLayerDraw } from "../gl/renderer";
 import { placementBox, writingModeFor } from "../lyrics/layout";
 import { clamp, type StageLook } from "../resolve";
 import type { LyricSafeArea, LyricStyleId } from "../../types";
+import { PRINT_FPS } from "../../poster/frame";
 import { BLEND_CODE, TREATMENT_CODE, framing, hashId, videoTimeAt, type BeatInfo, type MediaLayerState } from "./model";
 
 /** A decoded source for one asset (image, canvas or video element at the right frame). */
@@ -27,10 +28,15 @@ export function mediaSeed(layer: MediaLayerState): number {
   return hashId(`${layer.asset.id}|${layer.sectionIndex}`) % 100000;
 }
 
-/** Where the layer's video should be at song time t (0 for stills). */
-export function mediaVideoTime(layer: MediaLayerState, t: number, beat: BeatInfo): number {
+/**
+ * Where the layer's video should be at song time t (0 for stills). `printed`: a 音樂祭看板 shows it in two hard
+ * inks, where another shot on every beat would swap half the wall four times a second: there it plays on from
+ * the section's start, in the print's own steps.
+ */
+export function mediaVideoTime(layer: MediaLayerState, t: number, beat: BeatInfo, printed = false): number {
   if (!isVideoAsset(layer)) return 0;
-  return videoTimeAt({ treatment: layer.media.treatment, t, sectionStart: layer.sectionStart, duration: layer.asset.duration ?? 0, beat, seed: mediaSeed(layer) });
+  const at = printed ? Math.floor(t * PRINT_FPS) / PRINT_FPS : t;
+  return videoTimeAt({ treatment: printed ? "full" : layer.media.treatment, t: at, sectionStart: layer.sectionStart, duration: layer.asset.duration ?? 0, beat, seed: mediaSeed(layer) });
 }
 
 export function mediaLayerDraw(layer: MediaLayerState, t: number, beat: BeatInfo, src: MediaPixels, canvasAspect: number, color: (hex: string) => RGB): MediaLayerDraw | null {
@@ -67,6 +73,7 @@ export function mediaLayerDraw(layer: MediaLayerState, t: number, beat: BeatInfo
     treatment: TREATMENT_CODE[media.treatment] ?? 0,
     blend: BLEND_CODE[media.blend] ?? 0,
     contain: media.fit === "contain",
+    logo: asset.kind === "logo",
     uv,
     colorway: [color(layer.colorway[0]), color(layer.colorway[1]), color(layer.colorway[2])],
     punch,

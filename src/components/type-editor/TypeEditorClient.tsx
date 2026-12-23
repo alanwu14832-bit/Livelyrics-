@@ -29,6 +29,7 @@ import { adoptShared, withoutPoster } from "@/lib/console/plan-edit";
 import { channelName, parseStageMessage } from "@/lib/stage/protocol";
 import { formatTimeShort, lineIndexAt, sectionIndexForLine } from "@/lib/timeline";
 import * as E from "@/lib/type/edit";
+import { drawnHint } from "@/lib/type/prepare";
 import { resolveLine } from "@/lib/type/resolve";
 import { RECIPES, VOICES } from "@/lib/type/vocab";
 import type { DesignPlan, Project, TypeSystem, TypeVoiceId } from "@/lib/types";
@@ -300,8 +301,20 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
   );
 
   const line = selected != null ? lines[selected] : null;
-  const res = useMemo(() => (wall && selected != null ? resolveLine(wall, lines, selected, { duration, songTitle: base.meta.title }) : null), [wall, lines, selected, duration, base.meta.title]);
+  // (as the wall draws it: a repeat on the other side of a 音樂祭看板 mirrors the nudge it takes over)
+  const res = useMemo(() => {
+    const r = wall && selected != null ? resolveLine(wall, lines, selected, { duration, songTitle: base.meta.title }) : null;
+    return r && wall ? { ...r, hint: drawnHint(wall, lines, selected!, r) } : r;
+  }, [wall, lines, selected, duration, base.meta.title]);
+  const drawnDx = res && res.sourceIndex !== selected ? res.hint.dx : undefined;
+  const lineCtx: E.EditContext = useMemo(() => (drawnDx === undefined ? ctx : { ...ctx, drawnDx }), [ctx, drawnDx]);
   const lineId = line?.id ?? "";
+  // 音樂祭看板: a long chorus line is two sheets, one after the other; the paused preview shows the one asked for
+  const [sheets, setSheets] = useState<{ lineId: string; at: number } | null>(null);
+  const [sheet, setSheet] = useState<{ lineId: string; second: boolean }>({ lineId: "", second: false });
+  const cutAt = sheets && sheets.lineId === lineId ? sheets.at : null;
+  const second = cutAt != null && sheet.lineId === lineId && sheet.second;
+  const onSheets = useCallback((id: string, at: number | null) => setSheets((was) => (at == null ? null : was?.lineId === id && was.at === at ? was : { lineId: id, at })), []);
 
   const songActions: SongActions = {
     voice: (v) => {
@@ -321,18 +334,18 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
   };
 
   const lineActions: LineActions = {
-    recipe: (r) => apply((ts) => E.setRecipe(ts, lineId, r, ctx)),
-    reroll: () => apply((ts) => E.reroll(ts, lineId, ctx)),
-    emphasis: (i) => apply((ts) => E.toggleEmphasisUnit(ts, lineId, i, res?.hint.emphasis ?? [], ctx)),
-    orientation: (o) => apply((ts) => E.setOrientation(ts, lineId, o, ctx)),
-    motion: (w) => apply((ts) => E.setMotionWord(ts, lineId, w, ctx)),
-    enter: (en) => apply((ts) => E.setEnter(ts, lineId, en, ctx)),
-    exit: (ex) => apply((ts) => E.setExit(ts, lineId, ex, ctx)),
-    nudge: (dx, dy, done) => apply((ts) => E.nudgeTo(ts, lineId, dx, dy, ctx), done ? null : `nudge:${lineId}`),
-    scale: (s, done) => apply((ts) => E.setScale(ts, lineId, s, ctx), done ? null : `scale:${lineId}`),
-    rotate: (d, done) => apply((ts) => E.setRotate(ts, lineId, d, ctx), done ? null : `rotate:${lineId}`),
-    color: (c) => apply((ts) => E.setColorRole(ts, lineId, c, ctx)),
-    lock: (on) => apply((ts) => E.setLocked(ts, lineId, on, ctx)),
+    recipe: (r) => apply((ts) => E.setRecipe(ts, lineId, r, lineCtx)),
+    reroll: () => apply((ts) => E.reroll(ts, lineId, lineCtx)),
+    emphasis: (i) => apply((ts) => E.toggleEmphasisUnit(ts, lineId, i, res?.hint.emphasis ?? [], lineCtx)),
+    orientation: (o) => apply((ts) => E.setOrientation(ts, lineId, o, lineCtx)),
+    motion: (w) => apply((ts) => E.setMotionWord(ts, lineId, w, lineCtx)),
+    enter: (en) => apply((ts) => E.setEnter(ts, lineId, en, lineCtx)),
+    exit: (ex) => apply((ts) => E.setExit(ts, lineId, ex, lineCtx)),
+    nudge: (dx, dy, done) => apply((ts) => E.nudgeTo(ts, lineId, dx, dy, lineCtx), done ? null : `nudge:${lineId}`),
+    scale: (s, done) => apply((ts) => E.setScale(ts, lineId, s, lineCtx), done ? null : `scale:${lineId}`),
+    rotate: (d, done) => apply((ts) => E.setRotate(ts, lineId, d, lineCtx), done ? null : `rotate:${lineId}`),
+    color: (c) => apply((ts) => E.setColorRole(ts, lineId, c, lineCtx)),
+    lock: (on) => apply((ts) => E.setLocked(ts, lineId, on, lineCtx)),
     reset: () => apply((ts) => E.resetLine(ts, lineId)),
   };
 
@@ -556,7 +569,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
 
   const linePanel =
     line && res ? (
-      <LinePanel project={previewProject} system={system} ctx={ctx} lineIndex={selected!} res={res} locked={!!own?.locked} edited={!!own?.edit && Object.keys(own.edit).length > 0} repeats={repeats} isFirst={firstIdx === selected} poster={facts && wall ? posterRecipe(wall, selected!) : null} actions={lineActions} />
+      <LinePanel project={previewProject} system={system} ctx={lineCtx} onSheets={onSheets} lineIndex={selected!} res={res} locked={!!own?.locked} edited={!!own?.edit && Object.keys(own.edit).length > 0} repeats={repeats} isFirst={firstIdx === selected} poster={facts && wall ? posterRecipe(wall, selected!) : null} actions={lineActions} />
     ) : (
       <EmptyState icon={TextAaIcon} title="這首歌沒有歌詞" description="在歌詞編輯器加入歌詞後，每一句都會排成一張構圖。" />
     );
@@ -597,11 +610,27 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
               playing={playing}
               onPlayingChange={setPlaying}
               onLineChange={onPlayLine}
+              sheet={cutAt == null ? null : { at: cutAt, second }}
               nudge={{ dx: res?.hint.dx ?? 0, dy: res?.hint.dy ?? 0 }}
               onNudge={(dx, dy, done) => lineActions.nudge(dx, dy, done)}
               className="h-[min(36vh,56vw)] lg:h-[min(48vh,40vw)]"
             />
             {lineHeader}
+            {cutAt != null && !playing && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="line-sheets">
+                <span className="text-[13px] leading-5 text-label-2">這一句比較長，唱的時候分成兩張看板。</span>
+                <SegmentedControl<"1" | "2">
+                  touch
+                  label="預覽第幾張"
+                  value={second ? "2" : "1"}
+                  onChange={(v) => setSheet({ lineId, second: v === "2" })}
+                  options={[
+                    { value: "1", label: "第一張" },
+                    { value: "2", label: "第二張" },
+                  ]}
+                />
+              </div>
+            )}
           </div>
           {transport}
           <div className={facts ? "hidden" : "lg:hidden"}>

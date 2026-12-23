@@ -392,6 +392,7 @@ export function LinePanel({
   repeats,
   isFirst,
   poster = null,
+  onSheets,
   actions,
 }: {
   project: Project;
@@ -405,6 +406,8 @@ export function LinePanel({
   isFirst: boolean;
   /** 音樂祭看板: the layout the line shows on the wall; only what a poster draws is offered */
   poster?: PosterRecipe | null;
+  /** …when the line's second sheet comes, once its letters are measured (null = it is one sheet) */
+  onSheets?: (lineId: string, at: number | null) => void;
   actions: LineActions;
 }) {
   const line = project.lyrics.lines[lineIndex];
@@ -432,7 +435,7 @@ export function LinePanel({
       </div>
 
       <Group title={poster ? "版面" : "構圖"} footer={poster ? POSTER_RECIPES[poster].description : RECIPES[h.recipe].description}>
-        <RecipeThumbs project={project} system={system} lineIndex={lineIndex} current={poster ?? h.recipe} ctx={ctx} onPick={actions.recipe} />
+        <RecipeThumbs project={project} system={system} lineIndex={lineIndex} current={poster ?? h.recipe} ctx={ctx} onPick={actions.recipe} onSheets={onSheets} />
         {poster ? (
           // (a repeat that was not touched wears what its first occurrence was given: that is where it is undone)
           <Button variant="gray" icon={ArrowCounterClockwiseIcon} onClick={() => actions.recipe(null)} disabled={!h.recipeFixed || !own?.edit?.recipe} className="min-h-11 lg:min-h-8" data-testid="poster-auto">

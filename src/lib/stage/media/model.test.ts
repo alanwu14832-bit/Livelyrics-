@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createDemoProject } from "../demo";
 import type { Asset, DesignPlan } from "../../types";
-import { beatAt, fitScale, framing, needsSeek, resolveMediaFrame, videoTimeAt } from "./model";
+import { mediaVideoTime } from "./draw";
+import { beatAt, fitScale, framing, needsSeek, resolveMediaFrame, videoTimeAt, type MediaLayerState } from "./model";
 
 const IMG: Asset = { id: "aaaaaaaaaaaa", kind: "image", name: "封面", mimeType: "image/png", file: "aaaaaaaaaaaa.png", width: 1000, height: 1000, bytes: 1, createdAt: "" };
 const CLIP: Asset = { ...IMG, id: "bbbbbbbbbbbb", kind: "video", mimeType: "video/mp4", file: "bbbbbbbbbbbb.mp4", duration: 10 };
@@ -71,6 +72,23 @@ describe("videos", () => {
     for (const v of [v1, v1b, v2]) {
       expect(v).toBeGreaterThanOrEqual(0);
       expect(v).toBeLessThan(10);
+    }
+  });
+
+  it("printed on a 音樂祭看板 a clip plays on from the section's start, twelve pictures a second, whatever its treatment", () => {
+    const analysis = { ...createDemoProject().analysis!, beats: [], bpm: 150 };
+    for (const treatment of ["beat-cut", "full", "slow-drift"] as const) {
+      const layer = { asset: CLIP, media: { assetId: CLIP.id, treatment, fit: "cover", opacity: 1, blend: "normal" }, sectionIndex: 1, sectionStart: 24, sectionEnd: 40, weight: 1, colorway: ["#000", "#fff", "#888"] } as MediaLayerState;
+      const seen: number[] = [];
+      for (let k = 0; k < 90; k++) {
+        const t = 24 + k / 30;
+        const v = mediaVideoTime(layer, t, beatAt(analysis, t)!, true);
+        expect(v).toBeLessThanOrEqual(t - 24 + 1e-9);
+        expect(t - 24 - v).toBeLessThan(1 / 12 + 1e-9);
+        seen.push(Math.round(v * 1e6));
+      }
+      expect(new Set(seen).size).toBe(36);
+      expect(mediaVideoTime({ ...layer, asset: IMG }, 30, beatAt(analysis, 30)!, true)).toBe(0);
     }
   });
 

@@ -9,7 +9,7 @@ import { beatPhaseAt, lineIndexAt, sectionIndexAt } from "../timeline";
 import { DEFAULT_OUTPUT } from "../output";
 import { stageRoom } from "../stage/sculpture/pose";
 import type { LyricLine, LyricSafeArea, Project } from "../types";
-import { DOT_PITCH, fieldColor, posterFrame, PRINT_FPS, printedModel, slender, WIPE_SECONDS, type PosterDraw, posterRoom, splitOf } from "./frame";
+import { DOT_PITCH, fieldColor, markColor, photoFit, posterFrame, PRINT_FPS, printedModel, slender, WIPE_SECONDS, type PosterDraw, posterRoom, splitOf } from "./frame";
 import { apart, INK_SET_IDS, INK_SETS, INK_STATES } from "./inks";
 import { POSTER_STYLES, type Poster } from "./spec";
 import { posterProject, posterViewOf } from "./view";
@@ -23,11 +23,11 @@ function shown(lines: LyricLine[], poster: Partial<Poster>, lyricSafe?: LyricSaf
   return posterProject({ ...p, ...(lyricSafe ? { output: { ...DEFAULT_OUTPUT, lyricSafe } } : {}), lyrics: { source: "user", synced: true, lines }, plan: { ...PLAN, poster: { on: true, style: "print", inks: "ember", subject: LIBRARY_IDS[0], glyph: "", vary: 0, ...poster } } });
 }
 /** One frame as the stage asks for it (the words are there while their line is). */
-function frameAt(p: Project, t: number, over: { off?: boolean; master?: number; title?: boolean; clock?: number; held?: boolean; section?: number } = {}): PosterDraw | null {
+function frameAt(p: Project, t: number, over: { off?: boolean; master?: number; title?: boolean; clock?: number; held?: boolean; section?: number; crossed?: boolean; muted?: boolean } = {}): PosterDraw | null {
   const plan = p.plan!;
   const line = over.off ? null : lineIndexAt(p.lyrics, t, T);
   const beatIndex = Math.max(0, BEATS.beats.findLastIndex((b) => b <= t));
-  return posterFrame({ view: posterViewOf(plan)!, plan, sectionIndex: over.section ?? sectionIndexAt(plan, t), lineIndex: line, t, clock: over.clock, held: over.held, title: over.title, beat: beatPhaseAt(BEATS, t), beatIndex, master: over.master ?? 1 });
+  return posterFrame({ view: posterViewOf(plan)!, plan, sectionIndex: over.section ?? sectionIndexAt(plan, t), lineIndex: line, t, clock: over.clock, held: over.held, crossed: over.crossed, muted: over.muted, title: over.title, beat: beatPhaseAt(BEATS, t), beatIndex, master: over.master ?? 1 });
 }
 const lum = (c: RGB) => {
   const [r, g, b] = c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -74,6 +74,8 @@ describe("posterFrame", () => {
     // the same ground on both sides: nothing to cover (verse → chorus differ, two calm sections do not)
     const calm = { ...p, plan: { ...PLAN, poster: { on: true, style: "print", inks: "ember", subject: "none", glyph: "", vary: 0 }, sections: PLAN.sections.map((s) => ({ ...s, kind: "verse" as const })) } } as Project;
     expect(frameAt(posterProject(calm), start + 0.1)!.wipe).toBe(1);
+    // after a jump, on a loop's next pass and in a song that stands still it was not played into: nothing to cover
+    for (const dt of [0, 0.1, 0.3]) expect(frameAt(p, start + dt, { crossed: false })!.wipe).toBe(1);
     // words that enter with the section: a plain cut
     const sung = shown([{ id: "l0", text: "讓光進來", start, end: start + 3 }], { style: "print" });
     for (const dt of [0, 0.1, 0.2]) expect(frameAt(sung, start + dt)!.wipe).toBe(1);
@@ -114,6 +116,43 @@ describe("posterFrame", () => {
           }
         }
     expect(seen).toBeGreaterThan(1000);
+  });
+
+  it("a print's paper is never the colour of the shape it stands on, in any set (a light thing would sink into it)", { timeout: 60_000 }, () => {
+    const hex = (c: RGB) => `#${c.map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("")}`;
+    let met = 0;
+    for (const inks of INK_SET_IDS)
+      for (const style of POSTER_STYLES)
+        for (const subject of ["umbrella", "guitar"]) {
+          const p = shown(auditLyrics(AUDIT_SONGS[0]).lines, { style, inks, subject });
+          for (let t = 0; t < T; t += 0.5) {
+            const f = frameAt(p, t)!;
+            if (!f.subject || (f.shapeKind === 0 && f.copies === 1 && style !== "collage")) continue;
+            met++;
+            if (apart(hex(f.light), hex(f.shape)) < 0.14) expect.fail(`${inks} ${style} ${subject} ${t}: ${hex(f.light)} on ${hex(f.shape)}`);
+          }
+        }
+    expect(met).toBeGreaterThan(500);
+  });
+
+  it("a photograph fills its room or is seen whole in it, never stretched; a logo's second ink leaves both the ground and the first", () => {
+    for (const room of [16 / 9, 0.9, 0.4])
+      for (const own of [16 / 9, 1, 4.75, 0.5]) {
+        // (one step across the picture is as long on the wall as one step up it)
+        for (const whole of [0, 0.62, 1]) {
+          const [x, y] = photoFit(room, own, whole);
+          expect((room / x) * y).toBeCloseTo(own, 6);
+          if (!whole) expect(Math.max(x, y)).toBeCloseTo(1, 9);
+          else expect(Math.min(x, y)).toBeCloseTo(1 / whole, 9);
+        }
+      }
+    for (const id of INK_SET_IDS)
+      for (const s of INK_STATES) {
+        const p = INK_SETS[id][s];
+        const c = markColor(p);
+        expect(apart(c, p.ground), `${id} ${s}`).toBeGreaterThan(0.14);
+        expect(apart(c, p.ink), `${id} ${s}`).toBeGreaterThan(0.14);
+      }
   });
 
   it("words on one side leave the other to the picture; alone it has the wall, and is larger than its room", () => {

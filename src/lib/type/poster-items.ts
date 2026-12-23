@@ -129,6 +129,9 @@ const COUNTED = /[點分秒歲年月日天號樓次個顆場座條張句首杯�
 /** Words that do begin with a character that otherwise belongs to the word before it. */
 const OPENERS = new Set("地方 地球 地圖 地鐵 地上 地下 地獄 地平 地址 地板 地心 得到 得意 得分 得救 了解 了不 著迷 著火 著急 的確".split(" "));
 
+/** Never at the head of a row: they lean on what is before them (unless they begin a word of their own). */
+const LEANERS = /[的了著嗎呢吧啊呀喔哦嘛們得地啦吶裡]/u;
+
 /** Inside a run of three or more of one character. */
 function chanted(units: LineText["units"], a: number): boolean {
   const at = (i: number) => (units[i]?.kind === "cjk" ? units[i].text : "");
@@ -148,7 +151,7 @@ function held(units: LineText["units"], a: number): number {
   const lone = (i: number) => !splitsWord(units, i - 1) && !splitsWord(units, i);
   // 啦啦啦啦: a chant may be cut anywhere
   if (chanted(units, a)) return 0;
-  if (/[的了著嗎呢吧啊呀喔哦嘛們得地啦吶裡]/u.test(B) && !OPENERS.has(B + C)) return 8;
+  if (LEANERS.test(B) && !OPENERS.has(B + C)) return 8;
   if (DIGIT.test(A) && COUNTED.test(B)) return 7;
   if (B === "半" && COUNTED.test(A) && DIGIT.test(Z)) return 7;
   if (B === "個" && !/[人性別]/u.test(C)) return 6;
@@ -168,16 +171,39 @@ function held(units: LineText["units"], a: number): number {
   return 0;
 }
 
+/**
+ * The same where a number or a Latin word meets a Han character, on either side of a space: a number and what it
+ * counts (99｜朵玫瑰, 凌晨 3｜點半), a word and the particle or the place word it carries (Baby｜的眼淚, IG｜上),
+ * and a few letters written into a Chinese word (K｜歌, T｜恤, 第｜1). 0 = the Latin rules decide.
+ */
+function heldMixed(units: LineText["units"], a: number, b: number): number {
+  const [A, B] = [units[a], units[b]];
+  if (!A || !B || (A.kind === "cjk") === (B.kind === "cjk")) return 0;
+  const tight = b === a + 1;
+  const at = (i: number) => (units[i]?.kind === "cjk" ? units[i].text : "");
+  if (A.kind === "cjk") return A.text === "第" ? 7 : 0;
+  const next = at(b + 1);
+  if (LEANERS.test(B.text) && !OPENERS.has(B.text + next)) return 8;
+  if (/[0-9]$/.test(A.text)) return COUNTED.test(B.text) || /[半時個人萬千百公小塊元歌]/u.test(B.text) ? 7 : tight ? 5 : 0;
+  if (/[上下中內外旁前後]/u.test(B.text) && !splitsWord(units, b)) return 5;
+  return tight && /^[A-Za-z]{1,3}$/.test(A.text) ? 7 : 0;
+}
+
+/** A shout that ends what is before it: it closes a row and never opens one. */
+const SHOUT = /^[！？!?]+$/;
+
 /** What breaking the line between items k and k + 1 costs (negative = a good place). */
 export function breakCost(lt: LineText, items: readonly Item[], k: number): number {
   const a = items[k].end ?? items[k].unit;
   const b = items[k + 1].unit;
   const units = lt.units;
+  if (SHOUT.test(items[k + 1].ch)) return 9;
+  if (SHOUT.test(items[k].ch)) return -4;
   // a pause the lyric was written with is where a singer breathes: the row ends there
   const pause = b - a > 1 && units[a].kind === "cjk";
   if (pause) return -4;
   if (chanted(units, a)) return 1.6;
-  const tight = held(units, a);
+  const tight = held(units, a) || heldMixed(units, a, b);
   if (tight) return tight;
   const latin = latinBreakCost(units, b);
   if (latin != null) return latin + (endsOnFunctionWord(units, a) ? 3.5 : 0);
@@ -192,8 +218,8 @@ export function breakCost(lt: LineText, items: readonly Item[], k: number): numb
   return cost;
 }
 
-/** Rows of a line, the words kept whole; `even` is how much rows of different length cost, `hard` how many rows end inside a word or a phrase that must not be parted. */
-export function splitRows(lt: LineText, items: readonly Item[], n: number, even = 2.4): { rows: Item[][]; cost: number; hard: number } | null {
+/** Rows of a line, the words kept whole; `even` is how much rows of different length cost, `hard` how many rows end inside a word or a phrase that must not be parted, `torn` how many of those read as a mistake. */
+export function splitRows(lt: LineText, items: readonly Item[], n: number, even = 2.4): { rows: Item[][]; cost: number; hard: number; torn: number } | null {
   const m = items.length;
   if (n > m) return null;
   const target = rowW(items) / n;
@@ -226,5 +252,6 @@ export function splitRows(lt: LineText, items: readonly Item[], n: number, even 
   }
   const rows: Item[][] = [];
   for (let r = 0; r < n; r++) rows.push(items.slice(cuts[r], cuts[r + 1]));
-  return { rows, cost: best[n][m], hard: cuts.slice(1, -1).filter((c) => breakCost(lt, items, c - 1) >= 5).length };
+  const costs = cuts.slice(1, -1).map((c) => breakCost(lt, items, c - 1));
+  return { rows, cost: best[n][m], hard: costs.filter((c) => c >= 5).length, torn: costs.filter((c) => c >= 7).length };
 }

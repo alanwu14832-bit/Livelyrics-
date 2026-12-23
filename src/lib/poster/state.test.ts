@@ -267,8 +267,31 @@ describe("posterLookAt", () => {
     expect(look(27.5)).toBe(tab.lines[0]);
     expect(look(29.1)).toBe(tab.sections[sectionIndexAt(PLAN, 29.1)!]);
   });
-  it("words that are switched off leave the wall to the picture", () => {
-    expect(posterLookAt(table, lines, T, 1, null, 11)).toEqual({ look: table.sections[1], line: null });
+  it("words that are switched off leave the wall to the picture, all through the section", () => {
+    for (let t = 8; t < 24; t += 0.25) expect(posterLookAt(table, lines, T, 1, null, t, false, true), String(t)).toEqual({ look: table.sections[1], line: null });
+  });
+  it("no picture comes up for a moment: between two lines, before the first one of a section, after its last", { timeout: 60_000 }, () => {
+    const step = 0.05;
+    let met = 0;
+    for (const style of POSTER_STYLES)
+      for (const { key, lines: song } of SONGS) {
+        const tab = posterTable(PLAN, song, T, poster(style));
+        const lyrics = { source: "user" as const, synced: true, lines: song };
+        let run: { look: PosterLook | null; from: number; sung: boolean } | null = null;
+        for (let t = 0; t < T; t += step) {
+          const got = posterLookAt(tab, song, T, sectionIndexAt(PLAN, t), lineIndexAt(lyrics, t, T), t);
+          if (run && got.look === run.look) {
+            run.sung ||= got.line != null;
+            continue;
+          }
+          if (run && !run.sung && run.from > 0) {
+            met++;
+            if (t - run.from < 1.2 - 2 * step) expect.fail(`${style} ${key}: a picture from ${run.from.toFixed(2)} to ${t.toFixed(2)}`);
+          }
+          run = { look: got.look, from: t, sung: got.line != null };
+        }
+      }
+    expect(met).toBeGreaterThan(20);
   });
   it("in a long gap the section's own picture takes the wall", () => {
     for (const t of [17.5, 19, 20.99]) expect(at(t), String(t)).toEqual({ look: table.sections[1], line: null });

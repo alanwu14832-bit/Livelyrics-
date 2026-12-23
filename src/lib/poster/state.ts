@@ -49,6 +49,8 @@ export interface PosterTable {
   lines: (PosterLook | null)[];
   /** the section each line belongs to */
   sectionOf: (number | null)[];
+  /** the sections' times (s) */
+  spans: [start: number, end: number][];
 }
 
 /** Styles that change their ground from line to line in a chorus (the others keep one ground for most of it). */
@@ -268,7 +270,7 @@ export function posterTable(plan: Pick<DesignPlan, "sections">, lines: readonly 
     ordinals[index] = ordinal;
     return sheetOf(index, si, ordinal);
   });
-  const table: PosterTable = { sections: sectionLooks, lines: out, sectionOf };
+  const table: PosterTable = { sections: sectionLooks, lines: out, sectionOf, spans: sections.map((s) => [s.start, s.end]) };
   making.set(table, { sheetOf, ordinals, held: new Map() });
   return table;
 }
@@ -327,19 +329,20 @@ export function titleLook(table: PosterTable, style: PosterStyle, title: string,
 
 /** After a line ends, its sheet stays this long (s) before the section's own picture takes the wall. */
 const LINGER = 2.4;
-/** …and when the next line is this near (s), it stays until then whatever is on it. */
+/** …and no sheet comes up for less than this (s): what is on the wall waits for the next line or section, and a section that opens with a line this near opens on its sheet. */
 const BREATH = 1.2;
 
 /**
  * The sheet on the wall: the current line's; between lines the one just sung (its words gone) while the
  * next is near, else the section's own picture. A sheet with nothing beside its words stays only for a
  * breath: an empty wall is the one thing nobody should look at for long. `lineIndex` is the line that is
- * seen: while the words are switched off (or their section hides them) the picture has the wall.
+ * seen; while the words are switched off (`muted`) the picture has the wall all through.
  */
-export function posterLookAt(table: PosterTable, lines: readonly LyricLine[], duration: number, sectionIndex: number | null, lineIndex: number | null, t: number, held = false): { look: PosterLook | null; line: number | null } {
+export function posterLookAt(table: PosterTable, lines: readonly LyricLine[], duration: number, sectionIndex: number | null, lineIndex: number | null, t: number, held = false, muted = false): { look: PosterLook | null; line: number | null } {
   const now = lineIndex != null ? lineLook(table, lineIndex, { section: sectionIndex, held }) : null;
   if (now) return { look: now, line: lineIndex };
   const own = sectionIndex != null ? (table.sections[sectionIndex] ?? null) : null;
+  if (muted) return { look: own ?? table.sections[0] ?? null, line: null };
   let before = -1;
   let after = -1;
   for (let i = 0; i < lines.length; i++) {
@@ -351,12 +354,17 @@ export function posterLookAt(table: PosterTable, lines: readonly LyricLine[], du
       break;
     }
   }
+  const [opens, closes] = (sectionIndex != null && table.spans[sectionIndex]) || [-Infinity, Infinity];
+  const next = after >= 0 ? (lines[after].start as number) : Infinity;
   if (before >= 0 && table.sectionOf[before] === sectionIndex) {
     const look = table.lines[before]!;
     const end = lineSpan(lines as LyricLine[], before, duration)?.[1] ?? t;
-    const gap = (after >= 0 && table.sectionOf[after] === sectionIndex ? (lines[after].start as number) : Infinity) - end;
-    const stays = t < end ? false : look.side !== 0 && look.layout !== "giant" ? t - end < LINGER && (gap < LINGER * 2 || t - end < 0.6) : gap < BREATH;
-    if (stays) return { look, line: null };
+    // what comes next on the wall: a line, of whichever section, or this section's end
+    const change = Math.min(next, closes);
+    const until = end + (look.side === 0 || look.layout === "giant" ? 0 : change - end < LINGER * 2 ? LINGER : 0.6);
+    if (t >= end && (t < until || change - until < BREATH)) return { look, line: null };
+  } else if (after >= 0 && table.sectionOf[after] === sectionIndex && t >= opens && next - opens < BREATH) {
+    return { look: table.lines[after], line: null };
   }
   return { look: own ?? table.sections[0] ?? null, line: null };
 }

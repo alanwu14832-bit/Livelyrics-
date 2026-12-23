@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { POSTER_STYLES, type PosterStyle } from "../../poster/spec";
 import { buildFragmentWithHeader } from "../scenes/common";
-import { POSTER_UNIFORMS, posterFragment, programStyle } from "./shader";
+import { POSTER_UNIFORMS, posterFragment, posterVertex, programStyle } from "./shader";
 
 const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ");
 const SOURCES = POSTER_STYLES.map((style): [PosterStyle, string] => [style, strip(posterFragment(style))]);
@@ -197,15 +197,41 @@ describe("posterFragment", () => {
   });
 
   each("%s: every name is declared before it is read", (_, code) => {
-    const globals = new Set([...code.matchAll(/\buniform\s+\w+\s+(\w+)/g)].map((m) => m[1]));
+    const globals = new Set([...code.matchAll(/\b(?:uniform|VARY)\s+\w+\s+(\w+)/g)].map((m) => m[1]));
     const fns = functionsOf(code);
     for (const fn of fns) {
-      const known = new Set([...globals, ...fns.map((f) => f.name), "gl_FragCoord", "FRAG", "TEX", "true", "false", "else", "float", ...fn.params.map((p) => p.split(/\s+/).at(-1)!)]);
+      const known = new Set([...globals, ...fns.map((f) => f.name), "gl_FragCoord", "FRAG", "TEX", "VARY", "true", "false", "else", "float", ...fn.params.map((p) => p.split(/\s+/).at(-1)!)]);
       // swizzles are not names
       for (const m of fn.body.replace(/\.[a-z]\w*/g, " ").matchAll(/(?:\b(void|bool|int|float|vec[234]|mat[234])\s+)?\b([A-Za-z_]\w*)/g)) {
         if (m[1]) known.add(m[2]);
         else if (!known.has(m[2]) && !BUILTIN.has(m[2]) && !TYPES.has(m[2]) && !CONTROL.has(m[2])) expect.fail(`${fn.name} reads ${m[2]} before it is declared`);
       }
     }
+  });
+});
+
+describe("posterVertex", () => {
+  const VARIANTS: [string, boolean, boolean][] = [
+    ["WebGL 2", true, true],
+    ["WebGL 1", false, true],
+    ["WebGL 1 whose vertex stage reads no texture", false, false],
+  ];
+
+  it.each(VARIANTS)("%s: hands the fragment stage what it declares, and nothing GL keeps for itself", (_, gl2, fetch) => {
+    const src = posterVertex(gl2, fetch);
+    expect(src.startsWith("#version 300 es\n")).toBe(gl2);
+    const code = strip(src).replace(/^#.*$/gm, " ");
+    expect(code).toMatch(/^[\x20-\x7e\n\t]*$/);
+    expect(code).toMatch(/\bATTR vec2 aPos;/);
+    const out = [...code.matchAll(/\bVARY\s+(\w+ \w+);/g)].map((m) => m[1]);
+    for (const [style, fragment] of SOURCES) expect([...fragment.matchAll(/\bVARY\s+(\w+ \w+);/g)].map((m) => m[1]), style).toEqual(out);
+    for (const o of out) expect(code, o).toMatch(new RegExp(`\\b${o.split(" ")[1]} = `));
+    const used = [...new Set(words(code))];
+    expect(used.filter((w) => RESERVED.has(w))).toEqual([]);
+    // (a variable named like a built-in function hides it: refused by some drivers)
+    expect([...code.matchAll(/\b(?:bool|int|float|vec[234])\s+(\w+)\s*=/g)].map((m) => m[1]).filter((n) => BUILTIN.has(n))).toEqual([]);
+    // the picture is the only uniform both stages share: numbers have another precision in each, and one shared would not link
+    expect([...code.matchAll(/\buniform\s+(\w+ \w+);/g)].map((m) => m[1])).toEqual(fetch ? ["sampler2D uPhoto"] : []);
+    expect(code.replace(/\bfor\s*\([^)]*\)/g, " ").match(/(?<![\w.])\d+(?![\w.])/g) ?? []).toEqual([]);
   });
 });
