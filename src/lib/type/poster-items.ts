@@ -131,8 +131,15 @@ const COUNTED = /[點分秒歲年月日天號樓次個顆場座條張句首杯�
 /** Words that do begin with a character that otherwise belongs to the word before it. */
 const OPENERS = new Set("地方 地球 地圖 地鐵 地上 地下 地獄 地平 地址 地板 地心 得到 得意 得分 得救 了解 了不 著迷 著火 著急 的確".split(" "));
 
+/** Words that do count, although they begin like one of their own. */
+const COUNTS = new Set("點半 點鐘 點整 分鐘 秒鐘 小時 個月 個人 個夜 公里 公分 公尺 公斤 年後 年前 年代 年級 月底 月初 天後 天前 天內 次方 號線".split(" "));
+
 /** Never at the head of a row: they lean on what is before them (unless they begin a word of their own). */
 const LEANERS = /[的了著嗎呢吧啊呀喔哦嘛們得地啦吶裡]/u;
+/** …and of these the ones that lean on a word before a space too: the others begin a phrase there (Baby 地老天荒, Baby 得不到你, La la 啦啦啦). */
+const PARTICLES = /[的了著嗎呢吧們裡]/u;
+/** Quotes and brackets are marks round a word, no breath: 「愛」的證明 is one phrase. */
+const MARKS = /^[「」『』《》〈〉【】（）()“”‘’"']$/;
 
 /** Inside a run of three or more of one character. */
 function chanted(units: LineText["units"], a: number): boolean {
@@ -153,13 +160,17 @@ function held(units: LineText["units"], a: number): number {
   const lone = (i: number) => !splitsWord(units, i - 1) && !splitsWord(units, i);
   // 啦啦啦啦: a chant may be cut anywhere
   if (chanted(units, a)) return 0;
+  // 了｜不起, 地｜方: a word that begins with one of the leaning characters is not cut after it
+  if (OPENERS.has(A + B)) return 7;
   if (LEANERS.test(B) && !OPENERS.has(B + C)) return 8;
   if (DIGIT.test(A) && COUNTED.test(B)) return 7;
-  if (B === "半" && COUNTED.test(A) && DIGIT.test(Z)) return 7;
+  if (B === "半" && COUNTED.test(A) && DIGIT.test(Z || (units[a - 1]?.kind === "space" ? units[a - 2] : units[a - 1])?.text.slice(-1) || "")) return 7;
   if (B === "個" && !/[人性別]/u.test(C)) return 6;
   if (B === "時" && !/[間候光代刻常髦空差機]/u.test(C)) return 5;
   if (/[很太最更不]/u.test(A) || (A === "沒" && B !== "有")) return 7;
   if (/[把被]/u.test(A) && lone(a)) return 5;
+  // OK 下一首歌: at the head of a phrase it is the next one, not where something is
+  if (!Z && /[上下]/u.test(A) && /[一個次首站]/u.test(B)) return 5;
   if (/[上下中內外旁前後]/u.test(B) && lone(b) && !/[著了過來去雨雪班課車樓山海午次週月回一定場手學網面邊頭方部間]/u.test(C)) return 5;
   if (/[進出到回起開住掉完滿破走過上下向往成見]/u.test(B) && lone(a) && lone(b) && !/[我你妳他她它誰人都也又就還不再才只把被讓上下裡中內外旁前後]/u.test(A)) return 4.5;
   if (A === "個" && Z) return 4;
@@ -176,7 +187,9 @@ function held(units: LineText["units"], a: number): number {
 /**
  * The same where a number or a Latin word meets a Han character, on either side of a space: a number and what it
  * counts (99｜朵玫瑰, 凌晨 3｜點半), a word and the particle or the place word it carries (Baby｜的眼淚, IG｜上),
- * and a few letters written into a Chinese word (K｜歌, T｜恤, 第｜1). 0 = the Latin rules decide.
+ * and letters written into a Chinese word (K｜歌, T｜恤, MV｜裡). A phrase of its own after the space is none of
+ * these (Baby｜地老天荒, Friday｜後天見, OK｜下一首歌), nor is a letter that ends a name (Plan B｜開始了). 0 = the
+ * Latin rules decide.
  */
 function heldMixed(units: LineText["units"], a: number, b: number): number {
   const [A, B] = [units[a], units[b]];
@@ -185,10 +198,21 @@ function heldMixed(units: LineText["units"], a: number, b: number): number {
   const at = (i: number) => (units[i]?.kind === "cjk" ? units[i].text : "");
   if (A.kind === "cjk") return A.text === "第" ? 7 : 0;
   const next = at(b + 1);
-  if (LEANERS.test(B.text) && !OPENERS.has(B.text + next)) return 8;
-  if (/[0-9]$/.test(A.text)) return COUNTED.test(B.text) || /[半時個人萬千百公小塊元歌]/u.test(B.text) ? 7 : tight ? 5 : 0;
-  if (/[上下中內外旁前後]/u.test(B.text) && !splitsWord(units, b)) return 5;
-  return tight && /^[A-Za-z]{1,3}$/.test(A.text) ? 7 : 0;
+  const before = units[a - 1]?.kind === "space" ? units[a - 2] : null;
+  if (/[0-9０-９]$/.test(A.text)) {
+    // 5 4 3 2 1 時間到: the last of a row of numbers counts nothing
+    if (!tight && /^[0-9０-９]+$/.test(before?.text ?? "")) return 0;
+    // Apollo 11 月球漫步, Route 66 公路: a number that ends a name (Baby 3 點半 is a time)
+    if (!tight && before?.kind === "latin" && splitsWord(units, b) && !COUNTS.has(B.text + next)) return 0;
+    if (LEANERS.test(B.text) && !OPENERS.has(B.text + next)) return 8;
+    return COUNTED.test(B.text) || /[半時個人萬千百公小塊元歌]/u.test(B.text) ? 7 : tight ? 5 : 0;
+  }
+  const phrase = !tight && (splitsWord(units, b) || B.text === next);
+  if (!phrase) {
+    if ((tight ? LEANERS : PARTICLES).test(B.text) && !OPENERS.has(B.text + next)) return 8;
+    if (/[上下中內外旁前後]/u.test(B.text) && !splitsWord(units, b) && (tight || !/[一個次首站天我你妳他她它了著]/u.test(next))) return 5;
+  }
+  return (/^[A-ZＡ-Ｚ]$/.test(A.text) && before?.kind !== "latin") || (tight && /^[A-Z]{2,3}$/.test(A.text)) ? 7 : 0;
 }
 
 /** A shout that ends what is before it: it closes a row and never opens one. */
@@ -201,9 +225,14 @@ export function breakCost(lt: LineText, items: readonly Item[], k: number): numb
   const units = lt.units;
   if (SHOUT.test(items[k + 1].ch)) return 9;
   if (SHOUT.test(items[k].ch)) return -4;
-  // a pause the lyric was written with is where a singer breathes: the row ends there
-  const pause = b - a > 1 && units[a].kind === "cjk";
-  if (pause) return -4;
+  // a pause the lyric was written with is where a singer breathes: the row ends there. (第 1 次 is one word however it
+  // is spaced, and quotes are no pause)
+  if (b - a > 1 && units[a].kind === "cjk") {
+    if (units[a].text === "第" && /^[0-9０-９]/.test(units[b].text)) return 7;
+    const next = units[b + 1]?.kind === "cjk" ? units[b + 1].text : "";
+    if (units[b].kind === "cjk" && LEANERS.test(units[b].text) && !OPENERS.has(units[b].text + next) && units.slice(a + 1, b).every((u) => MARKS.test(u.text))) return 8;
+    return -4;
+  }
   if (chanted(units, a)) return 1.6;
   const tight = held(units, a) || heldMixed(units, a, b);
   if (tight) return tight;

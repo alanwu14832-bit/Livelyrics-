@@ -566,7 +566,8 @@ export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box)
   const second = !!inp.lt.translation?.trim();
   // (its rows stand in the middle of a board that reaches the wall's edge, or of what is seen of one)
   const rows2 = second ? fieldOf(f, look).h - field.h : 0;
-  const low = f.safe.y + f.safe.h;
+  // (…and never in the line that runs round a board, on a wall whose words may go to its edge)
+  const low = Math.min(f.safe.y + f.safe.h, H * 0.975);
   // (a wall whose edge is hidden behind the set: the boards reach it, their words do not)
   const right = f.safe.x + f.safe.w;
   const [lo, hi] = shapeOf(items);

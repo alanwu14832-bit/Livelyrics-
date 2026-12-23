@@ -44,6 +44,8 @@ export function drawnHint(plan: DesignPlan & { typeSystem: TypeSystem }, lines: 
   const from = view.table.lines[res.sourceIndex];
   const to = look ?? view.table.lines[index];
   if (!from || !to || from.side === to.side) return res.hint;
+  // (the halves of a tall wall lie over each other: sideways both stand in the same place)
+  if (view.aspect < 0.8) return res.hint;
   return { ...res.hint, dx: from.side === -to.side ? -res.hint.dx : 0 };
 }
 

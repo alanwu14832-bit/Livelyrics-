@@ -111,7 +111,7 @@ function secondRows(inp: PosterInput, f: Frame, width: number, most = Infinity):
     }
     const size = Math.min(want, width / Math.max(...rows.map(em)));
     if (!best || size > best.size * 1.02) best = { rows, size };
-    if (size >= want * 0.8) break;
+    if (size >= Math.max(want * 0.8, f.minRead * 0.6)) break;
   }
   if (!best || best.size < f.minRead * 0.6) return null;
   return { ...best, font, h: best.size * (0.6 + 1 + (best.rows.length - 1) * SECOND_LEAD) };

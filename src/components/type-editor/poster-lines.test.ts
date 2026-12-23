@@ -4,8 +4,9 @@ import { POSTER_STYLES, type Poster } from "@/lib/poster/spec";
 import { posterViewOf } from "@/lib/poster/view";
 import { TYPE_RECIPE_IDS } from "@/lib/schema";
 import { DEFAULT_OUTPUT } from "@/lib/output";
-import { createTypeSystem, nudgeTo, setRecipe, setRotate, type EditContext } from "@/lib/type/edit";
+import { createTypeSystem, nudgeTo, setRecipe, setRotate, setScale, type EditContext } from "@/lib/type/edit";
 import type { Composition } from "@/lib/type/model";
+import { normalizeTypeSystem } from "@/lib/type/normalize";
 import { composeProjectLine, drawnHint } from "@/lib/type/prepare";
 import { resolveLine } from "@/lib/type/resolve";
 import type { Project, TypeSystem } from "@/lib/types";
@@ -120,6 +121,52 @@ describe("排版 on a 音樂祭看板", () => {
       }
     expect(met).toBeGreaterThan(3);
     expect(moved).toBeGreaterThan(1);
+  });
+
+  it("回到原位: a repeat that is put back stays where its sheet sets it, at its size and angle, and a redesign keeps that", () => {
+    const again = { ...lyrics, lines: lyrics.lines.map((l, i) => (i === 2 ? { ...l, text: lyrics.lines[0].text } : l)) };
+    const { project: base, system, ctx: c } = make();
+    const project = { ...base, lyrics: again } as Project;
+    const ctx = { ...c, lines: again.lines };
+    const drawn = (ts: TypeSystem) => {
+      const plan = posterPlan(project, ts)!;
+      return drawnHint(plan, again.lines, 2, resolveLine(plan, again.lines, 2, { duration: 40 })!);
+    };
+    const plain = { dx: 0, dy: 0, scale: 1, rotate: 0 };
+    expect(drawn(system)).toMatchObject(plain);
+    const edits: Array<[string, (ts: TypeSystem, id: string, on: boolean, at: EditContext) => TypeSystem]> = [
+      ["位置", (ts, id, on, at) => nudgeTo(ts, id, on ? 0.1 : 0, on ? 0.05 : 0, at)],
+      ["大小", (ts, id, on, at) => setScale(ts, id, on ? 1.3 : 1, at)],
+      ["角度", (ts, id, on, at) => setRotate(ts, id, on ? 5 : 0, at)],
+    ];
+    const cases = [...edits.map((e) => [e]), edits];
+    for (const which of cases) {
+      const at = which.map((w) => w[0]).join("、");
+      const first = which.reduce((ts, [, set]) => set(ts, "l0", true, ctx), system);
+      expect(drawn(first), at).not.toMatchObject(plain);
+      const back = which.reduce((ts, [, set]) => set(ts, "l2", false, { ...ctx, drawnDx: drawn(ts).dx }), first);
+      expect(drawn(back), at).toMatchObject(plain);
+      const kept = normalizeTypeSystem(JSON.parse(JSON.stringify(back)), { lines: again.lines, sections: ctx.sections, duration: 40, voice: "mv-card", keepEdits: true }).system;
+      expect(drawn(kept), at).toMatchObject(plain);
+    }
+  });
+
+  it("on a tall wall, whose two halves lie over each other, a repeat is nudged the way the first one is", () => {
+    const again = { ...lyrics, lines: lyrics.lines.map((l, i) => (i === 2 || i === 3 ? { ...l, text: lyrics.lines[0].text } : l)) };
+    let met = 0;
+    for (const style of POSTER_STYLES)
+      for (const vary of [0, 1, 2, 3]) {
+        const { project: base, system, ctx } = make({ style, vary });
+        const project = { ...base, lyrics: again, output: { ...DEFAULT_OUTPUT, preset: "custom", width: 1080, height: 1920 } } as Project;
+        const plan = posterPlan(project, nudgeTo(system, "l0", 0.08, 0, { ...ctx, lines: again.lines }))!;
+        const table = posterViewOf(plan)!.table.lines;
+        for (const index of [2, 3]) {
+          if (!table[0]!.side || table[index]!.side !== -table[0]!.side) continue;
+          met++;
+          expect(drawnHint(plan, again.lines, index, resolveLine(plan, again.lines, index, { duration: 40 })!).dx, `${style} ${vary} ${index}`).toBe(0.08);
+        }
+      }
+    expect(met).toBeGreaterThan(3);
   });
 
   it("the tiles' plan carries the sheet's own inks; a nudge moves the words", () => {

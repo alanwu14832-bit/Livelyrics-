@@ -213,7 +213,8 @@ export function editLine(ts: TypeSystem, lineId: string, patch: Partial<Record<k
       if (v === undefined) delete merged[k];
       else merged[k] = v;
     }
-    const edit = cleanEdit(merged as TypeLineEdit);
+    // (a repeat that is put back to its place, its size or its angle has to say so: one that says nothing follows its first occurrence)
+    const edit = cleanEdit(merged as TypeLineEdit) ?? (first ? { dx: 0 } : null);
     const next: TypeLine = { ...l };
     if (edit) next.edit = edit;
     else delete next.edit;

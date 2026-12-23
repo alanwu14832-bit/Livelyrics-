@@ -112,7 +112,8 @@ function normalizeEdit(raw: unknown, text: string): TypeLineEdit | null {
   const color = oneOf(o.color, TYPE_COLOR_ROLES);
   if (color && color !== "ink") e.color = color;
   if (typeof o.key === "boolean") e.key = o.key;
-  return Object.keys(e).length ? e : null;
+  // (`dx: 0` alone is a repeated line that was put back by hand: it no longer follows its first occurrence)
+  return Object.keys(e).length ? e : dx === 0 ? { dx: 0 } : null;
 }
 
 /** Normalize a type system for this song (null / garbage in → the song's rule-based system). */
