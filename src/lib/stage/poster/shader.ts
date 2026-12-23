@@ -190,7 +190,11 @@ float shapeOf(vec2 p) {
   float w = across();
   float h = along();
   if (uSide == 0.0) q = vec2((tallWall() ? -p.y : p.x) + w * 0.22, tallWall() ? p.x : p.y);
-  if (uShape < 1.5) return length(vec2(q.x - w * 0.26, q.y)) - 0.52 * min(h * 1.1, 1.0);
+  if (uShape < 1.5) {
+    // (beside words the disc keeps to its own half, however far the other edge of the wall cuts it)
+    float r = 0.52 * min(h * 1.1, 1.0);
+    return length(vec2(q.x - (uSide == 0.0 ? w * 0.26 : max(w * 0.26, r + 0.025)), q.y)) - r;
+  }
   if (uShape < 2.5) return 0.012 - q.x;
   return (uLean.x * q.y + uLean.y - q.x) / sqrt(1.0 + uLean.x * uLean.x);
 }

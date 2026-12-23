@@ -82,13 +82,13 @@ function withProgram(p: Project, program: string | undefined): Project {
     const sceneProgram = composeMonumentProgram({ form: piece[1] as PieceId, material, tone: piece[3] ? "ice" : "song", mirror: piece[5] ? piece[5] === "l" : undefined, seed: hashString(p.id), sections: p.plan.sections, lyrics: p.lyrics.lines.length > 0, salt: Number(piece[4] ?? 0) });
     return { ...p, plan: { ...p.plan, sceneProgram } };
   }
-  // composer:<form>[:<salt>] — the offline composer with one form (the lab's view of every form)
-  // 音樂祭看板: poster:<style>[/<inks>[/<subject>[/<vary>]]]
+  // poster:<style>[/<inks>[/<subject>[/<vary>]]] — 音樂祭看板
   const sheet = /^poster:([a-z]+)(?:\/([a-z]+))?(?:\/([a-z-]+))?(?:\/(\d+))?$/.exec(program);
   if (sheet) {
     const poster = normalizePoster({ on: true, style: sheet[1], inks: sheet[2], subject: sheet[3] ?? "own", glyph: "", vary: Number(sheet[4] ?? 0) });
     return poster ? { ...p, plan: { ...p.plan, poster } } : p;
   }
+  // composer:<form>[:<salt>] — the offline composer with one form (the lab's view of every form)
   const m = /^composer:([a-z]+)(?::(\d+))?$/.exec(program);
   if (m && (FORM_IDS as readonly string[]).includes(m[1])) {
     const sceneProgram = composeSceneProgram({ seed: hashString(p.id + m[1]), forms: [m[1] as FormId], sections: p.plan.sections, voice: p.plan.typeSystem?.voice ?? "mv-card", title: p.meta.title, salt: Number(m[2] ?? 0) });

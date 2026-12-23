@@ -71,7 +71,10 @@ function watch(page, label) {
 
 /** The stage lab on a stored song at song time `t` (frozen clock): what the type layer says it shows, the loaded web faces, and the frame. */
 async function stageAt(page, id, t, extra = "") {
-  await page.goto(`${BASE}/stage-lab?chrome=0&play=0&aq=0&project=${id}&program=plan&t=${t}${extra}`, { waitUntil: "load", timeout: WAIT });
+  // (the page reads the first of two values: another program takes the place of the song's own)
+  const q = new URLSearchParams(`chrome=0&play=0&aq=0&project=${id}&program=plan&t=${t}`);
+  for (const [k, v] of new URLSearchParams(extra)) q.set(k, v);
+  await page.goto(`${BASE}/stage-lab?${q}`, { waitUntil: "load", timeout: WAIT });
   await page.waitForFunction(
     () => {
       const e = document.querySelector("[data-stage-backend]");
@@ -215,8 +218,9 @@ async function regenerate(page, id, text, suggestion) {
       const chorus = await stageAt(lab, id, 34, q);
       const later = await stageAt(lab, id, 42, q);
       const [v, c] = [await meanLuma(lab, verse.png), await meanLuma(lab, chorus.png)];
+      // (the spheres only drift: about 1 in eight seconds, the hall's walk about 40)
       const moved = await difference(lab, chorus.png, later.png, 6);
-      check(`${form}: compiles, opens in the chorus, and moves`, verse.program === "ready" && chorus.program === "ready" && c > v * 1.4 && c < 130 && moved.mean > 1.5, `luma ${v.toFixed(1)} → ${c.toFixed(1)}, moved ${moved.mean.toFixed(2)}`);
+      check(`${form}: compiles, opens in the chorus, and moves`, verse.program === "ready" && chorus.program === "ready" && c > v * 1.4 && c < 130 && moved.mean > 0.8, `luma ${v.toFixed(1)} → ${c.toFixed(1)}, moved ${moved.mean.toFixed(2)}`);
       if (SHOTS) {
         fs.mkdirSync(SHOTS, { recursive: true });
         fs.writeFileSync(path.join(SHOTS, `space-${form}.png`), chorus.png);
