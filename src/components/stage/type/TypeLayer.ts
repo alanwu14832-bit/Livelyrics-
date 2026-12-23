@@ -23,12 +23,13 @@ import { titleLayoutKey } from "@/lib/title-material";
 import { compositionUniforms, mergeUniforms, type TypeClock } from "@/lib/type/animate";
 import { ORNAMENT_CHARS } from "@/lib/type/compose";
 import { EMPTY_BOX, pieceBox, unionBox, type Box, type CanvasSpec, type Composition } from "@/lib/type/model";
+import { sheetEnd } from "@/lib/poster/state";
 import { posterViewOf } from "@/lib/poster/view";
 import { BOIL_FPS, boiled, boils, partAt, posterEdges } from "@/lib/type/poster";
 import { composeProjectLine } from "@/lib/type/prepare";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
 import { SEAL_COLOR } from "@/lib/type/vocab";
-import type { AudioAnalysis, Project, ProjectOutput, LyricLine } from "@/lib/types";
+import type { AudioAnalysis, Project, ProjectOutput } from "@/lib/types";
 import { TITLE_CARD_INDEX, TITLE_CARD_SCALES, titleCardEnabled, titleCardLine, titleCardShowing, titleCardText, titleCardWindow } from "@/lib/type/title-card";
 import { loadFaces, resolveFamilies, type TypeFamilies } from "./fonts";
 import { TypePainter, type PaintItem } from "./TypePainter";
@@ -103,13 +104,6 @@ export function entranceDelay(incoming: Composition, leaving: Composition, exitE
   if (!boundsOverlap(incoming, leaving)) return 0;
   const left = leaving.exitDur - exitElapsed;
   return left > 0.08 ? Math.min(0.6, left) : 0;
-}
-
-/** Seconds until a timed line leaves the wall: its own end, or the next line's start. */
-function untilGone(lines: readonly LyricLine[], index: number, t: number, duration: number): number {
-  const end = lineSpan(lines as LyricLine[], index, duration)?.[1] ?? Infinity;
-  for (let i = Math.max(0, index + 1); i < lines.length; i++) if (lines[i].start != null && lines[i].text?.trim()) return Math.max(0, Math.min(end, lines[i].start as number) - t);
-  return Math.max(0, end - t);
 }
 
 /** When any beat of the song falls (s), the grid carried on before its first and after its last one. */
@@ -624,7 +618,8 @@ export class TypeLayer {
       let alpha = ease(this.visibleAmt);
       if (comp.poster) {
         const timed = this.current.enterAt != null && this.current.index >= 0;
-        const gone = timed ? untilGone(lines, this.current.index, f.t, project.meta?.duration || project.analysis?.duration || 0) : Infinity;
+        const view = timed ? posterViewOf(plan) : null;
+        const gone = view ? Math.max(0, (sheetEnd(view.table, view.lines, view.duration, this.current.index) ?? Infinity) - f.t) : Infinity;
         const part = partAt(comp, clock.since);
         comp = part.comp;
         clock = { ...clock, since: part.since };

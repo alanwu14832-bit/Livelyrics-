@@ -327,44 +327,71 @@ export function titleLook(table: PosterTable, style: PosterStyle, title: string,
   return { ...first, layout, side: beside ? -1 : 0, tall: beside ? 0.94 : 0.86, beat: 0, block: false, field: false, shape: beside ? shapeFor(first.pair, first.seed) : 0 };
 }
 
-/** After a line ends, its sheet stays this long (s) before the section's own picture takes the wall. */
+/** After a line is sung its sheet stays this long (s), its words on it, before the section's own picture takes the wall… */
 const LINGER = 2.4;
+/** …and this long where nothing else is sung for a while. */
+const SHORT = 0.6;
 /** …and no sheet comes up for less than this (s): what is on the wall waits for the next line or section, and a section that opens with a line this near opens on its sheet. */
 const BREATH = 1.2;
 
 /**
- * The sheet on the wall: the current line's; between lines the one just sung (its words gone) while the
- * next is near, else the section's own picture. A sheet with nothing beside its words stays only for a
- * breath: an empty wall is the one thing nobody should look at for long. `lineIndex` is the line that is
- * seen; while the words are switched off (`muted`) the picture has the wall all through.
+ * When the sheet of a timed line leaves the wall (song time): with the next line's start or its section's end where
+ * that is near, else a while after it is sung. `bare`: its words are not there (cued away by hand, hidden): a sheet
+ * that is nothing but words then goes at once, an empty wall being the one thing nobody should look at for long.
+ */
+export function sheetEnd(table: PosterTable, lines: readonly LyricLine[], duration: number, index: number, bare = false): number | null {
+  const look = table.lines[index];
+  const span = look ? lineSpan(lines as LyricLine[], index, duration) : null;
+  if (!look || !span) return null;
+  const end = span[1];
+  let next = Infinity;
+  for (let i = index + 1; i < lines.length && next === Infinity; i++) if (lines[i]?.start != null && table.lines[i]) next = lines[i].start as number;
+  if (next <= end) return next;
+  const closes = table.spans[table.sectionOf[index] ?? -1]?.[1] ?? Infinity;
+  if (closes <= end) return end;
+  const change = Math.min(next, closes);
+  const until = end + (bare && (look.side === 0 || look.layout === "giant") ? 0 : change - end < LINGER * 2 ? LINGER : SHORT);
+  return change - until < BREATH ? change : until;
+}
+
+/** The last timed line that has begun at `t` (-1 = none), and the one after it. */
+function around(table: PosterTable, lines: readonly LyricLine[], t: number): [before: number, after: number] {
+  let before = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const s = lines[i]?.start;
+    if (s == null || !table.lines[i]) continue;
+    if (s > t) return [before, i];
+    before = i;
+  }
+  return [before, -1];
+}
+
+/** The line that was just sung and is still on the wall: a sheet goes as a whole, its words with it (null = none, or one is being sung). */
+export function lingeringLine(table: PosterTable, lines: readonly LyricLine[], duration: number, sectionIndex: number | null, t: number): number | null {
+  const [i] = around(table, lines, t);
+  if (i < 0 || table.sectionOf[i] !== sectionIndex) return null;
+  const end = lineSpan(lines as LyricLine[], i, duration)?.[1] ?? Infinity;
+  return t >= end && t < (sheetEnd(table, lines, duration, i) ?? end) ? i : null;
+}
+
+/**
+ * The sheet on the wall: that of the line whose words are up (the one sung, or the one just sung: `lingeringLine`),
+ * else the section's own picture. Where the words are not there (`lineIndex` null although a line has just been) its
+ * sheet stays without them while there is something beside them. While the words are switched off (`muted`) the
+ * picture has the wall all through.
  */
 export function posterLookAt(table: PosterTable, lines: readonly LyricLine[], duration: number, sectionIndex: number | null, lineIndex: number | null, t: number, held = false, muted = false): { look: PosterLook | null; line: number | null } {
   const now = lineIndex != null ? lineLook(table, lineIndex, { section: sectionIndex, held }) : null;
   if (now) return { look: now, line: lineIndex };
-  const own = sectionIndex != null ? (table.sections[sectionIndex] ?? null) : null;
-  if (muted) return { look: own ?? table.sections[0] ?? null, line: null };
-  let before = -1;
-  let after = -1;
-  for (let i = 0; i < lines.length; i++) {
-    const s = lines[i]?.start;
-    if (s == null || !table.lines[i]) continue;
-    if (s <= t) before = i;
-    else {
-      after = i;
-      break;
-    }
-  }
-  const [opens, closes] = (sectionIndex != null && table.spans[sectionIndex]) || [-Infinity, Infinity];
-  const next = after >= 0 ? (lines[after].start as number) : Infinity;
+  const own = (sectionIndex != null ? table.sections[sectionIndex] : null) ?? table.sections[0] ?? null;
+  if (muted) return { look: own, line: null };
+  const [before, after] = around(table, lines, t);
   if (before >= 0 && table.sectionOf[before] === sectionIndex) {
-    const look = table.lines[before]!;
     const end = lineSpan(lines as LyricLine[], before, duration)?.[1] ?? t;
-    // what comes next on the wall: a line, of whichever section, or this section's end
-    const change = Math.min(next, closes);
-    const until = end + (look.side === 0 || look.layout === "giant" ? 0 : change - end < LINGER * 2 ? LINGER : 0.6);
-    if (t >= end && (t < until || change - until < BREATH)) return { look, line: null };
-  } else if (after >= 0 && table.sectionOf[after] === sectionIndex && t >= opens && next - opens < BREATH) {
-    return { look: table.lines[after], line: null };
+    if (t >= end && t < (sheetEnd(table, lines, duration, before, true) ?? end)) return { look: table.lines[before], line: null };
+  } else if (after >= 0 && table.sectionOf[after] === sectionIndex) {
+    const opens = (sectionIndex != null ? table.spans[sectionIndex]?.[0] : null) ?? -Infinity;
+    if (t >= opens && (lines[after].start as number) - opens < BREATH) return { look: table.lines[after], line: null };
   }
-  return { look: own ?? table.sections[0] ?? null, line: null };
+  return { look: own, line: null };
 }

@@ -34,7 +34,7 @@ import { monumentKey, storedMonument } from "@/lib/stage/monument/spec";
 import { sculptureKey, storedSculpture } from "@/lib/stage/sculpture/stored";
 import { programFrame, programLookKey } from "@/lib/stage/program/runtime";
 import { posterLookAt } from "@/lib/poster/state";
-import { posterProject, posterViewOf } from "@/lib/poster/view";
+import { posterProject, posterState, posterViewOf } from "@/lib/poster/view";
 import type { ProgramDraw } from "@/lib/stage/gl/renderer";
 import type { Asset, LyricStyleId, Project, ProjectOutput, SceneId } from "@/lib/types";
 import { LyricLayer } from "./lyrics/LyricLayer";
@@ -934,10 +934,11 @@ export class StageEngine {
     if (this.sizeDirty) this.resize();
     this.prewarm(project);
 
-    const state: StageState = store.get();
+    const told: StageState = store.get();
     const nowEpoch = Date.now();
-    let t = stageTime(state, nowEpoch);
+    let t = stageTime(told, nowEpoch);
     if (!Number.isFinite(t)) t = 0;
+    const state = posterState(project, told, t);
     const look = resolveLook(project, state, t);
     const ov = state.overrides;
     const frozen = !!ov?.freeze;

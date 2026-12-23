@@ -116,7 +116,7 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
   },
   violet: {
     label: "紫與檸檬", heat: 0.7,
-    calm: pair("#140a2a", "#efe9ff", "#8b5cff", "#140a2a", "#d6ff3f"),
+    calm: pair("#140a2a", "#efe9ff", "#9468ff", "#140a2a", "#d6ff3f"),
     rise: pair("#cdbcff", "#140a2a", "#ffffff", "#140a2a", "#ff7a6b"),
     loud: pair("#d6ff3f", "#140a2a", "#b497ff", "#140a2a", "#b497ff"),
     flip: pair("#5c2bf0", "#ffffff", "#d6ff3f", "#140a2a", "#140a2a"),

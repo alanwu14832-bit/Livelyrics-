@@ -7,6 +7,8 @@
 import { normalizeOutput } from "../output";
 import { storedSculpture } from "../stage/sculpture/stored";
 import type { Sculpture } from "../stage/sculpture/spec";
+import type { StageState } from "../stage/protocol";
+import { sectionIndexAt } from "../timeline";
 import { boardPitch, posterFaces } from "../type/poster";
 import { resolveLine } from "../type/resolve";
 import { VOICES } from "../type/vocab";
@@ -15,7 +17,7 @@ import { splitOf } from "./frame";
 import { INK_SETS } from "./inks";
 import { titleGlyph } from "./glyph";
 import { normalizePoster, type Poster } from "./spec";
-import { posterTable, titleLook, type PosterLook, type PosterTable } from "./state";
+import { lingeringLine, posterTable, titleLook, type PosterLook, type PosterTable } from "./state";
 
 export interface PosterView {
   poster: Poster;
@@ -116,6 +118,17 @@ function derive(plan: DesignPlan, lines: readonly LyricLine[], duration: number,
 
 const plans = new WeakMap<DesignPlan, { lines: readonly LyricLine[]; duration: number; title: string; split: string; out: PosterPlan }>();
 const projects = new WeakMap<Project, Project>();
+
+/**
+ * The stage's state as a 音樂祭看板 has it on the wall. A sheet goes as a whole: the line that was just sung stays on it
+ * until the next sheet is up. Only on the song's own clock: what an operator cues by hand is there exactly as long as they say.
+ */
+export function posterState<S extends Pick<StageState, "mode" | "lineIndex" | "sectionIndex">>(project: Project | null, state: S, t: number): S {
+  const view = posterViewOf(project?.plan);
+  if (!view || state.mode !== "track" || state.lineIndex != null) return state;
+  const i = lingeringLine(view.table, view.lines, view.duration, state.sectionIndex ?? sectionIndexAt(project!.plan, t), t);
+  return i == null ? state : { ...state, lineIndex: i };
+}
 
 /** The project the stage draws: the poster over the plan, or the project itself when it has none. */
 export function posterProject<P extends Project | null>(project: P): P {

@@ -8,11 +8,12 @@ import { resolveLine } from "../type/resolve";
 import { approxMeasure } from "../type/text";
 import { validateProgram } from "../stage/program/validate";
 import { createDemoProject } from "../stage/demo";
+import { offlineSceneFrame } from "../stage/offline";
 import { LIBRARY_IDS } from "../stage/sculpture/library";
 import type { DesignPlan, Project, SceneProgram, TypeSystem } from "../types";
 import { INK_SETS } from "./inks";
 import { POSTER_STYLES, type Poster } from "./spec";
-import { activePoster, POSTER_SOURCE, posterProject, posterViewOf } from "./view";
+import { activePoster, POSTER_SOURCE, posterProject, posterState, posterViewOf } from "./view";
 
 function freeze<T>(x: T): T {
   if (x && typeof x === "object" && !Object.isFrozen(x)) {
@@ -190,5 +191,33 @@ describe("posterProject", () => {
     expect(bare.sceneProgram!.sections.map((s) => s.sectionId)).toEqual(bare.sections.map((s) => s.id));
     const full = posterProject(project(PRINT, (p) => (p.plan!.sceneProgram = structuredClone(PROGRAM)))).plan!;
     expect(full.sceneProgram).toMatchObject({ title: PROGRAM.title, concept: PROGRAM.concept, engine: "claude", source: POSTER_SOURCE });
+  });
+});
+
+describe("posterState", () => {
+  const p = project(PRINT, (x) => {
+    x.lyrics.lines = [
+      { id: "l0", text: "把燈調暗", start: 10, end: 12 },
+      { id: "l1", text: "夜太長", start: 12.8, end: 14 },
+    ];
+  });
+  const at = (t: number, over: object = {}) => ({ mode: "track" as const, lineIndex: null, sectionIndex: 1, t, ...over });
+
+  it("keeps the line just sung on the wall until the next sheet is up", () => {
+    const wall = posterProject(p);
+    expect(posterState(wall, at(12.4), 12.4).lineIndex).toBe(0);
+    expect(posterState(wall, at(20), 20).lineIndex).toBeNull();
+    // the section is found from the time where the state names none
+    expect(posterState(wall, at(12.4, { sectionIndex: null }), 12.4).lineIndex).toBe(0);
+    // the export asks the same
+    expect(offlineSceneFrame(wall, 12.4, { at: () => 0, raw: () => 0, energyAt: () => 0 }).state.lineIndex).toBe(0);
+  });
+
+  it("changes nothing of a line that is sung, of what is cued by hand, or without a poster", () => {
+    const wall = posterProject(p);
+    for (const s of [at(12.4, { lineIndex: 1 }), at(12.4, { mode: "live" })]) expect(posterState(wall, s, 12.4)).toBe(s);
+    const s = at(12.4);
+    expect(posterState(project({ ...PRINT, on: false }), s, 12.4)).toBe(s);
+    expect(posterState(null, s, 12.4)).toBe(s);
   });
 });

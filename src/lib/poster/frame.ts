@@ -13,7 +13,7 @@ import type { DesignPlan, LyricSafeArea } from "../types";
 import { sculptureMesh } from "../stage/sculpture/mesh";
 import { apart, contrast, printsOn, type Pair } from "./inks";
 import type { PosterStyle } from "./spec";
-import { posterLookAt, type PosterLook } from "./state";
+import { lingeringLine, posterLookAt, type PosterLook } from "./state";
 import type { PosterView } from "./view";
 
 /** Pictures a second of the printed things. */
@@ -216,7 +216,9 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   // (words that enter with the section get a plain cut: covered twice in a moment, the wall would flicker)
   if (f.crossed !== false && !words && !f.held && section && f.sectionIndex! > 0 && since >= 0 && since < WIPE_SECONDS) {
     const t0 = section.start - 0.05;
-    const before = posterLookAt(view.table, view.lines, view.duration, sectionIndexAt(f.plan, t0), f.muted ? null : lineIndexAt({ lines: view.lines as never } as never, t0, view.duration), t0, false, f.muted).look;
+    const last = sectionIndexAt(f.plan, t0);
+    const line = f.muted ? null : (lineIndexAt({ lines: view.lines as never } as never, t0, view.duration) ?? lingeringLine(view.table, view.lines, view.duration, last, t0));
+    const before = posterLookAt(view.table, view.lines, view.duration, last, line, t0, false, f.muted).look;
     if (before && before.pair.ground !== p.ground) {
       from = color(before.pair.ground);
       wipe = since / WIPE_SECONDS;

@@ -8,7 +8,7 @@ import { hasDarkWord } from "../type/sensitive";
 import type { DesignPlan, LyricLine, SectionKind, TypeRecipeId } from "../types";
 import { INK_SET_IDS, inksFor, printsOn } from "./inks";
 import { POSTER_STYLES, type Poster, type PosterStyle } from "./spec";
-import { lineLook, PICTURE_STYLES, posterLookAt, posterTable, roughEms, titleLook, type PosterLook } from "./state";
+import { lineLook, lingeringLine, PICTURE_STYLES, posterLookAt, posterTable, roughEms, sheetEnd, titleLook, type PosterLook } from "./state";
 
 const PLAN = createDemoPlan();
 const T = DEMO_DURATION;
@@ -303,6 +303,32 @@ describe("posterLookAt", () => {
   });
   it("a sheet does not stay into the next section", () => {
     expect(at(24.01)).toEqual({ look: table.sections[2], line: null });
+  });
+
+  it("a sheet goes as a whole: the words just sung stay on it until the next one is up, and never into another section", () => {
+    const held = (t: number) => lingeringLine(table, lines, T, sectionIndexAt(PLAN, t), t);
+    // (「把燈調暗」 ends at 12, the next begins at 13; after that one nothing is sung for six seconds)
+    for (const [t, i] of [[11.9, null], [12, 0], [12.99, 0], [13, null], [15, 1], [15.59, 1], [15.61, null], [20.9, null], [23, 2], [23.99, 2], [24, null]] as const) expect(held(t), String(t)).toBe(i);
+    expect(sheetEnd(table, lines, T, 0)).toBe(13);
+    expect(sheetEnd(table, lines, T, 1)).toBeCloseTo(15.6, 9);
+    expect(sheetEnd(table, lines, T, 2)).toBe(24);
+    expect(held(9)).toBeNull();
+  });
+
+  it("whoever looks at any moment of a song sees words or a picture, never a sheet its words have left", { timeout: 60_000 }, () => {
+    for (const style of POSTER_STYLES)
+      for (const { key, lines: song } of SONGS) {
+        const tab = posterTable(PLAN, song, T, poster(style));
+        const lyrics = { source: "user" as const, synced: true, lines: song };
+        for (let t = 0; t < T; t += 0.1) {
+          const section = sectionIndexAt(PLAN, t);
+          const shown = lineIndexAt(lyrics, t, T) ?? lingeringLine(tab, song, T, section, t);
+          const got = posterLookAt(tab, song, T, section, shown, t);
+          // (only the breath before a section's first line stands on that line's sheet without them)
+          const opening = song.some((l) => l.start != null && l.start > t && l.start - t < 1.2 && l.start - PLAN.sections[section!].start < 1.2);
+          if (got.line == null && got.look !== tab.sections[section!] && !opening) expect.fail(`${style} ${key} ${t.toFixed(1)}: a sheet without its words`);
+        }
+      }
   });
 
   it("over a whole song: always a sheet, and it is that of the line that is sung", () => {
