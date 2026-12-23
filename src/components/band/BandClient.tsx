@@ -89,10 +89,12 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
       if (document.visibilityState === "visible") void load();
     };
     document.addEventListener("visibilitychange", onFocus);
+    window.addEventListener("online", load);
     window.addEventListener(LOOKS_CHANGED, load);
     return () => {
       clearTimeout(t);
       document.removeEventListener("visibilitychange", onFocus);
+      window.removeEventListener("online", load);
       window.removeEventListener(LOOKS_CHANGED, load);
     };
   }, [load]);

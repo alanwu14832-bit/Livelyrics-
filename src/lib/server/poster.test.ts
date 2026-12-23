@@ -13,6 +13,7 @@ import { planHash } from "@/lib/plan-hash";
 import { INK_SET_IDS } from "@/lib/poster/inks";
 import type { Poster } from "@/lib/poster/spec";
 import { activePoster } from "@/lib/poster/view";
+import { unknownWall, wallPicks } from "@/lib/poster/worn";
 import { normalizeSceneProgram } from "@/lib/stage/program/model";
 import { composeSculptureProgram } from "@/lib/stage/sculpture/compose";
 import type { DesignPlan, Project, ProjectSummary, SceneProgram } from "@/lib/types";
@@ -192,6 +193,35 @@ describe("POST /api/projects/[id]/poster { look }: one song of 整批換風格",
     expect(same.plan).toEqual(bare);
   });
 
+  it("復原 (`given`) changes a song only while it still wears what it was given: any other pick since stays on the wall", async () => {
+    const back = async (id: string, given: string) => {
+      const r = await post(id, { look: "cinema", given });
+      expect(r.status).toBe(200);
+      return ((await r.json()) as { changed: boolean; summary: ProjectSummary }).changed;
+    };
+    const song = await makeSong({ ...bare, poster: { ...worn, on: false } });
+    const given = wallPicks((await turn(song.id, "poster")).summary);
+    expect(given).toBe(["print/ember", worn.subject, worn.glyph, worn.vary].join("/"));
+    // in another window: the same style and inks in another arrangement, another thing printed, another character
+    for (const pick of [{ vary: worn.vary + 1 }, { subject: "none" }, { glyph: "雪" }] as Partial<Poster>[]) {
+      await patchSong(song.id, { poster: { ...worn, ...pick } });
+      const wall = await stored(song.id);
+      expect(await back(song.id, given), JSON.stringify(pick)).toBe(false);
+      expect(await stored(song.id)).toEqual(wall);
+    }
+    await patchSong(song.id, { poster: worn });
+    expect(await back(song.id, given)).toBe(true);
+    expect((await stored(song.id)).plan!.poster).toEqual({ ...worn, on: false });
+    // a song whose answer got lost goes by its date: until somebody works on it
+    const lost = await makeSong({ ...bare, poster: { ...worn, on: false } });
+    await turn(lost.id, "poster");
+    expect(await back(lost.id, unknownWall(lost))).toBe(true);
+    await turn(lost.id, "poster");
+    await tick();
+    await patchSong(lost.id, { poster: { ...worn, vary: 7 } });
+    expect(await back(lost.id, unknownWall(lost))).toBe(false);
+  });
+
   it("the same words nine times over: no song gets the style or the inks of the ones beside it", async () => {
     for (let i = 0; i < 9; i++) {
       await makeSong();
@@ -221,7 +251,7 @@ describe("POST /api/projects/[id]/poster { look }: one song of 整批換風格",
   it("answers in Chinese when it cannot: a bad body, no song, no design, a run in progress", async () => {
     const song = await makeSong();
     const still = (url: unknown) => ({ look: "cinema", still: { url, updatedAt: song.updatedAt } });
-    const bad = [{ look: "film" }, { look: null }, { look: "poster", salt: 1 }, still("data:image/png;base64,AAAA"), still(`data:image/jpeg;base64,${"A".repeat(48_000)}`), still(7), { look: "cinema", still: STILL }, { look: "cinema", still: null }];
+    const bad = [{ look: "film" }, { look: null }, { look: "poster", salt: 1 }, still("data:image/png;base64,AAAA"), still(`data:image/jpeg;base64,${"A".repeat(48_000)}`), still(7), { look: "cinema", still: STILL }, { look: "cinema", still: null }, { look: "cinema", given: 7 }, { look: "cinema", given: null }];
     for (const body of bad) expect((await post(song.id, body)).status, JSON.stringify(body).slice(0, 80)).toBe(400);
     expect((await post(song.id, still(`data:image/jpeg;base64,${"A".repeat(60_000)}`))).status).toBe(413);
     expect((await post("p-does-not-exist", { look: "poster" })).status).toBe(404);

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectSummary } from "@/lib/types";
-import { countLooks, givenSongs, GIVE_UP_AFTER, jobAfter, lookOfSong, readUndo, refusalLines, reportText, songsToSwitch, StillMemory, switchSongs, undoAfter, undoMeanwhile, wallName, wallPicks, writeUndo, type SwitchJob, type SwitchReport } from "./look-switch";
+import { wallName, wallPicks } from "@/lib/poster/worn";
+import { countLooks, givenSongs, GIVE_UP_AFTER, jobAfter, lookOfSong, newJob, readUndo, refusalLines, reportText, songsToSwitch, StillMemory, switchSongs, undoAfter, undoMeanwhile, undoNow, writeUndo, type SwitchJob, type SwitchReport, type Undo } from "./look-switch";
 
 const DATE = "2026-12-01T00:00:00Z";
 const song = (id: string, over: Partial<ProjectSummary> = {}): ProjectSummary => ({ id, title: `歌${id}`, artist: "", status: "ready", hasPlan: true, duration: 73, updatedAt: DATE, ...over });
@@ -42,7 +43,7 @@ describe("整批換風格: a run", () => {
       { onSong: (p, i, soFar) => said.push(`${i} ${p.id} after ${Object.keys(soFar.changed).join() || "none"}`) },
     );
     expect(said).toEqual(["0 a after none", "ask a", "has a", "1 b after a", "ask b", "has b", "2 c after a", "ask c", "has c"]);
-    expect(report).toEqual({ changed: { a: "print/a", c: "print/c" }, failed: [], gaveUp: false });
+    expect(report).toEqual({ changed: { a: "print/a", c: "print/c" }, failed: [], theirs: [], gaveUp: false });
   });
 
   it("notes a refusal in the server's words and goes on", async () => {
@@ -61,6 +62,7 @@ describe("整批換風格: a run", () => {
         { id: "b", title: "歌b", updatedAt: DATE, why: no, lost: false },
         { id: "c", title: "歌c", updatedAt: DATE, why: "伺服器沒有正常回應。", lost: true },
       ],
+      theirs: [],
       gaveUp: false,
     });
   });
@@ -93,8 +95,23 @@ describe("整批換風格: a run", () => {
       stop = p.id === "b";
       return did;
     });
-    expect(await switchSongs(songs, send, { stopped: () => stop })).toEqual({ changed: { a: "cinema", b: "cinema" }, failed: [], gaveUp: false });
+    expect(await switchSongs(songs, send, { stopped: () => stop })).toEqual({ changed: { a: "cinema", b: "cinema" }, failed: [], theirs: [], gaveUp: false });
     expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("復原 leaves a song alone that somebody has picked another poster for, also where the first answer got lost", async () => {
+    const asked: string[] = [];
+    const report = await switchSongs(
+      songs.slice(0, 3),
+      async (p) => {
+        asked.push(p.id);
+        if (p.id === "c" && asked.filter((id) => id === "c").length === 1) throw new TypeError("Failed to fetch");
+        return p.id === "a" ? did : { changed: false, wall: "wave/acid", theirs: true };
+      },
+      { againMs: 0 },
+    );
+    expect(asked).toEqual(["a", "b", "c", "c"]);
+    expect(report).toMatchObject({ changed: { a: "cinema" }, failed: [], theirs: [{ id: "b", title: "歌b" }, { id: "c", title: "歌c" }] });
   });
 
   it("gives up when song after song is refused, not when some are here and there", async () => {
@@ -116,52 +133,73 @@ describe("整批換風格: a run", () => {
 });
 
 describe("整批換風格: 復原", () => {
-  const job = (over: Partial<SwitchJob> = {}): SwitchJob => ({ look: "poster", back: false, ids: [], given: {}, ...over });
-  const went = (changed: Record<string, string>, lost: string[] = [], refused: string[] = []): SwitchReport => ({
+  const job = (over: Partial<SwitchJob> = {}): SwitchJob => ({ ...newJob([], "poster"), ...over });
+  const went = (changed: Record<string, string>, lost: string[] = [], refused: string[] = [], why = ""): SwitchReport => ({
     changed,
-    failed: [...lost.map((id) => ({ id, title: id, updatedAt: DATE, why: "", lost: true })), ...refused.map((id) => ({ id, title: id, updatedAt: DATE, why: "", lost: false }))],
+    failed: [...lost.map((id) => ({ id, title: id, updatedAt: DATE, why, lost: true })), ...refused.map((id) => ({ id, title: id, updatedAt: DATE, why, lost: false }))],
+    theirs: [],
     gaveUp: false,
   });
   const wears = (id: string, poster: string, inks: string, picks?: string) => song(id, { look: { poster, inks, picks } });
+  const LOST = `@${DATE}`;
+  const three = (): Undo => ({ look: "poster", given: { a: "print/ember", b: "wave/teal", c: "labels/sky" } });
 
   it("takes back the last press alone, over all its goes", () => {
     const one = jobAfter(job(), went({ a: "print/ember", b: "wave/teal" }));
-    const first = undoAfter(null, one, went({ a: "print/ember", b: "wave/teal" }));
+    const first = undoAfter(null, one);
     expect(first).toEqual({ look: "poster", given: { a: "print/ember", b: "wave/teal" } });
     // 繼續: the job goes on
-    const more = went({ c: "labels/sky" });
-    expect(undoAfter(first, jobAfter(one, more), more)).toEqual({ look: "poster", given: { a: "print/ember", b: "wave/teal", c: "labels/sky" } });
+    expect(undoAfter(first, jobAfter(one, went({ c: "labels/sky" })))).toEqual(three());
     // another press: its own songs only
-    for (const look of ["poster", "cinema"] as const) {
-      const x = went({ x: "cinema" });
-      expect(undoAfter(first, jobAfter(job({ look }), x), x)).toEqual({ look, given: { x: "cinema" } });
-    }
+    for (const look of ["poster", "cinema"] as const) expect(undoAfter(first, jobAfter(job({ look }), went({ x: "cinema" })))).toEqual({ look, given: { x: "cinema" } });
   });
 
-  it("a go that changed nothing leaves the last way back, 復原 uses it up", () => {
-    const before = { look: "poster" as const, given: { a: "print/ember", b: "wave/teal", c: "labels/sky" } };
-    const none = went({}, ["a", "b", "c"]);
-    expect(undoAfter(before, jobAfter(job({ look: "cinema" }), none), none)).toBe(before);
-    const back = job({ look: "cinema", back: true });
-    expect(undoAfter(before, back, went({ a: "cinema", b: "cinema" }, ["c"]))).toEqual({ look: "poster", given: { c: "labels/sky" } });
-    expect(undoAfter(before, back, went({ a: "cinema", b: "cinema", c: "cinema" }))).toBeNull();
+  it("復原 uses it up, but for the songs that did not answer or said no", () => {
+    const back = job({ look: "cinema", back: three() });
+    expect(undoAfter(three(), jobAfter(back, went({ a: "cinema" }, ["b"], ["c"])))).toEqual({ look: "poster", given: { b: "wave/teal", c: "labels/sky" } });
+    expect(undoAfter(three(), jobAfter(back, went({ a: "cinema", b: "cinema", c: "cinema" })))).toBeNull();
+    // a press in another window came in between, the other way round: that one's stays
+    const other: Undo = { look: "cinema", given: { a: "cinema", b: "cinema" } };
+    expect(undoAfter(other, jobAfter(back, went({ c: "cinema" })))).toBe(other);
+  });
+
+  it("a press that changed nothing leaves the one before it; where nobody knows, the list says which counts", () => {
+    // every song said no
+    expect(undoAfter(three(), jobAfter(job({ look: "cinema" }), went({}, [], ["a", "b", "c"])))).toEqual(three());
+    // no answers at all
+    const next = undoAfter(three(), jobAfter(job({ look: "cinema" }), went({}, ["a", "b", "c"])));
+    expect(next).toEqual({ look: "cinema", given: { a: LOST, b: LOST, c: LOST }, before: three() });
+    const still = [wears("a", "print", "ember"), wears("b", "wave", "teal"), wears("c", "labels", "sky")];
+    expect(undoNow(still, next)).toEqual(three());
+    // …but the first one had changed when the connection went
+    const now = undoNow([song("a"), ...still.slice(1)], next);
+    expect(now).toEqual({ look: "cinema", given: { a: LOST, b: LOST, c: LOST } });
+    expect(ids(givenSongs([song("a"), ...still.slice(1)], now))).toEqual(["a"]);
+    // 繼續, and one says that it changed: this press's from here on
+    expect(undoAfter(three(), jobAfter(jobAfter(job({ look: "cinema" }), went({}, ["a", "b", "c"])), went({ b: "cinema" })))).toEqual({ look: "cinema", given: { a: LOST, b: "cinema", c: LOST } });
+    expect([undoNow(still, null), undoNow(still, three())]).toEqual([null, three()]);
   });
 
   it("is there in the middle of a run as well, for the song that is being asked too: the page may be reloaded", () => {
-    const before = { look: "poster" as const, given: { x: "print/ember" } };
-    expect(undoMeanwhile(before, job(), went({}), song("a"))).toEqual({ look: "poster", given: { a: `@${DATE}` } });
+    const before: Undo = { look: "poster", given: { x: "print/ember" } };
+    expect(undoMeanwhile(before, job(), went({}), song("a"))).toEqual({ look: "poster", given: { a: LOST }, before });
     // b said no; c is on its way
-    expect(undoMeanwhile(before, job(), went({ a: "wave/teal" }, [], ["b"]), song("c"))).toEqual({ look: "poster", given: { a: "wave/teal", c: `@${DATE}` } });
+    expect(undoMeanwhile(before, job(), went({ a: "wave/teal" }, [], ["b"]), song("c"))).toEqual({ look: "poster", given: { a: "wave/teal", c: LOST } });
     // 繼續 keeps what the first go gave
-    expect(undoMeanwhile(before, job({ given: { a: "wave/teal" } }), went({}), song("b"))).toEqual({ look: "poster", given: { a: "wave/teal", b: `@${DATE}` } });
-    // …and nothing came of it in the end: the last one is back
-    expect(undoAfter(before, job(), went({}, ["a"]))).toBe(before);
+    expect(undoMeanwhile(before, job({ given: { a: "wave/teal" } }), went({}), song("b"))).toEqual({ look: "poster", given: { a: "wave/teal", b: LOST } });
     // 復原 on its way: the songs that are left, the one that is asked among them
-    const back = job({ look: "cinema", back: true });
-    expect(undoMeanwhile(first(), back, went({ a: "cinema" }), song("b"))).toEqual({ look: "poster", given: { b: "wave/teal", c: "labels/sky" } });
-    expect(undoMeanwhile(first(), back, went({}), song("a"))).toEqual(first());
+    const back = job({ look: "cinema", back: three() });
+    expect(undoMeanwhile(three(), back, went({ a: "cinema" }), song("b"))).toEqual({ look: "poster", given: { b: "wave/teal", c: "labels/sky" } });
+    expect(undoMeanwhile(three(), back, went({}), song("a"))).toEqual(three());
   });
-  const first = () => ({ look: "poster" as const, given: { a: "print/ember", b: "wave/teal", c: "labels/sky" } });
+
+  it("the job remembers over its goes why a song was refused, by what was said last, and whom it left alone", () => {
+    const one = jobAfter(job(), went({ a: "cinema" }, ["c"], ["b"], "第一次"));
+    const two = jobAfter(one, { ...went({ d: "cinema" }, [], ["c"], "第二次"), theirs: [song("e")] });
+    expect(two.failed.map((f) => `${f.id} ${f.why}`).sort()).toEqual(["b 第一次", "c 第二次"]);
+    expect(two.theirs.map((p) => p.id)).toEqual(["e"]);
+    expect(two.given).toEqual({ a: "cinema", c: LOST, d: "cinema" });
+  });
 
   it("tells a poster from another one in the same style and inks: every pick counts", () => {
     const given = wears("a", "print", "ember", "own//3");
@@ -173,7 +211,7 @@ describe("整批換風格: 復原", () => {
 
   it("is offered for the songs that still wear what they were given, and for one whose answer got lost", () => {
     const go = went({ a: "print/ember", b: "wave/teal", c: "labels/sky" }, ["d", "e"], ["f"]);
-    const undo = undoAfter(null, jobAfter(job(), go), go);
+    const undo = undoAfter(null, jobAfter(job(), go));
     // b was given other inks by hand since, c is back in 電影感; of the two lost ones d did change; f was refused and
     // got its poster from its own run later
     const now = [wears("a", "print", "ember"), wears("b", "wave", "acid"), song("c"), wears("d", "matrix", "night"), song("e"), wears("f", "print", "ember")];
@@ -189,7 +227,7 @@ describe("整批換風格: 復原", () => {
 
   describe("is kept in this browser", () => {
     afterEach(() => vi.unstubAllGlobals());
-    const undo = { look: "poster" as const, given: { a: "print/ember", b: `@${DATE}` } };
+    const undo: Undo = { look: "poster", given: { a: "print/ember", b: LOST }, before: { look: "cinema", given: { c: "cinema" } } };
 
     it("over a reload; what cannot be read is none", () => {
       const store = new Map<string, string>();
@@ -202,6 +240,8 @@ describe("整批換風格: 復原", () => {
         store.set([...store.keys()][0], text);
         expect(readUndo(), text).toBeNull();
       }
+      store.set([...store.keys()][0], '{"look":"poster","given":{"a":"print/ember"},"before":{"look":"film"}}');
+      expect(readUndo()).toEqual({ look: "poster", given: { a: "print/ember" } });
       writeUndo(null);
       expect(store.size).toBe(0);
     });
@@ -220,8 +260,8 @@ describe("整批換風格: 復原", () => {
 });
 
 describe("整批換風格: what it says", () => {
-  const to = (look: "poster" | "cinema") => ({ look, back: false });
-  const back = { look: "cinema" as const, back: true };
+  const to = (look: "poster" | "cinema") => ({ look, back: null });
+  const back = { look: "cinema" as const, back: { look: "poster" as const, given: {} } };
 
   it("all of them, some of them, none", () => {
     expect(reportText(to("poster"), 2, 0)).toBe("2 首歌都換成看板了。");

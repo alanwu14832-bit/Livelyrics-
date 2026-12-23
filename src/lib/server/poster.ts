@@ -5,8 +5,9 @@
 
 import { normalizePoster, type Look } from "@/lib/poster/spec";
 import { activePoster } from "@/lib/poster/view";
+import { stillWears } from "@/lib/poster/worn";
 import { withPoster } from "@/lib/server/designer/poster-choice";
-import { looksBeside } from "@/lib/server/designer/recent";
+import { lookOfPlan, looksBeside } from "@/lib/server/designer/recent";
 import type { DesignPlan, Project } from "@/lib/types";
 import { planHash } from "@/lib/plan-hash";
 import { designRequestFor } from "./directions";
@@ -22,8 +23,11 @@ const MAX_SALT = 9999;
 export type PosterRequest =
   /** choose a poster for this song and show it; `salt`: another one */
   | { salt: number }
-  /** one song of a library that changes its look as a whole; `still`: the card's picture from when it last had that look */
-  | { look: Look; still?: CardStill };
+  /**
+   * one song of a library that changes its look as a whole; `still`: the card's picture from when it last had that
+   * look; `given`: only while it wears this (復原: what the run gave it, by its name in lib/poster/worn.ts)
+   */
+  | { look: Look; still?: CardStill; given?: string };
 
 /** A card's picture, and the song it is of: its date says whether anybody has worked on the song since. */
 export interface CardStill {
@@ -32,15 +36,17 @@ export interface CardStill {
 }
 
 export function parsePosterRequest(raw: unknown): PosterRequest {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HttpError(400, "請求內容必須是物件 { salt? } 或 { look, still? }");
-  const { salt, look, still } = raw as { salt?: unknown; look?: unknown; still?: unknown };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HttpError(400, "請求內容必須是物件 { salt? } 或 { look, still?, given? }");
+  const { salt, look, still, given } = raw as { salt?: unknown; look?: unknown; still?: unknown; given?: unknown };
   if (look !== undefined) {
     if (look !== "poster" && look !== "cinema") throw new HttpError(400, "look 必須是 poster 或 cinema");
     if (salt !== undefined) throw new HttpError(400, "look 和 salt 不能一起用");
-    if (still === undefined) return { look };
+    if (given !== undefined && typeof given !== "string") throw new HttpError(400, "given 必須是字串");
+    const only = given === undefined ? {} : { given };
+    if (still === undefined) return { look, ...only };
     const { url, updatedAt } = (still ?? {}) as { url?: unknown; updatedAt?: unknown };
     if (typeof updatedAt !== "string") throw new HttpError(400, "still 必須是物件 { url, updatedAt }");
-    return { look, still: { url: parseStill(url, "still.url"), updatedAt } };
+    return { look, still: { url: parseStill(url, "still.url"), updatedAt }, ...only };
   }
   if (salt === undefined) return { salt: 0 };
   if (typeof salt !== "number" || !Number.isInteger(salt) || salt < 0 || salt > MAX_SALT) throw new HttpError(400, `salt 必須是 0 到 ${MAX_SALT} 的整數`);
@@ -78,13 +84,15 @@ export async function choosePosterForProject(id: string, opts: { salt: number })
  * One song of 「全部換成看板」, or of the way back. 看板 brings back the poster the song had, every pick of it; its
  * first one is chosen away from what the songs beside it in the library wear by then. 電影感 takes it off the
  * wall, it stays stored. Nobody worked on the song: it keeps its date, and so its place in the library.
- * `changed` false: it had the look already (another window was first), so 復原 has nothing to take back.
+ * `changed` false: it had the look already (another window was first), so 復原 has nothing to take back; or it does
+ * not wear what it was `given` any more: somebody has picked another poster since, and that one stays.
  */
-export async function switchLook(id: string, look: Look, opts: { still?: CardStill } = {}): Promise<{ project: Project; changed: boolean }> {
+export async function switchLook(id: string, look: Look, opts: { still?: CardStill; given?: string } = {}): Promise<{ project: Project; changed: boolean }> {
   const project = await getProject(id);
   if (!project) throw new HttpError(404, "找不到專案");
-  const shows = (plan: DesignPlan): Look => (activePoster(plan) ? "poster" : "cinema");
-  if (shows(settledPlan(project)) === look) return { project, changed: false };
+  const changes = (p: Project, plan: DesignPlan): boolean =>
+    (activePoster(plan) ? "poster" : "cinema") !== look && (opts.given === undefined || stillWears({ look: lookOfPlan(plan), updatedAt: p.updatedAt }, opts.given));
+  if (!changes(project, settledPlan(project))) return { project, changed: false };
   const first = look === "poster" && !normalizePoster(project.plan?.poster);
   const req = first ? await designRequestFor(project, { vision: false, looks: looksBeside(await listProjects(), id) }) : null;
   let changed = false;
@@ -92,7 +100,7 @@ export async function switchLook(id: string, look: Look, opts: { still?: CardSti
     id,
     (p) => {
       const plan = settledPlan(p);
-      changed = shows(plan) !== look;
+      changed = changes(p, plan);
       if (!changed) return;
       const poster = normalizePoster(plan.poster) ?? (req && withPoster({ ...req, lyrics: p.lyrics, meta: p.meta }, plan).poster);
       if (!poster) throw new HttpError(409, "這首歌的設計剛剛在別的視窗改過，請再換一次。");

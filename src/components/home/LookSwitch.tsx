@@ -12,8 +12,9 @@ import { SwatchesIcon } from "@/components/ui/Icon";
 import { api } from "@/lib/api-client";
 import { announcePlan } from "@/lib/console/link";
 import type { Look } from "@/lib/poster/spec";
+import { wallPicks } from "@/lib/poster/worn";
 import type { ProjectSummary } from "@/lib/types";
-import { countLooks, givenSongs, isStill, jobAfter, LOOK_NAME, lookOfSong, otherLook, readUndo, refusalLines, reportText, songsToSwitch, StillMemory, switchSongs, undoAfter, undoMeanwhile, wallPicks, writeUndo, type SwitchJob, type SwitchReport, type Undo } from "./look-switch";
+import { countLooks, givenSongs, isStill, jobAfter, LOOK_NAME, lookOfSong, newJob, otherLook, readUndo, refusalLines, reportText, songsToSwitch, StillMemory, switchSongs, undoAfter, undoMeanwhile, undoNow, writeUndo, type SwitchJob, type SwitchReport, type Undo } from "./look-switch";
 import { ProjectArt } from "./ProjectArt";
 import { wantStill } from "./thumb-backfill";
 
@@ -128,15 +129,15 @@ export function LookSwitch({
     stills.see(songs);
     onRunning(true);
     const first = job.ids.length - list.length;
-    const before = readUndo();
+    const before = undoNow(songs, readUndo());
     const report = await switchSongs(
       list,
       async (song) => {
-        const { changed, summary, plan } = await api.switchLook(song.id, job.look, stills.of(song, job.look));
+        const { changed, summary, plan } = await api.switchLook(song.id, job.look, { still: stills.of(song, job.look), given: job.back?.given[song.id] });
         onSong(summary);
         // (also when it had the look by now: a console may not have heard of it, and one that has changes nothing)
         announcePlan(song.id, plan);
-        return { changed, wall: wallPicks(summary) };
+        return { changed, wall: wallPicks(summary), theirs: lookOfSong(summary) !== job.look };
       },
       {
         onSong: (song, i, soFar) => {
@@ -148,7 +149,7 @@ export function LookSwitch({
       },
     );
     const now = jobAfter(job, report);
-    const next = undoAfter(before, now, report);
+    const next = undoAfter(before, now);
     writeUndo(next);
     setUndo(next);
     setPhase({ kind: "done", job: now, report });
@@ -156,20 +157,21 @@ export function LookSwitch({
     onRunning(false);
     window.dispatchEvent(new Event(LOOKS_CHANGED));
   };
-  const start = (list: readonly ProjectSummary[], to: Look, back: boolean) => void run(list, { look: to, back, ids: list.map((p) => p.id), given: {} });
 
   const running = phase.kind === "running" ? phase : null;
   const done = phase.kind === "done" ? phase : null;
   const todo = songsToSwitch(songs, look);
-  const given = givenSongs(songs, undo);
-  const takeBack = () => undo && start(given, otherLook(undo.look), true);
+  const last = undoNow(songs, undo);
+  const given = givenSongs(songs, last);
+  const takeBack = () => last && void run(given, newJob(given, otherLook(last.look), last));
   // (beside the report of a press that changed nothing the way back would be an earlier one's)
-  const itsOwn = done != null && !done.job.back && given.some((p) => Object.hasOwn(done.job.given, p.id));
+  const itsOwn = done != null && given.length > 0 && last?.given === done.job.given;
   // (counted in the list as it is: a song whose answer got lost may have changed all the same)
   const job = running?.job ?? done?.job;
-  const itsSongs = job ? songs.filter((p) => job.ids.includes(p.id)) : [];
+  const itsSongs = job ? songs.filter((p) => job.ids.includes(p.id) && !job.theirs.some((t) => t.id === p.id)) : [];
   const missing = itsSongs.filter((p) => lookOfSong(p) !== job?.look);
-  const refused = done ? done.report.failed.filter((f) => missing.some((p) => p.id === f.id)) : [];
+  const refused = done ? done.job.failed.filter((f) => missing.some((p) => p.id === f.id)) : [];
+  const spared = done ? done.job.theirs.map(({ title }) => ({ title, why: "之後又挑過看板，留著沒有動。" })) : [];
   const rest = done ? songsToSwitch(missing, done.job.look) : [];
   const halt = () => {
     stop.current = true;
@@ -233,7 +235,7 @@ export function LookSwitch({
               data-testid="look-switch-run"
               onClick={() => {
                 if (done) setOpen(false);
-                else if (!running) start(todo, look, false);
+                else if (!running) void run(todo, newJob(todo, look));
               }}
             >
               {done ? "完成" : running ? "正在換…" : todo.length ? `全部換成${LOOK_NAME[look]}（${todo.length} 首）` : `全部換成${LOOK_NAME[look]}`}
@@ -256,10 +258,10 @@ export function LookSwitch({
                 {todo.length > 0 && <p>這個瀏覽器開著的控制台和投影會馬上跟著換，別台電腦上的要重新整理。正在演出時先不要按。</p>}
                 {count.busy > 0 && <p>有 {count.busy} 首正在處理，這次不會換。</p>}
               </div>
-              {undo && given.length > 0 && (
+              {last && given.length > 0 && (
                 <InsetGroup>
                   <ListRow
-                    title={`上次把 ${given.length} 首換成${LOOK_NAME[undo.look]}`}
+                    title={`上次把 ${given.length} 首換成${LOOK_NAME[last.look]}`}
                     accessory={
                       <Button variant="tinted" size="sm" className="max-lg:min-h-11" onClick={takeBack}>
                         復原
@@ -277,9 +279,9 @@ export function LookSwitch({
               aria-label="整批換風格的進度"
             />
           )}
-          {refused.length > 0 && (
+          {refused.length + spared.length > 0 && (
             <ul className="space-y-1 text-[13px] leading-5 text-label-2">
-              {refusalLines(refused).map((line) => (
+              {refusalLines([...refused, ...spared]).map((line) => (
                 <li key={line}>{line}</li>
               ))}
             </ul>

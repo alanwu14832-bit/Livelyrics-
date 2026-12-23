@@ -287,6 +287,112 @@ describe("整批換風格 on a band's page", () => {
     expect(await looks(ids)).toBe("cinema poster poster cinema");
   });
 
+  it("…also while the sheet stands open here and the pick is made in another window: it says whose poster stays", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙");
+    const host = await openBand(band);
+    await start(host);
+    await done();
+    await pickByHand(ids[1], { subject: "none", glyph: "雨" });
+    await press(button("復原"));
+    await until(() => report() === "2 首歌都換回原本的畫面了。");
+    expect(byTestId(host, "look-switch")!.textContent).toContain("〈乙〉：之後又挑過看板，留著沒有動。");
+    expect(button("繼續")).toBeNull();
+    expect(await looks(ids)).toBe("cinema poster cinema");
+    // every one of them: nothing is left to take back
+    await press(byTestId(host, "look-switch-run"));
+    await start(host);
+    await done();
+    for (const id of ids) await pickByHand(id, { style: "wave", glyph: "" });
+    await press(button("復原"));
+    await until(() => report() === "沒有換回來。");
+    expect(await looks(ids)).toBe("poster poster poster");
+  });
+
+  it("a press that came to nothing offers no way back of its own, whichever way it went; the one before it stays", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙");
+    const host = await openBand(band);
+    await start(host);
+    await done();
+    await press(byTestId(host, "look-switch-run"));
+    // all three have to go the other way, and nothing answers
+    net.down = true;
+    await start(host);
+    await done();
+    expect(report()).toContain("一首歌都沒有換。");
+    expect(button("復原")).toBeNull();
+    net.down = false;
+    await press(byTestId(host, "look-switch-run"));
+    await press(byTestId(host, "look-switch-open"));
+    expect(byTestId(host, "look-switch")!.textContent).toContain("上次把 3 首換成看板");
+    await press(button("復原"));
+    await until(() => report() === "3 首歌都換回原本的畫面了。");
+    expect(await looks(ids)).toBe("cinema cinema cinema");
+  });
+
+  it("the answer of the first song gets lost and the connection with it: when it is back the numbers are right, and the song can go back", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙", "丁");
+    const host = await openBand(band);
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const answer = await serve(url, init);
+      if (!url.endsWith("/poster") || net.asked.filter((a) => a.endsWith("/poster")).length > 1) return answer;
+      net.down = true;
+      throw new TypeError("Failed to fetch");
+    });
+    await start(host);
+    await done();
+    expect(report()).toContain("一首歌都沒有換。");
+    expect(button("復原")).toBeNull();
+    net.down = false;
+    browser.emit("online");
+    await until(() => report().startsWith("換了 1 首，還有 3 首沒有換。"));
+    expect(await looks(ids)).toBe("poster cinema cinema cinema");
+    await press(button("復原"));
+    await until(() => report() === "1 首歌換回原本的畫面了。");
+    expect(await looks(ids)).toBe("cinema cinema cinema cinema");
+  });
+
+  it("two windows, one each way: 復原 in the first leaves the way back of the second", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙", "丁");
+    const host = await openBand(band);
+    await start(host);
+    await done();
+    // the other window sends two of them back to 電影感 meanwhile
+    const later = { look: "cinema" as const, given: { [ids[0]]: "cinema", [ids[1]]: "cinema" } };
+    for (const id of ids.slice(0, 2)) await switchLook(id, "cinema");
+    writeUndo(later);
+    await press(button("復原"));
+    await done();
+    expect(await looks(ids)).toBe("cinema cinema cinema cinema");
+    expect(readUndo()).toEqual(later);
+  });
+
+  it("繼續 does not forget why a song was refused before", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙", "丁");
+    // 丁 was sent to be designed again elsewhere since the page read its list, and is in the middle of it by the time it reads it again
+    const why = "這首歌正在處理中，完成後再換畫面風格。";
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === `/api/projects/${ids[0]}/poster`) return Response.json({ error: why }, { status: 409 });
+      const answer = await serve(url, init);
+      if (url !== "/api/projects" || !switches()) return answer;
+      return Response.json(((await answer.json()) as ProjectSummary[]).map((p) => (p.id === ids[0] ? { ...p, status: "processing" } : p)));
+    });
+    const host = await openBand(band);
+    net.ms = 20;
+    await start(host);
+    await until(() => there() === 1);
+    await press(byTestId(host, "look-switch-stop"));
+    await done();
+    await settle(20);
+    expect(byTestId(host, "look-switch")!.textContent).toContain(`〈丁〉：${why}`);
+    // (it is not asked again while it is being processed)
+    await press(button("繼續換剩下的 2 首") ?? button("繼續換剩下的 1 首"));
+    await done();
+    await until(() => report() === "換了 3 首，還有 1 首沒有換。");
+    expect(byTestId(host, "look-switch")!.textContent).toContain(`〈丁〉：${why}`);
+    expect(button("繼續")).toBeNull();
+    expect(await looks(ids)).toBe("cinema poster poster poster");
+  });
+
   it("the page is reloaded in the middle of a run: 復原 is this run's, with the song that was on its way", async () => {
     const { band, ids } = await bandWith("甲", "乙", "丙", "丁", "戊");
     // yesterday's run gave 甲 its poster
@@ -396,6 +502,10 @@ describe("整批換風格 on a band's page", () => {
     await settle(150);
     net.down = false;
     expect(await made()).toBeLessThan(10);
+    // the window stays in front all the time: it goes on by itself
+    const some = await made();
+    for (let i = 0; i < 100 && (await made()) < some + 2; i++) await settle(50);
+    expect(await made()).toBeGreaterThanOrEqual(some + 2);
     // a song is opened, then back to the list: the others are still owed their pictures, however many
     await leave();
     await openBand(band);

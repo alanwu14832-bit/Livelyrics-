@@ -11,11 +11,13 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api-client";
 import { Unreached, unreached } from "@/lib/error-text";
 import type { Project, ProjectSummary } from "@/lib/types";
-import { wallName } from "./look-switch";
+import { wallName } from "@/lib/poster/worn";
 
 /** at most this many stills per page visit */
 export const BACKFILL_MAX = 8;
 const START_DELAY_MS = 1200;
+/** without a connection: again after this long, then after twice as long, up to the last */
+const AWAY_MS = [2_000, 4_000, 8_000, 16_000, 30_000];
 
 /** No picture, or only the server's quick frame of a new plan: a small PNG without the words (a still is a JPEG). */
 const rough = (thumb: string | undefined): boolean => !thumb || thumb.startsWith("data:image/png");
@@ -79,6 +81,7 @@ export function useThumbBackfill(projects: readonly ProjectSummary[] | null, cha
     const make = async () => {
       await new Promise((r) => window.setTimeout(r, START_DELAY_MS));
       const { keyStill, sendThumb } = await import("@/components/process/key-still");
+      let away = 0;
       for (let song = next(); song; song = next()) {
         const it = song;
         // the page was left, or the song wears another look by now: this picture can wait
@@ -86,6 +89,7 @@ export function useThumbBackfill(projects: readonly ProjectSummary[] | null, cha
         tried.add(it);
         try {
           const project = await api.getProject(it.slice(0, it.indexOf("@"))).catch(unreached);
+          away = 0;
           // (it changed a moment ago, here or in another window: the list will say how it stands now)
           if (stampOf(project) !== it) throw new Error("這首歌剛剛改過");
           if (!project.plan) continue;
@@ -97,8 +101,7 @@ export function useThumbBackfill(projects: readonly ProjectSummary[] | null, cha
           const offline = err instanceof Unreached;
           if (offline || waits()) tried.delete(it);
           else console.info("[Livelyrics] 作品庫縮圖沒有產生：", err);
-          // (the next time the list can be read, the rest is made)
-          if (offline) break;
+          if (offline) await new Promise((r) => window.setTimeout(r, AWAY_MS[Math.min(away++, AWAY_MS.length - 1)]));
         }
       }
       rest();

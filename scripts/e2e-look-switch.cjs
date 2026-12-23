@@ -249,15 +249,18 @@ const settled = async (page, n) => {
     check("復原 covers all three goes", (await report(page)) === "6 首歌都換回原本的畫面了。" && JSON.stringify(await state()) === JSON.stringify(first), await report(page));
     await main(page).click();
 
-    await context.route("**/api/projects/*/poster", (route) => route.abort());
     await page.unroute("**/api/projects/*/poster");
     await page.unroute(`**/api/projects/${stored}/poster`);
     await openSheet(page);
+    await context.setOffline(true);
     await main(page).click();
     await phase(page, "done");
     check("without a connection it gives up and says why", (await report(page)) === "一首歌都沒有換。連續 3 首歌都沒有成功，先停下來。" && (await sheet(page).textContent()).includes("無法連線到伺服器"), await report(page));
     await shot(page, "9-offline");
-    await context.unroute("**/api/projects/*/poster");
+    const unread = lists;
+    await context.setOffline(false);
+    for (let i = 0; i < 50 && lists === unread; i++) await page.waitForTimeout(100);
+    check("the list is read again as soon as the connection is back, without a click", lists > unread, `${unread} → ${lists}`);
     await main(page).click();
 
     // Esc is 停止 too; a browser closes a dialog on the second one, whatever the page says
@@ -352,6 +355,20 @@ const settled = async (page, n) => {
     await sheet(page).getByRole("button", { name: "復原" }).click();
     await phase(page, "done");
     check("…for this band's songs", JSON.stringify(await state()) === JSON.stringify(first));
+    await main(page).click();
+
+    // --- a poster that is picked by hand while the sheet stands open is left on the wall ----
+    await page.goto(BASE, { waitUntil: "networkidle" });
+    await openSheet(page);
+    await main(page).click();
+    await phase(page, "done");
+    const own = { ...(await project(stored)).plan.poster, vary: 77 };
+    await api("PATCH", `/api/projects/${stored}`, { poster: own });
+    await sheet(page).getByRole("button", { name: "復原" }).click();
+    await page.waitForFunction(() => document.querySelector("[data-testid=look-switch-report]")?.textContent?.includes("換回原本"), null, { timeout: WAIT });
+    const spared = await project(stored);
+    check("a poster picked by hand meanwhile stays, and the sheet names it", (await report(page)) === "5 首歌都換回原本的畫面了。" && (await sheet(page).textContent()).includes("〈鐵皮屋頂〉：之後又挑過看板，留著沒有動。") && JSON.stringify(spared.plan.poster) === JSON.stringify(own), `${await report(page)} ${JSON.stringify(spared.plan.poster)}`);
+    await shot(page, "10b-spared");
     await main(page).click();
 
     // --- a phone ------------------------------------------------------------------

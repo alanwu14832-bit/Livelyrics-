@@ -103,11 +103,13 @@ export function ProjectLibrary({
     };
     document.addEventListener("visibilitychange", onFocus);
     window.addEventListener("focus", onFocus);
+    window.addEventListener("online", load);
     window.addEventListener(LOOKS_CHANGED, load);
     const tick = setInterval(() => setNow(Date.now()), 60_000);
     return () => {
       document.removeEventListener("visibilitychange", onFocus);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", load);
       window.removeEventListener(LOOKS_CHANGED, load);
       clearInterval(tick);
     };
