@@ -350,14 +350,14 @@ export const SENSITIVE_LYRICS_RULE =
 export function posterGuide(): string {
   return [
     "# 音樂祭看板 poster（這首歌真正上牆的樣子）",
-    "設計會印成一張平面看板：整面平塗的底色、撐滿牆面的黑體大字、這首歌的 3D 主角印成兩色網點剪貼。每一句是一張新的紙，換段就硬切換底色。沒有光暈、漸層、霧和發光。",
+    "設計會印成一張平面看板：整面平塗的底色、大字、這首歌的 3D 主角印成兩色網點剪貼。每一句是一張新的紙：主歌靠上排、留一塊色面，副歌撐滿整面牆；主角在字的旁邊，沒有人唱的時候佔住整面牆，不會墊在字的後面。換段就硬切換底色。沒有光暈、漸層、霧和發光。",
     "選「最像這首歌」的一組，不是最安全的一組：黑底白字誰都能用，看不出是哪首歌。它自己帶字體和顏色；keyVisual、typeSystem、colorway 照原本的方式設計，那是看板底下的另一個版本（電影感）。",
     "樣式 style：",
     ...POSTER_STYLES.map((id) => `- ${id}（${POSTER_STYLE_INFO[id].label}）：${POSTER_STYLE_INFO[id].description}。適合${POSTER_STYLE_INFO[id].suits}。`),
     "油墨 inks（底色依序是 主歌／推進／副歌／副歌的另一面）：",
     ...INK_SET_IDS.map((id) => `- ${id}（${INK_SETS[id].label}）：${INK_STATES.map((s) => INK_SETS[id][s].ground).join("／")}`),
     `subject："own"＝替這首歌做的 3D 主角（歌裡有具體的東西就用它）；或模型庫：${MODELS.map((m) => `${m.id} ${m.name}`).join("、")}；或 "none"。`,
-    "唱到死亡、失去的歌不用粉、桃紅、螢光、秀場這些熱鬧的油墨。",
+    "唱到死亡、失去的歌不用粉、桃紅、螢光、市場招牌這些熱鬧的油墨，也不用標籤貼紙和街頭招牌。",
   ].join("\n");
 }
 

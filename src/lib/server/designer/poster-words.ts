@@ -26,7 +26,7 @@ export const isWallNote = (message: string): boolean => [CINEMA_ONLY, ALREADY_SO
 // ---------------------------------------------------------------------------
 
 /** What people call them besides the labels on the panel. */
-const STYLE_WORDS: Partial<Record<PosterStyle, readonly string[]>> = { print: ["網點"], labels: ["標籤", "貼紙"], collage: ["撕紙", "拼貼"], matrix: ["點陣", "燈牌"], showtime: ["秀場"], wave: ["波浪"], concrete: ["直排", "直書"], monolith: ["頂天"] };
+const STYLE_WORDS: Partial<Record<PosterStyle, readonly string[]>> = { print: ["網點"], labels: ["標籤", "貼紙"], collage: ["撕紙", "拼貼"], matrix: ["點陣", "燈牌"], showtime: ["招牌", "秀場"], wave: ["波浪"], concrete: ["直排", "直書"], monolith: ["頂天"] };
 const INK_WORDS: Partial<Record<InkSetId, readonly string[]>> = { acid: ["螢光"], blush: ["酒紅", "粉紅", "粉色"], show: ["桃金"], peach: ["蜜桃"] };
 
 type Name = { word: string; label: boolean; style?: PosterStyle; inks?: InkSetId };
@@ -144,7 +144,7 @@ const isGrey = (id: InkSetId) => loudOf(id).s < 0.15;
 const apart = (a: InkSetId, b: InkSetId) => (a === b ? 0 : isGrey(a) || isGrey(b) ? 90 : hueDistance(loudOf(a).h, loudOf(b).h));
 const nearest = <T>(list: readonly T[], cost: (x: T) => number): T | undefined => list.reduce<T | undefined>((best, x) => (best === undefined || cost(x) < cost(best) ? x : best), undefined);
 
-/** The sets words and arcs may land on: 秀場 and 夜行 belong to one style each, and grief wears the sober ones. */
+/** The sets words and arcs may land on: 市場招牌 and 夜行 belong to one style each, and grief wears the sober ones. */
 function inkPool(poster: Poster, song: PosterInput): InkSetId[] {
   const grave = isGrave(song);
   return INK_SET_IDS.filter((id) => (id !== "show" || poster.style === "showtime") && (id !== "night" || poster.style === "matrix") && (!grave || SOBER.includes(id)));

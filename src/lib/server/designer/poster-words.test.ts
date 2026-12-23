@@ -102,7 +102,7 @@ describe("words about a poster", () => {
     for (const words of ["不要立體主角", "不要主角", "主角拿掉", "不要電車", "把電車拿掉", "電車不要了"]) expect(read(words), words).toEqual(poster({ subject: "none" }));
     for (const words of ["主角換成雨傘", "雨傘", "放一把雨傘", "把電車換成雨傘", "不要電車，改用雨傘"]) expect(read(words), words).toEqual(poster({ subject: "umbrella" }));
     // (a thing the library does not have: Claude builds it, offline there is none)
-    for (const words of ["做一座燈塔", "吉他獨奏", "像鋼琴一樣", "別讓主角擋到字", "不要雨傘", "讓雨傘大一點", "換成秀場招牌"]) expect(read(words).subject, words).toBe("tram");
+    for (const words of ["做一座燈塔", "吉他獨奏", "像鋼琴一樣", "別讓主角擋到字", "不要雨傘", "讓雨傘大一點", "換成街頭招牌"]) expect(read(words).subject, words).toBe("tram");
     // the song's own model goes by its own name
     const tower = { data: { name: "燈塔", materials: { wall: { color: "ink", kind: "matte", tone: 0.9 } }, parts: [{ shape: "cylinder", mat: "wall", r: 0.5, h: 2.2 }] } };
     const own = { ...demo, plan: { ...demo.plan, sceneProgram: { ...demo.plan.sceneProgram!, sculpture: tower } } } as PosterInput;
@@ -170,7 +170,7 @@ describe("which words are about a poster", () => {
     const none = [
       ...["副歌更熱血一點", "整體更安靜、留白多一點", "主歌用直排歌詞", "更貼近專輯封面的色調", "減少歌詞，讓畫面當主角", "最後一次副歌要最炸", "換一個新方向", "顏色再暖一點", "主角形狀再小一點", "橋段換一個完全不同的規則"],
       ...["吉他獨奏再炸一點", "鋼琴前奏安靜一點", "吉他的部分要更炸", "像麥克風一樣", "霓虹感強一點", "要有霓虹的感覺", "讓月亮更亮", "月亮要更亮", "唱到月亮那句要放大", "火車出現的時候放大", "用燈籠的紅色"],
-      ...["換成秀場招牌", "換成一張網點海報", "做一張看板", "換成一張撕紙拼貼", "來一個安靜的版本", "換成一個比較暗的畫面", "不要雨傘", "不要做一座燈塔", "別讓主角擋到字", "不要立體主角", "", null],
+      ...["換成街頭招牌", "換成一張網點海報", "做一張看板", "換成一張撕紙拼貼", "來一個安靜的版本", "換成一個比較暗的畫面", "不要雨傘", "不要做一座燈塔", "別讓主角擋到字", "不要立體主角", "", null],
     ];
     for (const words of none) expect(thingAsked(words), String(words)).toBeNull();
   });

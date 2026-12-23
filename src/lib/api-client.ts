@@ -636,10 +636,6 @@ export interface ProcessRequest {
   arc?: SongArcDirective;
   /** do not call the Claude API in this run, even with a key: 免費研究 and the offline designer */
   free?: boolean;
-  /** a song with a 音樂祭看板 keeps it, whatever the designer proposes (the 「歌詞時間改了」 banners) */
-  keepLook?: boolean;
-  /** with steps ["scene"]: draw the design's own picture (電影感); a 音樂祭看板 on the wall is left alone */
-  scene?: "cinema";
   /**
    * 音樂祭看板 (round 43): the song's poster stays as it is, picks included, whatever Claude proposes with its new
    * design (「歌詞時間改了」: the same look on the new timing). An arc run keeps its style and its subject anyway.

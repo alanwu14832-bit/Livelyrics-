@@ -139,7 +139,7 @@ describe("a plan and its poster", () => {
     for (const subject of ["none", "still", "umbrella", "own"] as const) {
       const previous = { ...bare, sceneProgram: withModel, poster: poster({ subject }) };
       const edit = (instruction: string, proposal: unknown = { ...collage, subject: "door" }) => claude({ previous, instruction, sceneStep: true }, proposal);
-      for (const words of ["副歌再亮一點", "字大一點", "吉他獨奏再炸一點", "鋼琴前奏安靜一點", "換成秀場招牌", "讓月亮更亮"]) expect((await edit(words)).poster, `${subject} ${words}`).toMatchObject({ style: "collage", subject });
+      for (const words of ["副歌再亮一點", "字大一點", "吉他獨奏再炸一點", "鋼琴前奏安靜一點", "換成街頭招牌", "讓月亮更亮"]) expect((await edit(words)).poster, `${subject} ${words}`).toMatchObject({ style: "collage", subject });
       expect((await edit("主角換成一扇門")).poster!.subject, subject).toBe("door");
       expect((await edit("不要立體主角")).poster!.subject, subject).toBe("none");
       // the very thing that is printed, turned down by its name
@@ -441,7 +441,7 @@ describe("the scene step of a poster song", () => {
     for (const style of ["print", "labels", "collage", "matrix", "showtime", "concrete", "billboard"] as const)
       for (const subject of ["umbrella", "none", "still", "own"] as const) {
         const plan = { ...withIt({ style, subject }), sceneProgram: withModel };
-        for (const instruction of ["副歌再亮一點", "更安靜、留白更多", "吉他獨奏再炸一點", "換成秀場招牌", "換成一張撕紙拼貼", "不要雨傘"]) {
+        for (const instruction of ["副歌再亮一點", "更安靜、留白更多", "吉他獨奏再炸一點", "換成街頭招牌", "換成一張撕紙拼貼", "不要雨傘"]) {
           const t = fakeTransport([]);
           const r = await designSceneProgram(req({ instruction }), plan, {}, deps(t));
           expect(t.calls, `${style} ${subject} ${instruction}`).toHaveLength(0);
