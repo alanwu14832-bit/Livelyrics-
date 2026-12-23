@@ -424,20 +424,31 @@ describe("ConsoleController", () => {
     c.detach();
   });
 
-  it("the picture under a poster follows too (it may be what is printed); a song without a poster keeps its own", async () => {
+  it("the picture under a poster follows too (it may be what is printed), read from the server; a song without a poster keeps its own", async () => {
     const program = (title: string) => ({ version: 1, engine: "offline", title, concept: "", source: "x", sections: [], enabled: true }) as unknown as NonNullable<DesignPlan["sceneProgram"]>;
-    serve = () => ({ ...makeProject(), plan: { ...testPlan(), sceneProgram: program("夜車") } });
+    const title = () => c.getSnapshot().project!.plan!.sceneProgram?.title;
+    const reads = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === undefined).length;
+    let stored: DesignPlan = { ...testPlan(), sceneProgram: program("夜車") };
+    serve = () => ({ ...makeProject(), plan: stored });
     const c = await ready();
     const plan = c.getSnapshot().project!.plan!;
     c.updateSection(0, { scene: "tunnel" });
-    await overviewPosts({ ...plan, sceneProgram: program("雨傘") });
-    expect(c.getSnapshot().project!.plan!.sceneProgram?.title).toBe("夜車");
-    await overviewPosts({ ...plan, poster: { ...poster, subject: "own" }, sceneProgram: program("雨傘") });
-    expect(c.getSnapshot().project!.plan!.sceneProgram?.title).toBe("雨傘");
     fetchMock.mockClear();
+    await overviewPosts({ ...plan, sceneProgram: program("雨傘") });
+    expect([title(), reads()]).toEqual(["夜車", 0]);
+    // the overview saved another model under its poster
+    const own = { ...poster, subject: "own" };
+    stored = { ...plan, poster: own, sceneProgram: program("雨傘") };
+    await overviewPosts(stored);
+    expect([title(), reads()]).toEqual(["雨傘", 1]);
     await c.flushSave();
     // the edit that was waiting does not write the old one back
-    expect(savedPlans()[0].sceneProgram?.title).toBe("雨傘");
+    expect(savedPlans()[0]).toMatchObject({ sceneProgram: { title: "雨傘" }, sections: [{ scene: "tunnel" }, {}, {}] });
+    // a window with an older copy picks an ink: the pick counts, not its copy, and it costs one read at most
+    await overviewPosts({ ...plan, poster: { ...own, inks: "teal" } });
+    await overviewPosts({ ...plan, poster: { ...own, inks: "moss" } });
+    expect(c.getSnapshot().project!.plan!.poster?.inks).toBe("moss");
+    expect([title(), reads()]).toEqual(["雨傘", 2]);
     c.detach();
   });
 
@@ -475,6 +486,23 @@ describe("ConsoleController", () => {
       await flush(30);
     });
     expect(c.getSnapshot().project!.plan!.poster?.inks).toBe("teal");
+    c.detach();
+  });
+
+  it("a re-design for the lyrics' new timing keeps the poster; one the operator asks for does not say so", async () => {
+    const asked: unknown[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!String(url).endsWith("/process")) return new Response(JSON.stringify(serve()), { status: 200 });
+      asked.push(JSON.parse(String(init!.body)));
+      return new Response(`data: ${JSON.stringify({ type: "done", project: makeProject() })}\n\n`, { status: 200 });
+    });
+    const c = await ready();
+    expect(await c.redesign("", { keepLook: true })).toBe(true);
+    expect(await c.redesign("副歌更熱血")).toBe(true);
+    expect(asked).toEqual([
+      { steps: ["research", "design"], keepLook: true },
+      { steps: ["research", "design"], instruction: "副歌更熱血" },
+    ]);
     c.detach();
   });
 

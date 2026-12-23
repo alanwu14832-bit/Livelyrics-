@@ -74,17 +74,19 @@ export function patchSection(plan: DesignPlan, index: number, patch: SectionPatc
   return { ...plan, sections };
 }
 
+/** The same part of two copies of a plan (absent and null are both "none"). */
+export const samePart = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
 /**
  * What another window changed in this song's plan and saved itself: the type system (the 排版 editor) and
- * the poster (the design overview), with the picture under it (a poster may print its 3D model). The rest of
- * `plan` stays, so section edits made here, saved or not, survive. The same plan object when nothing changed.
+ * the poster (the design overview). The rest of `plan` stays, so section edits made here, saved or not,
+ * survive. The picture under a poster, which may print its 3D model, comes along when `from` brings it: only
+ * the server's copy does, another window's may be older. The same plan object when nothing changed.
  */
 export function adoptShared(plan: DesignPlan, from: Pick<DesignPlan, "typeSystem" | "poster" | "sceneProgram">): DesignPlan {
-  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-  const type = !same(plan.typeSystem, from.typeSystem);
-  const poster = !same(plan.poster, from.poster);
-  // (a song without a poster: only its own page and the next load show another picture)
-  const program = from.poster != null && from.sceneProgram != null && !same(plan.sceneProgram, from.sceneProgram);
+  const type = !samePart(plan.typeSystem, from.typeSystem);
+  const poster = !samePart(plan.poster, from.poster);
+  const program = from.poster != null && from.sceneProgram != null && !samePart(plan.sceneProgram, from.sceneProgram);
   if (!type && !poster && !program) return plan;
   const next: DesignPlan = { ...plan };
   if (type) {

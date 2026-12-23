@@ -21,7 +21,7 @@ export function usePlanLink(id: string, setProject: (update: (p: Project | null)
       if (msg?.type !== "plan" || msg.projectId !== id) return;
       setProject((p) => {
         if (!p?.plan) return p;
-        const plan = adoptShared(p.plan, msg.plan);
+        const plan = adoptShared(p.plan, { typeSystem: msg.plan.typeSystem, poster: msg.plan.poster });
         return plan === p.plan ? p : { ...p, plan };
       });
     };

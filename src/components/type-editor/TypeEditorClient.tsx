@@ -10,7 +10,8 @@
 // Every change is an undo step (a slider or a drag is one), saved through the plan PATCH like the
 // console's edits (debounced, last write wins as there), and posted on the song's channel so an
 // open console adopts it and the projection shows it at once. A console's own edits (and a
-// re-design) arrive as `project` messages and are taken in when nothing here is unsaved.
+// re-design) arrive as `project` messages and are taken in when nothing here is unsaved. A 音樂祭看板
+// is the design overview's: picks made there are shown here, and the saves leave it out.
 
 import { songColors } from "@/lib/poster/colors";
 import { activePoster } from "@/lib/poster/view";
@@ -23,6 +24,8 @@ import { ProjectHeading } from "@/components/home/ProjectHeading";
 import { NOT_FOUND_HEADER_TITLE, ProjectNotFound } from "@/components/home/ProjectNotFound";
 import { processHref } from "@/components/process/steps";
 import { api } from "@/lib/api-client";
+import { listenPlans } from "@/lib/console/link";
+import { adoptShared, withoutPoster } from "@/lib/console/plan-edit";
 import { channelName, parseStageMessage } from "@/lib/stage/protocol";
 import { formatTimeShort, lineIndexAt, sectionIndexForLine } from "@/lib/timeline";
 import * as E from "@/lib/type/edit";
@@ -30,6 +33,7 @@ import { resolveLine } from "@/lib/type/resolve";
 import { RECIPES, VOICES } from "@/lib/type/vocab";
 import type { DesignPlan, Project, TypeSystem, TypeVoiceId } from "@/lib/types";
 import { posterFacts } from "@/components/process/poster-model";
+import { canRedo, canUndo, historyFrom, historyReducer } from "./history";
 import { LineList, LinePanel, PosterNote, SectionPanel, SongPanel, type LineActions, type LineRow, type SongActions } from "./panels";
 import { POSTER_RECIPES, posterPlan, posterRecipe } from "./poster-lines";
 import { TypePreview } from "./TypePreview";
@@ -57,18 +61,23 @@ export function TypeEditorClient({ id, initial }: { id: string; initial: TypeEdi
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   useEffect(() => {
     let live = true;
+    // a poster picked on the design overview a moment ago may be saved after this answer was read
+    let poster: DesignPlan["poster"];
+    const stop = listenPlans(id, (plan) => (poster = plan.poster));
     api
       .getProject(id)
       .then((project) => {
-        if (live) setLoad({ kind: "ok", project });
+        if (live) setLoad({ kind: "ok", project: poster && project.plan ? { ...project, plan: { ...project.plan, poster } } : project });
       })
       .catch((err: unknown) => {
         if (!live) return;
         const message = err instanceof Error ? err.message : String(err);
         setLoad({ kind: "error", message, notFound: /找不到|404/.test(message) });
-      });
+      })
+      .finally(stop);
     return () => {
       live = false;
+      stop();
     };
   }, [id]);
 
@@ -108,23 +117,15 @@ export function TypeEditorClient({ id, initial }: { id: string; initial: TypeEdi
 // the editor
 // ---------------------------------------------------------------------------
 
-type HistoryAction = { type: "commit"; next: TypeSystem; merge?: string | null } | { type: "undo" } | { type: "redo" } | { type: "reset"; system: TypeSystem | null };
-
-function historyReducer(h: E.EditorHistory | null, a: HistoryAction): E.EditorHistory | null {
-  switch (a.type) {
-    case "commit":
-      return h ? E.commit(h, a.next, a.merge ?? null) : E.historyOf(a.next);
-    case "undo":
-      return h ? E.undo(h) : h;
-    case "redo":
-      return h ? E.redo(h) : h;
-    case "reset":
-      return a.system ? E.historyOf(a.system) : null;
-  }
-}
-
 type SaveState = { status: "idle" | "pending" | "saving" | "saved" } | { status: "error"; message: string };
 type Tab = "line" | "section" | "song";
+
+/** The project with the poster of another copy of its plan. */
+function withPosterOf(project: Project, plan: DesignPlan): Project {
+  if (!project.plan) return project;
+  const next = adoptShared(project.plan, { typeSystem: project.plan.typeSystem, poster: plan.poster });
+  return next === project.plan ? project : { ...project, plan: next };
+}
 
 function sameSystem(a: TypeSystem | null | undefined, b: TypeSystem | null | undefined): boolean {
   if (a === b) return true;
@@ -138,8 +139,8 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
   const [editorId] = useState(randomId);
   /** the latest project known here (its plan's non-type parts follow a console's edits) */
   const [base, setBase] = useState(initialProject);
-  const [history, dispatch] = useReducer(historyReducer, initialProject.plan?.typeSystem ?? null, (ts) => (ts ? E.historyOf(ts) : null));
-  const system = history?.present ?? null;
+  const [history, dispatch] = useReducer(historyReducer, initialProject.plan?.typeSystem, historyFrom);
+  const system = history.edits?.present ?? null;
   const posterOn = activePoster(base.plan) != null;
   const [saved, setSaved] = useState<TypeSystem | null>(initialProject.plan?.typeSystem ?? null);
   const [save, setSave] = useState<SaveState>({ status: "idle" });
@@ -160,7 +161,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
     return si != null ? (plan.sections[si]?.id ?? null) : (plan.sections[0]?.id ?? null);
   });
 
-  const dirty = !!system && !sameSystem(system, saved);
+  const dirty = !sameSystem(system, saved);
 
   // ---- the project the preview shows ----------------------------------------
   const shownSystem = system && ab === "generated" ? E.generatedVersion(system) : system;
@@ -192,9 +193,8 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
     ch.onmessage = (ev: MessageEvent<unknown>) => {
       const msg = parseStageMessage(ev.data);
       if (msg?.type === "plan" && msg.projectId === id) {
-        // the poster was picked, or switched, on the design overview: the next save here must carry it
-        const poster = msg.plan.poster ?? null;
-        setBase((b) => (!b.plan || JSON.stringify(b.plan.poster ?? null) === JSON.stringify(poster) ? b : { ...b, plan: { ...b.plan, poster } }));
+        // the poster was picked, or switched, on the design overview
+        setBase((b) => withPosterOf(b, msg.plan));
         return;
       }
       if (!msg || msg.type !== "project" || msg.project.id !== id || !msg.project.plan) return;
@@ -217,7 +217,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
   }, [id]);
 
   const post = useCallback(
-    (ts: TypeSystem) => {
+    (ts: TypeSystem | null) => {
       const b = baseRef.current;
       if (!b.plan) return;
       try {
@@ -237,13 +237,15 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
     saving.current = saving.current.then(async () => {
       const ts = systemRef.current;
       const b = baseRef.current;
-      if (!ts || !b.plan || sameSystem(ts, savedRef.current)) {
+      if (!b.plan || sameSystem(ts, savedRef.current)) {
         setSave((s) => (s.status === "pending" || s.status === "saving" ? { status: "saved" } : s));
         return;
       }
       setSave({ status: "saving" });
       try {
-        await api.updateProject(id, { plan: { ...b.plan, typeSystem: ts } });
+        const stored = await api.updateProject(id, { plan: { ...withoutPoster(b.plan), typeSystem: ts } });
+        // (another computer may have picked another poster meanwhile: the server kept that one)
+        setBase((now) => (stored.plan ? withPosterOf(now, stored.plan) : now));
         savedRef.current = ts;
         setSaved(ts);
         setSave(sameSystem(systemRef.current, ts) ? { status: "saved" } : { status: "pending" });
@@ -261,7 +263,6 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
       firstRun.current = false;
       return;
     }
-    if (!system) return;
     post(system);
     if (sameSystem(system, saved)) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -404,7 +405,8 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
   // ---- the legacy plan: 建立字體語言 -------------------------------------------------
   const create = (voice: TypeVoiceId) => {
     const ts = E.createTypeSystem(voice, ctx, { cjk: plan.keyVisual.typography.cjkFont, latin: plan.keyVisual.typography.latinFont });
-    dispatch({ type: "commit", next: ts });
+    // with a 音樂祭看板 on the wall only its lines were asked for: what that does to 電影感 can be undone
+    dispatch({ type: posterOn ? "start" : "commit", next: ts });
   };
 
   const rows: LineRow[] = useMemo(() => {
@@ -443,13 +445,13 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
         <>
           <div role="group" aria-label="復原與重做" className="relative inline-flex overflow-hidden rounded-sm bg-fill-3">
             <Tooltip content="復原" shortcut="Meta+Z">
-              <button type="button" className="press-fade focus-inset inline-flex h-11 w-11 items-center justify-center text-label hover:bg-fill-4 disabled:pointer-events-none disabled:text-label-3 lg:h-8 lg:w-9" onClick={() => dispatch({ type: "undo" })} disabled={!history?.past.length} aria-label="復原" data-testid="undo">
+              <button type="button" className="press-fade focus-inset inline-flex h-11 w-11 items-center justify-center text-label hover:bg-fill-4 disabled:pointer-events-none disabled:text-label-3 lg:h-8 lg:w-9" onClick={() => dispatch({ type: "undo" })} disabled={!canUndo(history)} aria-label="復原" data-testid="undo">
                 <ArrowUUpLeftIcon size={16} />
               </button>
             </Tooltip>
             <span aria-hidden="true" className="my-[7px] w-(--hairline) bg-separator" />
             <Tooltip content="重做" shortcut="Meta+Shift+Z">
-              <button type="button" className="press-fade focus-inset inline-flex h-11 w-11 items-center justify-center text-label hover:bg-fill-4 disabled:pointer-events-none disabled:text-label-3 lg:h-8 lg:w-9" onClick={() => dispatch({ type: "redo" })} disabled={!history?.future.length} aria-label="重做" data-testid="redo">
+              <button type="button" className="press-fade focus-inset inline-flex h-11 w-11 items-center justify-center text-label hover:bg-fill-4 disabled:pointer-events-none disabled:text-label-3 lg:h-8 lg:w-9" onClick={() => dispatch({ type: "redo" })} disabled={!canRedo(history)} aria-label="重做" data-testid="redo">
                 <ArrowUUpRightIcon size={16} />
               </button>
             </Tooltip>
@@ -479,7 +481,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
             <Banner
               tone="info"
               title="還沒有逐句的設定"
-              description="牆上是音樂祭看板，每一句已經有自己的版面。開始調整後，可以逐句換版面、移動和放大。"
+              description="牆上是音樂祭看板，每一句已經有自己的版面。開始調整後，可以逐句換版面、移動和放大。電影感的歌詞也會跟著改：從整行的字幕樣式變成一句一張構圖。離開這一頁之前，都可以按「復原」回到現在的樣子。"
               actions={
                 <Button variant="tinted" size="sm" onClick={() => create("title-sequence")} data-testid="create-poster-lines">
                   開始調整

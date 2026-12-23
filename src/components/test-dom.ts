@@ -101,6 +101,9 @@ export class FakeElement extends FakeNode {
   querySelector() {
     return null;
   }
+  querySelectorAll() {
+    return [];
+  }
   // a canvas: nothing is drawn, every picture is the same small JPEG
   getContext() {
     return new Proxy({}, { get: (_, key) => (key === "canvas" ? this : () => ({})), set: () => true });
@@ -162,12 +165,14 @@ export function stubDocument(extra: Record<string, unknown> = {}) {
       return Promise.resolve();
     }
   });
-  // (nothing here ever scrolls into view)
-  vi.stubGlobal("IntersectionObserver", class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  });
+  // (nothing here ever scrolls into view or changes its size)
+  for (const name of ["IntersectionObserver", "ResizeObserver"]) {
+    vi.stubGlobal(name, class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+  }
   vi.stubGlobal("requestAnimationFrame", (fn: (t: number) => void) => setTimeout(() => fn(Date.now()), 0));
   vi.stubGlobal("cancelAnimationFrame", (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

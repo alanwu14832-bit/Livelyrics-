@@ -62,7 +62,7 @@ import {
   trackPrevLine,
 } from "./navigation";
 import { computeWaveformPeaks } from "./peaks";
-import { adoptShared, patchSection, sceneBank, withoutPoster, type SectionPatch } from "./plan-edit";
+import { adoptShared, patchSection, samePart, sceneBank, withoutPoster, type SectionPatch } from "./plan-edit";
 import { loadSession, saveSession } from "./session";
 import { clampOffset, defaultSettings, hasStoredSettings, loadPreferredMode, loadSettings, PLAYBACK_RATES, savePreferredMode, saveSettings, type ConsoleSettings } from "./settings";
 import { TapClock } from "./tap";
@@ -312,6 +312,8 @@ export class ConsoleController {
   private songUnsub: (() => void) | null = null;
   /** the plan another window posted while the song is being loaded */
   private heardPlan: DesignPlan | null = null;
+  /** the picture under a poster that made this console read the song again: once for each */
+  private heardProgram: DesignPlan["sceneProgram"] = null;
   private projectBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
   /** the latest AI 背景圖 on / off press (an older press's answers are not applied) */
   private aiStageOp = 0;
@@ -601,7 +603,9 @@ export class ConsoleController {
       if (abort.signal.aborted || !this.attached) return;
       // a poster picked while the answer was on its way is newer than the answer
       const poster = (this.heardPlan as DesignPlan | null)?.poster;
-      this.applyProject(poster && project.plan ? { ...project, plan: { ...project.plan, poster } } : project, { keepPlan: this.pendingPlan != null });
+      // (an edit on its way to the server may not be in the answer either)
+      const keepPlan = this.pendingPlan != null || this.snapshot.save.status === "saving";
+      this.applyProject(poster && project.plan ? { ...project, plan: { ...project.plan, poster } } : project, { keepPlan });
       this.set({ load: { status: "ready" } });
     } catch (err) {
       if (abort.signal.aborted || !this.attached) return;
@@ -2047,20 +2051,30 @@ export class ConsoleController {
 
   /**
    * Another window changed this song's plan and saves it itself: the 排版 editor its type system (字體藝術),
-   * the design overview its poster (音樂祭看板) and the picture under it. The console takes those (keeping
-   * its own section edits, saved or not) and shows them on the projection at once; it does not save them again.
+   * the design overview its poster (音樂祭看板). The console takes those two (keeping its own section
+   * edits, saved or not) and shows them on the projection at once; it does not save them again.
    */
   adoptPlan(projectId: string, plan: DesignPlan): void {
     const project = this.snapshot.project;
     if (this.loadAbort && projectId === this.id) this.heardPlan = plan;
     if (!project?.plan || project.id !== projectId || this.snapshot.redesign.running) return;
-    const next = adoptShared(project.plan, plan);
-    if (next === project.plan) return;
-    this.set({ project: { ...project, plan: next } });
-    // the edit waiting to be saved carries them too: it would write the old ones back
-    if (this.pendingPlan) this.pendingPlan = adoptShared(this.pendingPlan, plan);
-    this.broadcastProject(true);
-    this.publish();
+    const from = { typeSystem: plan.typeSystem, poster: plan.poster };
+    const next = adoptShared(project.plan, from);
+    if (next !== project.plan) {
+      this.set({ project: { ...project, plan: next } });
+      // the edit waiting to be saved carries them too: it would write the old ones back
+      if (this.pendingPlan) this.pendingPlan = adoptShared(this.pendingPlan, from);
+      this.broadcastProject(true);
+      this.publish();
+    }
+    // the picture under a poster changed too (a poster may print its model): the stored one is read, for the
+    // window that posted this may hold an older copy
+    if (!plan.poster || samePart(plan.sceneProgram, project.plan.sceneProgram)) this.heardProgram = null;
+    else if (!samePart(plan.sceneProgram, this.heardProgram)) {
+      this.heardProgram = plan.sceneProgram;
+      void this.load(true);
+      this.heardPlan = plan;
+    }
   }
 
   /**
