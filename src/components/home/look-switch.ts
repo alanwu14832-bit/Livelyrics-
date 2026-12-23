@@ -20,6 +20,9 @@ export const lookOfSong = (p: Pick<ProjectSummary, "look">): Look => (p.look?.po
 /** …by name: the poster's style and inks (「print/ember」), or 「cinema」. */
 export const wallName = ({ look }: Pick<ProjectSummary, "look">): string => (look?.poster ? `${look.poster}/${look.inks}` : "cinema");
 
+/** …with every other pick of that poster: what a song was given, and still wears while nobody has picked anything else. */
+export const wallPicks = (p: Pick<ProjectSummary, "look">): string => [wallName(p), ...(p.look?.poster && p.look.picks ? [p.look.picks] : [])].join("/");
+
 const settled = (p: ProjectSummary): boolean => !!p.hasPlan && p.status !== "processing";
 
 /** The designed songs of a list by what their wall shows, and those that are being processed right now. */
@@ -63,15 +66,20 @@ export interface SwitchJob {
   back: boolean;
   /** its songs, in the list's order */
   ids: readonly string[];
-  /** what the songs were given so far, over several goes (繼續), by id; "" where the answer got lost */
+  /** what the songs were given so far, over several goes (繼續), by id: `wallPicks`, or `unanswered` */
   given: Readonly<Record<string, string>>;
 }
 
+type SongAsked = Pick<ProjectSummary, "id" | "title" | "updatedAt">;
+
+/** What a song was given whose answer got lost is not known: it counts while nobody works on the song (a run leaves its date alone). */
+const unanswered = (song: Pick<ProjectSummary, "updatedAt">): string => `@${song.updatedAt}`;
+
 export interface SwitchReport {
-  /** what the songs that changed wear now (`wallName`), by id */
+  /** what the songs that changed wear now (`wallPicks`), by id */
   changed: Record<string, string>;
   /** `lost`: there was no answer, so it may have changed all the same */
-  failed: { id: string; title: string; why: string; lost: boolean }[];
+  failed: (SongAsked & { why: string; lost: boolean })[];
   /** the songs after GIVE_UP_AFTER refusals in a row were not asked for */
   gaveUp: boolean;
 }
@@ -79,12 +87,13 @@ export interface SwitchReport {
 /**
  * Change the songs one after the other; `send` answers with what a song wears now, and whether it changed (it may
  * have had the look already: another window was first). Where the answer got lost the change perhaps did not: the
- * song is asked once more and says how it stands. A refusal is noted and the next song goes on.
+ * song is asked once more and says how it stands. A refusal is noted and the next song goes on. `onSong` hears of
+ * each song before it is asked, and what came of the ones before it.
  */
 export async function switchSongs(
   songs: readonly ProjectSummary[],
   send: (song: ProjectSummary) => Promise<{ changed: boolean; wall: string }>,
-  { onSong, stopped, againMs = AGAIN_MS }: { onSong?: (song: ProjectSummary, index: number) => void; stopped?: () => boolean; againMs?: number } = {},
+  { onSong, stopped, againMs = AGAIN_MS }: { onSong?: (song: ProjectSummary, index: number, soFar: SwitchReport) => void; stopped?: () => boolean; againMs?: number } = {},
 ): Promise<SwitchReport> {
   const ask = async (song: ProjectSummary) => {
     try {
@@ -100,13 +109,14 @@ export async function switchSongs(
   for (const [i, song] of songs.entries()) {
     if (stopped?.()) return report;
     if (refused >= GIVE_UP_AFTER) return { ...report, gaveUp: true };
-    onSong?.(song, i);
+    onSong?.(song, i, report);
     try {
       const { changed, wall } = await ask(song);
       if (changed) report.changed[song.id] = wall;
       refused = 0;
     } catch (err) {
-      report.failed.push({ id: song.id, title: song.title, why: errorText(err, "伺服器沒有正常回應。"), lost: !saidNo(err) });
+      const { id, title, updatedAt } = song;
+      report.failed.push({ id, title, updatedAt, why: errorText(err, "伺服器沒有正常回應。"), lost: !saidNo(err) });
       refused += 1;
     }
   }
@@ -121,11 +131,11 @@ export interface Undo {
 
 /** The songs 復原 takes back: those that still wear what they were given. A poster somebody has picked since is theirs. */
 export const givenSongs = (songs: readonly ProjectSummary[], undo: Undo | null): ProjectSummary[] =>
-  undo ? songs.filter((p) => lookOfSong(p) === undo.look && Object.hasOwn(undo.given, p.id) && (undo.given[p.id] === "" || undo.given[p.id] === wallName(p))) : [];
+  undo ? songs.filter((p) => lookOfSong(p) === undo.look && [wallPicks(p), unanswered(p)].includes(undo.given[p.id])) : [];
 
 /** The job after a go at it: a song without an answer may have changed all the same, so it counts as given something. */
 export function jobAfter(job: SwitchJob, went: SwitchReport): SwitchJob {
-  const lost = went.failed.filter((f) => f.lost && !job.given[f.id]).map((f) => [f.id, ""]);
+  const lost = went.failed.filter((f) => f.lost && !job.given[f.id]).map((f) => [f.id, unanswered(f)]);
   return { ...job, given: { ...job.given, ...Object.fromEntries(lost), ...went.changed } };
 }
 
@@ -134,6 +144,12 @@ export function undoAfter(before: Undo | null, job: SwitchJob, went: SwitchRepor
   if (!Object.keys(went.changed).length) return before;
   const given = job.back ? Object.fromEntries(Object.entries(before?.given ?? {}).filter(([id]) => !Object.hasOwn(went.changed, id))) : job.given;
   return Object.keys(given).length ? { look: job.back ? otherLook(job.look) : job.look, given } : null;
+}
+
+/** The way back in the middle of a go, `asking` being the song that is asked now: should the page go away, that one changes all the same. */
+export function undoMeanwhile(before: Undo | null, job: SwitchJob, soFar: SwitchReport, asking: SongAsked): Undo | null {
+  if (job.back) return undoAfter(before, job, soFar);
+  return { look: job.look, given: jobAfter(job, { ...soFar, failed: [...soFar.failed, { ...asking, why: "", lost: true }] }).given };
 }
 
 const UNDO_KEY = "livelyrics:look-undo";
@@ -170,7 +186,7 @@ export function writeUndo(undo: Undo | null): void {
 const NAMED = 4;
 
 /** Why songs were refused, a line for each reason: 「〈A〉、〈B〉：…」. */
-export function refusalLines(failed: SwitchReport["failed"]): string[] {
+export function refusalLines(failed: readonly { title: string; why: string }[]): string[] {
   const songs = new Map<string, string[]>();
   for (const { title, why } of failed) songs.set(why, [...(songs.get(why) ?? []), `〈${title}〉`]);
   return [...songs].map(([why, names]) => `${names.slice(0, NAMED).join("、")}${names.length > NAMED ? `等 ${names.length} 首` : ""}：${why}`);

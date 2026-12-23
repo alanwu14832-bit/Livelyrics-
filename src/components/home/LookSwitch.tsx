@@ -13,7 +13,7 @@ import { api } from "@/lib/api-client";
 import { announcePlan } from "@/lib/console/link";
 import type { Look } from "@/lib/poster/spec";
 import type { ProjectSummary } from "@/lib/types";
-import { countLooks, givenSongs, isStill, jobAfter, LOOK_NAME, lookOfSong, otherLook, readUndo, refusalLines, reportText, songsToSwitch, StillMemory, switchSongs, undoAfter, wallName, writeUndo, type SwitchJob, type SwitchReport, type Undo } from "./look-switch";
+import { countLooks, givenSongs, isStill, jobAfter, LOOK_NAME, lookOfSong, otherLook, readUndo, refusalLines, reportText, songsToSwitch, StillMemory, switchSongs, undoAfter, undoMeanwhile, wallPicks, writeUndo, type SwitchJob, type SwitchReport, type Undo } from "./look-switch";
 import { ProjectArt } from "./ProjectArt";
 import { wantStill } from "./thumb-backfill";
 
@@ -110,6 +110,11 @@ export function LookSwitch({
   const main = useRef<HTMLButtonElement>(null);
   // the page was left: the song that is being changed is the last one
   useEffect(() => () => void (stop.current = true), []);
+  // a step takes the button away that was pressed (停止, 復原, 繼續): the focus goes to the main one, not to the page behind
+  useEffect(() => {
+    const dialog = main.current?.closest("dialog");
+    if (open && dialog && !dialog.contains(document.activeElement)) main.current?.focus();
+  }, [open, phase.kind]);
 
   const count = countLooks(songs);
   const designed = count.poster + count.cinema;
@@ -120,11 +125,10 @@ export function LookSwitch({
     if (!list.length || going.current) return;
     going.current = true;
     stop.current = false;
-    // (the button that was pressed may go away with this step)
-    main.current?.focus();
     stills.see(songs);
     onRunning(true);
     const first = job.ids.length - list.length;
+    const before = readUndo();
     const report = await switchSongs(
       list,
       async (song) => {
@@ -132,15 +136,19 @@ export function LookSwitch({
         onSong(summary);
         // (also when it had the look by now: a console may not have heard of it, and one that has changes nothing)
         announcePlan(song.id, plan);
-        return { changed, wall: wallName(summary) };
+        return { changed, wall: wallPicks(summary) };
       },
       {
-        onSong: (song, i) => setPhase({ kind: "running", job, at: first + i, song, stopping: false }),
+        onSong: (song, i, soFar) => {
+          // (kept song by song: somebody in a hurry reloads the page in the middle of it)
+          writeUndo(undoMeanwhile(before, job, soFar, song));
+          setPhase({ kind: "running", job, at: first + i, song, stopping: false });
+        },
         stopped: () => stop.current,
       },
     );
     const now = jobAfter(job, report);
-    const next = undoAfter(readUndo(), now, report);
+    const next = undoAfter(before, now, report);
     writeUndo(next);
     setUndo(next);
     setPhase({ kind: "done", job: now, report });
@@ -165,8 +173,6 @@ export function LookSwitch({
   const rest = done ? songsToSwitch(missing, done.job.look) : [];
   const halt = () => {
     stop.current = true;
-    // (停止 goes away with the run)
-    main.current?.focus();
     setPhase((p) => (p.kind === "running" ? { ...p, stopping: true } : p));
   };
 
@@ -215,7 +221,7 @@ export function LookSwitch({
                 復原
               </Button>
             )}
-            {/* (one button through all three: the focus stays on it) */}
+            {/* (one button through all three: the focus stays on it, or comes to it) */}
             <Button
               key="main"
               ref={main}

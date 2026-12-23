@@ -17,10 +17,11 @@ import { createBand } from "@/lib/server/band-storage";
 import { offlineDesign } from "@/lib/server/designer/offline";
 import { demoInput } from "@/lib/server/designer/testing/fixtures";
 import { switchLook } from "@/lib/server/poster";
-import { createProject, listProjects, updateProject } from "@/lib/server/storage";
+import { createProject, getProject, listProjects, updateProject } from "@/lib/server/storage";
+import type { Poster } from "@/lib/poster/spec";
 import type { DesignPlan, ProjectSummary } from "@/lib/types";
 import { byTestId, elements, FakeElement, mount, press, settle, stubDocument } from "../test-dom";
-import { isStill, lookOfSong } from "./look-switch";
+import { isStill, lookOfSong, readUndo, writeUndo } from "./look-switch";
 import { ProjectLibrary } from "./ProjectLibrary";
 
 vi.mock("@/lib/fonts", async () => ({ ...(await import("@/lib/font-meta")), fontVariables: "" }));
@@ -142,6 +143,17 @@ const stored = async (ids: string[]): Promise<ProjectSummary[]> => {
   return ids.map((id) => all.find((p) => p.id === id)!);
 };
 const looks = async (ids: string[]) => (await stored(ids)).map(lookOfSong).join(" ");
+/** a pick on the song's design overview */
+const pickByHand = async (id: string, over: Partial<Poster>) => {
+  const poster = { ...(await getProject(id))!.plan!.poster!, ...over };
+  const answer = await PATCH(new Request(`http://localhost/api/projects/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ poster }) }), { params: Promise.resolve({ id }) });
+  expect(answer.status).toBe(200);
+};
+/** the button that has the focus, by its words */
+const focused = () => {
+  const el = (document as unknown as { activeElement: FakeElement }).activeElement;
+  return page!.host.contains(el) ? el.textContent.trim() : "(the page)";
+};
 
 describe("整批換風格 on a band's page", () => {
   it("the connection goes in the middle: the page and the report stay, 繼續 does the rest", async () => {
@@ -172,6 +184,28 @@ describe("整批換風格 on a band's page", () => {
     await until(() => report().includes("換回原本的畫面了"));
     expect((await looks(ids)).split(" ").filter((l) => l === "cinema").length).toBeGreaterThanOrEqual(2);
     expect(button("復原")).toBeNull();
+  });
+
+  it("a song the lost connection never reached and somebody gave a poster by hand later is theirs", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙", "丁");
+    const host = await openBand(band);
+    net.ms = 20;
+    await start(host);
+    await until(() => there() === 1);
+    net.down = true;
+    await done();
+    net.down = false;
+    const rest = (await stored(ids)).filter((p) => lookOfSong(p) === "cinema").map((p) => p.id);
+    expect(rest.length).toBeGreaterThanOrEqual(2);
+    await switchLook(rest[0], "poster");
+    await pickByHand(rest[0], { style: "wave" });
+    await leave();
+    const again = await openBand(band);
+    await press(byTestId(again, "look-switch-open"));
+    expect(byTestId(again, "look-switch")!.textContent).toContain(`上次把 ${ids.length - rest.length} 首換成看板`);
+    await press(button("復原"));
+    await until(() => report().includes("換回原本的畫面了"));
+    expect((await stored(ids)).filter((p) => lookOfSong(p) === "poster").map((p) => p.id)).toEqual([rest[0]]);
   });
 
   it("停止, then 繼續: the numbers go on, and 復原 covers both goes", async () => {
@@ -235,21 +269,79 @@ describe("整批換風格 on a band's page", () => {
     expect(await looks(ids)).toBe("poster cinema cinema poster");
   });
 
-  it("a poster somebody picked after the run is theirs: 復原 leaves it on the wall", async () => {
-    const { band, ids } = await bandWith("甲", "乙", "丙");
+  it("a poster somebody picked after the run is theirs, if only another 排法 of it: 復原 leaves it on the wall", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙", "丁");
     const host = await openBand(band);
     await start(host);
     await done();
     await press(byTestId(host, "look-switch-run"));
     const inks = (await stored(ids))[1].look!.inks === "acid" ? "moss" : "acid";
-    await PATCH(new Request(`http://localhost/api/projects/${ids[1]}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ poster: { on: true, style: "wave", inks, subject: "none", glyph: "", vary: 1 } }) }), { params: Promise.resolve({ id: ids[1] }) });
+    await pickByHand(ids[1], { style: "wave", inks, subject: "none", glyph: "", vary: 1 });
+    await pickByHand(ids[2], { vary: (await getProject(ids[2]))!.plan!.poster!.vary + 1 });
     await leave();
     const again = await openBand(band);
     await press(byTestId(again, "look-switch-open"));
     expect(byTestId(again, "look-switch")!.textContent).toContain("上次把 2 首換成看板");
     await press(button("復原"));
     await until(() => report() === "2 首歌都換回原本的畫面了。");
-    expect(await looks(ids)).toBe(["cinema", "poster", "cinema"].join(" "));
+    expect(await looks(ids)).toBe("cinema poster poster cinema");
+  });
+
+  it("the page is reloaded in the middle of a run: 復原 is this run's, with the song that was on its way", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙", "丁", "戊");
+    // yesterday's run gave 甲 its poster
+    const { project } = await switchLook(ids[4], "poster");
+    writeUndo({ look: "poster", given: { [project.id]: `@${project.updatedAt}` } });
+    const host = await openBand(band);
+    net.ms = 20;
+    await start(host);
+    await until(() => there() === 2);
+    const found = readUndo();
+    await leave();
+    await settle(100);
+    // (what a page finds that was loaded at that moment: nothing of the run that was cut off wrote afterwards)
+    writeUndo(found);
+    const again = await openBand(band);
+    await press(byTestId(again, "look-switch-open"));
+    expect(byTestId(again, "look-switch")!.textContent).toContain("4 首是看板，1 首是電影感");
+    expect(byTestId(again, "look-switch")!.textContent).toContain("上次把 3 首換成看板");
+    await press(button("復原"));
+    await until(() => report() === "3 首歌都換回原本的畫面了。");
+    expect(await looks(ids)).toBe("cinema cinema cinema cinema poster");
+  });
+
+  it("the focus stays in the sheet when a step takes its button away", async () => {
+    const { band } = await bandWith("甲", "乙", "丙");
+    const host = await openBand(band);
+    byTestId(host, "look-switch-open")!.focus();
+    await press(byTestId(host, "look-switch-open"));
+    expect(focused()).toBe("取消");
+    net.ms = 20;
+    const main = byTestId(host, "look-switch-run")!;
+    main.focus();
+    await press(main);
+    expect(focused()).toBe("正在換…");
+    // somebody stands on 停止, and the run ends by itself
+    byTestId(host, "look-switch-stop")!.focus();
+    await done();
+    expect(focused()).toBe("完成");
+    button("復原")!.focus();
+    await press(button("復原"));
+    expect(focused()).toBe("正在換…");
+    await done();
+    await press(byTestId(host, "look-switch-run"));
+    // …and with every song on 看板 the main button is off until 復原 is pressed
+    await start(host);
+    await done();
+    await press(byTestId(host, "look-switch-run"));
+    await press(byTestId(host, "look-switch-open"));
+    await press(button("音樂祭看板"));
+    expect(byTestId(host, "look-switch-run")!.hasAttribute("disabled")).toBe(true);
+    button("復原")!.focus();
+    await press(button("復原"));
+    expect(focused()).toBe("正在換…");
+    await done();
+    expect(focused()).toBe("完成");
   });
 
   it("leaving the page stops the run after the song it is at; coming back finds it as it is, with the way back", async () => {

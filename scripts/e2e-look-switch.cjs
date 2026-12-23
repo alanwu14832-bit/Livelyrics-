@@ -103,6 +103,8 @@ const openSheet = async (page) => {
   // (it comes in on a spring)
   await page.waitForTimeout(500);
 };
+/** Where the keyboard is: the control's test id, or 「BODY」 when it was left behind. */
+const focusOn = (page) => page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? document.activeElement?.tagName);
 /** The cards' titles and pictures, in the order they stand. */
 const cards = (page) =>
   page.evaluate(() => [...document.querySelectorAll("section[aria-labelledby=library-title] article, section[aria-labelledby=songs-title] article")].map((a) => ({ title: a.querySelector("h3")?.textContent ?? "", src: a.querySelector("img")?.getAttribute("src") ?? "" })));
@@ -204,8 +206,15 @@ const settled = async (page, n) => {
     await openSheet(page);
     check("everything is 看板 now: the way back is offered", (await main(page).textContent()) === "全部換成電影感（7 首）" && (await sheet(page).textContent()).includes("上次把 6 首換成看板"));
     await shot(page, "6-again");
-    await sheet(page).getByRole("button", { name: "復原" }).click();
+    // (by keyboard, from a sheet whose main button is off)
+    await sheet(page).getByRole("radio", { name: "音樂祭看板" }).click();
+    const off = await main(page).isDisabled();
+    await sheet(page).getByRole("button", { name: "復原" }).focus();
+    await page.keyboard.press("Enter");
+    await phase(page, "running");
+    const during = await focusOn(page);
     await phase(page, "done");
+    check("the keyboard stays in the sheet when 復原 goes away with its row", off && during === "look-switch-run" && (await focusOn(page)) === "look-switch-run", `${off} ${during} ${await focusOn(page)}`);
     check("復原 takes back what changed, and nothing else", (await report(page)) === "6 首歌都換回原本的畫面了。" && JSON.stringify(await state()) === JSON.stringify(first), await report(page));
     await main(page).click();
     await page.waitForTimeout(300);
@@ -273,6 +282,35 @@ const settled = async (page, n) => {
     await sheet(page).getByRole("button", { name: "復原" }).click();
     await phase(page, "done");
     check("…and works", (await report(page)) === "2 首歌都換回原本的畫面了。" && JSON.stringify(await state()) === JSON.stringify(first), await report(page));
+    await main(page).click();
+
+    // …and reloaded in the middle of a run: what had changed by then, with the song whose answer was still out
+    await page.route("**/api/projects/*/poster", async (route) => {
+      const response = await route.fetch();
+      await new Promise((r) => setTimeout(r, 700));
+      await route.fulfill({ response }).catch(() => {});
+    });
+    await openSheet(page);
+    await main(page).click();
+    await page.waitForFunction(() => document.querySelector("[data-testid=look-switch]")?.textContent?.includes("第 3 首"), null, { timeout: WAIT });
+    await page.waitForTimeout(400);
+    await page.reload({ waitUntil: "networkidle" });
+    await page.unroute("**/api/projects/*/poster");
+    await openSheet(page);
+    const cut = Object.values(await state()).filter((l) => l === "poster").length;
+    check("a reload in the middle of a run loses nothing of its way back", cut === 4 && (await sheet(page).textContent()).includes("上次把 3 首換成看板"), `${cut} ${(await sheet(page).textContent()).match(/上次把[^復]*/)?.[0]}`);
+    // (somebody stands on 停止, and the run is through)
+    await page.route("**/api/projects/*/poster", async (route) => {
+      await new Promise((r) => setTimeout(r, 300));
+      await route.continue();
+    });
+    await sheet(page).getByRole("button", { name: "復原" }).click();
+    await page.getByTestId("look-switch-stop").focus();
+    const stood = await focusOn(page);
+    await phase(page, "done");
+    check("the keyboard goes to the sheet's button when 停止 goes away", stood === "look-switch-stop" && (await focusOn(page)) === "look-switch-run", `${stood} ${await focusOn(page)}`);
+    check("…and 復原 brings back exactly those", (await report(page)) === "3 首歌都換回原本的畫面了。" && JSON.stringify(await state()) === JSON.stringify(first), await report(page));
+    await page.unroute("**/api/projects/*/poster");
     await main(page).click();
 
     // (the console names the poster's style, and the ones its lines are set in)

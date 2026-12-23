@@ -60,6 +60,7 @@ export function lookOfPlan(plan: Pick<DesignPlan, "sceneProgram" | "typeSystem" 
     out.poster = poster.style;
     out.inks = poster.inks;
     if (poster.subject && poster.subject !== "own" && poster.subject !== "none") out.printed = poster.subject;
+    out.picks = [poster.subject, poster.glyph, poster.vary].join("/");
   }
   return out;
 }

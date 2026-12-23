@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectSummary } from "@/lib/types";
-import { countLooks, givenSongs, GIVE_UP_AFTER, jobAfter, lookOfSong, readUndo, refusalLines, reportText, songsToSwitch, StillMemory, switchSongs, undoAfter, wallName, writeUndo, type SwitchJob, type SwitchReport } from "./look-switch";
+import { countLooks, givenSongs, GIVE_UP_AFTER, jobAfter, lookOfSong, readUndo, refusalLines, reportText, songsToSwitch, StillMemory, switchSongs, undoAfter, undoMeanwhile, wallName, wallPicks, writeUndo, type SwitchJob, type SwitchReport } from "./look-switch";
 
-const song = (id: string, over: Partial<ProjectSummary> = {}): ProjectSummary => ({ id, title: `歌${id}`, artist: "", status: "ready", hasPlan: true, duration: 73, updatedAt: "2026-12-01T00:00:00Z", ...over });
+const DATE = "2026-12-01T00:00:00Z";
+const song = (id: string, over: Partial<ProjectSummary> = {}): ProjectSummary => ({ id, title: `歌${id}`, artist: "", status: "ready", hasPlan: true, duration: 73, updatedAt: DATE, ...over });
 const POSTER = { look: { form: "rain", poster: "print", inks: "ember" } };
 const STILL = "data:image/jpeg;base64,AAAA";
 const ids = (songs: ProjectSummary[]) => songs.map((p) => p.id);
@@ -38,9 +39,9 @@ describe("整批換風格: a run", () => {
         // (another window was first with b: it did not change here)
         return { changed: p.id !== "b", wall: `print/${p.id}` };
       },
-      { onSong: (p, i) => said.push(`${i} ${p.id}`) },
+      { onSong: (p, i, soFar) => said.push(`${i} ${p.id} after ${Object.keys(soFar.changed).join() || "none"}`) },
     );
-    expect(said).toEqual(["0 a", "ask a", "has a", "1 b", "ask b", "has b", "2 c", "ask c", "has c"]);
+    expect(said).toEqual(["0 a after none", "ask a", "has a", "1 b after a", "ask b", "has b", "2 c after a", "ask c", "has c"]);
     expect(report).toEqual({ changed: { a: "print/a", c: "print/c" }, failed: [], gaveUp: false });
   });
 
@@ -57,8 +58,8 @@ describe("整批換風格: a run", () => {
     expect(report).toEqual({
       changed: { a: "cinema", d: "cinema" },
       failed: [
-        { id: "b", title: "歌b", why: no, lost: false },
-        { id: "c", title: "歌c", why: "伺服器沒有正常回應。", lost: true },
+        { id: "b", title: "歌b", updatedAt: DATE, why: no, lost: false },
+        { id: "c", title: "歌c", updatedAt: DATE, why: "伺服器沒有正常回應。", lost: true },
       ],
       gaveUp: false,
     });
@@ -118,10 +119,10 @@ describe("整批換風格: 復原", () => {
   const job = (over: Partial<SwitchJob> = {}): SwitchJob => ({ look: "poster", back: false, ids: [], given: {}, ...over });
   const went = (changed: Record<string, string>, lost: string[] = [], refused: string[] = []): SwitchReport => ({
     changed,
-    failed: [...lost.map((id) => ({ id, title: id, why: "", lost: true })), ...refused.map((id) => ({ id, title: id, why: "", lost: false }))],
+    failed: [...lost.map((id) => ({ id, title: id, updatedAt: DATE, why: "", lost: true })), ...refused.map((id) => ({ id, title: id, updatedAt: DATE, why: "", lost: false }))],
     gaveUp: false,
   });
-  const wears = (id: string, poster: string, inks: string) => song(id, { look: { poster, inks } });
+  const wears = (id: string, poster: string, inks: string, picks?: string) => song(id, { look: { poster, inks, picks } });
 
   it("takes back the last press alone, over all its goes", () => {
     const one = jobAfter(job(), went({ a: "print/ember", b: "wave/teal" }));
@@ -146,6 +147,30 @@ describe("整批換風格: 復原", () => {
     expect(undoAfter(before, back, went({ a: "cinema", b: "cinema", c: "cinema" }))).toBeNull();
   });
 
+  it("is there in the middle of a run as well, for the song that is being asked too: the page may be reloaded", () => {
+    const before = { look: "poster" as const, given: { x: "print/ember" } };
+    expect(undoMeanwhile(before, job(), went({}), song("a"))).toEqual({ look: "poster", given: { a: `@${DATE}` } });
+    // b said no; c is on its way
+    expect(undoMeanwhile(before, job(), went({ a: "wave/teal" }, [], ["b"]), song("c"))).toEqual({ look: "poster", given: { a: "wave/teal", c: `@${DATE}` } });
+    // 繼續 keeps what the first go gave
+    expect(undoMeanwhile(before, job({ given: { a: "wave/teal" } }), went({}), song("b"))).toEqual({ look: "poster", given: { a: "wave/teal", b: `@${DATE}` } });
+    // …and nothing came of it in the end: the last one is back
+    expect(undoAfter(before, job(), went({}, ["a"]))).toBe(before);
+    // 復原 on its way: the songs that are left, the one that is asked among them
+    const back = job({ look: "cinema", back: true });
+    expect(undoMeanwhile(first(), back, went({ a: "cinema" }), song("b"))).toEqual({ look: "poster", given: { b: "wave/teal", c: "labels/sky" } });
+    expect(undoMeanwhile(first(), back, went({}), song("a"))).toEqual(first());
+  });
+  const first = () => ({ look: "poster" as const, given: { a: "print/ember", b: "wave/teal", c: "labels/sky" } });
+
+  it("tells a poster from another one in the same style and inks: every pick counts", () => {
+    const given = wears("a", "print", "ember", "own//3");
+    const undo = { look: "poster" as const, given: { a: wallPicks(given) } };
+    expect(ids(givenSongs([given], undo))).toEqual(["a"]);
+    for (const picks of ["own//4", "own/雨/3", "umbrella//3"]) expect(givenSongs([wears("a", "print", "ember", picks)], undo), picks).toEqual([]);
+    expect([wallPicks(given), wallPicks(song("b"))]).toEqual(["print/ember/own//3", "cinema"]);
+  });
+
   it("is offered for the songs that still wear what they were given, and for one whose answer got lost", () => {
     const go = went({ a: "print/ember", b: "wave/teal", c: "labels/sky" }, ["d", "e"], ["f"]);
     const undo = undoAfter(null, jobAfter(job(), go), go);
@@ -153,6 +178,9 @@ describe("整批換風格: 復原", () => {
     // got its poster from its own run later
     const now = [wears("a", "print", "ember"), wears("b", "wave", "acid"), song("c"), wears("d", "matrix", "night"), song("e"), wears("f", "print", "ember")];
     expect(ids(givenSongs(now, undo))).toEqual(["a", "d"]);
+    // …but not once somebody has worked on it: e never changed in the run, its poster is their own
+    const worked = { ...wears("e", "wave", "acid"), updatedAt: "2026-12-02T00:00:00Z" };
+    expect(ids(givenSongs([now[3], worked], undo))).toEqual(["d"]);
     expect(now.map(wallName)).toEqual(["print/ember", "wave/acid", "cinema", "matrix/night", "cinema", "print/ember"]);
     expect(givenSongs(now, null)).toEqual([]);
     // the other way round there is nothing to pick: 電影感 is the design itself
@@ -161,7 +189,7 @@ describe("整批換風格: 復原", () => {
 
   describe("is kept in this browser", () => {
     afterEach(() => vi.unstubAllGlobals());
-    const undo = { look: "poster" as const, given: { a: "print/ember", b: "" } };
+    const undo = { look: "poster" as const, given: { a: "print/ember", b: `@${DATE}` } };
 
     it("over a reload; what cannot be read is none", () => {
       const store = new Map<string, string>();
@@ -212,8 +240,8 @@ describe("整批換風格: what it says", () => {
 
   it("songs refused for the same reason stand on one line, a few of them by name", () => {
     const busy = "這首歌正在處理中，完成後再換畫面風格。";
-    const failed = [..."甲乙丙丁戊"].map((title) => ({ id: title, title, why: "伺服器沒有正常回應。", lost: true }));
-    expect(refusalLines([failed[0], { id: "x", title: "夜雨", why: busy, lost: false }, failed[1]])).toEqual(["〈甲〉、〈乙〉：伺服器沒有正常回應。", `〈夜雨〉：${busy}`]);
+    const failed = [..."甲乙丙丁戊"].map((title) => ({ title, why: "伺服器沒有正常回應。" }));
+    expect(refusalLines([failed[0], { title: "夜雨", why: busy }, failed[1]])).toEqual(["〈甲〉、〈乙〉：伺服器沒有正常回應。", `〈夜雨〉：${busy}`]);
     expect(refusalLines(failed)).toEqual(["〈甲〉、〈乙〉、〈丙〉、〈丁〉等 5 首：伺服器沒有正常回應。"]);
     expect(refusalLines([])).toEqual([]);
   });

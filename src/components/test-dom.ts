@@ -36,6 +36,9 @@ export class FakeNode {
     return node;
   }
   removeChild(node: FakeNode): FakeNode {
+    // (a browser leaves the focus on <body> when its element goes away)
+    const doc = this.ownerDocument as { activeElement?: FakeNode; body?: FakeNode } | null;
+    if (doc?.activeElement && node.contains(doc.activeElement)) doc.activeElement = doc.body;
     this.childNodes = this.childNodes.filter((n) => n !== node);
     node.parentNode = null;
     return node;
@@ -83,14 +86,25 @@ export class FakeElement extends FakeNode {
   get options(): FakeElement[] {
     return elements(this).filter((e) => e.tagName === "OPTION");
   }
-  focus() {}
+  /** (a disabled control takes no focus) */
+  focus() {
+    const doc = this.ownerDocument as { activeElement?: FakeNode } | null;
+    if (doc && !this.hasAttribute("disabled")) doc.activeElement = this;
+  }
   blur() {}
+  /** (by tag name only) */
+  closest(tag: string): FakeElement | null {
+    const up = this.parentNode;
+    return this.tagName === tag.toUpperCase() ? this : up instanceof FakeElement ? up.closest(tag) : null;
+  }
   pause() {}
   play() {
     return Promise.resolve();
   }
+  /** (the browser gives the focus to the first control that takes it) */
   showModal() {
     this.open = true;
+    elements(this).find((e) => ["BUTTON", "INPUT", "SELECT", "TEXTAREA"].includes(e.tagName) && !e.hasAttribute("disabled"))?.focus();
   }
   close() {
     this.open = false;
