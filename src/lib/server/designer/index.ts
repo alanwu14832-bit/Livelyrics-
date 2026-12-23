@@ -33,7 +33,7 @@ import { backupModelName, withRetries, type RetryOptions } from "./retry";
 import { hasApiKey, storedApiKey } from "@/lib/server/api-key";
 import { normalizePlan } from "./normalize";
 import { isGrave, posterFromDraft, posterInput, printsPicture, withPoster, type PosterInput } from "./poster-choice";
-import { ALREADY_SO, asksForNothing, CINEMA_ONLY, leavesPoster, namesPoster, posterByWords, posterDifference, posterForArc, readWords, refusesPoster, refusesPrinted, switchNote, thingAsked, withoutNames } from "./poster-words";
+import { ALREADY_SO, asksForNothing, CINEMA_ONLY, leavesPoster, namesPoster, posterByWords, posterDifference, posterForArc, readWords, refusesPoster, refusesPrinted, suitsArc, switchNote, thingAsked, withoutNames } from "./poster-words";
 import { buildPosterReviewPrompt, buildPosterScenePrompt, ownModelProgram, POSTER_REVIEW_SYSTEM, POSTER_SCENE_SYSTEM, PosterReviewDraftSchema, PosterSceneDraftSchema, type PosterReviewDraft } from "./poster-scene";
 import { INK_SETS } from "@/lib/poster/inks";
 import { normalizePoster, POSTER_STYLE_INFO, type Poster } from "@/lib/poster/spec";
@@ -397,7 +397,8 @@ function posterFor(req: DesignRequest, plan: DesignPlan, cbs: SafeCallbacks, by:
     const reason = (opts.proposed as { reason?: unknown } | null | undefined)?.reason;
     if (turn !== "keep") cbs.onLog(`音樂祭看板：${look}${typeof reason === "string" && reason.trim() ? `。${reason.trim().slice(0, 80)}` : ""}`);
     else if (!req.arc || !poster.on) cbs.onLog(`音樂祭看板沿用${look}`);
-    else cbs.onLog(poster.inks === normalizePoster(req.previous?.poster)?.inks ? `看板的墨色「${inks}」已經合這首歌在弧線裡的能量，沒有換。` : `依整場弧線，看板的墨色換成「${inks}」；風格、主角與排法不變。`);
+    else if (poster.inks !== normalizePoster(req.previous?.poster)?.inks) cbs.onLog(`依整場弧線，看板的墨色換成「${inks}」；風格、主角與排法不變。`);
+    else cbs.onLog(suitsArc(poster, req.arc.energy) ? `看板的墨色「${inks}」已經合這首歌在弧線裡的能量，沒有換。` : `樂團的顏色裡，看板現在的墨色「${inks}」最接近這首歌在弧線裡的能量，沒有換。`);
   }
   return out;
 }

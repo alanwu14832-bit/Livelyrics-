@@ -118,6 +118,12 @@ describe("the inks", () => {
       ["#1fa3a8", ["teal", "moss", "sky", "night"]],
       ["#1b2a6b", ["cobalt", "night"]],
       ["#7a3cff", ["violet", "lavender"]],
+      // a blue band does not sing its choruses on 紫與檸檬's lemon
+      ["#2036f5", ["cobalt", "lavender"]],
+      // no set is a leaf green or a plain purple: the nearest there are, not any
+      ["#2e7d32", ["moss"]],
+      ["#9b59b6", ["violet", "lavender"]],
+      ["#800080", ["magenta", "blush", "lavender", "violet"]],
     ];
     const board = (hex: string) => [{ stats: { palette: [hex, "#ff6a9c", "#15151c"], weights: [0.7, 0.05, 0.25] } }] as unknown as DesignerInput["moodboard"];
     const bible = (hex: string) => ({ palette: [{ hex: "#0b1020", role: "背景" }, { hex, role: "主色" }, { hex: "#f0eadc", role: "歌詞" }] }) as unknown as DesignerInput["bible"];
@@ -126,15 +132,29 @@ describe("the inks", () => {
         for (const given of [{ moodboard: board(hex) }, { bible: bible(hex) }])
           // (the design's own palette adds a highlight, #fbf556: nobody gave that one)
           for (let salt = 0; salt < 12; salt++) expect(sets, `${hex} ${title} ${salt}`).toContain(pick({ ...song(title, [...tags], PLAIN, level), ...given }, { salt }, withLight(hex)).inks);
-    // a colour no set is near: the nearest ones still lead, and a song that gave none has its free choice
-    const green = pick({ ...song("草", ["folk"]), moodboard: board("#1f9a2e") }, {}, planOf("#1f9a2e"));
-    expect(["moss", "acid"]).toContain(green.inks);
+    // a song that gave none has its free choice
     const free = Array.from({ length: 12 }, (_, i) => pick(song(`自由${i}`, ["pop"]), {}, planOf("#e8452c")).inks);
     expect(new Set(free).size).toBeGreaterThan(1);
     // directions side by side: an own colour before another, and nobody's twice
     const s = { ...song("信", ["indie rock"]), moodboard: board("#1b2a6b") };
     const second = pick(s, { taken: { styles: [], inks: ["cobalt"] } }, planOf("#1b2a6b"));
     expect(second.inks).toBe("night");
+  });
+
+  it("a black and white bible or board is black and white posters, also side by side; a board nobody could read gives nothing", () => {
+    const grey = { palette: [{ hex: "#0a0a0a", role: "背景" }, { hex: "#8a8a8a", role: "主色" }, { hex: "#f5f5f5", role: "歌詞" }] } as unknown as DesignerInput["bible"];
+    const photos = [{ stats: { palette: ["#101010", "#e8e6e0"], weights: [0.6, 0.4] } }] as unknown as DesignerInput["moodboard"];
+    const still = (s: DesignerInput, salt = 0, taken: InkSetId[] = []) => pick(s, { salt, taken: { styles: [], inks: taken } }, planOf("#8a8a8f")).inks;
+    for (const given of [{ bible: grey }, { moodboard: photos }])
+      for (const title of ["熱", "夜", "信"]) {
+        const s = { ...song(title, ["punk"]), ...given };
+        for (let salt = 0; salt < 9; salt++) expect(["mono", "night", "concrete"], `${title} ${salt}`).toContain(still(s, salt));
+        const a = still(s);
+        const b = still(s, 0, [a]);
+        expect(new Set([a, b, still(s, 0, [a, b])])).toEqual(new Set(["mono", "night", "concrete"]));
+      }
+    expect(posterInput({ ...song("信", ["pop"]), moodboard: [{}] as unknown as DesignerInput["moodboard"] }, planOf()).given).toBeUndefined();
+    expect(posterInput(song("信", ["pop"]), planOf()).given).toBeUndefined();
   });
 
   it("a black and white design with one accent is a black and white poster, not one in the accent's neighbours", () => {

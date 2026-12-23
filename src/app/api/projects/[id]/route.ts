@@ -75,6 +75,8 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
   if (poster && !plan && !existing.plan) throw new HttpError(409, "這首歌還沒有設計方案，先完成設計再換成看板。");
   if (!meta && !lyrics && !plan && !poster && !output && bandId === undefined && timecode === undefined && thumb === undefined && !vocal) return json(withLiveStatus(await withBandAssets(existing)));
 
+  // the small picture alone (the library made it) is no work on the song: it keeps its date and its place in the list
+  const keepDate = thumb !== undefined && !meta && !lyrics && !plan && !poster && !output && bandId === undefined && timecode === undefined && !vocal;
   const saved = await updateProject(id, (p) => {
     // (a design step replaces the plan when it ends; the scene step decides what the poster prints)
     if (poster && withLiveStatus(p).status === "processing") throw new HttpError(409, "這首歌正在處理中，完成後再換看板。");
@@ -111,7 +113,7 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
       if (bandId) p.bandId = bandId;
       else delete p.bandId;
     }
-  });
+  }, { keepDate });
   return json(withLiveStatus(await withBandAssets(saved)));
 });
 

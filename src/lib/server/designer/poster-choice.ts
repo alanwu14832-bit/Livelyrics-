@@ -36,7 +36,7 @@ export interface PosterInput {
   energy?: number;
   /** already taken by the directions beside this one */
   taken?: { styles: readonly PosterStyle[]; inks: readonly InkSetId[] };
-  /** colours the band itself gave (its visual bible, its mood board): the inks stay in them */
+  /** colours the band itself gave (its visual bible, its mood board): the inks stay in them. [] = black, white and greys */
   given?: readonly string[];
 }
 
@@ -234,31 +234,41 @@ const nearHue = (hues: readonly number[], h: number) => Math.max(...hues.map((ow
 
 /**
  * What the band itself gave: its visual bible's colours, else its mood board's (a colour that fills a tenth of a
- * picture). Not the design's palette, which adds highlights of its own to them.
+ * picture). Not the design's palette, which adds highlights of its own to them. Undefined = nothing was given.
  */
-function bandColours(req: Pick<DesignerInput, "bible" | "moodboard">): string[] {
-  const bible = (req.bible?.palette ?? []).map((c) => c?.hex);
-  const board = (req.moodboard ?? []).flatMap((m) => (m.stats?.palette ?? []).filter((_, i) => (m.stats?.weights?.[i] ?? 1) >= 0.1));
-  return (bible.length ? bible : board).filter((hex) => typeof hex === "string" && /^#[0-9a-f]{6}$/i.test(hex) && coloured(hex));
+function bandColours(req: Pick<DesignerInput, "bible" | "moodboard">): string[] | undefined {
+  const valid = (list: readonly unknown[]) => list.filter((hex): hex is string => typeof hex === "string" && /^#[0-9a-f]{6}$/i.test(hex));
+  const bible = valid((req.bible?.palette ?? []).map((c) => c?.hex));
+  const board = valid((req.moodboard ?? []).flatMap((m) => (m.stats?.palette ?? []).filter((_, i) => (m.stats?.weights?.[i] ?? 1) >= 0.1)));
+  const own = bible.length ? bible : board;
+  return own.length ? own.filter(coloured) : undefined;
 }
 
-/** Colours the band gave are kept this close (degrees): red-orange may be an orange wall, not a pink one. */
-const IN_COLOUR = 25;
 /**
- * The sets whose walls stand in the colours the band gave: at least half of a set's coloured grounds, the chorus
- * counted twice; a set without a coloured ground (黑白珊瑚) goes by its accent. Null = nothing was given, or no set
- * is near it (those near the design's own colours lead then, as for any song).
+ * How close the band's colours are kept (degrees): red-orange may be an orange wall, not a pink one. A colour no set
+ * is that near (a leaf green, a violet red) gets the nearest there are.
+ */
+const IN_COLOUR = [25, 40, 60, 90] as const;
+/** The band's colours are black, white and greys. */
+const COLOURLESS: ReadonlySet<InkSetId> = new Set<InkSetId>(["mono", "night", "concrete"]);
+/**
+ * The sets that stand in the colours the band gave: their chorus does (黑白珊瑚 goes by its accent), or all their other
+ * walls are that very colour (紫與檸檬 for a purple band, not for a blue one). Null = nothing was given.
  */
 export function givenInks(input: Pick<PosterInput, "given">): ReadonlySet<InkSetId> | null {
-  const hues = (input.given ?? []).map((hex) => hexToHsl(hex).h);
-  if (!hues.length) return null;
-  const near = (hex: string) => hues.some((h) => hueDistance(h, hexToHsl(hex).h) <= IN_COLOUR);
-  const fits = INK_SET_IDS.filter((id) => {
-    const { calm, rise, loud, flip } = INK_SETS[id];
-    const walls = [calm.ground, rise.ground, loud.ground, loud.ground, flip.ground].filter(coloured);
-    return walls.length ? walls.filter(near).length * 2 >= walls.length : near(loud.accent);
-  });
-  return fits.length ? new Set(fits) : null;
+  if (!input.given) return null;
+  const hues = input.given.map((hex) => hexToHsl(hex).h);
+  if (!hues.length) return COLOURLESS;
+  const within = (hex: string, reach: number) => hues.some((h) => hueDistance(h, hexToHsl(hex).h) <= reach);
+  for (const reach of IN_COLOUR) {
+    const fits = INK_SET_IDS.filter((id) => {
+      const { calm, rise, loud, flip } = INK_SETS[id];
+      const others = [calm.ground, rise.ground, flip.ground].filter(coloured);
+      return within(coloured(loud.ground) ? loud.ground : loud.accent, reach) || (others.length > 1 && others.every((hex) => within(hex, 10)));
+    });
+    if (fits.length) return new Set(fits);
+  }
+  return null;
 }
 
 /** The ink sets that fit the song in this style, best first. */

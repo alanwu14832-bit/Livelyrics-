@@ -158,12 +158,16 @@ function ownPool(poster: Poster, song: PosterInput): InkSetId[] {
   return kept.length ? kept : pool;
 }
 
-/** A step hotter or calmer, as near in colour as one gets; the present set when it is the last on that side. */
+/**
+ * A step hotter or calmer, as near in colour as one gets; the present set when it is the last on that side. The words
+ * asked for a change: when the band's own colours have none on that side, another set does it.
+ */
 function inksStep(poster: Poster, song: PosterInput, up: boolean): InkSetId {
   const from = heatOf(poster.inks);
   const aim = up ? from + 0.3 : from - 0.25;
-  const side = ownPool(poster, song).filter((id) => (up ? heatOf(id) - from : from - heatOf(id)) > 0.09);
-  return nearest(side, (id) => Math.abs(heatOf(id) - aim) / 0.25 + apart(poster.inks, id) / 120) ?? poster.inks;
+  const side = (pool: InkSetId[]) => pool.filter((id) => (up ? heatOf(id) - from : from - heatOf(id)) > 0.09);
+  const own = side(ownPool(poster, song));
+  return nearest(own.length ? own : side(inkPool(poster, song)), (id) => Math.abs(heatOf(id) - aim) / 0.25 + apart(poster.inks, id) / 120) ?? poster.inks;
 }
 
 /** The set whose chorus is nearest to a hue. */
@@ -171,20 +175,24 @@ const inksOfHue = (poster: Poster, song: PosterInput, hue: number): InkSetId => 
 
 /** How close an arc's heat has to be met: within it the present set stays, so applying an arc twice changes nothing more. */
 const ARC_REACH = 0.13;
+const arcHeat = (energy: number): number => 0.2 + 0.75 * Math.min(1, Math.max(0, energy));
 
 /**
  * A song's place in a show's arc: its inks as hot as the arc's energy (0–1) asks, as near in colour to the present
  * ones as that allows. The style, what is printed and the arrangement stay the operator's.
  */
 export function posterForArc(poster: Poster, energy: number, song: PosterInput): Poster {
-  const aim = 0.2 + 0.75 * Math.min(1, Math.max(0, energy));
-  const off = (id: InkSetId) => Math.abs(heatOf(id) - aim);
+  const off = (id: InkSetId) => Math.abs(heatOf(id) - arcHeat(energy));
   if (off(poster.inks) <= ARC_REACH) return poster;
   const pool = ownPool(poster, song);
   const near = pool.filter((id) => off(id) <= ARC_REACH);
-  const inks = near.length ? nearest(near, (id) => apart(poster.inks, id)) : nearest(pool, (id) => off(id) * 1000 + apart(poster.inks, id));
+  // (none that hot in the band's colours: the hottest of them, unless what is on the wall comes closer)
+  const inks = near.length ? nearest(near, (id) => apart(poster.inks, id)) : nearest([poster.inks, ...pool], (id) => off(id) * 1000 + apart(poster.inks, id));
   return { ...poster, inks: inks ?? poster.inks };
 }
+
+/** Whether a poster's inks are about as hot as an arc asks. */
+export const suitsArc = (poster: Pick<Poster, "inks">, energy: number): boolean => Math.abs(heatOf(poster.inks) - arcHeat(energy)) <= ARC_REACH;
 
 // ---------------------------------------------------------------------------
 // styles from quiet to loud

@@ -474,6 +474,20 @@ describe("an adopted direction", () => {
   });
 });
 
+describe("PATCH { thumb }", () => {
+  it("alone keeps the song's date and its place in the library; with anything else it is work on the song", async () => {
+    const old = await makeSong();
+    const url = "data:image/jpeg;base64,/9j/4AAQ";
+    const made = await (await patchSong(old.id, { thumb: { url, plan: planHash(old.plan) } })).json();
+    expect(made.thumb.url).toBe(url);
+    expect(made.updatedAt).toBe(old.updatedAt);
+    expect((await getProject(old.id))!.updatedAt).toBe(old.updatedAt);
+    await new Promise((r) => setTimeout(r, 5));
+    const worked = await (await patchSong(old.id, { thumb: { url, plan: planHash(old.plan) }, output: { titleCard: true } })).json();
+    expect(Date.parse(worked.updatedAt)).toBeGreaterThan(Date.parse(old.updatedAt));
+  });
+});
+
 describe("PATCH { poster } and { plan }", () => {
   it("changes the poster alone: what another window saved in the plan meanwhile stays", async () => {
     const song = await makeSong({ ...bare, poster: worn });

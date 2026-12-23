@@ -7,8 +7,8 @@ import { POSTER_STYLE_INFO, POSTER_STYLES, type Poster, type PosterStyle } from 
 import type { DesignPlan } from "@/lib/types";
 import { hexToHsl, hueDistance } from "./color";
 import { offlineDesign } from "./offline";
-import { choosePoster, posterInput, SOBER, type PosterInput } from "./poster-choice";
-import { leavesPoster, namesPoster, posterByWords, posterDifference, posterForArc, thingAsked, withoutNames } from "./poster-words";
+import { choosePoster, givenInks, posterInput, SOBER, type PosterInput } from "./poster-choice";
+import { leavesPoster, namesPoster, posterByWords, posterDifference, posterForArc, suitsArc, thingAsked, withoutNames } from "./poster-words";
 import { AUDIT_SONGS, auditInput, type AuditSong } from "./testing/audit-songs";
 import { demoInput } from "./testing/fixtures";
 
@@ -176,6 +176,26 @@ describe("which words are about a poster", () => {
   });
 });
 
+describe("words for a band with colours of its own", () => {
+  it("更熱血 and 更安靜 always do something: in the band's colours where they have it, else beyond them", () => {
+    for (let hue = 0; hue < 360; hue += 12) {
+      const c = (n: number) => Math.round(255 * (0.5 - 0.4 * Math.max(-1, Math.min(n - 3, 9 - n, 1)))).toString(16).padStart(2, "0");
+      const hex = `#${c(((hue / 30) % 12) + 0)}${c((hue / 30 + 8) % 12)}${c((hue / 30 + 4) % 12)}`;
+      const song: PosterInput = { ...demo, given: [hex] };
+      const own = givenInks(song)!;
+      for (const inks of own) {
+        // (the hottest there is stays)
+        if (!INK_SET_IDS.some((id) => heat(id) - heat(inks) > 0.09)) continue;
+        const up = read("副歌更熱血一點", { inks }, song);
+        expect(up, `${hex} ${inks}`).not.toEqual(poster({ inks }));
+        const hotter = [...own].filter((id) => heat(id) - heat(inks) > 0.09 && id !== "show" && id !== "night");
+        if (hotter.length) expect(own.has(up.inks as InkSetId), `${hex} ${inks} → ${up.inks}`).toBe(true);
+      }
+    }
+    expect(read("副歌更熱血一點", { inks: "cobalt" }, { ...demo, given: ["#1b2a6b"] }).inks).not.toBe("cobalt");
+  });
+});
+
 describe("a song's place in a show's arc", () => {
   it("the hotter the place the hotter the inks; the style, the subject and the arrangement stay", () => {
     for (const s of AUDIT_SONGS) {
@@ -192,6 +212,24 @@ describe("a song's place in a show's arc", () => {
         expect(heat(at[5].inks) - heat(at[1].inks), `${s.key} ${start.inks}`).toBeGreaterThan(0.2);
       }
     }
+  });
+
+  it("stays in the colours the band gave, and never moves a song away from the heat that is asked for", () => {
+    for (const given of [["#1b2a6b"], ["#e8452c"], ["#2e7d32"], ["#800080"], ["#ffd21a"], []]) {
+      const song: PosterInput = { ...demo, given };
+      const own = givenInks(song)!;
+      for (const inks of INK_SET_IDS)
+        for (const energy of [0, 0.2, 0.4, 0.6, 0.8, 1]) {
+          const aim = 0.2 + 0.75 * energy;
+          const to = posterForArc(poster({ inks }), energy, song).inks as InkSetId;
+          expect(Math.abs(heat(to) - aim), `${given} ${inks} ${energy} → ${to}`).toBeLessThanOrEqual(Math.abs(heat(inks) - aim) + 1e-9);
+          if (to !== inks) expect(own.has(to), `${given} ${inks} ${energy} → ${to}`).toBe(true);
+        }
+    }
+    // a finale in 桃紅 that the operator picked for a navy band stays: 鈷藍 is colder
+    expect(posterForArc(poster({ inks: "magenta" }), 1, { ...demo, given: ["#1b2a6b"] }).inks).toBe("magenta");
+    expect(suitsArc(poster({ inks: "cobalt" }), 1)).toBe(false);
+    expect(suitsArc(poster({ inks: "cobalt" }), 0.35)).toBe(true);
   });
 
   it("reads any number", () => {

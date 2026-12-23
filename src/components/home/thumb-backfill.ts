@@ -17,45 +17,51 @@ const START_DELAY_MS = 1200;
 /** No picture, or only the server's quick frame of a new plan: a small PNG without the words (a still is a JPEG). */
 const rough = (thumb: string | undefined): boolean => !thumb || thumb.startsWith("data:image/png");
 
-/** A song as its card shows it: with the still that was made on this page, where the stored picture is a rough one. */
-export const withStill = (p: ProjectSummary, made: Readonly<Record<string, string>>): ProjectSummary => (made[p.id] && rough(p.thumb) ? { ...p, thumb: made[p.id] } : p);
+/** A song as the list has it: once somebody works on it, the still that was made here is another design's. */
+const stamp = (p: Pick<ProjectSummary, "id" | "updatedAt">): string => `${p.id}@${p.updatedAt}`;
 
-/** The cards that need a still: designed, settled, no real one yet (newest first). */
+/** A song as its card shows it: with the still that was made on this page, where the stored picture is a rough one. */
+export function withStill(p: ProjectSummary, made: Readonly<Record<string, string>>): ProjectSummary {
+  const still = rough(p.thumb) ? made[stamp(p)] : undefined;
+  return still ? { ...p, thumb: still } : p;
+}
+
+/** The cards that need a still, by `stamp`: designed, settled, no real one yet (newest first). */
 export function thumbCandidates(projects: readonly ProjectSummary[], done: ReadonlySet<string>, max = BACKFILL_MAX): string[] {
   return projects
-    .filter((p) => p.hasPlan && rough(p.thumb) && p.status === "ready" && !done.has(p.id))
+    .filter((p) => p.hasPlan && rough(p.thumb) && p.status === "ready" && !done.has(stamp(p)))
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
     .slice(0, max)
-    .map((p) => p.id);
+    .map(stamp);
 }
 
 /** tried this session (rendered, or failed: not retried until the next visit) */
 const tried = new Set<string>();
 
-/** React: thumbnails rendered on this page, by project id (data URLs). */
+/** React: the stills rendered on this page (data URLs), for `withStill`. */
 export function useThumbBackfill(projects: readonly ProjectSummary[] | null): Record<string, string> {
   const [made, setMade] = useState<Record<string, string>>({});
   // (of the list as it was loaded: were it asked again after every still, the next song would be dropped half-way)
-  const ids = useMemo(() => (projects ? thumbCandidates(projects, tried).join(",") : ""), [projects]);
+  const wanted = useMemo(() => (projects ? thumbCandidates(projects, tried).join(",") : ""), [projects]);
   useEffect(() => {
-    if (!ids) return;
+    if (!wanted) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       const { keyStill, saveThumb } = await import("@/components/process/key-still");
-      for (const id of ids.split(",")) {
+      for (const song of wanted.split(",")) {
         if (cancelled || document.visibilityState !== "visible") return;
-        if (tried.has(id)) continue;
-        tried.add(id);
+        if (tried.has(song)) continue;
+        tried.add(song);
         try {
-          const project = await api.getProject(id);
+          const project = await api.getProject(song.slice(0, song.indexOf("@")));
           if (!project.plan) continue;
           const still = await keyStill(project, () => !cancelled);
           if (still.program.state === "failed") continue;
           const url = await saveThumb(project, still);
-          if (url && !cancelled) setMade((m) => ({ ...m, [id]: url }));
+          if (url && !cancelled) setMade((m) => ({ ...m, [song]: url }));
         } catch (err) {
           // left the page before this one's turn came: the next visit makes it
-          if (cancelled) tried.delete(id);
+          if (cancelled) tried.delete(song);
           else console.info("[Livelyrics] 作品庫縮圖沒有產生：", err);
         }
       }
@@ -64,6 +70,6 @@ export function useThumbBackfill(projects: readonly ProjectSummary[] | null): Re
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [ids]);
+  }, [wanted]);
   return made;
 }

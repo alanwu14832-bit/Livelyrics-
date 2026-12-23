@@ -10,15 +10,21 @@ const STILL = "data:image/jpeg;base64,BBBB";
 describe("stills for the library's cards", () => {
   it("are made for songs without one, also where only the server's quick frame stands, newest first", () => {
     const songs = [song("s1"), song("s2", { thumb: FRAME }), song("s3", { thumb: STILL }), song("s4", { hasPlan: false }), song("s5", { status: "processing" }), song("s6")];
-    expect(thumbCandidates(songs, new Set())).toEqual(["s6", "s2", "s1"]);
-    expect(thumbCandidates(songs, new Set(["s6"]))).toEqual(["s2", "s1"]);
-    expect(thumbCandidates(songs, new Set(), 1)).toEqual(["s6"]);
+    const ids = (done: string[] = [], max?: number) => thumbCandidates(songs, new Set(done), max).map((s) => s.split("@")[0]);
+    expect(ids()).toEqual(["s6", "s2", "s1"]);
+    expect(ids([`s6@${songs[5].updatedAt}`])).toEqual(["s2", "s1"]);
+    expect(ids([], 1)).toEqual(["s6"]);
   });
 
   it("take the place of a rough picture, never of a stored still", () => {
-    const made = { s2: STILL, s3: "data:image/jpeg;base64,CCCC" };
+    const rough = song("s2", { thumb: FRAME });
+    const made = { [`s2@${rough.updatedAt}`]: STILL, [`s3@${song("s3").updatedAt}`]: "data:image/jpeg;base64,CCCC" };
     expect(withStill(song("s1"), made).thumb).toBeUndefined();
-    expect(withStill(song("s2", { thumb: FRAME }), made).thumb).toBe(STILL);
+    expect(withStill(rough, made).thumb).toBe(STILL);
     expect(withStill(song("s3", { thumb: STILL }), made).thumb).toBe(STILL);
+    // designed again in another window: the server's frame of the new design, and a still to make
+    const again = { ...rough, updatedAt: "2026-12-09T00:00:00Z" };
+    expect(withStill(again, made).thumb).toBe(FRAME);
+    expect(thumbCandidates([again], new Set(Object.keys(made)))).toHaveLength(1);
   });
 });

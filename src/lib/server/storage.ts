@@ -403,9 +403,9 @@ export async function getProject(id: string): Promise<Project | null> {
   return doc ? fromDoc(doc) : null;
 }
 
-/** The stored form: updatedAt bumped, error only with status error, no attached band library. */
-function forWrite(project: Project): Project {
-  const saved: Project = { ...project, updatedAt: new Date().toISOString() };
+/** The stored form: updatedAt bumped (or `at`), error only with status error, no attached band library. */
+function forWrite(project: Project, at?: string): Project {
+  const saved: Project = { ...project, updatedAt: at || new Date().toISOString() };
   if (saved.status !== "error") delete saved.error;
   // the band library and mood board are attached on read, never stored with the project
   delete saved.bandAssets;
@@ -430,7 +430,7 @@ export async function saveProject(project: Project): Promise<Project> {
  * returns the next one (not yet prepared for writing), or null to leave it unchanged. In cloud
  * mode it can run again after a concurrent change.
  */
-async function modifyProject(id: string, mutate: (current: Project) => Project | null | Promise<Project | null>): Promise<Project> {
+async function modifyProject(id: string, mutate: (current: Project) => Project | null | Promise<Project | null>, keepDate = false): Promise<Project> {
   // the last run of `mutate` decides (the cloud store may run it again after a concurrent change)
   let result: Project | null = null;
   await docs().update("project", id, async (stored) => {
@@ -440,7 +440,7 @@ async function modifyProject(id: string, mutate: (current: Project) => Project |
       result = current;
       return null;
     }
-    const saved = forWrite({ ...next, id });
+    const saved = forWrite({ ...next, id }, keepDate ? current.updatedAt : undefined);
     result = saved;
     return projectWrite(saved);
   });
@@ -450,14 +450,19 @@ async function modifyProject(id: string, mutate: (current: Project) => Project |
 /**
  * Read-modify-write under the project's lock (local) or version check (cloud). The mutator may
  * modify the draft in place or return a replacement. Throws StorageError("not_found") when the
- * project is gone.
+ * project is gone. `keepDate`: nobody worked on the song (its small picture was made), so it keeps its place
+ * in the library.
  */
-export async function updateProject(id: string, mutate: (draft: Project) => Project | void): Promise<Project> {
+export async function updateProject(id: string, mutate: (draft: Project) => Project | void, opts: { keepDate?: boolean } = {}): Promise<Project> {
   assertId(id);
-  return modifyProject(id, (current) => {
-    const draft = structuredClone(current);
-    return mutate(draft) ?? draft;
-  });
+  return modifyProject(
+    id,
+    (current) => {
+      const draft = structuredClone(current);
+      return mutate(draft) ?? draft;
+    },
+    opts.keepDate,
+  );
 }
 
 /** All projects, newest first. Folders without project.json are skipped; corrupt ones are listed as errors so they can be deleted. */
