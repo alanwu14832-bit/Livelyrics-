@@ -49,6 +49,11 @@ interface ShadowMap {
   depth: WebGLRenderbuffer;
 }
 
+/** What a tone picture depends on besides the model itself: with the same key the last one is shown again. */
+export function toneKey(s: Pick<Sculpture, "camera" | "size">, q: PoseInput, width: number, height: number): string {
+  return `${width}x${height}|${s.camera.yaw.toFixed(2)}|${s.camera.pitch.toFixed(2)}|${s.size.toFixed(3)}|${q.time.toFixed(3)}|${q.open}|${q.turn}|${q.songProgress}|${q.zone.join()}|${q.aspect.toFixed(4)}|${q.fill?.join() ?? ""}`;
+}
+
 export class SculpturePass {
   private progs: { depth: Prog; body: Prog; floor: Prog; motes: Prog } | null | undefined;
   private loaded = new Map<SculptureMesh, Loaded>();
@@ -236,7 +241,7 @@ export class SculpturePass {
    */
   tone(s: Sculpture, pose: PoseInput, width: number, height: number): WebGLTexture | null {
     const q = { ...pose, pulse: 0, songProgress: Math.round(pose.songProgress * 240) / 240 };
-    const key = `${width}x${height}|${s.camera.yaw.toFixed(2)}|${s.camera.pitch.toFixed(2)}|${s.size.toFixed(3)}|${q.time.toFixed(3)}|${q.open}|${q.turn}|${q.songProgress}|${q.zone.join()}|${q.aspect.toFixed(4)}`;
+    const key = toneKey(s, q, width, height);
     if (this.surface && this.printed === key && this.printedOf === s.parts) return this.surface.tex;
     const tex = this.draw({ sculpture: s, pose: q, colors: GREYS }, width, height, 1, true);
     this.printed = tex ? key : "";

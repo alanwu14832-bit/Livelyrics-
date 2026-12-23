@@ -92,6 +92,19 @@ describe("歌名字卡: when it shows", () => {
     expect(titleCardWindow(base)).toEqual([TITLE_CARD_IN, 7]);
   });
 
+  it("on a 音樂祭看板 it gives way to the first sheet: no picture for the second between the two", () => {
+    const poster = { on: true, style: "print", inks: "ember", subject: "umbrella", glyph: "", vary: 0 } as const;
+    const wall = (start: number, on = true) => withLines([line("l0", "第一句", start)], { plan: { ...demo.plan!, poster: { ...poster, on } } });
+    expect(titleCardWindow(wall(8))).toEqual([TITLE_CARD_IN, 8]);
+    expect(titleCardShowing(wall(8), 7.9, null)).toBe(true);
+    // the hold ends a moment before the first line: it stays for that moment; long before it, it does not
+    expect(titleCardWindow(wall(9.6))).toEqual([TITLE_CARD_IN, 9.6]);
+    expect(titleCardWindow(wall(12))).toEqual([TITLE_CARD_IN, TITLE_CARD_IN + TITLE_CARD_HOLD]);
+    // a poster that is switched off is the design: the breath is back
+    expect(titleCardWindow(wall(8, false))).toEqual([TITLE_CARD_IN, 8 - TITLE_CARD_GAP]);
+    expect(titleCardNote(wall(3))).toContain("4 秒");
+  });
+
   it("never stays longer than its hold, however long the intro is", () => {
     const long = withLines([line("l0", "第一句", 45)]);
     expect(titleCardWindow(long)).toEqual([TITLE_CARD_IN, TITLE_CARD_IN + TITLE_CARD_HOLD]);

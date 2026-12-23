@@ -13,7 +13,7 @@ import type { DesignPlan, LyricSafeArea } from "../types";
 import { sculptureMesh } from "../stage/sculpture/mesh";
 import { apart, contrast, printsOn, type Pair } from "./inks";
 import type { PosterStyle } from "./spec";
-import { lingeringLine, posterLookAt, type PosterLook } from "./state";
+import { lineShown, posterLookAt, sheetLine, type PosterLook } from "./state";
 import type { PosterView } from "./view";
 
 /** Pictures a second of the printed things. */
@@ -188,6 +188,10 @@ export interface PosterFrameInput {
   crossed?: boolean;
   /** song time (s) */
   t: number;
+  /** …and the time at which the line and the section above were read, where a live stage draws a little later than that (default `t`) */
+  read?: number;
+  /** the song brings its lines by itself now (default); false while it stands still, and while lines are cued by hand */
+  running?: boolean;
   /** the picture's own clock (s) where it is not the song's: a frozen stage, a song that waits for a cue */
   clock?: number;
   beat: number;
@@ -200,7 +204,7 @@ export interface PosterFrameInput {
 
 export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const { view, t } = f;
-  const at = posterLookAt(view.table, view.lines, view.duration, f.sectionIndex, f.lineIndex, t, f.held, f.muted);
+  const at = posterLookAt(view.table, view.lines, view.duration, f.sectionIndex, f.lineIndex, f.read ?? t, { held: f.held, muted: f.muted, running: f.running });
   const carded = !!f.title && at.line == null && !!view.title;
   const look = carded ? view.title : at.look;
   if (!look) return null;
@@ -219,8 +223,9 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   if (f.crossed !== false && !words && !f.held && section && f.sectionIndex! > 0 && since >= 0 && since < WIPE_SECONDS) {
     const t0 = section.start - 0.05;
     const last = sectionIndexAt(f.plan, t0);
-    const line = f.muted ? null : (lineIndexAt({ lines: view.lines as never } as never, t0, view.duration) ?? lingeringLine(view.table, view.lines, view.duration, last, t0));
-    const before = posterLookAt(view.table, view.lines, view.duration, last, line, t0, false, f.muted).look;
+    const line = sheetLine(view.table, view.lines, view.duration, { section: last }, lineIndexAt({ lines: view.lines as never } as never, t0, view.duration), t0);
+    const seen = f.muted || (line != null && !lineShown(view.table, line)) ? null : line;
+    const before = posterLookAt(view.table, view.lines, view.duration, last, seen, t0, { muted: f.muted }).look;
     if (before && before.pair.ground !== p.ground) {
       from = color(before.pair.ground);
       wipe = since / WIPE_SECONDS;

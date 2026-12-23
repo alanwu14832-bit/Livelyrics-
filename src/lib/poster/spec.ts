@@ -33,6 +33,9 @@ export interface PosterStyleInfo {
   suits: string;
 }
 
+/** No picture comes up for less than this (s): what is on the wall waits for the next line or section. */
+export const BREATH = 1.2;
+
 export const POSTER_STYLE_INFO: Record<PosterStyle, PosterStyleInfo> = {
   print: { label: "網點海報", description: "平塗的底色上，把歌裡的東西印成兩色網點剪貼，旁邊是大字；慢歌用粗明體，其他用粗黑體", suits: "搖滾、獨立、民謠、流行，歌詞裡有具體的東西" },
   billboard: { label: "滿版大字", description: "只有字和色塊：副歌撐滿整面牆、一列反白，或把一個詞放到最大", suits: "龐克、嘻哈、口號式的副歌" },

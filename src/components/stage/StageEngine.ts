@@ -33,6 +33,7 @@ import { activeProgram, programCode } from "@/lib/stage/program/model";
 import { monumentKey, storedMonument } from "@/lib/stage/monument/spec";
 import { sculptureKey, storedSculpture } from "@/lib/stage/sculpture/stored";
 import { programFrame, programLookKey } from "@/lib/stage/program/runtime";
+import { stepRun, type SectionRun } from "@/lib/poster/run";
 import { posterLookAt } from "@/lib/poster/state";
 import { posterProject, posterState, posterViewOf } from "@/lib/poster/view";
 import type { ProgramDraw } from "@/lib/stage/gl/renderer";
@@ -173,7 +174,7 @@ export class StageEngine {
   private given: Project | null = null;
   private forced = false;
   /** 音樂祭看板: where the song was in the last frame, whether it played into the section it is in, and the beat of its own grid */
-  private posterRun: { section: number | null; t: number; crossed: boolean; beat: number | null } = { section: null, t: 0, crossed: false, beat: null };
+  private posterRun: SectionRun & { beat: number | null } = { section: null, t: 0, crossed: false, beat: null };
   private lastBeat = 0;
   private media = new MediaSources();
   private assetMap = new Map<string, Asset>();
@@ -779,7 +780,7 @@ export class StageEngine {
   }
 
   /** 專屬畫面: this frame's program values (null = the built-in scene). */
-  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, words: { line: number | null; title: boolean; held: boolean; muted?: boolean; crossed?: boolean; gridBeat?: number | null } = { line: null, title: false, held: false }): ProgramDraw | null {
+  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, words: { line: number | null; title: boolean; held: boolean; muted?: boolean; crossed?: boolean; read?: number; running?: boolean; gridBeat?: number | null } = { line: null, title: false, held: false }): ProgramDraw | null {
     if (!activeProgram(project.plan)) return null;
     const draw = programFrame({
       project,
@@ -797,6 +798,8 @@ export class StageEngine {
       held: words.held,
       muted: words.muted,
       crossed: words.crossed,
+      read: words.read,
+      running: words.running,
       gridBeat: words.gridBeat,
       clock: this.printClock,
     });
@@ -938,7 +941,9 @@ export class StageEngine {
     const nowEpoch = Date.now();
     let t = stageTime(told, nowEpoch);
     if (!Number.isFinite(t)) t = 0;
-    const state = posterState(project, told, t);
+    // (what is sung and which section is on were read when the state was sent; the clock has run on since)
+    const read = Number.isFinite(told.t) ? told.t : t;
+    const state = posterState(project, told, read);
     const look = resolveLook(project, state, t);
     const ov = state.overrides;
     const frozen = !!ov?.freeze;
@@ -978,16 +983,19 @@ export class StageEngine {
     // from the last frame: the first frame of a line would show the picture without its words
     if (!frozen) this.printClock = state.mode === "track" || this.inspect ? t : this.printClock + dt;
     const line = this.seenLine(project, state, lyricLook, typeModeActive(project.plan, ov));
-    // …and a section's strips are drawn only while the song plays into it: after a jump, on a loop's next pass and
-    // in a song that stands still the wall is the section's at once
     const run = this.posterRun;
-    const section = look.sectionIndex ?? null;
-    if (section !== run.section) run.crossed = run.section != null && t > run.t && t - run.t < 0.5;
-    if (!state.playing) run.crossed = false;
-    run.section = section;
-    run.t = t;
+    stepRun(run, look.sectionIndex ?? null, t, state.playing);
     if (!frozen) run.beat = state.mode === "track" ? (beatAt(project.analysis, t)?.index ?? null) : null;
-    const words = { line, title: line == null && ov?.lyricsVisible !== false && titleCardShowing(project, t, state.lineIndex), held: state.sectionHeld === true, muted: ov?.lyricsVisible === false, crossed: run.crossed, gridBeat: run.beat };
+    const words = {
+      line,
+      title: line == null && ov?.lyricsVisible !== false && titleCardShowing(project, read, state.lineIndex),
+      held: state.sectionHeld === true,
+      muted: ov?.lyricsVisible === false,
+      crossed: run.crossed,
+      read,
+      running: state.playing && state.mode === "track",
+      gridBeat: run.beat,
+    };
 
     // 專屬畫面: the song's program for this frame (null = the section's built-in scene)
     const pd = this.renderer && !this.renderer.lost ? this.programDraw(project, look, t, audio, words) : null;
@@ -1040,7 +1048,7 @@ export class StageEngine {
       if (typeMode) this.lyrics.clear();
       else this.type.clear();
     }
-    this.updatePresence(project, state, lyricLook, dt, t);
+    this.updatePresence(project, state, lyricLook, dt, read);
 
     // the type layer (its texture goes into the GL pass; without WebGL it paints into the DOM)
     const r = this.renderer;
@@ -1052,6 +1060,7 @@ export class StageEngine {
         project,
         state,
         t,
+        read,
         nowEpoch,
         now,
         look: lyricLook,
@@ -1128,7 +1137,7 @@ export class StageEngine {
     this.applyCssCap(safety, r != null && !r.lost && safety.on && r.safetyState() === "failed");
     const bare = backend === "fallback" || backend === "lost";
     const view = bare ? posterViewOf(project.plan) : null;
-    this.updateFallback(look, bare, view ? (posterLookAt(view.table, view.lines, view.duration, look.sectionIndex, line, t, words.held, words.muted).look?.pair.ground ?? null) : null);
+    this.updateFallback(look, bare, view ? (posterLookAt(view.table, view.lines, view.duration, look.sectionIndex, line, read, words).look?.pair.ground ?? null) : null);
     this.canvas.style.visibility = backend === "fallback" || backend === "lost" ? "hidden" : "visible";
 
     if (!typeMode)

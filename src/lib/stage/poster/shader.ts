@@ -14,17 +14,19 @@ export const POSTER_UNIFORMS = [
 
 /**
  * The vertex stage: the wall, and what the photograph on it is like (vPhoto): its own black and white, how much
- * of it is clear, and how light its edge is where that is one flat tone (-1 where it is not). Asked of the
+ * of it is clear, and whether its edge is one flat tone (1; -1 where it is not), in vPlate's colour. Asked of the
  * picture that is drawn, every time: a dim one prints as clearly as a bright one, and a clip that cuts from
  * night to day is right in its first frame, on the wall as in the file.
  */
 const VERTEX = /* glsl */ `
 ATTR vec2 aPos;
 VARY vec4 vPhoto;
+VARY vec3 vPlate;
 uniform sampler2D uPhoto;
+float light(vec4 c) { return dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)); }
 vec2 toneAt(vec2 uv) {
   vec4 c = TEX(uPhoto, uv);
-  return vec2(dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)), step(0.5, c.a));
+  return vec2(light(c), step(0.5, c.a));
 }
 void main() {
   gl_Position = vec4(aPos, 0.0, 1.0);
@@ -36,26 +38,30 @@ void main() {
     }
   }
   vec3 rim = vec3(0.0);
+  vec3 plate = vec3(0.0);
   for (int i = 0; i < 8; i++) {
     float s = (float(i) + 0.5) / 8.0;
-    vec2 a = toneAt(vec2(s, 0.015));
-    vec2 b = toneAt(vec2(s, 0.985));
-    vec2 c = toneAt(vec2(0.015, s));
-    vec2 d = toneAt(vec2(0.985, s));
-    rim += vec3(a.x + b.x + c.x + d.x, a.x * a.x + b.x * b.x + c.x * c.x + d.x * d.x, a.y + b.y + c.y + d.y) / 32.0;
+    vec4 a = TEX(uPhoto, vec2(s, 0.015));
+    vec4 b = TEX(uPhoto, vec2(s, 0.985));
+    vec4 c = TEX(uPhoto, vec2(0.015, s));
+    vec4 d = TEX(uPhoto, vec2(0.985, s));
+    vec4 y = vec4(light(a), light(b), light(c), light(d));
+    rim += vec3(dot(y, vec4(1.0)), dot(y, y), dot(step(vec4(0.5), vec4(a.a, b.a, c.a, d.a)), vec4(1.0))) / 32.0;
+    plate += (a.rgb + b.rgb + c.rgb + d.rgb) / 32.0;
   }
+  vPlate = plate;
   float n = max(sum.z, 1.0);
   float mid = sum.x / n;
   float wide = 1.3 * sqrt(max(sum.y / n - mid * mid, 0.0));
   bool flat_ = rim.z > 0.97 && rim.y - rim.x * rim.x < 0.004;
-  vPhoto = sum.z < 2.0 ? vec4(0.0, 0.8, 1.0, -1.0) : vec4(max(mid - wide, 0.0), min(mid + wide, 1.0), 1.0 - sum.z / 256.0, flat_ ? rim.x : -1.0);
+  vPhoto = sum.z < 2.0 ? vec4(0.0, 0.8, 1.0, -1.0) : vec4(max(mid - wide, 0.0), min(mid + wide, 1.0), 1.0 - sum.z / 256.0, flat_ ? 1.0 : -1.0);
 }
 `;
 
 /** `fetch`: this machine's vertex stage may read textures (every WebGL 2 one can). */
 export function posterVertex(gl2: boolean, fetch = true): string {
   const head = gl2 ? "#version 300 es\n#define ATTR in\n#define VARY out\n#define TEX texture\n" : "#define ATTR attribute\n#define VARY varying\n#define TEX texture2D\n";
-  return head + (fetch ? VERTEX : "ATTR vec2 aPos;\nVARY vec4 vPhoto;\nvoid main() { gl_Position = vec4(aPos, 0.0, 1.0); vPhoto = vec4(0.04, 0.85, 0.0, -1.0); }\n");
+  return head + (fetch ? VERTEX : "ATTR vec2 aPos;\nVARY vec4 vPhoto;\nVARY vec3 vPlate;\nvoid main() { gl_Position = vec4(aPos, 0.0, 1.0); vPhoto = vec4(0.04, 0.85, 0.0, -1.0); vPlate = vec3(0.0); }\n");
 }
 
 const COMMON = /* glsl */ `
@@ -91,7 +97,8 @@ uniform float uPhotoOn;   // 0 none, 1 a photograph, 2 a logo
 uniform vec2 uPhotoFit;   // how it is fitted…
 uniform vec4 uPhotoBox;   // …into its part of the wall (uv: left, bottom, right, top)
 uniform vec3 uMark;       // a logo's second ink
-VARY vec4 vPhoto;         // what it is like (posterVertex)
+VARY vec4 vPhoto;         // what it is like (posterVertex)…
+VARY vec3 vPlate;         // …and the plate it stands on
 uniform sampler2D uGlyph; // one character, white on nothing
 uniform float uGlyphOn;
 uniform float uCrop;
@@ -146,7 +153,10 @@ vec4 picAt(vec2 uv) {
     vec2 g = 0.2 * uPitch / uRes;
     vec4 c = photoAt(uv);
     float y = 0.4 * grey(c) + 0.15 * (grey(photoAt(uv + g)) + grey(photoAt(uv - g)) + grey(photoAt(uv + vec2(g.x, -g.y))) + grey(photoAt(uv + vec2(-g.x, g.y))));
-    float l = clamp((y - vPhoto.x) / max(vPhoto.y - vPhoto.x, 0.05), 0.0, 1.0);
+    // (a picture of one tone, a clip's white frame, has no black and white of its own: it prints as light as it is)
+    float own = smoothstep(0.02, 0.1, vPhoto.y - vPhoto.x);
+    float black = mix(0.04, vPhoto.x, own);
+    float l = clamp((y - black) / max(mix(0.85, vPhoto.y, own) - black, 0.05), 0.0, 1.0);
     return vec4(mix(0.1, 0.72, l), 1.0, 0.0, photoRoom(uv) * c.a);
   }
   vec4 c = TEX(uPic, clamp(framed(uv), 0.0, 1.0));
@@ -219,12 +229,13 @@ float nearPicture(vec2 fc, float r) {
   return smoothstep(0.35, 0.65, m);
 }
 // a logo is printed in flat ink, whole. x where it is, y where it takes the second ink: one of light and dark
-// parts would lose half of itself in a single one. On a plate of one flat tone the plate is left out
+// parts would lose half of itself in a single one. On a plate of one flat tone the plate is left out: what is of
+// another colour is the logo (red on black is hardly lighter than it)
 vec2 logoAt(vec2 uv) {
   vec4 c = photoAt(uv);
   float on = photoRoom(uv) * c.a;
   float y = grey(c);
-  if (vPhoto.w > -0.5) return vec2(on * smoothstep(0.1, 0.24, abs(y - vPhoto.w)), 0.0);
+  if (vPhoto.w > 0.0) return vec2(on * smoothstep(0.15, 0.32, distance(c.rgb, vPlate)), 0.0);
   float half_ = 0.5 * (vPhoto.x + vPhoto.y);
   return vec2(smoothstep(0.35, 0.65, on), vPhoto.y - vPhoto.x > 0.4 ? smoothstep(half_ - 0.06, half_ + 0.06, y) : 0.0);
 }

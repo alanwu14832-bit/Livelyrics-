@@ -17,7 +17,7 @@ import { splitOf } from "./frame";
 import { INK_SETS } from "./inks";
 import { titleGlyph } from "./glyph";
 import { normalizePoster, type Poster } from "./spec";
-import { lingeringLine, posterTable, titleLook, type PosterLook, type PosterTable } from "./state";
+import { posterTable, sheetLine, titleLook, type PosterLook, type PosterTable } from "./state";
 
 export interface PosterView {
   poster: Poster;
@@ -122,12 +122,15 @@ const projects = new WeakMap<Project, Project>();
 /**
  * The stage's state as a 音樂祭看板 has it on the wall. A sheet goes as a whole: the line that was just sung stays on it
  * until the next sheet is up. Only on the song's own clock: what an operator cues by hand is there exactly as long as they say.
+ * `t` is the time the state was read at. (A live stage draws a little later than that: asked at the time it draws, the
+ * next line would have begun while the state still says that nobody sings, and the wall would flash the picture.)
  */
-export function posterState<S extends Pick<StageState, "mode" | "lineIndex" | "sectionIndex">>(project: Project | null, state: S, t: number): S {
+export function posterState<S extends Pick<StageState, "mode" | "lineIndex" | "sectionIndex" | "sectionHeld">>(project: Project | null, state: S, t: number): S {
   const view = posterViewOf(project?.plan);
-  if (!view || state.mode !== "track" || state.lineIndex != null) return state;
-  const i = lingeringLine(view.table, view.lines, view.duration, state.sectionIndex ?? sectionIndexAt(project!.plan, t), t);
-  return i == null ? state : { ...state, lineIndex: i };
+  if (!view || state.mode !== "track") return state;
+  const stage = { section: state.sectionIndex ?? sectionIndexAt(project!.plan, t), held: state.sectionHeld === true };
+  const i = sheetLine(view.table, view.lines, view.duration, stage, state.lineIndex, t);
+  return i == null || i === state.lineIndex ? state : { ...state, lineIndex: i };
 }
 
 /** The project the stage draws: the poster over the plan, or the project itself when it has none. */

@@ -39,6 +39,8 @@ export interface TypeLayerFrame {
   state: StageState;
   /** song time, seconds */
   t: number;
+  /** …and the time the state was read at, which is what says whether the title card is up (live: a little before `t`; default `t`) */
+  read?: number;
   /** Date.now() (live) or song time in ms (export) */
   nowEpoch: number;
   /** performance.now() (live) or song time in ms (export) */
@@ -555,7 +557,7 @@ export class TypeLayer {
     if (valid != null && resolveLineDesign(plan, lines[valid].id, f.look.lyricStyle, null).style === "hidden") valid = null;
 
     // 歌名字卡 (round 38): with no line current, inside the intro's window, the title is the composition
-    const card = valid == null ? this.composeTitleCard(project, f.t, idx, canvas) : null;
+    const card = valid == null ? this.composeTitleCard(project, f.read ?? f.t, idx, canvas) : null;
     // the current line: a new line enters (the old one leaves); a changed layout of the same line swaps in place
     const next = valid != null ? this.compose(project, valid, canvas, !!f.generated, { section: state.sectionIndex ?? null, held: state.sectionHeld === true }) : card;
     const nextIndex = valid != null ? valid : card ? TITLE_CARD_INDEX : null;
@@ -619,7 +621,7 @@ export class TypeLayer {
       if (comp.poster) {
         const timed = this.current.enterAt != null && this.current.index >= 0;
         const view = timed ? posterViewOf(plan) : null;
-        const gone = view ? Math.max(0, (sheetEnd(view.table, view.lines, view.duration, this.current.index) ?? Infinity) - f.t) : Infinity;
+        const gone = view ? Math.max(0, (sheetEnd(view.table, view.lines, view.duration, this.current.index, state.sectionHeld === true) ?? Infinity) - f.t) : Infinity;
         const part = partAt(comp, clock.since);
         comp = part.comp;
         clock = { ...clock, since: part.since };

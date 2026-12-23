@@ -11,6 +11,8 @@ import { createDemoProject } from "../stage/demo";
 import { offlineSceneFrame } from "../stage/offline";
 import { LIBRARY_IDS } from "../stage/sculpture/library";
 import type { DesignPlan, Project, SceneProgram, TypeSystem } from "../types";
+import { lineIndexAt, sectionIndexAt } from "../timeline";
+import { posterFrame } from "./frame";
 import { INK_SETS } from "./inks";
 import { POSTER_STYLES, type Poster } from "./spec";
 import { activePoster, POSTER_SOURCE, posterProject, posterState, posterViewOf } from "./view";
@@ -211,6 +213,39 @@ describe("posterState", () => {
     expect(posterState(wall, at(12.4, { sectionIndex: null }), 12.4).lineIndex).toBe(0);
     // the export asks the same
     expect(offlineSceneFrame(wall, 12.4, { at: () => 0, raw: () => 0, energyAt: () => 0 }).state.lineIndex).toBe(0);
+  });
+
+  it("a live stage shows the same sheets as the file, one after the other, although what it is told is up to 33 ms old", { timeout: 60_000 }, () => {
+    // lines that end before the next one starts, a ♪, a line sung into the chorus and one right at its start
+    const sung = (gap: number) => {
+      const starts = [8.3, 10.9, 13.1, 15.7, 18.2, 20.6, 22.9, 25.21, 27.9, 30.3, 33.1, 36.4, 41.2, 48.6, 51.3, 54.1];
+      return starts.map((start, i) => ({ id: `l${i}`, text: i === 4 ? "♪" : `第${i}句把燈調暗`, start, end: i === 6 ? 24.4 : (starts[i + 1] ?? 57) - gap }));
+    };
+    for (const style of ["print", "billboard", "matrix"] as const)
+      for (const gap of [0.1, 0.35, 0.9, 1.6]) {
+        const wall = posterProject(project({ ...PRINT, style }, (x) => (x.lyrics.lines = sung(gap))))!;
+        const plan = wall.plan!;
+        const view = posterViewOf(plan)!;
+        const T = wall.meta.duration;
+        const told = (t: number) => ({ mode: "track" as const, playing: true, t, lineIndex: lineIndexAt(wall.lyrics, t, T), sectionIndex: sectionIndexAt(plan, t) });
+        const seen = (state: ReturnType<typeof told>, t: number) => {
+          const s = posterState(wall, state, state.t);
+          const f = posterFrame({ view, plan, sectionIndex: s.sectionIndex, lineIndex: s.lineIndex, t, read: state.t, beat: 0, beatIndex: 0, master: 1 })!;
+          return `${s.sectionIndex} ${s.lineIndex} ${f.alone ? "alone" : f.words ? "words" : "empty"} ${f.ground.map((v) => v.toFixed(2)).join()}`;
+        };
+        const live: string[] = [];
+        const file: string[] = [];
+        let state = told(0);
+        for (let k = 0; k < 57 * 60; k++) {
+          const t = k / 60 + 0.0071;
+          if (t - state.t >= 0.033) state = told(t);
+          const [a, b] = [seen(state, t), seen(told(t), t)];
+          if (a !== live.at(-1)) live.push(a);
+          if (b !== file.at(-1)) file.push(b);
+        }
+        expect(live, `${style} ${gap}`).toEqual(file);
+        expect(live.length).toBeGreaterThan(sung(gap).length);
+      }
   });
 
   it("changes nothing of a line that is sung, of what is cued by hand, or without a poster", () => {

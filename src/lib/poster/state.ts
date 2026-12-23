@@ -10,7 +10,7 @@ import { hash32 } from "../type/rng";
 import { hasDarkWord } from "../type/sensitive";
 import type { DesignPlan, LyricLine, SectionKind, TypeRecipeId } from "../types";
 import { inksFor, printsOn, SECTION_INK, type InkSet, type InkState, type Pair } from "./inks";
-import type { Poster, PosterStyle } from "./spec";
+import { BREATH, type Poster, type PosterStyle } from "./spec";
 
 /**
  * How a line is set (type/poster-layouts.ts): rows as wide as their field, rows of one size, one phrase
@@ -51,6 +51,10 @@ export interface PosterTable {
   sectionOf: (number | null)[];
   /** the sections' times (s) */
   spans: [start: number, end: number][];
+  /** by section: its words are not shown (不顯示) */
+  silent: boolean[];
+  /** by line: what the line itself says of being shown (null = as its section) */
+  shown: (boolean | null)[];
 }
 
 /** Styles that change their ground from line to line in a chorus (the others keep one ground for most of it). */
@@ -202,7 +206,7 @@ function aloneState(inks: InkSet, style: PosterStyle, state: InkState): InkState
  * 背景圖); a section with a photograph of the band has one whatever the poster says. `edited`: the 構圖 the
  * operator picked for a line in the 排版 editor.
  */
-export function posterTable(plan: Pick<DesignPlan, "sections">, lines: readonly LyricLine[], duration: number, poster: Poster, pictured = poster.subject !== "none", edited: (index: number) => TypeRecipeId | null = () => null): PosterTable {
+export function posterTable(plan: Pick<DesignPlan, "sections"> & Partial<Pick<DesignPlan, "lines">>, lines: readonly LyricLine[], duration: number, poster: Poster, pictured = poster.subject !== "none", edited: (index: number) => TypeRecipeId | null = () => null): PosterTable {
   const inks = inksFor(poster.style, poster.inks);
   const sections = plan.sections ?? [];
   const chorusAt = sections.map((s, i) => (s.kind === "chorus" ? i : -1)).filter((i) => i >= 0);
@@ -270,7 +274,15 @@ export function posterTable(plan: Pick<DesignPlan, "sections">, lines: readonly 
     ordinals[index] = ordinal;
     return sheetOf(index, si, ordinal);
   });
-  const table: PosterTable = { sections: sectionLooks, lines: out, sectionOf, spans: sections.map((s) => [s.start, s.end]) };
+  const says = new Map((plan.lines ?? []).map((l) => [l?.lineId, l?.styleOverride]));
+  const table: PosterTable = {
+    sections: sectionLooks,
+    lines: out,
+    sectionOf,
+    spans: sections.map((s) => [s.start, s.end]),
+    silent: sections.map((s) => s.lyricStyle === "hidden"),
+    shown: lines.map((l) => (says.get(l?.id) ? says.get(l.id) !== "hidden" : null)),
+  };
   making.set(table, { sheetOf, ordinals, held: new Map() });
   return table;
 }
@@ -331,26 +343,29 @@ export function titleLook(table: PosterTable, style: PosterStyle, title: string,
 const LINGER = 2.4;
 /** …and this long where nothing else is sung for a while. */
 const SHORT = 0.6;
-/** …and no sheet comes up for less than this (s): what is on the wall waits for the next line or section, and a section that opens with a line this near opens on its sheet. */
-const BREATH = 1.2;
+
+/** Whether a line's words are seen: 「不顯示」 is its section's to say (the held one's while the operator holds one), or the line's own. */
+export function lineShown(table: PosterTable, index: number, stage: LineStage = { section: null }): boolean {
+  const si = stage.held && stage.section != null ? stage.section : (table.sectionOf[index] ?? null);
+  return table.shown[index] ?? !(si != null && table.silent[si]);
+}
 
 /**
  * When the sheet of a timed line leaves the wall (song time): with the next line's start or its section's end where
- * that is near, else a while after it is sung. `bare`: its words are not there (cued away by hand, hidden): a sheet
- * that is nothing but words then goes at once, an empty wall being the one thing nobody should look at for long.
+ * that is near, else a while after it is sung. A section the operator holds does not end.
  */
-export function sheetEnd(table: PosterTable, lines: readonly LyricLine[], duration: number, index: number, bare = false): number | null {
-  const look = table.lines[index];
-  const span = look ? lineSpan(lines as LyricLine[], index, duration) : null;
-  if (!look || !span) return null;
+export function sheetEnd(table: PosterTable, lines: readonly LyricLine[], duration: number, index: number, held = false): number | null {
+  const span = table.lines[index] ? lineSpan(lines as LyricLine[], index, duration) : null;
+  if (!span) return null;
   const end = span[1];
   let next = Infinity;
   for (let i = index + 1; i < lines.length && next === Infinity; i++) if (lines[i]?.start != null && table.lines[i]) next = lines[i].start as number;
   if (next <= end) return next;
-  const closes = table.spans[table.sectionOf[index] ?? -1]?.[1] ?? Infinity;
-  if (closes <= end) return end;
+  const closes = held ? Infinity : (table.spans[table.sectionOf[index] ?? -1]?.[1] ?? Infinity);
+  // (sung on into the next section: that one's picture is due, unless a line is about to come)
+  if (closes <= end) return next - end < BREATH ? next : end;
   const change = Math.min(next, closes);
-  const until = end + (bare && (look.side === 0 || look.layout === "giant") ? 0 : change - end < LINGER * 2 ? LINGER : SHORT);
+  const until = end + (change - end < LINGER * 2 ? LINGER : SHORT);
   return change - until < BREATH ? change : until;
 }
 
@@ -367,29 +382,54 @@ function around(table: PosterTable, lines: readonly LyricLine[], t: number): [be
 }
 
 /** The line that was just sung and is still on the wall: a sheet goes as a whole, its words with it (null = none, or one is being sung). */
-export function lingeringLine(table: PosterTable, lines: readonly LyricLine[], duration: number, sectionIndex: number | null, t: number): number | null {
+function lingeringLine(table: PosterTable, lines: readonly LyricLine[], duration: number, stage: LineStage, t: number): number | null {
   const [i] = around(table, lines, t);
-  if (i < 0 || table.sectionOf[i] !== sectionIndex) return null;
+  if (i < 0 || !lineShown(table, i, stage)) return null;
+  const own = table.sectionOf[i] ?? null;
   const end = lineSpan(lines as LyricLine[], i, duration)?.[1] ?? Infinity;
-  return t >= end && t < (sheetEnd(table, lines, duration, i) ?? end) ? i : null;
+  // (another section's line stays on in this one when it was sung into it, or while this one is held)
+  if (own !== stage.section && !stage.held && !((table.spans[own ?? -1]?.[1] ?? Infinity) <= end)) return null;
+  return t >= end && t < (sheetEnd(table, lines, duration, i, stage.held) ?? end) ? i : null;
 }
 
 /**
- * The sheet on the wall: that of the line whose words are up (the one sung, or the one just sung: `lingeringLine`),
- * else the section's own picture. Where the words are not there (`lineIndex` null although a line has just been) its
- * sheet stays without them while there is something beside them. While the words are switched off (`muted`) the
- * picture has the wall all through.
+ * The line whose sheet is on the wall at `t` on the song's own clock: the one being sung (`sung`), or the one that
+ * just was. A ♪ or an empty line has no sheet of its own, so the words before it may still be up.
  */
-export function posterLookAt(table: PosterTable, lines: readonly LyricLine[], duration: number, sectionIndex: number | null, lineIndex: number | null, t: number, held = false, muted = false): { look: PosterLook | null; line: number | null } {
+export function sheetLine(table: PosterTable, lines: readonly LyricLine[], duration: number, stage: LineStage, sung: number | null, t: number): number | null {
+  if (sung != null && table.lines[sung]) return sung;
+  return lingeringLine(table, lines, duration, stage, t);
+}
+
+export interface LookAt {
+  /** the operator holds this section (保持段落) */
+  held?: boolean;
+  /** the words are switched off: the picture has the wall all through */
+  muted?: boolean;
+  /** the song is running and brings its lines by itself; false while it stands still and while lines are cued by hand */
+  running?: boolean;
+}
+
+/**
+ * The sheet on the wall: that of the line whose words are up (`sheetLine`), else the section's own picture; a
+ * section that opens with a line this near opens on its sheet. A line whose words are not there (cued away by
+ * hand, 不顯示) leaves the picture up: half a sheet without its words is nothing to look at.
+ */
+export function posterLookAt(
+  table: PosterTable,
+  lines: readonly LyricLine[],
+  duration: number,
+  sectionIndex: number | null,
+  lineIndex: number | null,
+  t: number,
+  { held = false, muted = false, running = true }: LookAt = {},
+): { look: PosterLook | null; line: number | null } {
   const now = lineIndex != null ? lineLook(table, lineIndex, { section: sectionIndex, held }) : null;
   if (now) return { look: now, line: lineIndex };
   const own = (sectionIndex != null ? table.sections[sectionIndex] : null) ?? table.sections[0] ?? null;
-  if (muted) return { look: own, line: null };
+  if (muted || !running) return { look: own, line: null };
   const [before, after] = around(table, lines, t);
-  if (before >= 0 && table.sectionOf[before] === sectionIndex) {
-    const end = lineSpan(lines as LyricLine[], before, duration)?.[1] ?? t;
-    if (t >= end && t < (sheetEnd(table, lines, duration, before, true) ?? end)) return { look: table.lines[before], line: null };
-  } else if (after >= 0 && table.sectionOf[after] === sectionIndex) {
+  if (after >= 0 && table.sectionOf[after] === sectionIndex && (before < 0 || table.sectionOf[before] !== sectionIndex) && lineShown(table, after, { section: sectionIndex, held })) {
     const opens = (sectionIndex != null ? table.spans[sectionIndex]?.[0] : null) ?? -Infinity;
     if (t >= opens && (lines[after].start as number) - opens < BREATH) return { look: table.lines[after], line: null };
   }
