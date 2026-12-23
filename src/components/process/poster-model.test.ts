@@ -124,8 +124,8 @@ describe("音樂祭看板: what the page says of a run and a look", () => {
   it("names what in 「電影感的設定」 is on the wall after all", () => {
     expect(cinemaNote(poster, false)).not.toContain("例外");
     expect(cinemaNote(poster, true)).toContain("「歌名字卡」");
-    expect(cinemaNote({ ...poster, subject: "own" }, false)).toMatch(/例外：看板印的主角就是「立體主角」/);
-    expect(cinemaNote({ ...poster, subject: "still" }, true)).toMatch(/「歌名字卡」.*；看板印的主角就是「AI 背景圖」/);
+    expect(cinemaNote({ ...poster, subject: "own" }, false)).toMatch(/例外：看板的主角用的是這裡的「立體主角」/);
+    expect(cinemaNote({ ...poster, subject: "still" }, true)).toMatch(/「歌名字卡」.*；看板的主角用的是這裡的「AI 背景圖」/);
   });
 
   it("a look at the frames speaks for the picks that were looked at, whichever way they are stored", () => {

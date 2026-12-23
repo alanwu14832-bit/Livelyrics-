@@ -16,6 +16,7 @@ import { OfflineStage } from "@/components/stage/export/OfflineStage";
 import { enqueueRender } from "@/components/directions/style-frames";
 import { withoutMotion } from "@/lib/ai-background";
 import { api } from "@/lib/api-client";
+import { errorText } from "@/lib/console/ai-backgrounds";
 import type { DesignPlan, Project } from "@/lib/types";
 import { REVIEW_MAX_FRAME_CHARS, reviewFrameSize, reviewKey, reviewLine, reviewPhaseLine, type ReviewFrameSpec, type ReviewPhase, type VisualReviewRequest, type VisualReviewStatus } from "@/lib/visual-review";
 import { lookOf, wallReview, type Look } from "./poster-model";
@@ -205,7 +206,7 @@ export function useVisualReview(project: Project, opts: VisualReviewOptions): Vi
         optsRef.current.onProject?.(answer.project);
         say({ phase: "idle" });
       } catch (err) {
-        say({ phase: "error", message: err instanceof Error ? err.message : String(err) });
+        say({ phase: "error", message: errorText(err, "伺服器沒有正常回應，請稍後再試。") });
       } finally {
         if (run.current === mine) run.current = null;
       }

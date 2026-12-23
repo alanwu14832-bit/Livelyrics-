@@ -141,8 +141,8 @@ export function cardNote(project: Project): string {
 export function cinemaNote(poster: Poster, titleCard: boolean): string {
   const also = [
     ...(titleCard ? ["「歌名字卡」開著的話，看板也會顯示"] : []),
-    ...(poster.subject === "own" ? ["看板印的主角就是「立體主角」，換掉它、改用雕塑畫面或重新產生畫面，牆上也會跟著變"] : []),
-    ...(poster.subject === "still" ? ["看板印的主角就是「AI 背景圖」，在這裡換圖、關掉或刪除，牆上也會跟著變"] : []),
+    ...(poster.subject === "own" ? ["看板的主角用的是這裡的「立體主角」，加入、更換、改用雕塑畫面或重新產生畫面，牆上也會跟著變"] : []),
+    ...(poster.subject === "still" ? ["看板的主角用的是這裡的「AI 背景圖」，生成、開關或刪除，牆上也會跟著變"] : []),
   ];
   return `這些都屬於電影感，現在不在牆上。改了會留著，畫面風格切回電影感就看得到。${also.length ? `例外：${also.join("；")}。` : ""}`;
 }

@@ -17,10 +17,13 @@ vi.mock("@/lib/fonts", async () => ({ ...(await import("@/lib/font-meta")), font
 vi.mock("@/components/home/ProjectHeading", () => ({ ProjectHeading: () => null }));
 // the stage: every frame is there after a moment and looks the same
 vi.mock("./SectionPreview", () => ({ SectionPreview: () => null }));
-const stage = vi.hoisted(() => ({ frameMs: 2 }));
+const stage = vi.hoisted(() => ({ frameMs: 2, last: null as unknown }));
 vi.mock("./title-glyphs", () => ({ renderTitleGlyphs: async () => ({ canvas: {}, layout: "card-1", fontsReady: true }), previewMaterial: () => {}, glyphsBase64: () => "" }));
 vi.mock("@/components/stage/export/OfflineStage", () => ({
   OfflineStage: class {
+    constructor(project: unknown) {
+      stage.last = project;
+    }
     webgl = true;
     program = { state: "ready" };
     prepare = () => Promise.resolve();
@@ -244,7 +247,7 @@ describe("「電影感的設定」 says what of it is on the wall", () => {
     try {
       serve({ plan: { poster: poster({ subject: "own" }), sceneProgram: { ...written, engine: "offline", sculpture: { library: "tram" } } as unknown as DesignPlan["sceneProgram"] } });
       const host = await open();
-      expect(byTestId(host, "cinema-note")?.textContent).toContain("看板印的主角就是「立體主角」");
+      expect(byTestId(host, "cinema-note")?.textContent).toContain("看板的主角用的是這裡的「立體主角」");
       await openCinema(host);
       await press(byTestId(host, "sculpture-open"));
       await press(byTestId(host, "sculpture-umbrella"));
@@ -285,7 +288,7 @@ describe("「電影感的設定」 says what of it is on the wall", () => {
     await leave();
     const s = serve({ plan: { poster: poster({ subject: "still" }) }, assets: [still("kept")] });
     host = await open();
-    expect(byTestId(host, "cinema-note")?.textContent).toContain("看板印的主角就是「AI 背景圖」");
+    expect(byTestId(host, "cinema-note")?.textContent).toContain("看板的主角用的是這裡的「AI 背景圖」");
     expect(byTestId(host, "kv-concept")?.textContent).toContain("主角是「AI 背景圖」");
     await openCinema(host);
     await press(button(host, "生成 1 張"));
@@ -441,6 +444,35 @@ describe("看成品 on the overview", () => {
     expect(byTestId(host, "scene-review")).toBeNull();
   });
 
+  it("a look asked for is called off, unpaid, when the look is switched while its frames are being rendered", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    const host = await open();
+    stage.frameMs = 80;
+    await press(byTestId(host, "poster-review-ask"));
+    await until(() => byTestId(host, "poster-review")?.getAttribute("data-review-phase") === "rendering");
+    // (asked for by hand: what is being shown to the designer waits, too)
+    expect(propsOf(elements(byTestId(host, "poster-inks-teal")!).find((e) => e.tagName === "INPUT")!).disabled).toBe(true);
+    await looks(host, "電影感");
+    await settle(250);
+    expect(s.to("POST", REVIEW)).toEqual([]);
+    expect(byTestId(host, "scene-review")).toBeNull();
+    await looks(host, "音樂祭看板");
+    await settle(250);
+    expect(byTestId(host, "poster-review")).toBeNull();
+    expect(propsOf(byTestId(host, "poster-review-ask")!).disabled).toBeFalsy();
+  });
+
+  it("when another window changed the song since, the designer is shown what is stored, and so is the operator", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    const host = await open();
+    s.song = { ...s.song, updatedAt: "elsewhere", plan: { ...s.song.plan!, poster: poster({ inks: "moss" }) } };
+    await press(byTestId(host, "poster-review-ask"));
+    await until(() => byTestId(host, "poster-review")?.getAttribute("data-review-verdict") === "keep");
+    expect((stage.last as Project).plan!.poster?.inks).toBe("moss");
+    expect(byTestId(host, "poster-panel")?.getAttribute("data-poster")).toBe("print/moss/umbrella/0");
+    expect(s.to("POST", REVIEW)).toHaveLength(1);
+  });
+
   it("once something was picked by hand no look starts by itself", async () => {
     const s = serve({ plan: { poster: poster() } });
     s.review.auto = true;
@@ -528,6 +560,31 @@ describe("saving picks", () => {
     } finally {
       channel.close();
     }
+  });
+
+  it("another answer that arrives before the pick is stored does not put the old poster back", async () => {
+    const s = serve({ plan: { poster: poster(), sceneProgram: { ...written, engine: "offline" } } });
+    const host = await open();
+    await openCinema(host);
+    const saving = held();
+    s.slow[`PATCH ${SONG}`] = saving.wait;
+    // the switch is saved with the poster of before…
+    await settleAfter(() => (propsOf(byTestId(host, "scene-toggle")!).onClick as ((e: unknown) => void) | undefined)?.({ preventDefault: () => {} }));
+    delete s.slow[`PATCH ${SONG}`];
+    const slow = held();
+    vi.stubGlobal("fetch", ((through: typeof fetch) => async (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH" && String(init.body).includes("teal")) await slow.wait;
+      return through(url, init);
+    })(fetch));
+    await choose(byTestId(host, "poster-inks-teal"));
+    // …and answered while the pick is still on its way
+    saving.release();
+    await settle(30);
+    expect(s.song.plan!.sceneProgram!.enabled).toBe(false);
+    expect(byTestId(host, "poster-panel")?.getAttribute("data-poster")).toBe("print/teal/umbrella/0");
+    slow.release();
+    await settle(30);
+    expect(s.song.plan!.poster?.inks).toBe("teal");
   });
 
   it("a run of the song waits for the last pick", async () => {

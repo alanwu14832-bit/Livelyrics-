@@ -200,7 +200,7 @@ export function ProcessClient({
             if (event.type === "attached") {
               sawAttached = true;
               // retry / re-run should repeat what the attached run does, not what this page asked for
-              setLastRequest((r) => ({ steps: event.steps, lyricsText: r?.attachOnly ? undefined : r?.lyricsText, instruction: r?.instruction, free: r?.free, keepLook: r?.keepLook, scene: r?.scene }));
+              setLastRequest((r) => ({ steps: event.steps, lyricsText: r?.attachOnly ? undefined : r?.lyricsText, instruction: r?.instruction, free: r?.free, ...(event.sameRequest ? { keepLook: r?.keepLook, scene: r?.scene } : {}) }));
             }
             if (event.type === "step" && event.step === "lyrics" && (event.status === "done" || event.status === "skipped")) {
               // the lyrics now live on the project: never re-send the pasted text (it could overwrite later edits)
@@ -426,7 +426,7 @@ export function ProcessClient({
   const silentFile = isNearlySilent(project.analysis);
   // 設計方向 (phase 4): the comparison spans the page once directions exist; before that a compact block in the main column
   const hasDirections = !!project.directions?.directions.length;
-  const poster = showSummary ? activePoster(plan) : null;
+  const poster = activePoster(plan);
   // 「重新產生畫面」 with a 音樂祭看板 on the wall: only the picture underneath was drawn again
   const cinemaRedrawn = showDone && poster != null && lastRequest?.scene === "cinema";
   const wallNote = showDone && poster ? wallUnchanged(runState.logs) : null;
