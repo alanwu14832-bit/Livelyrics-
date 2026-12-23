@@ -22,7 +22,7 @@ import { splitVisuals } from "./visual-candidates";
 import { buildDirections, DirectionDraftSchema, normalizeDirectionDrafts, offlineDirectionSpecs } from "./directions";
 import { PLACEHOLDER_RE, type ManualTarget } from "./manual";
 import { normalizePlanWithReport } from "./normalize";
-import { withPoster } from "./poster-choice";
+import { proposesPoster, withPoster } from "./poster-choice";
 import { RESEARCH_HEADINGS } from "./prompts";
 import { analyzeStructure } from "./structure";
 import type { DesignRequest } from "./types";
@@ -611,7 +611,11 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 // the two targets
 // ---------------------------------------------------------------------------
 
-export type PlanCheck = { ok: true; plan: DesignPlan; notes: string[] } | { ok: false; issues: ReplyIssue[] };
+/** `poster`: the reply's own words about it, read again once the song's program is on the plan ("own" is that one's model). */
+export type PlanCheck = { ok: true; plan: DesignPlan; poster: unknown; notes: string[] } | { ok: false; issues: ReplyIssue[] };
+
+/** What a reply does with the song's poster: brings one, or says nothing about it (then the song's stays, and an old song has none). */
+export const replyPoster = (poster: unknown, previous: DesignPlan | null | undefined) => (proposesPoster(poster) ? { proposed: poster } : { keep: !!previous });
 
 /** A parsed plan reply: refused when it cannot become this song's plan, else normalized with notes. */
 export function checkPlan(value: unknown, req: DesignRequest): PlanCheck {
@@ -645,7 +649,7 @@ export function checkPlan(value: unknown, req: DesignRequest): PlanCheck {
 
   const source = checked.success ? { ...checked.data, ...(rawType != null ? { typeSystem: typeChecked?.success ? typeChecked.data : rawType } : {}) } : { ...raw, poster: undefined };
   const { plan: normalized, repairs } = normalizePlanWithReport(source, req);
-  const plan = withPoster(req, normalized, { proposed: rawPoster });
+  const plan = withPoster(req, normalized, replyPoster(rawPoster, req.previous));
   const notes = [
     ...warnings.slice(0, 12).map((w) => `${w.message}（已自動修正）`),
     ...(warnings.length > 12 ? [`另外 ${warnings.length - 12} 處不符合規格的欄位也已自動修正`] : []),
@@ -654,7 +658,7 @@ export function checkPlan(value: unknown, req: DesignRequest): PlanCheck {
     ...repairs,
     ...left.map((p) => `${p} 還是範本的文字，請之後在控制台修改`),
   ];
-  return { ok: true, plan, notes };
+  return { ok: true, plan, poster: rawPoster, notes };
 }
 
 export type DirectionsCheck = { ok: true; directions: DesignDirection[]; notes: string[] } | { ok: false; issues: ReplyIssue[] };
@@ -797,6 +801,8 @@ export type ManualOutcome =
       ok: true;
       target: ManualTarget;
       plan?: DesignPlan;
+      /** what the reply says about the plan's 音樂祭看板 (replyPoster) */
+      poster?: unknown;
       directions?: DesignDirection[];
       notes: string[];
       /** what LED 安全模式 changes on stage (the pre-show report) */
@@ -852,7 +858,7 @@ export function readManualReply(
   if (target === "plan") {
     const c = checkPlan(parsed.value, req);
     if (!c.ok) return { ok: false, error: "設計方案不能使用", issues: c.issues, fixPrompt: fixPrompt(target, c.issues), brief };
-    return { ok: true, target, plan: c.plan, notes: [...fixNotes, ...c.notes], safety: safetyLines(c.plan, opts.safety, bpm), brief, visualCandidates };
+    return { ok: true, target, plan: c.plan, poster: c.poster, notes: [...fixNotes, ...c.notes], safety: safetyLines(c.plan, opts.safety, bpm), brief, visualCandidates };
   }
   const c = checkDirections(parsed.value, req, opts.now);
   if (!c.ok) return { ok: false, error: "設計方向不能使用", issues: c.issues, fixPrompt: fixPrompt(target, c.issues), brief };

@@ -46,6 +46,7 @@ import { isCloudStorage } from "./store";
 import { isRawNetworkError, networkErrorText } from "./net-error";
 import { asksNewDirection, keepsWorld } from "./designer/keep-world";
 import { posterChanges } from "./designer/poster-choice";
+import { CINEMA_ONLY } from "./designer/poster-words";
 import { setReviewDue } from "./visual-review-state";
 
 export type PipelineStep = "lyrics" | "research" | "design" | "scene";
@@ -663,11 +664,14 @@ async function runStep(run: RunInternal, step: PipelineStep, project: Project, s
       const live = designerCallbacks(run, "design", signal);
       // designSong's success log names Claude's model; every other path is the offline designer
       let claudeModel: string | null = null;
+      // round 43: words that moved nothing on the wall are said to have done so, also where only the result is read
+      let wall = "";
       const cb: DesignerCallbacks = {
         ...live,
         onLog: (message) => {
           const hit = typeof message === "string" ? /^設計完成（([^）]+)）/.exec(message) : null;
           if (hit) claudeModel = hit[1];
+          if (message === CINEMA_ONLY) wall = `。${message}`;
           live.onLog?.(message);
         },
       };
@@ -696,7 +700,7 @@ async function runStep(run: RunInternal, step: PipelineStep, project: Project, s
           if (madeBy && poster?.on && !keeps && (moved || !edit)) setReviewDue(p, Date.now());
           else if (!madeBy || moved || !poster?.on) setReviewDue(p, null);
         },
-        message: `主視覺「${checked.data.keyVisual.title}」，${checked.data.sections.length} 個段落、${checked.data.cues.length} 個操作提示`,
+        message: `主視覺「${checked.data.keyVisual.title}」，${checked.data.sections.length} 個段落、${checked.data.cues.length} 個操作提示${wall}`,
       };
     }
     case "scene":

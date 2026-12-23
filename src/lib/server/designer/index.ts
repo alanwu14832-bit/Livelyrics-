@@ -32,8 +32,8 @@ import { describeError, modelRefused } from "./messages";
 import { backupModelName, withRetries, type RetryOptions } from "./retry";
 import { hasApiKey, storedApiKey } from "@/lib/server/api-key";
 import { normalizePlan } from "./normalize";
-import { asksForNothing, asksForThing, isGrave, posterFromDraft, posterInput, printsPicture, withPoster, type PosterInput } from "./poster-choice";
-import { CINEMA_ONLY, namesPoster, posterByWords, posterDifference, posterForArc, withoutNames } from "./poster-words";
+import { isGrave, posterFromDraft, posterInput, printsPicture, withPoster, type PosterInput } from "./poster-choice";
+import { asksForNothing, CINEMA_ONLY, leavesPoster, namesPoster, posterByWords, posterDifference, posterForArc, refusesPrinted, thingAsked, withoutNames } from "./poster-words";
 import { buildPosterReviewPrompt, buildPosterScenePrompt, ownModelProgram, POSTER_REVIEW_SYSTEM, POSTER_SCENE_SYSTEM, PosterReviewDraftSchema, PosterSceneDraftSchema, type PosterReviewDraft } from "./poster-scene";
 import { INK_SETS } from "@/lib/poster/inks";
 import { normalizePoster, POSTER_STYLE_INFO, type Poster } from "@/lib/poster/spec";
@@ -41,7 +41,6 @@ import { activePoster } from "@/lib/poster/view";
 import { normalizeSceneProgram } from "@/lib/stage/program/model";
 import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import { pieceWish } from "./piece-choice";
-import { sculptureWish } from "./sculpture-choice";
 import { isNearlySilent, SILENT_TITLE } from "@/lib/silence";
 import { offlineDesign } from "./offline";
 import { freeResearch, type FreeResearchOptions } from "./free-research";
@@ -268,8 +267,7 @@ function offlinePlan(req: DesignRequest, cb: SafeCallbacks, claudeFailed: boolea
     if (instruction) {
       const poster = normalizePoster(previous.poster);
       const turn = posterTurn(req, "edit");
-      // (the poster's names are no words about the design: 「網點海報」 is not its 海報 typeface)
-      const { plan, changes } = applyInstruction(previous, turn === "new" || turn === "edit" ? withoutNames(instruction) : instruction, req);
+      const { plan, changes } = applyInstruction(previous, wordsForDesign(instruction, req, poster), req);
       const asked = turn === "new" ? ["換成音樂祭看板"] : turn === "edit" && poster ? posterDifference(poster, askedPoster(poster, wordsOf(req), posterInput(req, previous))) : [];
       if (changes.length || asked.length) {
         cb.onLog(`離線設計師依指示調整目前的方案：${[...changes, ...asked].join("；")}`);
@@ -287,8 +285,8 @@ function offlinePlan(req: DesignRequest, cb: SafeCallbacks, claudeFailed: boolea
 
   let plan = offlineDesign(req);
   if (instruction) {
-    const applied = applyInstruction(plan, withoutNames(instruction), req);
     const poster = normalizePoster(plan.poster);
+    const applied = applyInstruction(plan, wordsForDesign(instruction, req, poster), req);
     const asked = poster ? posterDifference(poster, askedPoster(poster, wordsOf(req), posterInput(req, plan))) : [];
     if (applied.changes.length || asked.length) {
       plan = applied.plan;
@@ -328,6 +326,12 @@ export async function designSong(
 /** The poster as the words ask for it, offline. One that is switched off is not on the wall: only words that name it are about it. */
 const askedPoster = (poster: Poster, words: string, song: PosterInput): Poster => (poster.on || namesPoster(words) ? posterByWords(poster, words, song) : poster);
 
+/**
+ * What an instruction says about the design under it. While a poster is on the wall, or asked for, the names on its
+ * panel are no words about the design (「網點海報」 is not its 海報 typeface); without one they are read as ever.
+ */
+const wordsForDesign = (instruction: string, req: DesignRequest, poster: Poster | null): string => (poster?.on || namesPoster(wordsOf(req)) ? withoutNames(instruction) : instruction);
+
 /** All that a poster takes from an edited design: the sections that show their words, and those that show nothing at all. */
 function sheetsOf(req: DesignRequest, plan: DesignPlan): string {
   const sung = (s: DesignPlan["sections"][number]) => (req.lyrics?.lines ?? []).some((l) => l?.text?.trim() && (l.start == null || (l.start >= s.start - 0.05 && l.start < s.end)));
@@ -350,7 +354,7 @@ function posterTurn(req: DesignRequest, by: MadeBy): "none" | "keep" | "edit" | 
   const words = wordsOf(req);
   if (!req.previous || (by !== "edit" && asksNewDirection(words))) return "new";
   if (!normalizePoster(req.previous.poster)) return !req.keepLook && namesPoster(words) ? "new" : "none";
-  if (req.keepWorld || req.keepLook) return "keep";
+  if (req.keepWorld || req.keepLook || leavesPoster(words)) return "keep";
   if (words) return "edit";
   return by === "claude" && !req.arc ? "new" : "keep";
 }
@@ -360,7 +364,6 @@ function posterFor(req: DesignRequest, plan: DesignPlan, cbs: SafeCallbacks, by:
   const turn = posterTurn(req, by);
   if (turn === "none") return { ...plan, poster: undefined };
   const words = wordsOf(req);
-  const things = asksForThing(words);
   // (a poster may wait for a model of its own when the scene step comes next to build it)
   const awaiting = by === "claude" && !!req.sceneStep;
   let out: DesignPlan;
@@ -372,9 +375,10 @@ function posterFor(req: DesignRequest, plan: DesignPlan, cbs: SafeCallbacks, by:
     out = withPoster(req, plan, { keep: true, ...(req.arc ? { asked: (p, song) => posterForArc(p, req.arc!.energy, song) } : {}) });
   } else if (by === "claude") {
     // 主角 is the operator's: Claude changes it when the words ask for a thing, and takes it away when they say so
-    const named = sculptureWish(words).id;
-    const subject = asksForNothing(words) ? "none" : things ? (opts.proposed as { subject?: unknown } | null | undefined)?.subject : undefined;
-    out = withPoster(req, plan, { keep: true, proposed: { ...(opts.proposed && typeof opts.proposed === "object" ? opts.proposed : {}), subject }, awaiting: awaiting && things, asked: (p) => (things && named ? { ...p, subject: named } : p) });
+    const before = normalizePoster(req.previous!.poster)!;
+    const thing = thingAsked(words);
+    const subject = asksForNothing(words) || refusesPrinted(words, before, req.previous!) ? "none" : thing ? (opts.proposed as { subject?: unknown } | null | undefined)?.subject : undefined;
+    out = withPoster(req, plan, { keep: true, proposed: { ...(opts.proposed && typeof opts.proposed === "object" ? opts.proposed : {}), subject }, awaiting: awaiting && !!thing, asked: (p) => (thing?.id ? { ...p, subject: thing.id } : p) });
   } else {
     out = withPoster(req, plan, { keep: true, asked: (p, song) => askedPoster(p, words, song) });
   }
@@ -714,7 +718,7 @@ async function designPosterScene(req: DesignRequest, plan: DesignPlan, poster: P
     const next = withPoster({ ...req, previous: plan }, { ...plan, sceneProgram: program }, { keep: true }).poster as Poster;
     if (opts.redraw) next.vary = (next.vary + 1) % 1000;
     // the thing that was asked for, drawn by the composer: print that one
-    if (program !== current && storedSculpture(program.sculpture) && asksForThing(instruction)) next.subject = "own";
+    if (program !== current && storedSculpture(program.sculpture) && thingAsked(instruction)) next.subject = "own";
     const kept = program === current && program.engine !== "offline" ? `沿用目前的主角「${storedSculpture(program.sculpture)?.name ?? program.title}」，` : "";
     cbs.onLog(`${why}${kept}${opts.redraw ? "看板換了一個排法。" : "看板用目前的樣子。"}`);
     return { program, engine: program === current && program.engine === "claude" ? "claude" : "offline", poster: next };
@@ -734,7 +738,7 @@ async function designPosterScene(req: DesignRequest, plan: DesignPlan, poster: P
   if (!d.configured) return without(`${d.optedOut ? "這次不呼叫 Claude API" : "未設定 Claude"}，`, !!opts.redraw);
   // a note about something else (「副歌再亮一點」) is no reason to pay for a model, nor is a style that would not print it
   const edit = !!instruction && !asksNewDirection(instruction);
-  if ((edit || !printsPicture(poster)) && !asksForThing(instruction)) {
+  if ((edit || !printsPicture(poster)) && !thingAsked(instruction)) {
     const why = printsPicture(poster) ? "這個指示沒有要換主角，看板印的東西不變" : `「${POSTER_STYLE_INFO[poster.style].label}」只有字和形狀，不需要另外做畫面`;
     return { ...without(`${why}；`, false), ...(opts.redraw || !current ? {} : { skipped: why }) };
   }

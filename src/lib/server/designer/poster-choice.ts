@@ -17,7 +17,7 @@ import { analyzeFindings, type Findings } from "./findings";
 import { findImageryFamilies } from "./lyric-analysis";
 import { recentUses, type RecentLook } from "./recent";
 import { isBallad, isDarkSong, isShout, songSeed } from "./scene-program";
-import { rankSculptures, sculptureWish, STRONG } from "./sculpture-choice";
+import { rankSculptures, STRONG } from "./sculpture-choice";
 import type { DesignerInput } from "./types";
 
 type PosterPlan = Pick<DesignPlan, "keyVisual" | "sceneProgram">;
@@ -91,24 +91,6 @@ const PICTURE: ReadonlySet<PosterStyle> = new Set<PosterStyle>(["print", "labels
 /** Does this poster print a picture (so a model of the song's own is worth making)? Concrete does when the lyric names a thing. */
 export function printsPicture(poster: Pick<Poster, "style" | "subject">): boolean {
   return PICTURE.has(poster.style) || (poster.style === "concrete" && poster.subject !== "none");
-}
-
-/** Words that hold a model's name, or 「一個…」, and ask for no thing: an instrument that plays, a likeness, a manner. */
-const NOT_A_THING = /(?:電?吉他|鋼琴|琴鍵|唱盤|麥克風|guitar|piano)的?\s?(?:獨奏|前奏|間奏|尾奏|伴奏|solo|段落|那段|聲|音)|像[^，。；,.;]{1,8}(?:一樣|那樣|似的)|一?個[^，。；,.;]{0,8}(?:版本|感覺|風格|樣子|方向|氣氛|效果|排法)/giu;
-
-/** 「不要立體主角」「把主角拿掉」: nothing is to be printed. (「別讓主角擋到字」 is about where it stands.) */
-export function asksForNothing(instruction: string | null | undefined): boolean {
-  const t = instruction ?? "";
-  if (/(?:主角|模型)[^，。；,.;]{0,2}(?:拿掉|移除|去掉|不(?:要|用|放)(?=了|$|[，。；,.;]))/u.test(t)) return true;
-  return sculptureWish(t).kind === "none" && !/(?:讓|使)[^，。；,.;]{0,3}(?:主角|模型)/u.test(t);
-}
-
-/** The operator asks for something to be printed: a model by name or in general, or 「做一座燈塔」. */
-export function asksForThing(instruction: string | null | undefined): boolean {
-  if (asksForNothing(instruction)) return false;
-  const t = (instruction ?? "").replace(NOT_A_THING, "　");
-  const kind = sculptureWish(t).kind;
-  return kind === "any" || kind === "named" || /(?:做|建|畫|印|放|加|擺|換成|改成|變成|想要|來)一?[個隻把顆朵盞艘扇封棵座台支輛件條張尊匹頭]/u.test(t);
 }
 
 const NIGHT_IMAGES = new Set(["night", "neon", "road", "city", "train", "signal"]);

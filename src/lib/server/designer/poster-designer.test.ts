@@ -9,7 +9,8 @@ import { DesignPlanSchema } from "@/lib/schema";
 import { selfCheckConfig } from "@/lib/stage/program/self-check-config";
 import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import { validateProgram } from "@/lib/stage/program/validate";
-import type { DesignPlan } from "@/lib/types";
+import { posterProject, posterViewOf } from "@/lib/poster/view";
+import type { DesignPlan, Project } from "@/lib/types";
 import { planHash } from "@/lib/plan-hash";
 import { frameThumb } from "../thumb";
 import { designParams } from "./claude";
@@ -19,10 +20,11 @@ import { checkPlan } from "./manual-reply";
 import { buildManualPrompt } from "./manual";
 import { jsonOutputFormat } from "./output-schema";
 import { choosePoster, posterInput } from "./poster-choice";
+import { CINEMA_ONLY } from "./poster-words";
 import { buildPosterScenePrompt, modelFormat, POSTER_REVIEW_SYSTEM, POSTER_SCENE_SYSTEM, PosterReviewDraftSchema, PosterSceneDraftSchema } from "./poster-scene";
 import { SCENE_SYSTEM } from "./scene-program";
 import type { SceneReviewFrame } from "./scene-review";
-import { auditInput, auditSong } from "./testing/audit-songs";
+import { AUDIT_SONGS, auditInput, auditSong } from "./testing/audit-songs";
 import { fakeTransport, message, text } from "./testing/fake-claude";
 import { demoInput } from "./testing/fixtures";
 import type { DesignRequest } from "./types";
@@ -137,12 +139,81 @@ describe("a plan and its poster", () => {
     for (const subject of ["none", "still", "umbrella", "own"] as const) {
       const previous = { ...bare, sceneProgram: withModel, poster: poster({ subject }) };
       const edit = (instruction: string, proposal: unknown = { ...collage, subject: "door" }) => claude({ previous, instruction, sceneStep: true }, proposal);
-      for (const words of ["副歌再亮一點", "字大一點", "吉他獨奏再炸一點", "鋼琴前奏安靜一點"]) expect((await edit(words)).poster, `${subject} ${words}`).toMatchObject({ style: "collage", subject });
+      for (const words of ["副歌再亮一點", "字大一點", "吉他獨奏再炸一點", "鋼琴前奏安靜一點", "換成秀場招牌", "讓月亮更亮"]) expect((await edit(words)).poster, `${subject} ${words}`).toMatchObject({ style: "collage", subject });
       expect((await edit("主角換成一扇門")).poster!.subject, subject).toBe("door");
       expect((await edit("不要立體主角")).poster!.subject, subject).toBe("none");
+      // the very thing that is printed, turned down by its name
+      expect((await edit("不要雨傘")).poster!.subject, subject).toBe(subject === "umbrella" ? "none" : subject);
+      expect((await edit("把燈塔拿掉")).poster!.subject, subject).toBe(subject === "own" ? "none" : subject);
       // Claude wants to build it, but this run has no step that does: the library's own is printed at once
       expect((await claude({ previous, instruction: "主角換成雨傘" }, { ...collage, subject: "a dragon" })).poster!.subject, subject).toBe("umbrella");
     }
+  });
+
+  /** All that the stage draws of a poster song with this plan (of a section's own look: whether it shows words, or anything). */
+  const wall = (plan: DesignPlan) => {
+    const shown = posterProject({ ...demoInput(), plan } as unknown as Project).plan!;
+    return JSON.stringify([posterViewOf(shown), shown.sections.map((s) => [s.colorway, s.lyricColor, s.transitionIn, s.scene === "blackout", s.lyricStyle === "hidden"]), shown.typeSystem, shown.sceneProgram]);
+  };
+  const offline = async (previous: DesignPlan, over: Partial<DesignRequest>) => {
+    const logs: string[] = [];
+    const plan = await designSong(req({ previous, ...over }), { onLog: (m) => logs.push(m) }, free);
+    return { plan, logs };
+  };
+
+  it("without Claude the words reach the wall; when they were understood and it is what it was, the log says so", async () => {
+    const previous = withIt({ style: "wave", inks: "sky" });
+    for (const instruction of ["黑白", "整體藍一點", "主歌用直排歌詞", "副歌更熱血一點", "整體更安靜、留白多一點", "最後一次副歌要最炸", "換成撕紙拼貼", "用螢光綠", "更大聲", "不要立體主角", "主角換成雨傘", "減少歌詞", "換一個新方向"]) {
+      const { plan, logs } = await offline(previous, { instruction });
+      expect(wall(plan), instruction).not.toBe(wall(previous));
+      expect(logs, instruction).not.toContain(CINEMA_ONLY);
+      expect(logs.join(), instruction).not.toContain("看不懂");
+    }
+    for (const instruction of ["字大一點", "歌詞放上面", "字體用明體", "看板不要動，整體藍一點"]) {
+      const { plan, logs } = await offline(previous, { instruction });
+      expect(wall(plan), instruction).toBe(wall(previous));
+      expect({ ...plan, poster: undefined }, instruction).not.toEqual({ ...previous, poster: undefined });
+      expect(logs.filter((l) => l === CINEMA_ONLY), instruction).toHaveLength(1);
+    }
+    // a first design takes the words as well
+    const first: string[] = [];
+    expect((await designSong(req({ instruction: "換成撕紙拼貼，用螢光綠" }), { onLog: (m) => first.push(m) }, free)).poster).toMatchObject({ style: "collage", inks: "acid" });
+    expect(first.join()).toContain("看板換成「撕紙拼貼」；看板的墨色換成「螢光綠」");
+    expect(first.join()).not.toContain("看不懂");
+    // what nobody understood is said to be that, and changes neither
+    const { plan, logs } = await offline(previous, { instruction: "嗯哼" });
+    expect(plan.poster).toEqual(previous.poster);
+    expect(logs.join()).toContain("看不懂這個指示");
+    expect(logs).not.toContain(CINEMA_ONLY);
+  });
+
+  it("…while a song that shows 電影感 is edited as it was before there were posters, a switched-off one left alone", async () => {
+    const off = withIt({ on: false });
+    for (const instruction of ["黑白", "整體用螢光綠色", "副歌更熱血一點", "字大一點", "主歌用直排歌詞，像波浪", "用螢光綠", "不要立體主角"]) {
+      const a = await offline(bare, { instruction });
+      const b = await offline(off, { instruction });
+      expect(b.plan.poster, instruction).toEqual(off.poster);
+      expect({ ...b.plan, poster: undefined }, instruction).toEqual({ ...a.plan, poster: undefined });
+      expect(a.logs.join(), instruction).not.toContain("看板");
+      expect(b.logs, instruction).not.toContain(CINEMA_ONLY);
+    }
+    // named, it is changed, and stays off
+    expect((await offline(off, { instruction: "看板換成撕紙拼貼" })).plan.poster).toEqual({ ...off.poster, style: "collage" });
+  });
+
+  it("an arc moves the inks by its heat: a breather and a finale never look the same, the rest is the operator's", async () => {
+    for (const s of AUDIT_SONGS) {
+      const r = { ...auditInput(s), research: null };
+      const previous = { ...offlineDesign(r), poster: { ...offlineDesign(r).poster!, subject: "umbrella", vary: 77 } };
+      const at = async (energy: number) => (await designSong({ ...r, previous, arc: { ...arc, energy } }, {}, free)).poster!;
+      const [low, high] = [await at(0.2), await at(1)];
+      expect(low.inks, s.key).not.toBe(high.inks);
+      for (const p of [low, high]) expect({ ...p, inks: "" }, s.key).toEqual({ ...previous.poster, inks: "" });
+      // run once more it stays where it is
+      expect(await at(0.2), s.key).toEqual(low);
+    }
+    const { logs } = await offline(withIt(), { arc: { ...arc, energy: 0.2 } });
+    expect(logs.join()).toMatch(/依整場弧線，看板的墨色換成「.+」；風格、主角與排法不變。/);
   });
 
   it("LIVELYRICS_POSTER=off: new designs keep a poster that is not shown", async () => {
@@ -326,7 +397,7 @@ describe("the scene step of a poster song", () => {
     for (const style of ["print", "labels", "collage", "matrix", "showtime", "concrete", "billboard"] as const)
       for (const subject of ["umbrella", "none", "still", "own"] as const) {
         const plan = { ...withIt({ style, subject }), sceneProgram: withModel };
-        for (const instruction of ["副歌再亮一點", "更安靜、留白更多", "吉他獨奏再炸一點"]) {
+        for (const instruction of ["副歌再亮一點", "更安靜、留白更多", "吉他獨奏再炸一點", "換成秀場招牌", "換成一張撕紙拼貼", "不要雨傘"]) {
           const t = fakeTransport([]);
           const r = await designSceneProgram(req({ instruction }), plan, {}, deps(t));
           expect(t.calls, `${style} ${subject} ${instruction}`).toHaveLength(0);
@@ -340,7 +411,7 @@ describe("the scene step of a poster song", () => {
         expect(t.calls).toHaveLength(0);
         expect(r.poster!.subject).toBe(subject);
       }
-    // words that ask for a thing are, and so is another direction
+    // words that ask for a thing are paid for, and so is another direction
     for (const [instruction, style] of [["換成一座燈塔", "print"], ["換一個新方向", "print"], ["做一座燈塔", "billboard"]] as const) {
       const t = fakeTransport([answer({ sculpture: JSON.stringify(lighthouse), concept: "", poster: null })]);
       expect((await designSceneProgram(req({ instruction }), withIt({ style, subject: "none" }), {}, deps(t))).poster!.subject, instruction).toBe("own");

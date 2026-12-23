@@ -10,7 +10,9 @@ import { mergedMoodboard } from "@/lib/moodboard";
 import * as designer from "@/lib/server/designer";
 import type { DesignerCallbacks, DesignerDeps, DesignRequest, VisionImage } from "@/lib/server/designer";
 import { withPoster } from "@/lib/server/designer/poster-choice";
+import { CINEMA_ONLY } from "@/lib/server/designer/poster-words";
 import { isVisionMediaType, MAX_VISION_IMAGE_BYTES, MAX_VISION_TOTAL_BYTES } from "@/lib/server/designer/moodboard";
+import { normalizePoster } from "@/lib/poster/spec";
 import { DesignPlanSchema } from "@/lib/schema";
 import type { DesignDirection, DirectionEngine, DirectionSet, MoodImage, Project } from "@/lib/types";
 import { bandAssetFileOf, getBand } from "./band-storage";
@@ -121,10 +123,12 @@ export async function reviseForProject(id: string, directionId: string, note: st
   const text = note.trim();
   if (!text) throw new HttpError(400, "請寫下要怎麼修改這個方向");
   const logs: string[] = [];
-  const cb: DesignerCallbacks = { signal: opts.signal, onLog: (m) => logs.push(m) };
+  // (what is on the wall is the song's plan, which a revised direction leaves alone)
+  const cb: DesignerCallbacks = { signal: opts.signal, onLog: (m) => logs.push(m === CINEMA_ONLY ? "這個意見只改了這個方向的電影感；它的看板沒有變。" : m) };
   const req = await designRequestFor(project, { vision: opts.deps?.configured ?? designer.isClaudeConfigured(), signal: opts.signal, onLog: (m) => logs.push(m) });
   req.previous = direction.plan;
-  req.instruction = `這是設計方向 ${direction.letter}「${direction.name}」（${direction.pitch}）。依樂團的意見修改：${text.slice(0, 600)}`;
+  req.words = text.slice(0, 600);
+  req.instruction = `這是設計方向 ${direction.letter}「${direction.name}」（${direction.pitch}）。依樂團的意見修改：${req.words}`;
   const plan = await designer.designSong(req, cb, opts.deps);
   const checked = DesignPlanSchema.safeParse(plan);
   if (!checked.success) throw new Error("修改後的方案格式不正確");
@@ -143,16 +147,22 @@ export async function reviseForProject(id: string, directionId: string, note: st
   return { project: saved, engine, logs };
 }
 
-/** 採用這個方向: the direction's plan, re-aligned to the current song (lyrics may have changed), becomes the plan. */
+/**
+ * 採用這個方向: the direction's plan, re-aligned to the current song (lyrics may have changed), becomes the plan, and
+ * the wall what its card showed. Its poster comes with it, shown when the song shows posters; one from before there
+ * were any (round 43) shows the design itself, and the song's own poster waits switched off.
+ */
 export async function selectForProject(id: string, directionId: string): Promise<Project> {
   const project = await requireProject(id);
   const direction = findDirection(project, directionId);
   if (!direction) throw new HttpError(404, "找不到這個設計方向");
   const req = await designRequestFor(project, { vision: false });
-  // its poster comes with it (one from before there were posters gets its own); a song whose poster is switched off stays so
-  const plan = withPoster(req, designer.normalizePlan(direction.plan, req), { proposed: direction.plan.poster });
+  const aligned = designer.normalizePlan(direction.plan, req);
+  const own = normalizePoster(direction.plan.poster);
   const now = new Date().toISOString();
   return updateProject(id, (p) => {
+    const plan = withPoster({ ...req, previous: own ? direction.plan : p.plan }, aligned, { keep: true });
+    if (plan.poster) plan.poster = { ...plan.poster, on: !!own && (normalizePoster(p.plan?.poster) ?? own).on };
     try {
       applySelection(p, directionId, plan, now);
     } catch (err) {

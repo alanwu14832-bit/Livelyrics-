@@ -7,7 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { POST as directionsRoute } from "@/app/api/projects/[id]/directions/route";
 import { POST as manualRoute } from "@/app/api/projects/[id]/manual/route";
 import type { ManualApplyResult, ManualPromptResult } from "@/lib/api-client";
-import type { Project, Research } from "@/lib/types";
+import type { Poster } from "@/lib/poster/spec";
+import type { DesignPlan, Project, Research } from "@/lib/types";
 import { offlineDesign } from "./designer/offline";
 import { demoAnalysis, demoInput, demoLyrics } from "./designer/testing/fixtures";
 import { publicInfoWith } from "./designer/testing/public-sources";
@@ -162,6 +163,48 @@ describe("POST /api/projects/[id]/manual", () => {
     const pick = saved.directions!.directions[1];
     expect((await directions(p.id, { action: "select", directionId: pick.id })).status).toBe(200);
     expect((await getProject(p.id))!.planSource).toMatchObject({ engine: "manual-claude" });
+  });
+
+  it("the reply's poster is read with the song's own model known; a reply without one leaves the wall as it is", async () => {
+    const tower = { name: "燈塔", materials: { wall: { color: "ink", kind: "matte", tone: 0.9 } }, parts: [{ shape: "cylinder", mat: "wall", r: 0.5, h: 2.2 }] };
+    const worn: Poster = { on: true, style: "print", inks: "ember", subject: "tram", glyph: "歌", vary: 3 };
+    const own = (plan: DesignPlan): DesignPlan => ({ ...plan, sceneProgram: { ...plan.sceneProgram!, engine: "claude", model: "m1", source: "vec3 scene(vec2 fc) { return uBg * 0.6; }", sculpture: { data: tower } } });
+    const song = async (change: (plan: DesignPlan) => DesignPlan) =>
+      updateProject((await demoProject()).id, (d) => {
+        d.plan = change(d.plan!);
+      });
+    const apply = async (id: string, poster?: unknown) => {
+      const { poster: _own, ...reply } = JSON.parse(claudePlan("港口")) as DesignPlan;
+      const res = await post(id, { action: "apply", target: "plan", reply: `\`\`\`json\n${JSON.stringify(poster === undefined ? reply : { ...reply, poster })}\n\`\`\`` });
+      expect(res.status).toBe(200);
+      return (await getProject(id))!.plan!;
+    };
+    const { poster: _none, ...bare } = (await demoProject()).plan!;
+
+    // "own" is the template's default: the model stays on the plan, and it is what the poster prints
+    const asked = await apply((await song((p) => own({ ...p, poster: worn }))).id, { style: "labels", inks: "taxi", subject: "own", glyph: "", reason: "" });
+    expect(asked.sceneProgram!.sculpture).toEqual({ data: tower });
+    expect(asked.poster).toMatchObject({ on: true, style: "labels", inks: "taxi", subject: "own" });
+    // …while a song without a model of its own prints another thing, never an empty place
+    const without = await apply((await song((p) => ({ ...p, sceneProgram: { ...own(p).sceneProgram!, sculpture: undefined }, poster: worn }))).id, { style: "labels", inks: "taxi", subject: "own", glyph: "", reason: "" });
+    expect(without.poster).toMatchObject({ style: "labels", inks: "taxi" });
+    expect(without.poster!.subject).not.toBe("own");
+
+    // nothing said about a poster (or nothing that is one): the song's, picks and switch included
+    for (const on of [true, false])
+      for (const said of [undefined, null, {}, { style: "disco" }]) {
+        const kept = await apply((await song((p) => own({ ...p, poster: { ...worn, on, subject: "own" } }))).id, said);
+        expect(kept.poster, `${on} ${JSON.stringify(said)}`).toEqual({ ...worn, on, subject: "own" });
+      }
+    // an old song stays without one, until a reply brings one
+    const old = await song(() => bare as DesignPlan);
+    expect((await apply(old.id)).poster ?? null).toBeNull();
+    expect((await apply(old.id, { style: "wave", inks: "sky", subject: "none", glyph: "", reason: "" })).poster).toMatchObject({ on: true, style: "wave", inks: "sky", subject: "none" });
+    // the first design of a song is a new one
+    const fresh = await updateProject((await demoProject()).id, (d) => {
+      d.plan = null;
+    });
+    expect((await apply(fresh.id)).poster).toMatchObject({ on: true });
   });
 
   it("a stale 「processing」 (no live run in local mode) does not block applying, and the song becomes ready", async () => {

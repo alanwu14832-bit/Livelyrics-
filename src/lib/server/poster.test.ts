@@ -11,12 +11,14 @@ import { PATCH } from "@/app/api/projects/[id]/route";
 import { planHash } from "@/lib/plan-hash";
 import { INK_SET_IDS } from "@/lib/poster/inks";
 import type { Poster } from "@/lib/poster/spec";
+import { activePoster } from "@/lib/poster/view";
 import { normalizeSceneProgram } from "@/lib/stage/program/model";
 import { composeSculptureProgram } from "@/lib/stage/sculpture/compose";
 import type { DesignPlan, Project, SceneProgram } from "@/lib/types";
-import { selectForProject, undoForProject } from "./directions";
+import { reviseForProject, selectForProject, undoForProject } from "./directions";
 import * as designer from "./designer";
 import { offlineDesign } from "./designer/offline";
+import { CINEMA_ONLY } from "./designer/poster-words";
 import { demoInput } from "./designer/testing/fixtures";
 import { fakeTransport, message, text } from "./designer/testing/fake-claude";
 import { runPipeline } from "./pipeline";
@@ -259,9 +261,32 @@ describe("a run that is not about the poster", () => {
     }
   });
 
+  it("words that change nothing on the wall: the log line and the step's done message say so, and only then", async () => {
+    const run = async (plan: DesignPlan, instruction: string) => {
+      const song = await makeSong(plan);
+      const log = await messages(song.id, { steps: ["design"], free: true, instruction });
+      return { log, done: log.find((l) => l.startsWith("design done"))!, poster: (await stored(song.id)).plan!.poster };
+    };
+    const size = await run({ ...bare, poster: worn }, "字大一點");
+    expect(size.poster).toEqual(worn);
+    expect(size.log).toContain(CINEMA_ONLY);
+    expect(size.done.endsWith(`個操作提示。${CINEMA_ONLY}`)).toBe(true);
+    expect(CINEMA_ONLY).toContain("牆上的看板沒有變");
+    const green = await run({ ...bare, poster: worn }, "用螢光綠");
+    expect(green.poster).toEqual({ ...worn, inks: "acid" });
+    const off = await run({ ...bare, poster: { ...worn, on: false } }, "字大一點");
+    const none = await run(bare, "字大一點");
+    expect(none.poster).toBeUndefined();
+    for (const r of [green, off, none]) {
+      expect(r.log.join()).not.toContain("牆上的看板");
+      expect(r.done).not.toContain("看板");
+    }
+    expect(none.log.join()).not.toContain("看板");
+  });
+
   it("「重新研究並設計」 keeps the poster with the world: no model is bought for it, and no other one is announced", async () => {
     const hand: Poster = { ...worn, subject: "umbrella" };
-    for (const keepLook of [false]) {
+    for (const keepLook of [false, true]) {
       const song = await makeSong({ ...bare, poster: hand });
       const t = claude(JSON.parse(JSON.stringify({ ...bare, sceneProgram: undefined, poster: { style: "wave", inks: "sky", subject: "own", glyph: "", reason: "" } })), lighthouse);
       const log = await messages(song.id, keepLook ? { steps: ["design", "scene"], keepLook } : { steps: ["research", "design", "scene"] });
@@ -279,18 +304,81 @@ describe("a run that is not about the poster", () => {
 });
 
 describe("an adopted direction", () => {
-  it("brings its poster; one from before there were posters gets its own; the song's switch decides whether it shows", async () => {
-    const song = await makeSong({ ...bare, poster: { ...worn, on: false } });
+  /** A song with three directions; the second is from before there were posters, unless `all`. */
+  const proposed = async (plan: DesignPlan, all = false) => {
+    const song = await makeSong(plan);
     const set = await designer.proposeDirections({ ...input, research: null }, {}, { configured: false });
+    const directions = set.directions.map((d, i) => (i === 1 && !all ? { ...d, plan: { ...d.plan, poster: undefined } } : d));
     await updateProject(song.id, (p) => {
-      p.directions = { ...set, directions: set.directions.map((d, i) => (i === 1 ? { ...d, plan: { ...d.plan, poster: undefined } } : d)) };
+      p.directions = { ...set, directions };
     });
-    const [a, b] = set.directions;
-    expect((await selectForProject(song.id, a.id)).plan!.poster).toEqual({ ...a.plan.poster, on: false });
-    await updateProject(song.id, (p) => {
-      p.plan = { ...p.plan!, poster: { ...p.plan!.poster!, on: true } };
-    });
-    expect((await selectForProject(song.id, b.id)).plan!.poster).toMatchObject({ on: true });
+    return { song, directions };
+  };
+  const walls = async (id: string) => activePoster((await stored(id)).plan);
+
+  it("brings its poster, every pick as its card showed it; the song's switch decides whether it shows", async () => {
+    for (const on of [true, false]) {
+      const { song, directions } = await proposed({ ...bare, poster: { ...worn, on } }, true);
+      for (const d of directions) {
+        const plan = (await selectForProject(song.id, d.id)).plan!;
+        expect(plan.poster, `${d.letter} ${on}`).toEqual({ ...d.plan.poster, on });
+        expect(plan.keyVisual.title).toBe(d.plan.keyVisual.title);
+      }
+    }
+    // a song from before there were posters gets the one its band has just seen on the card
+    const { song, directions } = await proposed(bare, true);
+    expect((await selectForProject(song.id, directions[2].id)).plan!.poster).toEqual(directions[2].plan.poster);
+    expect(await walls(song.id)).not.toBeNull();
+  });
+
+  it("one from before there were posters looks as its card did: the design itself; the song's own poster waits, switched off", async () => {
+    // neither has one: none
+    const old = await proposed(bare);
+    const adopted = (await selectForProject(old.song.id, old.directions[1].id)).plan!;
+    expect(adopted.poster ?? null).toBeNull();
+    expect(adopted.keyVisual.title).toBe(old.directions[1].plan.keyVisual.title);
+    // the song has one: every pick is there for the switch in 畫面風格, and the wall shows what was signed
+    for (const on of [true, false]) {
+      const { song, directions } = await proposed({ ...bare, poster: { ...worn, on } });
+      const plan = (await selectForProject(song.id, directions[1].id)).plan!;
+      expect(plan.poster, String(on)).toEqual({ ...worn, on: false });
+      expect(await walls(song.id), String(on)).toBeNull();
+      expect((await undoForProject(song.id)).plan!.poster, String(on)).toEqual({ ...worn, on });
+    }
+    // 「這首歌自己的模型」 is not the direction's: what the poster printed goes on by its name
+    const door = composeSculptureProgram({ model: "door", sections: base.sections, seed: 7 })!;
+    const { song, directions } = await proposed({ ...bare, sceneProgram: door, poster: { ...worn, subject: "own" } });
+    expect((await selectForProject(song.id, directions[1].id)).plan!.poster).toEqual({ ...worn, subject: "door", on: false });
+  });
+
+  it("the poster is the one of that moment: a pick made while the direction is being read is not lost", async () => {
+    const { song, directions } = await proposed({ ...bare, poster: worn });
+    await Promise.all([selectForProject(song.id, directions[1].id), patchSong(song.id, { poster: { ...worn, inks: "moss" } })]);
+    expect((await stored(song.id)).plan!.poster).toMatchObject({ style: "print", inks: "moss" });
+  });
+
+  it("a note revises the direction's poster by the note's words, not by its name or pitch; the song's plan stays", async () => {
+    const { song, directions } = await proposed({ ...bare, poster: worn }, true);
+    const d = directions[0];
+    const shown: Poster = { on: true, style: "print", inks: "moss", subject: "tram", glyph: "歌", vary: 1 };
+    const again = (over: Partial<typeof d>) =>
+      updateProject(song.id, (p) => {
+        p.directions = { ...p.directions!, directions: p.directions!.directions.map((x) => (x.id === d.id ? { ...x, ...over, plan: { ...x.plan, poster: shown } } : x)) };
+      });
+    const revise = async (note: string) => {
+      const r = await reviseForProject(song.id, d.id, note, { deps: { configured: false } });
+      return { poster: r.project.directions!.directions.find((x) => x.id === d.id)!.plan.poster!, logs: r.logs.join("\n"), plan: r.project.plan! };
+    };
+    // the name and the pitch hold the names of a style, of inks and of a thing
+    await again({ name: "黑白撕紙拼貼", pitch: "不要主角，一座燈塔，螢光綠的夜" });
+    const size = await revise("字大一點");
+    expect(size.poster).toEqual(shown);
+    expect(size.logs).toContain("這個意見只改了這個方向的電影感；它的看板沒有變。");
+    expect(size.logs).not.toContain("牆上");
+    const green = await revise("用螢光綠");
+    expect(green.poster).toEqual({ ...shown, inks: "acid" });
+    expect(green.plan.poster).toEqual(worn);
+    expect(green.logs).not.toContain("沒有變");
   });
 });
 
