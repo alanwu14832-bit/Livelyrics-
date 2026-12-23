@@ -201,6 +201,8 @@ export function splitRows(lt: LineText, items: readonly Item[], n: number, even 
   items.forEach((it, i) => pre.push(pre[i] + it.w + gapAfter(it, items[i + 1])));
   const width = (a: number, b: number) => pre[b] - pre[a] - gapAfter(items[b - 1], items[b]);
   const uneven = (a: number, b: number) => even * Math.log(width(a, b) / target) ** 2;
+  // (one character left over for the last row reads as a mistake, not as an accent)
+  const orphan = (a: number, b: number) => (b === m && b - a === 1 && m > 2 && items[a].font === "cjk" ? 1.1 : 0);
   const best: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(Infinity));
   const from: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(-1));
   best[0][0] = 0;
@@ -208,7 +210,7 @@ export function splitRows(lt: LineText, items: readonly Item[], n: number, even 
     for (let e = r; e <= m; e++) {
       for (let s = r - 1; s < e; s++) {
         if (best[r - 1][s] === Infinity) continue;
-        const c = best[r - 1][s] + uneven(s, e) + (s > 0 ? breakCost(lt, items, s - 1) * 0.42 : 0);
+        const c = best[r - 1][s] + uneven(s, e) + orphan(s, e) + (s > 0 ? breakCost(lt, items, s - 1) * 0.42 : 0);
         if (c < best[r][e]) {
           best[r][e] = c;
           from[r][e] = s;

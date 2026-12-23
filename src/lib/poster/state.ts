@@ -107,13 +107,15 @@ function place(style: PosterStyle, l: Line): Place {
   const turn = l.ordinal % 3;
   // a half of the wall holds a short line; a long one needs the whole width
   const half = l.pictured && l.n <= 15;
+  // …and a few characters leave a third of a whole one empty: the picture takes it
+  const few = l.pictured && l.n < 6;
   const loud = (layout: PosterLayout, more: Partial<Place> = {}): Place => ({ layout, side: 0, tall: 1, ...more });
   // a quiet sheet hangs from the top edge, a flat colour under it
   const quiet = (layout: PosterLayout): Place => ({ layout, side: 0, tall: 0.8, field: true });
   const beside = (layout: PosterLayout, tall = 0.8): Place => ({ layout, side: l.lean, tall });
   switch (style) {
     case "print":
-      if (chorus) return turn === 0 ? loud("fill") : turn === 2 && half ? beside("fill", 0.95) : loud("hero");
+      if (chorus) return few && turn !== 1 ? beside("fill", 0.95) : turn === 0 ? loud("fill") : turn === 2 && half ? beside("fill", 0.95) : loud("hero");
       if (pre) return quiet("fill");
       return half ? beside(l.n <= 9 ? "fill" : "ragged") : quiet(turn === 2 ? "hero" : "ragged");
     case "billboard":
@@ -121,10 +123,10 @@ function place(style: PosterStyle, l: Line): Place {
       if (pre) return quiet("fill");
       return quiet(turn === 2 ? "hero" : "ragged");
     case "labels":
-      if (chorus) return turn === 2 && half ? beside("labels", 0.95) : loud("labels");
+      if (chorus) return (turn === 2 && half) || (few && turn === 0) ? beside("labels", 0.95) : loud("labels");
       return half ? beside("labels") : quiet("labels");
     case "collage":
-      if (chorus) return turn === 1 && half ? beside("fill", 0.95) : turn === 0 ? loud("fill") : loud("hero");
+      if (chorus) return (turn === 1 && half) || (few && turn === 0) ? beside("fill", 0.95) : turn === 0 ? loud("fill") : loud("hero");
       return half ? beside("fill") : quiet(pre ? "fill" : "ragged");
     case "matrix":
       return chorus ? loud("lamps", { block: l.ordinal % 2 === 1 }) : { layout: "lamps", side: 0, tall: 0.8 };

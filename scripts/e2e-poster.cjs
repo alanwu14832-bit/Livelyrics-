@@ -9,10 +9,11 @@
 //
 // Checks: a new song gets a poster and the stage prints it flat (one ground, sharp letters), another ground
 // for the chorus, WebGL1 included, in every style; the panel's picks (style, inks, what is printed, one
-// character, arrangement) are saved alone and shown; 電影感 brings the design back untouched; a song from
-// before the posters gets one with a press and keeps its design; the export draws the same frame twice;
-// Claude looks at the printed sheets once, may change the picks once, and is not asked again whatever the
-// operator picks next; the page fits a 390 px screen.
+// character, arrangement) are saved alone and shown, and a window that saves the plan leaves them; 電影感
+// brings the design back untouched; a song from before the posters gets one with a press and keeps its
+// design; the export draws the same frame twice; when a run let Claude make what is printed, Claude looks at
+// the printed sheets once, may change the picks once, and is not asked again whatever the operator picks
+// next (nor for a poster picked by hand); the page fits a 390 px screen.
 const { chromium } = (() => {
   for (const id of ["playwright", "/opt/node22/lib/node_modules/playwright"]) {
     try {
@@ -239,7 +240,7 @@ const closeSheet = (page) => page.keyboard.press("Escape");
       check("a style is saved, the rest of the poster stays", p.style === "collage" && p.inks === "ember" && p.subject === "umbrella");
       p = await saved(id, () => page.getByTestId("poster-inks-moss").click(), (x) => x.inks === "moss");
       check("an ink set is saved", p.inks === "moss" && p.style === "collage");
-      check("一個字 is not offered while something is printed", (await page.getByTestId("poster-glyph").count()) === 0);
+      check("一個字 is not offered where the picture stands in its place", (await page.getByTestId("poster-glyph").count()) === 0);
       await page.getByTestId("poster-subject-open").click();
       p = await saved(id, () => page.getByTestId("poster-subject-none").click(), (x) => x.subject === "none");
       await closeSheet(page);
@@ -247,7 +248,11 @@ const closeSheet = (page) => page.keyboard.press("Escape");
       p = await saved(id, () => page.getByTestId("poster-glyph").fill("雨"), (x) => x.glyph === "雨");
       check("the character is saved", p.glyph === "雨");
       p = await saved(id, () => page.getByTestId("poster-style-billboard").click(), (x) => x.style === "billboard");
-      check("…and not offered for a style that does not draw it", (await page.getByTestId("poster-glyph").count()) === 0);
+      check("…and offered in every style while nothing is printed", (await page.getByTestId("poster-glyph").count()) === 1);
+      // the console and the 排版 editor save their plan without the poster: the stored one stays
+      const { poster: held, ...rest } = (await project(id)).plan;
+      await api("PATCH", `/api/projects/${id}`, { plan: rest });
+      check("a plan saved without a poster leaves the song's", JSON.stringify(await poster(id)) === JSON.stringify(held));
       const vary = p.vary;
       p = await saved(id, () => page.getByTestId("poster-vary").click(), (x) => x.vary !== vary);
       check("換一個排法 arranges it anew", p.vary !== vary && p.style === "billboard");
@@ -296,9 +301,7 @@ const closeSheet = (page) => page.keyboard.press("Escape");
     if (PARTS.has("old")) {
       const before = await makeSong("舊歌");
       const { plan } = await project(before);
-      const bare = { ...plan };
-      delete bare.poster;
-      await api("PATCH", `/api/projects/${before}`, { plan: bare });
+      await api("PATCH", `/api/projects/${before}`, { plan: { ...plan, poster: null } });
       const kept = (await project(before)).plan;
       check("a stored design without a poster stays without", !kept.poster);
       await page.goto(`${BASE}/p/${before}/process`, { waitUntil: "networkidle" });
@@ -329,11 +332,21 @@ const closeSheet = (page) => page.keyboard.press("Escape");
       const seen = await makeSong("給 Claude 看的歌");
       const made = await project(seen);
       await api("PATCH", `/api/projects/${seen}`, { poster: { ...made.plan.poster, style: "print", inks: "ember", subject: "umbrella", glyph: "", vary: 0, on: true } });
-      const { plan } = await project(seen);
-      // as if Claude had just written the picture underneath: its poster is looked at once on its own
-      await api("PATCH", `/api/projects/${seen}`, { plan: { ...plan, sceneProgram: { ...plan.sceneProgram, engine: "claude", createdAt: new Date().toISOString() } } });
+      const start = stub.log().length;
+      await page.goto(`${BASE}/p/${seen}/process`, { waitUntil: "load" });
+      await page.waitForFunction(() => document.querySelector("[data-testid=poster-still]"), null, { timeout: WAIT });
+      await page.waitForTimeout(6000);
+      check("a poster nobody asked Claude for is not looked at on its own", stub.log().length === start, `${stub.log().length - start} requests`);
+      await page.goto("about:blank");
+      // Claude builds what is printed: that sheet is looked at once on its own
+      const lighthouse = { name: "燈塔", materials: { wall: { color: "ink", kind: "matte", tone: 0.9 }, dark: { color: "pri", kind: "matte", tone: 0.08 } }, parts: [{ shape: "cylinder", mat: "wall", r: 0.5, top: 0.34, h: 2.2 }, { shape: "box", mat: "dark", size: [0.9, 0.4, 0.9], at: [0, 2.4, 0] }] };
+      stub.queue({ text: JSON.stringify({ sculpture: JSON.stringify(lighthouse), concept: "一座燈塔。", poster: null }) });
+      const run = await fetch(`${BASE}/api/projects/${seen}/process`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ steps: ["scene"], instruction: "做一座燈塔" }) });
+      const told = await run.text();
+      const built = (await project(seen)).plan;
+      check("「做一座燈塔」: Claude builds it, and the poster prints it", /"type":"done"/.test(told) && built.poster.subject === "own" && built.sceneProgram.sculpture?.data?.name === "燈塔" && built.poster.inks === "ember", `${built.poster.subject}, ${built.sceneProgram.sculpture?.data?.name ?? "no model"}`);
       const asked = stub.log().length;
-      stub.queue({ text: JSON.stringify({ seen: "橘色底、黑字，一把傘。", verdict: "revise", notes: "換成海與珊瑚，比較像這首歌。", poster: { style: "print", inks: "teal", subject: "umbrella", vary: 4 } }), delayMs: 4000 });
+      stub.queue({ text: JSON.stringify({ seen: "橘色底、黑字，一座燈塔。", verdict: "revise", notes: "換成海與珊瑚，比較像這首歌。", poster: { style: "print", inks: "teal", subject: "own", vary: 4 } }), delayMs: 4000 });
       await page.goto(`${BASE}/p/${seen}/process`, { waitUntil: "load" });
       await page.waitForFunction(() => document.querySelector("[data-testid=poster-review]")?.getAttribute("data-review-phase") === "sending", null, { timeout: 420_000 });
       check("while Claude looks, the picks wait", await page.getByTestId("poster-style-collage").locator("input").isDisabled());

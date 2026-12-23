@@ -563,7 +563,8 @@ export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box)
   // the phrases: as many as the line has breath for
   let rows: Item[][] = [items];
   let score = Infinity;
-  const want = clamp(u / (portrait ? 4.2 : 4.7), 1, loud ? 4 : 3);
+  // (one board is no row of shops: a chorus has two wherever the line allows it)
+  const want = clamp(u / (portrait ? 4.2 : 4.7), loud && u >= 3.5 ? 2 : 1, loud ? 4 : 3);
   for (let n = 1; n <= 4; n++) {
     const sp = splitRows(inp.lt, items, n, 0.7);
     if (!sp) break;
@@ -584,7 +585,7 @@ export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box)
   // (its rows stand in the middle of a board that reaches the wall's edge)
   const rows2 = second ? fieldOf(f, look).h - field.h : 0;
   const low = f.safe.y + f.safe.h;
-  const floor = second ? Math.min(loud ? 2 * low - rows2 - H : H * (QUIET_FLOOR + 0.05), field.y + field.h) : loud ? H : H * (QUIET_FLOOR + 0.05);
+  const floor = second ? Math.min(loud ? 2 * low - rows2 - H : H * (QUIET_FLOOR + 0.05), field.y + field.h) : loud && rows.length > 1 ? H : H * (QUIET_FLOOR + 0.05);
   // (a wall whose edge is hidden behind the set: the boards reach it, their words do not)
   const right = f.safe.x + f.safe.w;
   const colW = upright ? clamp((floor - Math.max(pad, f.safe.y) - pad) / (last.length * 1.08) + pad * 2, f.safe.w * 0.17, f.safe.w * 0.32) : 0;
