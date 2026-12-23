@@ -182,7 +182,7 @@ function coercePipeline(raw: unknown): PipelineRecord | undefined {
   if (typeof raw.instruction === "string" && raw.instruction) record.instruction = raw.instruction;
   if (isRecord(raw.arc)) record.arc = raw.arc as unknown as PipelineRecord["arc"];
   if (raw.free === true) record.free = true;
-  return record;
+  return { ...record, ...(raw.keepLook === true ? { keepLook: true } : {}), ...(raw.scene === "cinema" ? { scene: "cinema" as const } : {}) };
 }
 
 

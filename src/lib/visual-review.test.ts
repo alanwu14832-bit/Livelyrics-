@@ -1,6 +1,7 @@
 // 看成品 (round 31): the page's pure helpers — the frame size, the lines it shows, the program's key.
 
 import { describe, expect, it } from "vitest";
+import type { Poster } from "./poster/spec";
 import type { Project, SceneProgram } from "./types";
 import { REVIEW_FRAME_LONG_EDGE, reviewFrameSize, reviewKey, reviewLine, reviewPhaseLine } from "./visual-review";
 
@@ -45,5 +46,24 @@ describe("the program's key on the page", () => {
     expect(reviewKey(project({ ...program, source: program.source + " " }))).not.toBe(base);
     expect(reviewKey(project({ ...program, enabled: false }))).not.toBe(base);
     expect(reviewKey(project({ ...program, review: { verdict: "keep", notes: "", frames: 3, at: "t" } }))).not.toBe(base);
+  });
+  it("of a 音樂祭看板 (round 43): changes with its picks, the switch and the thing it prints, not with a model it does not", () => {
+    const poster = { on: true, style: "print", inks: "ember", subject: "tram", glyph: "", vary: 0 } as const;
+    const key = (over: Partial<Poster> = {}, p: Partial<SceneProgram> = {}, assets?: unknown[]) =>
+      reviewKey({ id: "song", plan: { sceneProgram: { ...program, ...p }, poster: { ...poster, ...over } }, ...(assets ? { assets } : {}) } as Pick<Project, "id" | "plan">);
+    const base = key();
+    expect(key({ on: false })).toBe(reviewKey(project(program)));
+    for (const over of [{ style: "wave" }, { inks: "teal" }, { subject: "none" }, { glyph: "海" }, { vary: 1 }] as Partial<Poster>[]) expect(key(over), JSON.stringify(over)).not.toBe(base);
+    // its own model, and that model's size
+    expect(key({}, { sculpture: { library: "door" } })).toBe(base);
+    const own = key({ subject: "own" }, { sculpture: { library: "door" } });
+    expect(key({ subject: "own" }, { sculpture: { library: "tree" } })).not.toBe(own);
+    expect(key({ subject: "own" }, { sculpture: { library: "door", size: 1.2 } })).not.toBe(own);
+    // the song's AI 背景圖: which of them are on stage
+    const still = (id: string, stageOff = false) => ({ id, mimeType: "image/jpeg", origin: "ai-background", ...(stageOff ? { stageOff } : {}) });
+    const printed = key({ subject: "still" }, {}, [still("a")]);
+    expect(key({ subject: "still" }, {}, [still("b")])).not.toBe(printed);
+    expect(key({ subject: "still" }, {}, [still("a", true)])).not.toBe(printed);
+    expect(key({}, {}, [still("a")])).toBe(base);
   });
 });

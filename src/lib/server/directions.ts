@@ -17,6 +17,7 @@ import { bandAssetFileOf, getBand } from "./band-storage";
 import { HttpError } from "./http";
 import { assetFileOf, getProject, listBandSongs, listRecentForms, listRecentLooks, updateProject } from "./storage";
 import { files } from "./store";
+import { setReviewDue } from "./visual-review-state";
 
 /**
  * The mood board images for Claude, read from storage server-side (never through the browser, so
@@ -157,6 +158,8 @@ export async function selectForProject(id: string, directionId: string): Promise
     } catch (err) {
       throw new HttpError(404, err instanceof Error ? err.message : "找不到這個設計方向");
     }
+    // a pick, and a free one: Claude does not look at it unless the button asks (看成品)
+    setReviewDue(p, null);
   });
 }
 
@@ -164,6 +167,7 @@ export async function undoForProject(id: string): Promise<Project> {
   let undone = false;
   const saved = await updateProject(id, (p) => {
     undone = applyUndo(p);
+    if (undone) setReviewDue(p, null);
   });
   if (!undone) throw new HttpError(409, "沒有可以復原的方案");
   return saved;

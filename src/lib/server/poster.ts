@@ -10,6 +10,7 @@ import { HttpError } from "./http";
 import { withLiveStatus } from "./pipeline";
 import { getProject, updateProject } from "./storage";
 import { frameThumb } from "./thumb";
+import { settleHandPick } from "./visual-review-state";
 
 const MAX_SALT = 9999;
 
@@ -29,9 +30,11 @@ export async function choosePosterForProject(id: string, opts: { salt: number })
   return updateProject(id, (p) => {
     if (withLiveStatus(p).status === "processing") throw new HttpError(409, "這首歌正在處理中，完成後再換成看板。");
     if (!p.plan) throw new HttpError(409, "這首歌還沒有設計方案，先完成設計再換成看板。");
+    const before = p.plan;
     const plan = withPoster({ ...req, lyrics: p.lyrics, meta: p.meta }, p.plan, { salt: opts.salt });
     // asked for by hand: shown whatever the song's or the server's default is
     p.plan = { ...plan, poster: { ...plan.poster!, on: true } };
+    settleHandPick(p, before);
     const thumb = p.thumb?.plan === planHash(p.plan) ? null : frameThumb(p);
     if (thumb) p.thumb = thumb;
   });

@@ -385,6 +385,8 @@ const ProcessRequestSchema = z.object({
   instruction: z.string().max(4000).optional(),
   attachOnly: z.boolean().optional(),
   free: z.boolean().optional(),
+  keepLook: z.boolean().optional(),
+  scene: z.literal("cinema").optional(),
   arc: z
     .object({
       showName: z.string().max(200),
@@ -415,6 +417,8 @@ export function parseProcessRequest(raw: unknown): ProcessRequest {
   if (r.instruction && r.instruction.trim()) out.instruction = r.instruction.trim();
   if (r.arc) out.arc = { ...r.arc, showName: clean(r.arc.showName, 80), note: r.arc.note.trim().slice(0, 400) };
   if (r.free) out.free = true;
+  if (r.keepLook) out.keepLook = true;
+  if (r.scene) out.scene = r.scene;
   if (r.run) out.run = { id: r.run.id, steps: [...new Set(r.run.steps)] };
   return out;
 }

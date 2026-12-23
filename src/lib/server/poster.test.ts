@@ -9,8 +9,10 @@ import { POST } from "@/app/api/projects/[id]/poster/route";
 import { PATCH } from "@/app/api/projects/[id]/route";
 import { planHash } from "@/lib/plan-hash";
 import type { Poster } from "@/lib/poster/spec";
-import type { DesignPlan, Project } from "@/lib/types";
-import { selectForProject } from "./directions";
+import { normalizeSceneProgram } from "@/lib/stage/program/model";
+import { composeSculptureProgram } from "@/lib/stage/sculpture/compose";
+import type { DesignPlan, Project, SceneProgram } from "@/lib/types";
+import { selectForProject, undoForProject } from "./directions";
 import * as designer from "./designer";
 import { offlineDesign } from "./designer/offline";
 import { demoInput } from "./designer/testing/fixtures";
@@ -55,7 +57,10 @@ async function makeSong(plan: DesignPlan | null = bare): Promise<Project> {
 }
 const post = (id: string, body?: unknown) =>
   POST(new Request(`http://localhost/api/projects/${id}/poster`, { method: "POST", headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }) }), { params: Promise.resolve({ id }) });
-const projectOf = async (r: Response) => ((await r.json()) as { project: Project }).project;
+const projectOf = async (r: Response) => {
+  const body = (await r.json()) as Project | { project: Project };
+  return "project" in body ? body.project : body;
+};
 
 describe("POST /api/projects/[id]/poster", () => {
   it("lays a poster over an old design, which stays as it was; saved, with a card in its inks", async () => {
@@ -179,42 +184,172 @@ describe("PATCH { poster }", () => {
   });
 });
 
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(120, 7)]).toString("base64");
+const patchSong = (id: string, body: unknown) => PATCH(new Request(`http://localhost/api/projects/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+const stored = async (id: string) => (await getProject(id))!;
+const auto = (p: Project, now?: number) => visualReviewStatus(p, { configured: true, now }).auto;
+
+/** Claude's design step on a stored song, through the pipeline: it answers `plan` and says so in the log. */
+async function claudeDesigns(id: string, plan: DesignPlan, body: Parameters<typeof runPipeline>[1] = { steps: ["design"] }): Promise<Project> {
+  vi.spyOn(designer, "isClaudeConfigured").mockReturnValue(true);
+  const step = vi.spyOn(designer, "designSong").mockImplementation(async (_req, cb) => {
+    cb?.onLog?.("設計完成（m1）：主視覺「x」，6 個段落、3 個操作提示");
+    return plan;
+  });
+  await runPipeline(id, body).run.finished;
+  step.mockRestore();
+  return stored(id);
+}
+/** …and its scene step: the model it builds, and the poster it leaves. */
+async function claudePaints(id: string, program: SceneProgram, poster?: Poster, body: Parameters<typeof runPipeline>[1] = { steps: ["scene"] }): Promise<Project> {
+  vi.spyOn(designer, "isClaudeConfigured").mockReturnValue(true);
+  const step = vi.spyOn(designer, "designSceneProgram").mockImplementation(async () => ({ program, engine: "claude" as const, model: "m1", ...(poster ? { poster } : {}) }));
+  await runPipeline(id, body).run.finished;
+  step.mockRestore();
+  return stored(id);
+}
+/** A picture Claude wrote a moment ago (電影感). */
+const written = (over: Partial<SceneProgram> = {}): SceneProgram => ({ ...base.sceneProgram!, engine: "claude", model: "m1", title: "Claude 的畫面", createdAt: NOW.toISOString(), ...over });
+/** What a pick in 立體主角 or 雕塑畫面 lays on the plan (SculpturePanel.tsx, piece-model.ts). */
+const picked = (now: SceneProgram, over: Partial<SceneProgram>): SceneProgram => ({ ...composeSculptureProgram({ model: "umbrella", sections: base.sections, seed: 7 })!, replaced: { ...now, replaced: undefined }, ...over });
+
 describe("看成品 of a stored poster song", () => {
-  const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(120, 7)]).toString("base64");
-  const deps = (body: unknown) => ({ transport: fakeTransport([message([text(JSON.stringify(body))], "end_turn", { model: "m1" })]), configured: true, model: "m1", now: () => NOW });
+  const deps = (...answers: unknown[]) => ({ transport: fakeTransport(answers.map((body) => message([text(JSON.stringify(body))], "end_turn", { model: "m1" }))), configured: true, model: "m1", now: () => NOW });
+  const keep = { seen: "字很大。", verdict: "keep", notes: "一眼就讀得到。", poster: null, program: null };
+  const teal = { seen: "", verdict: "revise", notes: "換成海與珊瑚。", poster: { style: "print", inks: "teal", subject: "tram", vary: 9 } };
   const request = (p: Project, manual = false) => {
     const s = visualReviewStatus(p, { configured: true });
     return { stamp: s.stamp, manual, frames: s.frames.map((f) => ({ state: f.state, sectionId: f.sectionId, data: JPEG })) };
   };
-  const claudeSong = async (poster: Poster = worn) => {
-    const song = await makeSong({ ...bare, poster });
-    return updateProject(song.id, (p) => {
-      p.planSource = { engine: "claude", model: "m1", at: NOW.toISOString() };
-    });
+  /** The operator does `act` while Claude is looking. */
+  const during = (d: ReturnType<typeof deps>, act: () => Promise<unknown>) => {
+    const stream = d.transport.stream;
+    d.transport.stream = async (...args) => {
+      await act();
+      return stream(...args);
+    };
+    return d;
   };
+  const claudeSong = async (plan: DesignPlan = { ...bare, poster: worn }) => claudeDesigns((await makeSong({ ...bare, poster: worn })).id, plan);
 
-  it("is due once for a poster Claude just designed, whoever drew the picture underneath", async () => {
+  it("is due once for a poster Claude chose in a run of this song, whoever drew the picture underneath", async () => {
     const song = await claudeSong();
     expect(song.plan!.sceneProgram!.engine).toBe("offline");
     expect(visualReviewStatus(song, { configured: true })).toMatchObject({ eligible: true, auto: true });
-    const off = await updateProject(song.id, (p) => {
-      p.plan = { ...p.plan!, poster: { ...worn, on: false } };
-    });
-    expect(visualReviewStatus(off, { configured: true })).toMatchObject({ eligible: false, blocked: expect.stringContaining("離線作曲器") });
-    // the offline designer's: the button may ask, nothing is paid on its own; nor for an old one
+    expect(auto(song, Date.now() + 25 * 60 * 60_000)).toBe(false);
+    // the button may always ask; nothing is paid on its own for the offline designer's, or for a date on the plan
     const own = await makeSong({ ...bare, poster: worn });
-    expect(visualReviewStatus(own, { configured: true })).toMatchObject({ eligible: true, auto: false });
-    expect(visualReviewStatus(song, { configured: true, now: NOW.getTime() + 25 * 60 * 60_000 }).auto).toBe(false);
+    const dated = await updateProject(own.id, (p) => {
+      p.planSource = { engine: "claude", model: "m1", at: NOW.toISOString() };
+    });
+    expect(visualReviewStatus(dated, { configured: true })).toMatchObject({ eligible: true, auto: false });
+    await expect(runVisualReview(own.id, request(dated), deps(keep))).rejects.toMatchObject({ status: 409, message: expect.stringContaining("請設計師看成品") });
   });
 
-  it("saves the changed poster, leaves the program alone, and does not come back for it", async () => {
+  it("adopting a direction, a press on 音樂祭看板 and an undo never start one, however new Claude's words are", async () => {
+    const song = await makeSong({ ...bare, poster: worn });
+    const set = await designer.proposeDirections({ ...input, research: null }, {}, { configured: false });
+    await updateProject(song.id, (p) => {
+      p.directions = { ...set, engine: "claude", directions: set.directions.map((d) => ({ ...d, engine: "claude" as const, model: "m1", createdAt: NOW.toISOString() })) };
+    });
+    // A, B, C, and A once more
+    for (const d of [...set.directions, set.directions[0]]) expect(auto(await selectForProject(song.id, d.id)), d.letter).toBe(false);
+    expect(auto(await undoForProject(song.id))).toBe(false);
+    // …nor do they leave the last run's look standing
+    await claudeDesigns(song.id, { ...bare, poster: worn });
+    expect(auto(await stored(song.id))).toBe(true);
+    expect(auto(await selectForProject(song.id, set.directions[1].id))).toBe(false);
+    expect(auto(await undoForProject(song.id))).toBe(false);
+
+    // Claude's design of three hours ago with the composer's picture, no poster: the button is free
+    const old = await makeSong();
+    await updateProject(old.id, (p) => {
+      p.planSource = { engine: "claude", model: "m1", at: new Date(NOW.getTime() - 3 * 60 * 60_000).toISOString() };
+    });
+    expect(auto(await projectOf(await post(old.id)))).toBe(false);
+    expect(auto(await projectOf(await patchSong(old.id, { poster: { ...worn, on: false } })))).toBe(false);
+    expect(auto(await projectOf(await patchSong(old.id, { poster: worn })))).toBe(false);
+  });
+
+  it("a pick by hand is final: a poster, a look, a model, a piece; a size, a section or a note is no pick", async () => {
     const song = await claudeSong();
-    const saved = await runVisualReview(song.id, request(song), deps({ seen: "", verdict: "revise", notes: "換成海與珊瑚。", poster: { style: "print", inks: "teal", subject: "tram", vary: 9 } }));
+    const plan = song.plan!;
+    const labelled = { ...plan, sections: plan.sections.map((s, i) => (i ? s : { ...s, label: "開場" })) };
+    expect(auto(await projectOf(await patchSong(song.id, { plan: labelled })))).toBe(true);
+    const picks: Array<[string, unknown]> = [
+      ["style", { poster: { ...worn, style: "wave" } }],
+      ["inks", { poster: { ...worn, inks: "lavender" } }],
+      ["the look", { poster: { ...worn, on: false } }],
+      ["a model", { plan: { ...plan, sceneProgram: picked(plan.sceneProgram!, {}) } }],
+      ["a piece", { plan: { ...plan, sceneProgram: { ...plan.sceneProgram!, sculpture: undefined, monument: { form: "ribbon", material: "silver" } } } }],
+    ];
+    for (const [name, body] of picks) {
+      const s = await claudeSong();
+      expect(auto(s), name).toBe(true);
+      expect(auto(await projectOf(await patchSong(s.id, body))), name).toBe(false);
+      // …also when everything is put back as it was
+      expect(auto(await projectOf(await patchSong(s.id, { plan }))), `${name}, back`).toBe(false);
+    }
+    // 主角大小 is not another model
+    const own = { ...worn, subject: "own" as const };
+    const s = await claudePaints(song.id, written({ sculpture: { library: "door" } }), own);
+    const sized = await projectOf(await patchSong(s.id, { plan: { ...s.plan!, sceneProgram: { ...s.plan!.sceneProgram!, sculpture: { library: "door", size: 1.2 } } } }));
+    expect(sized.plan!.sceneProgram!.sculpture).toEqual({ library: "door", size: 1.2 });
+    expect(auto(sized)).toBe(true);
+  });
+
+  it("once per run: the paid look clears it, and nothing the operator picks afterwards makes another due", async () => {
+    // Claude chose the poster and built its model in one run
+    const s0 = await claudeSong();
+    const song = await claudePaints(s0.id, written({ sculpture: { library: "door" } }), { ...worn, subject: "own" });
+    expect(auto(song)).toBe(true);
+    const saved = await runVisualReview(song.id, request(song), deps(keep));
+    expect(auto(saved)).toBe(false);
+    const program = saved.plan!.sceneProgram!;
+    const umbrella = picked(program, {});
+    // a model, a 雕塑畫面, the picture kept in `replaced`, the other look and back
+    for (const body of [
+      { plan: { ...saved.plan!, sceneProgram: umbrella } },
+      { plan: { ...saved.plan!, sceneProgram: { ...umbrella, sculpture: undefined, monument: { form: "ring", material: "ice" } } } },
+      { plan: { ...saved.plan!, sceneProgram: { ...program, review: undefined } } },
+      { poster: { ...worn, subject: "own", on: false } },
+      { poster: { ...worn, subject: "own", on: true } },
+      { poster: { ...worn, style: "wave" } },
+    ])
+      expect(auto(await projectOf(await patchSong(song.id, body))), JSON.stringify(body).slice(0, 80)).toBe(false);
+    // Claude's next run is new work
+    expect(auto(await claudeDesigns(song.id, { ...bare, poster: { ...worn, inks: "sky" } }))).toBe(true);
+  });
+
+  it("a run without Claude, one that keeps the look and an edit that leaves the poster alone ask for none", async () => {
+    const song = await claudeSong();
+    await runVisualReview(song.id, request(song), deps(keep));
+    const plan = { ...bare, poster: worn };
+    for (const body of [{ steps: ["design" as const], keepLook: true }, { steps: ["research" as const, "design" as const] }, { steps: ["design" as const], instruction: "副歌再亮一點" }]) {
+      vi.spyOn(designer, "researchSong").mockResolvedValue({ brief: "# 研究", sources: [], engine: "claude", createdAt: NOW.toISOString() });
+      expect(auto(await claudeDesigns(song.id, plan, body)), JSON.stringify(body)).toBe(false);
+    }
+    // words that Claude answered with another poster: that is its work
+    expect(auto(await claudeDesigns(song.id, { ...bare, poster: { ...worn, inks: "taxi" } }, { steps: ["design"], instruction: "黃一點" }))).toBe(true);
+    // 「這次用免費研究」 right after it must not end in a paid look
+    await runPipeline(song.id, { steps: ["design"], free: true }).run.finished;
+    expect(auto(await stored(song.id))).toBe(false);
+  });
+
+  it("saves the changed poster, leaves the program alone, and says which picture the line is about", async () => {
+    const song = await claudeSong();
+    const saved = await runVisualReview(song.id, request(song), deps(teal));
     expect(saved.plan!.poster).toEqual({ ...worn, inks: "teal", vary: 9 });
     expect(saved.plan!.sceneProgram!.source).toBe(song.plan!.sceneProgram!.source);
-    expect(saved.plan!.sceneProgram!.review).toMatchObject({ verdict: "revised", notes: "換成海與珊瑚。" });
+    // the picks the verdict leaves on the wall: the page shows the line while they are there
+    expect(saved.plan!.sceneProgram!.review).toMatchObject({ verdict: "revised", notes: "換成海與珊瑚。", of: { style: "print", inks: "teal", subject: "tram", glyph: "歌", vary: 9 } });
     expect(visualReviewStatus(saved, { configured: true })).toMatchObject({ eligible: true, auto: false, running: false });
     expect(saved.thumb).toMatchObject({ plan: planHash(saved.plan) });
+    const kept = await runVisualReview(song.id, request(saved, true), deps(keep));
+    expect(kept.plan!.sceneProgram!.review!.of).toEqual({ style: "print", inks: "teal", subject: "tram", glyph: "歌", vary: 9 });
+    // it survives a save of the plan and a normalization of the program
+    expect((await projectOf(await patchSong(song.id, { plan: kept.plan }))).plan!.sceneProgram!.review).toEqual(kept.plan!.sceneProgram!.review);
+    expect(normalizeSceneProgram(kept.plan!.sceneProgram, { sections: base.sections })!.review).toEqual(kept.plan!.sceneProgram!.review);
   });
 
   it("frames of another poster are refused, and a poster changed meanwhile is kept", async () => {
@@ -222,29 +357,73 @@ describe("看成品 of a stored poster song", () => {
     const program = song.plan!.sceneProgram!;
     expect(reviewStamp(program, worn)).not.toBe(reviewStamp(program, { ...worn, inks: "teal" }));
     expect(reviewStamp(program, worn)).not.toBe(reviewStamp(program));
-    const before = request(song);
+    const before = request(song, true);
     const changed = await updateProject(song.id, (p) => {
       p.plan = { ...p.plan!, poster: { ...worn, inks: "moss" } };
     });
-    await expect(runVisualReview(song.id, before, deps({}))).rejects.toMatchObject({ status: 409 });
-    const d = deps({ seen: "", verdict: "revise", notes: "", poster: { style: "wave", inks: "teal", subject: "none", vary: 1 } });
-    const stream = d.transport.stream;
-    d.transport.stream = async (...args) => {
-      await updateProject(song.id, (p) => {
-        p.plan = { ...p.plan!, poster: { ...worn, inks: "taxi" } };
-      });
-      return stream(...args);
-    };
-    await expect(runVisualReview(song.id, request(changed), d)).rejects.toMatchObject({ status: 409 });
-    const after = (await getProject(song.id))!;
+    await expect(runVisualReview(song.id, before, deps(keep))).rejects.toMatchObject({ status: 409 });
+    const d = during(deps(teal), () => patchSong(song.id, { poster: { ...worn, inks: "taxi" } }));
+    await expect(runVisualReview(song.id, request(changed), d)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("沒有套用") });
+    const after = await stored(song.id);
     expect(after.plan!.poster).toEqual({ ...worn, inks: "taxi" });
+    expect(after.plan!.sceneProgram!.review).toBeUndefined();
     // the turn was paid for: whatever the operator picks next, no other look starts on its own
     expect(visualReviewStatus(after, { configured: true })).toMatchObject({ eligible: true, auto: false });
-    for (const poster of [{ ...worn, vary: 77 }, { ...worn, style: "collage" as const }, worn]) {
-      const next = await updateProject(song.id, (p) => {
-        p.plan = { ...p.plan!, poster };
-      });
-      expect(visualReviewStatus(next, { configured: true }).auto).toBe(false);
+    for (const poster of [{ ...worn, vary: 77 }, { ...worn, style: "collage" as const }, worn]) expect(auto(await projectOf(await patchSong(song.id, { poster })))).toBe(false);
+  });
+
+  it("a look at the picture is saved on it when a poster goes up meanwhile, and nothing is looked at twice", async () => {
+    // a poster that was switched off (PATCH), and a song from before there were any (POST)
+    const cases: Array<[string, DesignPlan, (id: string) => Promise<Response>]> = [
+      ["PATCH", { ...bare, poster: { ...worn, on: false } }, (id) => patchSong(id, { poster: worn })],
+      ["POST", bare, (id) => post(id)],
+    ];
+    for (const [name, plan, press] of cases) {
+      const song = await claudePaints((await makeSong(plan)).id, written());
+      expect(auto(song), name).toBe(true);
+      const d = during(deps(keep), async () => expect((await press(song.id)).status).toBe(200));
+      const saved = await runVisualReview(song.id, request(song), d);
+      expect(saved.plan!.poster, name).toMatchObject({ on: true });
+      expect(saved.plan!.sceneProgram!.review, name).toMatchObject({ verdict: "keep", of: null });
+      expect(auto(saved), name).toBe(false);
+      expect(auto(await projectOf(await patchSong(song.id, { poster: { ...saved.plan!.poster, on: false } }))), name).toBe(false);
+    }
+  });
+
+  it("…and a look at the poster when 電影感 is pressed meanwhile: the picks change, the switch stays the operator's", async () => {
+    const s0 = await claudeSong();
+    const song = await claudePaints(s0.id, written({ sculpture: { library: "door" } }), worn);
+    const saved = await runVisualReview(song.id, request(song), during(deps(teal), () => patchSong(song.id, { poster: { ...worn, on: false } })));
+    expect(saved.plan!.poster).toEqual({ ...worn, inks: "teal", vary: 9, on: false });
+    expect(saved.plan!.sceneProgram!.review).toMatchObject({ verdict: "revised", of: { inks: "teal" } });
+    // Claude's own picture is on the wall now; its run had its look
+    expect(visualReviewStatus(saved, { configured: true })).toMatchObject({ eligible: true, auto: false });
+  });
+
+  it("a model swapped or resized while Claude looks at a poster that does not print it stays; one it prints voids the look", async () => {
+    const tree: SceneProgram = composeSculptureProgram({ model: "tree", sections: base.sections, seed: 7 })!;
+    const letter: SceneProgram = composeSculptureProgram({ model: "letter", set: undefined, sections: base.sections, seed: 7 })!;
+    const swaps: Array<[string, SceneProgram]> = [
+      ["another model on the same backdrop", { ...letter, source: tree.source }],
+      ["another size", { ...tree, sculpture: { library: "tree", size: 1.25 } }],
+    ];
+    for (const [name, next] of swaps) {
+      const make = async (poster: Poster) => claudeDesigns((await makeSong({ ...bare, poster, sceneProgram: tree })).id, { ...bare, poster, sceneProgram: tree });
+      const beside = await make(worn);
+      const saved = await runVisualReview(beside.id, request(beside), during(deps(teal), () => patchSong(beside.id, { plan: { ...beside.plan!, sceneProgram: next } })));
+      expect(saved.plan!.sceneProgram!.sculpture, name).toEqual(next.sculpture);
+      expect(saved.plan!.sceneProgram!.title, name).toBe(next.title);
+      expect(saved.plan!.sceneProgram!.review, name).toMatchObject({ verdict: "revised" });
+      expect(saved.plan!.poster, name).toMatchObject({ inks: "teal" });
+
+      const own: Poster = { ...worn, subject: "own" };
+      const printed = await make(own);
+      expect(reviewStamp(tree, own), name).not.toBe(reviewStamp(next, own));
+      expect(reviewStamp(tree, worn), name).toBe(reviewStamp(next, worn));
+      await expect(runVisualReview(printed.id, request(printed), during(deps(teal), () => patchSong(printed.id, { plan: { ...printed.plan!, sceneProgram: next } })))).rejects.toMatchObject({ status: 409 });
+      const after = (await stored(printed.id)).plan!;
+      expect(after.sceneProgram!.sculpture, name).toEqual(next.sculpture);
+      expect(after.poster, name).toEqual(own);
     }
   });
 });

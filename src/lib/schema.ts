@@ -448,6 +448,21 @@ export const SceneProgramCheckSchema = z.object({
 });
 export type SceneProgramCheck = z.infer<typeof SceneProgramCheckSchema>;
 
+/** 音樂祭看板 (round 43): the flat, printed look laid over a design (src/lib/poster). */
+export const POSTER_STYLES = ["print", "billboard", "labels", "collage", "matrix", "showtime", "wave", "concrete", "monolith"] as const;
+export const PosterSchema = z.object({
+  on: z.boolean(),
+  style: z.enum(POSTER_STYLES),
+  /** an ink set's id (src/lib/poster/inks.ts) */
+  inks: z.string(),
+  /** what is printed beside the words: "own" = the design's own 3D model, a library model's id, "none" */
+  subject: z.string(),
+  /** one character of the song, set as tall as the wall; "" = none */
+  glyph: z.string(),
+  /** which arrangement of the style (換一個排法) */
+  vary: z.number(),
+});
+
 /**
  * Round 31 (看成品): the designer looked at this program's real frames — rendered by the browser with
  * the words on screen — and kept or corrected it. One automatic review per program; the operator can
@@ -467,6 +482,11 @@ export const SceneProgramReviewSchema = z.object({
   frames: z.number(),
   model: z.string().optional(),
   at: z.string(),
+  /**
+   * round 43: the picture this is about — the picks of the 音樂祭看板 as the verdict left them, or null for the
+   * program itself (電影感). Absent on older reviews. A line about another picture is not shown.
+   */
+  of: PosterSchema.omit({ on: true }).nullable().optional(),
 });
 export type SceneProgramReview = z.infer<typeof SceneProgramReviewSchema>;
 
@@ -519,21 +539,6 @@ export type SceneProgram = z.infer<typeof SceneProgramSchema>;
 export const TRANSITION_CHARACTERS = ["swell", "cut", "scan", "tide", "sweep"] as const;
 export const TransitionCharacterSchema = z.enum(TRANSITION_CHARACTERS);
 export type TransitionCharacter = z.infer<typeof TransitionCharacterSchema>;
-
-/** 音樂祭看板 (round 43): the flat, printed look laid over a design (src/lib/poster). */
-export const POSTER_STYLES = ["print", "billboard", "labels", "collage", "matrix", "showtime", "wave", "concrete", "monolith"] as const;
-export const PosterSchema = z.object({
-  on: z.boolean(),
-  style: z.enum(POSTER_STYLES),
-  /** an ink set's id (src/lib/poster/inks.ts) */
-  inks: z.string(),
-  /** what is printed beside the words: "own" = the design's own 3D model, a library model's id, "none" */
-  subject: z.string(),
-  /** one character of the song, set as tall as the wall; "" = none */
-  glyph: z.string(),
-  /** which arrangement of the style (換一個排法) */
-  vary: z.number(),
-});
 
 export const DesignPlanSchema = z.object({
   version: z.literal(1),

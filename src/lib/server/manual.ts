@@ -19,6 +19,7 @@ import { HttpError } from "./http";
 import { withLiveStatus } from "./pipeline";
 import { visualsConfig } from "./research/visuals";
 import { getProject, updateProject } from "./storage";
+import { setReviewDue } from "./visual-review-state";
 
 /** Downloading the material a reply lists must leave the apply well inside the route's 60 s. */
 const MANUAL_COLLECT_BUDGET_MS = 25_000;
@@ -64,6 +65,7 @@ export async function manualApplyForProject(id: string, input: { target: ManualT
       p.plan = withPoster(before, next, { proposed: plan.poster });
       delete p.timingChange;
       p.planSource = { engine: "manual-claude", at: now };
+      setReviewDue(p, null);
       // the pasted plan replaces an adopted direction
       for (const d of p.directions?.directions ?? []) if (d.status === "selected") d.status = "proposed";
       if (p.status !== "ready") {

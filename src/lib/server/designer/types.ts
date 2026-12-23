@@ -82,6 +82,10 @@ export interface DesignRequest extends DesignerInput {
    * (key visual, 字體語言, 專屬畫面); only the sections, lines, cues and notes follow the new research
    */
   keepWorld?: boolean;
+  /** round 43: the song's 音樂祭看板 stays as it is (ProcessRequest.keepLook); an arc run keeps its style and subject anyway */
+  keepLook?: boolean;
+  /** round 43: a scene step follows in this run, so a poster may wait for the model Claude wants to build for it */
+  sceneStep?: boolean;
 }
 
 /** Callbacks that never throw into the designer. */

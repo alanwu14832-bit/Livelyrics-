@@ -330,6 +330,13 @@ export function choosePoster(input: PosterInput): Poster {
 // on a plan
 // ---------------------------------------------------------------------------
 
+const PICKS = ["style", "inks", "subject", "glyph", "vary"] as const;
+
+/** The picks of `to` that are not `from`'s. (Whether a poster shows is no pick: it is the operator's switch.) */
+export function posterChanges(from: Poster, to: Poster): Partial<Omit<Poster, "on">> {
+  return Object.fromEntries(PICKS.flatMap((k) => (from[k] === to[k] ? [] : [[k, to[k]]])));
+}
+
 type DesignedInput = DesignerInput & { previous?: DesignPlan | null };
 
 /** LIVELYRICS_POSTER=off (0 / false / no): new designs show the design itself (電影感); the poster is kept, switched off. */
