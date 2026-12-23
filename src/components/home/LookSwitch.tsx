@@ -13,7 +13,7 @@ import { api } from "@/lib/api-client";
 import { announcePlan } from "@/lib/console/link";
 import type { Look } from "@/lib/poster/spec";
 import type { ProjectSummary } from "@/lib/types";
-import { countLooks, givenSongs, isStill, jobAfter, LOOK_NAME, lookOfSong, otherLook, readUndo, reportText, songsToSwitch, StillMemory, switchSongs, undoAfter, wallName, writeUndo, type SwitchJob, type SwitchReport, type Undo } from "./look-switch";
+import { countLooks, givenSongs, isStill, jobAfter, LOOK_NAME, lookOfSong, otherLook, readUndo, refusalLines, reportText, songsToSwitch, StillMemory, switchSongs, undoAfter, wallName, writeUndo, type SwitchJob, type SwitchReport, type Undo } from "./look-switch";
 import { ProjectArt } from "./ProjectArt";
 import { wantStill } from "./thumb-backfill";
 
@@ -21,9 +21,6 @@ const LOOKS = [
   { value: "poster", label: "音樂祭看板", caption: "平塗的底色、撐滿牆面的大字。每首歌照它的歌詞和曲風選一張，排在附近的歌盡量不重複；選過看板的歌拿回原本那張。" },
   { value: "cinema", label: "電影感", caption: "照每首歌的設計方案：有光影和空間的畫面，歌詞排在留白裡。看板會留著，之後換回來還是同一張。" },
 ] as const satisfies readonly { value: Look; label: string; caption: string }[];
-
-/** This many reasons are listed one by one. */
-const REASONS = 4;
 
 /** The stills the cards have shown, and the songs that changed, while the site is open: a song may be looked at in between. */
 const stills = new StillMemory();
@@ -133,9 +130,9 @@ export function LookSwitch({
       async (song) => {
         const { changed, summary, plan } = await api.switchLook(song.id, job.look, stills.of(song, job.look));
         onSong(summary);
-        if (!changed) return null;
+        // (also when it had the look by now: a console may not have heard of it, and one that has changes nothing)
         announcePlan(song.id, plan);
-        return wallName(summary);
+        return { changed, wall: wallName(summary) };
       },
       {
         onSong: (song, i) => setPhase({ kind: "running", job, at: first + i, song, stopping: false }),
@@ -158,6 +155,8 @@ export function LookSwitch({
   const todo = songsToSwitch(songs, look);
   const given = givenSongs(songs, undo);
   const takeBack = () => undo && start(given, otherLook(undo.look), true);
+  // (beside the report of a press that changed nothing the way back would be an earlier one's)
+  const itsOwn = done != null && !done.job.back && given.some((p) => Object.hasOwn(done.job.given, p.id));
   // (counted in the list as it is: a song whose answer got lost may have changed all the same)
   const job = running?.job ?? done?.job;
   const itsSongs = job ? songs.filter((p) => job.ids.includes(p.id)) : [];
@@ -166,6 +165,8 @@ export function LookSwitch({
   const rest = done ? songsToSwitch(missing, done.job.look) : [];
   const halt = () => {
     stop.current = true;
+    // (停止 goes away with the run)
+    main.current?.focus();
     setPhase((p) => (p.kind === "running" ? { ...p, stopping: true } : p));
   };
 
@@ -209,7 +210,7 @@ export function LookSwitch({
                 {running.stopping ? "換完這首就停" : "停止"}
               </Button>
             )}
-            {done && !done.job.back && given.length > 0 && (
+            {itsOwn && (
               <Button variant="gray" className="max-lg:min-h-11" onClick={takeBack}>
                 復原
               </Button>
@@ -272,12 +273,9 @@ export function LookSwitch({
           )}
           {refused.length > 0 && (
             <ul className="space-y-1 text-[13px] leading-5 text-label-2">
-              {refused.slice(0, REASONS).map((f) => (
-                <li key={f.id}>
-                  〈{f.title}〉：{f.why}
-                </li>
+              {refusalLines(refused).map((line) => (
+                <li key={line}>{line}</li>
               ))}
-              {refused.length > REASONS && <li>另外 {refused.length - REASONS} 首也換不成。</li>}
             </ul>
           )}
           {done && rest.length > 0 && (

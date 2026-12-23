@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectSummary } from "@/lib/types";
-import { countLooks, givenSongs, GIVE_UP_AFTER, jobAfter, lookOfSong, readUndo, reportText, songsToSwitch, StillMemory, switchSongs, undoAfter, wallName, writeUndo, type SwitchJob, type SwitchReport } from "./look-switch";
+import { countLooks, givenSongs, GIVE_UP_AFTER, jobAfter, lookOfSong, readUndo, refusalLines, reportText, songsToSwitch, StillMemory, switchSongs, undoAfter, wallName, writeUndo, type SwitchJob, type SwitchReport } from "./look-switch";
 
 const song = (id: string, over: Partial<ProjectSummary> = {}): ProjectSummary => ({ id, title: `歌${id}`, artist: "", status: "ready", hasPlan: true, duration: 73, updatedAt: "2026-12-01T00:00:00Z", ...over });
 const POSTER = { look: { form: "rain", poster: "print", inks: "ember" } };
@@ -24,6 +24,8 @@ describe("整批換風格: which songs", () => {
 
 describe("整批換風格: a run", () => {
   const songs = ["a", "b", "c", "d", "e", "f"].map((id) => song(id));
+  const did = { changed: true, wall: "cinema" };
+  const no = "這首歌正在處理中，完成後再換畫面風格。";
 
   it("goes through them one at a time: the next is asked for when the last one has answered", async () => {
     const said: string[] = [];
@@ -34,7 +36,7 @@ describe("整批換風格: a run", () => {
         await new Promise((r) => setTimeout(r, 2));
         said.push(`has ${p.id}`);
         // (another window was first with b: it did not change here)
-        return p.id === "b" ? null : `print/${p.id}`;
+        return { changed: p.id !== "b", wall: `print/${p.id}` };
       },
       { onSong: (p, i) => said.push(`${i} ${p.id}`) },
     );
@@ -43,26 +45,52 @@ describe("整批換風格: a run", () => {
   });
 
   it("notes a refusal in the server's words and goes on", async () => {
-    const report = await switchSongs(songs.slice(0, 4), async (p) => {
-      if (p.id === "b") throw new Error("這首歌正在處理中，完成後再換畫面風格。");
-      if (p.id === "c") throw new Error("502 Bad Gateway");
-      return "cinema";
-    });
+    const report = await switchSongs(
+      songs.slice(0, 4),
+      async (p) => {
+        if (p.id === "b") throw new Error(no);
+        if (p.id === "c") throw new Error("502 Bad Gateway");
+        return did;
+      },
+      { againMs: 0 },
+    );
     expect(report).toEqual({
       changed: { a: "cinema", d: "cinema" },
       failed: [
-        { id: "b", title: "歌b", why: "這首歌正在處理中，完成後再換畫面風格。" },
-        { id: "c", title: "歌c", why: "伺服器沒有正常回應。" },
+        { id: "b", title: "歌b", why: no, lost: false },
+        { id: "c", title: "歌c", why: "伺服器沒有正常回應。", lost: true },
       ],
       gaveUp: false,
     });
+  });
+
+  it("asks once more where the answer got lost: the song had changed, or changes now; never after a no", async () => {
+    const asked: string[] = [];
+    const wears = new Set<string>();
+    const report = await switchSongs(
+      songs.slice(0, 4),
+      async (p) => {
+        asked.push(p.id);
+        const first = asked.filter((id) => id === p.id).length === 1;
+        if (p.id === "a") throw new Error(no);
+        // b: the request never arrived; c: the server had changed the song when the connection went
+        if (p.id === "b" && first) throw new TypeError("Failed to fetch");
+        const changed = !wears.has(p.id);
+        wears.add(p.id);
+        if (p.id === "c" && first) throw new Error("504 Gateway Timeout");
+        return { changed, wall: `wave/${p.id}` };
+      },
+      { againMs: 0 },
+    );
+    expect(asked).toEqual(["a", "b", "b", "c", "c", "d"]);
+    expect(report).toMatchObject({ changed: { b: "wave/b", c: "wave/c", d: "wave/d" }, failed: [{ id: "a", lost: false }] });
   });
 
   it("stops after the song it is at", async () => {
     let stop = false;
     const send = vi.fn(async (p: ProjectSummary) => {
       stop = p.id === "b";
-      return "cinema";
+      return did;
     });
     expect(await switchSongs(songs, send, { stopped: () => stop })).toEqual({ changed: { a: "cinema", b: "cinema" }, failed: [], gaveUp: false });
     expect(send).toHaveBeenCalledTimes(2);
@@ -72,23 +100,27 @@ describe("整批換風格: a run", () => {
     const offline = vi.fn(async () => {
       throw new TypeError("Failed to fetch");
     });
-    const report = await switchSongs(songs, offline);
-    expect(offline).toHaveBeenCalledTimes(GIVE_UP_AFTER);
+    const report = await switchSongs(songs, offline, { againMs: 0 });
+    expect(offline).toHaveBeenCalledTimes(2 * GIVE_UP_AFTER);
     expect(report).toMatchObject({ changed: {}, gaveUp: true });
     expect(report.failed.map((f) => f.why)).toEqual(Array(GIVE_UP_AFTER).fill("無法連線到伺服器，請確認網路後再試。"));
     const some = await switchSongs(songs, async (p) => {
-      if ("abde".includes(p.id)) throw new Error("x");
-      return "cinema";
+      if ("abde".includes(p.id)) throw new Error(no);
+      return did;
     });
     expect(some).toMatchObject({ changed: { c: "cinema", f: "cinema" }, gaveUp: false });
     // the last song was the third: nothing is left to give up on
-    expect(await switchSongs(songs.slice(0, 3), offline)).toMatchObject({ gaveUp: false });
+    expect(await switchSongs(songs.slice(0, 3), offline, { againMs: 0 })).toMatchObject({ gaveUp: false });
   });
 });
 
 describe("整批換風格: 復原", () => {
   const job = (over: Partial<SwitchJob> = {}): SwitchJob => ({ look: "poster", back: false, ids: [], given: {}, ...over });
-  const went = (changed: Record<string, string>, refused: string[] = []): SwitchReport => ({ changed, failed: refused.map((id) => ({ id, title: id, why: "" })), gaveUp: false });
+  const went = (changed: Record<string, string>, lost: string[] = [], refused: string[] = []): SwitchReport => ({
+    changed,
+    failed: [...lost.map((id) => ({ id, title: id, why: "", lost: true })), ...refused.map((id) => ({ id, title: id, why: "", lost: false }))],
+    gaveUp: false,
+  });
   const wears = (id: string, poster: string, inks: string) => song(id, { look: { poster, inks } });
 
   it("takes back the last press alone, over all its goes", () => {
@@ -115,9 +147,10 @@ describe("整批換風格: 復原", () => {
   });
 
   it("is offered for the songs that still wear what they were given, and for one whose answer got lost", () => {
-    const go = went({ a: "print/ember", b: "wave/teal", c: "labels/sky" }, ["d", "e"]);
+    const go = went({ a: "print/ember", b: "wave/teal", c: "labels/sky" }, ["d", "e"], ["f"]);
     const undo = undoAfter(null, jobAfter(job(), go), go);
-    // b was given other inks by hand since, c is back in 電影感; of the two lost ones d did change; f was never asked for
+    // b was given other inks by hand since, c is back in 電影感; of the two lost ones d did change; f was refused and
+    // got its poster from its own run later
     const now = [wears("a", "print", "ember"), wears("b", "wave", "acid"), song("c"), wears("d", "matrix", "night"), song("e"), wears("f", "print", "ember")];
     expect(ids(givenSongs(now, undo))).toEqual(["a", "d"]);
     expect(now.map(wallName)).toEqual(["print/ember", "wave/acid", "cinema", "matrix/night", "cinema", "print/ember"]);
@@ -175,6 +208,14 @@ describe("整批換風格: what it says", () => {
     expect(reportText(back, 1, 0)).toBe("1 首歌換回原本的畫面了。");
     expect(reportText(back, 1, 1)).toBe("換回 1 首，還有 1 首沒有換回來。");
     expect(reportText(back, 0, 4, true)).toBe("沒有換回來。連續 3 首歌都沒有成功，先停下來。");
+  });
+
+  it("songs refused for the same reason stand on one line, a few of them by name", () => {
+    const busy = "這首歌正在處理中，完成後再換畫面風格。";
+    const failed = [..."甲乙丙丁戊"].map((title) => ({ id: title, title, why: "伺服器沒有正常回應。", lost: true }));
+    expect(refusalLines([failed[0], { id: "x", title: "夜雨", why: busy, lost: false }, failed[1]])).toEqual(["〈甲〉、〈乙〉：伺服器沒有正常回應。", `〈夜雨〉：${busy}`]);
+    expect(refusalLines(failed)).toEqual(["〈甲〉、〈乙〉、〈丙〉、〈丁〉等 5 首：伺服器沒有正常回應。"]);
+    expect(refusalLines([])).toEqual([]);
   });
 
   it("nothing that reads as a capital city (首都)", () => {

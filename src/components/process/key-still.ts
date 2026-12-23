@@ -16,6 +16,7 @@ import { withoutMotion } from "@/lib/ai-background";
 import { api } from "@/lib/api-client";
 import { planHash } from "@/lib/plan-hash";
 import { songColors } from "@/lib/poster/colors";
+import { unreached } from "@/lib/error-text";
 import { THUMB_MAX_CHARS, type Project } from "@/lib/types";
 
 export interface KeyStill {
@@ -158,7 +159,7 @@ export async function sendThumb(project: Project, still: KeyStill): Promise<stri
     let url = canvas.toDataURL("image/jpeg", 0.72);
     if (url.length > THUMB_MAX_CHARS) url = canvas.toDataURL("image/jpeg", 0.5);
     if (url.length > THUMB_MAX_CHARS) return null;
-    const { thumb } = await api.updateProject(project.id, { thumb: { url, plan } });
+    const { thumb } = await api.updateProject(project.id, { thumb: { url, plan } }).catch(unreached);
     // (整批換風格 or another window was faster: the server keeps the picture that fits the song now)
     if (thumb?.plan !== plan) throw new Error("這首歌的畫面已經換了");
     noteWallThumb(project.id, url, songColors(project.plan));

@@ -2,12 +2,14 @@
 // takes back, and what is said about it. One at a time because a song's first poster is chosen away from the
 // ones beside it in the library, so the songs before it must have theirs. The page hands in the request.
 
-import { errorText } from "@/lib/error-text";
+import { errorText, saidNo } from "@/lib/error-text";
 import type { Look } from "@/lib/poster/spec";
 import type { ProjectSummary } from "@/lib/types";
 
 /** This many songs in a row refused: the connection or the server is gone, the rest would fail too. */
 export const GIVE_UP_AFTER = 3;
+/** An answer that got lost is asked for once more, after this long. */
+const AGAIN_MS = 500;
 
 export const LOOK_NAME: Record<Look, string> = { poster: "看板", cinema: "電影感" };
 export const otherLook = (look: Look): Look => (look === "poster" ? "cinema" : "poster");
@@ -68,20 +70,31 @@ export interface SwitchJob {
 export interface SwitchReport {
   /** what the songs that changed wear now (`wallName`), by id */
   changed: Record<string, string>;
-  failed: { id: string; title: string; why: string }[];
+  /** `lost`: there was no answer, so it may have changed all the same */
+  failed: { id: string; title: string; why: string; lost: boolean }[];
   /** the songs after GIVE_UP_AFTER refusals in a row were not asked for */
   gaveUp: boolean;
 }
 
 /**
- * Change the songs one after the other; `send` answers with what a song wears now, or null when it had the look
- * already (another window was first). A refusal is noted and the next song goes on.
+ * Change the songs one after the other; `send` answers with what a song wears now, and whether it changed (it may
+ * have had the look already: another window was first). Where the answer got lost the change perhaps did not: the
+ * song is asked once more and says how it stands. A refusal is noted and the next song goes on.
  */
 export async function switchSongs(
   songs: readonly ProjectSummary[],
-  send: (song: ProjectSummary) => Promise<string | null>,
-  { onSong, stopped }: { onSong?: (song: ProjectSummary, index: number) => void; stopped?: () => boolean } = {},
+  send: (song: ProjectSummary) => Promise<{ changed: boolean; wall: string }>,
+  { onSong, stopped, againMs = AGAIN_MS }: { onSong?: (song: ProjectSummary, index: number) => void; stopped?: () => boolean; againMs?: number } = {},
 ): Promise<SwitchReport> {
+  const ask = async (song: ProjectSummary) => {
+    try {
+      return await send(song);
+    } catch (err) {
+      if (saidNo(err)) throw err;
+      await new Promise((r) => setTimeout(r, againMs));
+      return { ...(await send(song)), changed: true };
+    }
+  };
   const report: SwitchReport = { changed: {}, failed: [], gaveUp: false };
   let refused = 0;
   for (const [i, song] of songs.entries()) {
@@ -89,11 +102,11 @@ export async function switchSongs(
     if (refused >= GIVE_UP_AFTER) return { ...report, gaveUp: true };
     onSong?.(song, i);
     try {
-      const now = await send(song);
-      if (now) report.changed[song.id] = now;
+      const { changed, wall } = await ask(song);
+      if (changed) report.changed[song.id] = wall;
       refused = 0;
     } catch (err) {
-      report.failed.push({ id: song.id, title: song.title, why: errorText(err, "伺服器沒有正常回應。") });
+      report.failed.push({ id: song.id, title: song.title, why: errorText(err, "伺服器沒有正常回應。"), lost: !saidNo(err) });
       refused += 1;
     }
   }
@@ -110,9 +123,10 @@ export interface Undo {
 export const givenSongs = (songs: readonly ProjectSummary[], undo: Undo | null): ProjectSummary[] =>
   undo ? songs.filter((p) => lookOfSong(p) === undo.look && Object.hasOwn(undo.given, p.id) && (undo.given[p.id] === "" || undo.given[p.id] === wallName(p))) : [];
 
-/** The job after a go at it: a song whose answer got lost may have changed all the same, so it counts as given something. */
+/** The job after a go at it: a song without an answer may have changed all the same, so it counts as given something. */
 export function jobAfter(job: SwitchJob, went: SwitchReport): SwitchJob {
-  return { ...job, given: { ...job.given, ...Object.fromEntries(went.failed.map((f) => [f.id, ""])), ...went.changed } };
+  const lost = went.failed.filter((f) => f.lost && !job.given[f.id]).map((f) => [f.id, ""]);
+  return { ...job, given: { ...job.given, ...Object.fromEntries(lost), ...went.changed } };
 }
 
 /** …and the way back: a press starts its own, 繼續 adds to it, 復原 uses it up; a go that changed nothing leaves the last one. */
@@ -150,6 +164,16 @@ export function writeUndo(undo: Undo | null): void {
   } catch {
     /* the copy above */
   }
+}
+
+/** This many songs are named for one reason. */
+const NAMED = 4;
+
+/** Why songs were refused, a line for each reason: 「〈A〉、〈B〉：…」. */
+export function refusalLines(failed: SwitchReport["failed"]): string[] {
+  const songs = new Map<string, string[]>();
+  for (const { title, why } of failed) songs.set(why, [...(songs.get(why) ?? []), `〈${title}〉`]);
+  return [...songs].map(([why, names]) => `${names.slice(0, NAMED).join("、")}${names.length > NAMED ? `等 ${names.length} 首` : ""}：${why}`);
 }
 
 /** What a job came to so far, in one or two sentences: `n` songs have the look, `missing` do not. */

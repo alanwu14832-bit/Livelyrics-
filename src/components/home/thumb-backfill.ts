@@ -9,6 +9,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api-client";
+import { Unreached, unreached } from "@/lib/error-text";
 import type { Project, ProjectSummary } from "@/lib/types";
 import { wallName } from "./look-switch";
 
@@ -84,7 +85,7 @@ export function useThumbBackfill(projects: readonly ProjectSummary[] | null, cha
         const waits = () => me.stopped || !list.current.songs.has(it);
         tried.add(it);
         try {
-          const project = await api.getProject(it.slice(0, it.indexOf("@")));
+          const project = await api.getProject(it.slice(0, it.indexOf("@"))).catch(unreached);
           // (it changed a moment ago, here or in another window: the list will say how it stands now)
           if (stampOf(project) !== it) throw new Error("這首歌剛剛改過");
           if (!project.plan) continue;
@@ -93,7 +94,7 @@ export function useThumbBackfill(projects: readonly ProjectSummary[] | null, cha
           const url = await sendThumb(project, still);
           if (url && !me.stopped) setMade((m) => ({ ...m, [it]: url }));
         } catch (err) {
-          const offline = err instanceof TypeError;
+          const offline = err instanceof Unreached;
           if (offline || waits()) tried.delete(it);
           else console.info("[Livelyrics] 作品庫縮圖沒有產生：", err);
           // (the next time the list can be read, the rest is made)

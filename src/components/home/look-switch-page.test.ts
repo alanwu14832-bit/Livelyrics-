@@ -144,7 +144,7 @@ const stored = async (ids: string[]): Promise<ProjectSummary[]> => {
 const looks = async (ids: string[]) => (await stored(ids)).map(lookOfSong).join(" ");
 
 describe("整批換風格 on a band's page", () => {
-  it("the connection goes in the middle: the page and the report stay, 繼續 does the rest, 復原 takes all of it back", async () => {
+  it("the connection goes in the middle: the page and the report stay, 繼續 does the rest", async () => {
     const { band, ids } = await bandWith("甲", "乙", "丙", "丁", "戊");
     const host = await openBand(band);
     net.ms = 20;
@@ -153,22 +153,46 @@ describe("整批換風格 on a band's page", () => {
     net.down = true;
     await done();
     await settle(50);
-    // (the third song was on its way: its answer is lost, the server had not begun)
+    // (the third song was on its way)
     expect(report()).toMatch(/^換了 [23] 首，還有 [23] 首沒有換。/);
     expect(host.textContent).toContain("無法連線到伺服器");
     expect(host.textContent).not.toContain("無法載入樂團");
+    // nothing at all this time: the way back that is offered here is this press's, not an earlier one's
+    await press(byTestId(host, "look-switch-run"));
+    await start(host);
+    await done();
+    expect(report()).toContain("一首歌都沒有換。");
+    expect(button("復原")).toBeNull();
     net.down = false;
     await press(button("繼續換剩下的"));
     await done();
-    await until(() => report() === "5 首歌都換成看板了。");
+    await until(() => /^[23] 首歌都換成看板了。$/.test(report()));
     expect(await looks(ids)).toBe("poster poster poster poster poster");
     await press(button("復原"));
-    await until(() => report() === "5 首歌都換回原本的畫面了。");
-    expect(await looks(ids)).toBe("cinema cinema cinema cinema cinema");
+    await until(() => report().includes("換回原本的畫面了"));
+    expect((await looks(ids)).split(" ").filter((l) => l === "cinema").length).toBeGreaterThanOrEqual(2);
     expect(button("復原")).toBeNull();
   });
 
-  it("a song whose answer got lost did change: the report counts it once the list is read, and 復原 takes it back", async () => {
+  it("停止, then 繼續: the numbers go on, and 復原 covers both goes", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙", "丁", "戊");
+    const host = await openBand(band);
+    net.ms = 20;
+    await start(host);
+    await until(() => there() === 1);
+    await press(byTestId(host, "look-switch-stop"));
+    expect(report()).toBe("換完這首就停。");
+    await done();
+    expect(report()).toBe("換了 2 首，還有 3 首沒有換。");
+    await press(button("繼續換剩下的 3 首"));
+    await done();
+    expect(report()).toBe("5 首歌都換成看板了。");
+    await press(button("復原"));
+    await until(() => report() === "5 首歌都換回原本的畫面了。");
+    expect(await looks(ids)).toBe("cinema cinema cinema cinema cinema");
+  });
+
+  it("a song whose answer got lost did change: it is asked once more, counts, and 復原 takes it back", async () => {
     const { band, ids } = await bandWith("甲", "乙", "丙");
     const host = await openBand(band);
     let n = 0;
