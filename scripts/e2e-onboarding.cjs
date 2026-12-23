@@ -44,7 +44,7 @@ function check(name, ok, detail = "") {
 }
 function watch(page, label) {
   page.on("console", (m) => {
-    if (m.type() === "error") problems.push(`[${label}] console.error: ${m.text()}`);
+    if (m.type() === "error" && !/GL Driver Message|READ-usage buffer|too many errors, no more errors/.test(m.text())) problems.push(`[${label}] console.error: ${m.text()}`);
   });
   page.on("pageerror", (e) => problems.push(`[${label}] pageerror: ${e.message}`));
   page.on("response", (r) => {

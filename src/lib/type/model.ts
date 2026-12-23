@@ -143,6 +143,8 @@ export interface GlyphBox {
   sx?: number;
   /** 音樂祭看板: the strokes are drawn this much thicker (ems) */
   bold?: number;
+  /** 音樂祭看板: what is seen of it stands in the middle of its cell, wherever its face draws it (a ！ in half a cell) */
+  mid?: boolean;
 }
 
 export type PieceRole = "main" | "giant" | "small" | "translation" | "label" | "echo" | "rule" | "seal" | "bracket" | "chip" | "grid";

@@ -209,16 +209,21 @@ export const SOBER: readonly InkSetId[] = ["concrete", "mono", "cobalt", "teal",
 const FESTIVE: ReadonlySet<PosterStyle> = new Set<PosterStyle>(["showtime", "labels"]);
 const CALM_INKS: ReadonlySet<InkSetId> = new Set<InkSetId>(["concrete", "mono", "cobalt", "teal", "lavender"]);
 
-/** The song's own colour: the palette's main one, or its most coloured (null = a grey palette, also one with a single accent: 黑白極簡 is not a pink poster). */
-function ownHue(plan: PosterPlan): number | null {
+/**
+ * The song's own colours: the palette's main one, or its most coloured, then the others it has (what a mood board
+ * brought, an accent). Empty = a grey palette, also one with a single accent: 黑白極簡 is not a pink poster.
+ */
+function ownHues(plan: PosterPlan): number[] {
   const palette = plan.keyVisual?.palette ?? [];
   const lead = palette.find((p) => p.role?.includes("主色")) ?? palette[1];
   const seen = [lead, ...palette].filter((p) => typeof p?.hex === "string" && /^#[0-9a-f]{6}$/i.test(p.hex)).map((p) => hexToHsl(p!.hex));
   const vivid = (c: { s: number; l: number }) => c.s >= 0.15 && c.l > 0.08 && c.l < 0.92;
-  if (seen[0] && vivid(seen[0])) return seen[0].h;
   const coloured = seen.slice(1).filter(vivid).sort((a, b) => b.s - a.s);
-  return coloured.length > 1 ? coloured[0].h : null;
+  if (seen[0] && vivid(seen[0])) return [seen[0].h, ...coloured.filter((c) => c.s >= 0.3).map((c) => c.h)];
+  return coloured.length > 1 ? coloured.map((c) => c.h) : [];
 }
+/** How near a ground is to them (0–1): the main one counts most. */
+const nearHue = (hues: readonly number[], h: number) => Math.max(...hues.map((own, i) => (i ? 0.75 : 1) * Math.exp(-((hueDistance(own, h) / 40) ** 2))));
 
 /** The ink sets that fit the song in this style, best first. */
 export function rankInks(input: PosterInput, style: PosterStyle): InkSetId[] {
@@ -226,7 +231,7 @@ export function rankInks(input: PosterInput, style: PosterStyle): InkSetId[] {
 }
 
 function inksOf(input: PosterInput, song: Song, style: PosterStyle): InkSetId[] {
-  const hue = ownHue(input.plan);
+  const hues = ownHues(input.plan);
   const seed = songSeed(input);
   const taken = new Set(input.taken?.inks ?? []);
   const pool = INK_SET_IDS.filter((id) => !song.grave || SOBER.includes(id));
@@ -235,7 +240,7 @@ function inksOf(input: PosterInput, song: Song, style: PosterStyle): InkSetId[] 
       const set = INK_SETS[id];
       const loud = hexToHsl(set.loud.ground);
       const grey = loud.s < 0.15;
-      const near = hue == null ? (grey ? 1 : 0.35) : grey ? 0.3 : Math.exp(-((hueDistance(hue, loud.h) / 48) ** 2));
+      const near = !hues.length ? (grey ? 1 : 0.35) : grey ? 0.3 : nearHue(hues, loud.h);
       const warm = Math.exp(-(((set.heat - song.heat) / 0.3) ** 2));
       let x = 0.12 + 0.5 * near + 0.45 * warm;
       if (id === "show") x *= style === "showtime" ? 2 : 0.45;

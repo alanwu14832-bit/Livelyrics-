@@ -324,8 +324,9 @@ vec3 sheet(vec2 fc) {
   // a photograph is itself one of the sheets: torn, under the others
   if (photo && uSide == 0.0) col = printed(fc, col, uLight);
   if (uSide != 0.0) {
-    col = over(col, tear(q, normalize(vec2(-1.0, 0.12 * (uVary.y - 0.5))), -0.045, s), photo ? printed(fc, uShapeC, uLight) : uShapeC, s, p);
-    col = over(col, tear(q, normalize(vec2(-0.42, uVary.z > 0.5 ? 1.0 : -1.0)), (-0.33 - 0.09 * uVary.w) * mix(along(), 1.0, 0.2), s + 3.0), uAcc, s + 3.0, p);
+    // (its edge wanders by a twentieth of the height: never as far as the words)
+    col = over(col, tear(q, normalize(vec2(-1.0, 0.12 * (uVary.y - 0.5))), -0.09, s), photo ? printed(fc, uShapeC, uLight) : uShapeC, s, p);
+    col = over(col, tear(q, normalize(vec2(-0.42, uVary.z > 0.5 ? 1.0 : -1.0)), (-0.5 - 0.06 * uVary.w) * mix(along(), 1.0, 0.2), s + 3.0), uAcc, s + 3.0, p);
   } else if (photo && uAlone > 0.5) {
     col = over(col, tear(p, normalize(vec2(0.8, 0.5)), -0.6, s + 3.0), uAcc, s + 3.0, p);
     col = over(col, tear(p, normalize(vec2(-0.34, 1.0)), -0.4, s), uGround, s, p);

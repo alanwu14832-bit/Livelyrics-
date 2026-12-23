@@ -40,6 +40,8 @@ export interface Item {
   up: number;
   /** a Latin word with an accent on a capital, which rises over the cap line */
   accent?: boolean;
+  /** a shout in half a cell: some faces draw it at the cell's left */
+  mid?: boolean;
   /** drawn this much narrower than its shape (一, whose stroke would otherwise touch both neighbours) */
   slim?: number;
 }
@@ -81,7 +83,7 @@ export function itemsOf(lt: LineText, fonts: ResolvedTypeSystem["fonts"], weight
     if (u.kind === "punct") {
       if (/[！？]/.test(u.text)) {
         // a full-width shout stands half a cell wide
-        out.push({ unit: i, t0: u.t0, emph: !!lt.emph[i], ch: u.text, font: "cjk", w: (han.adv / han.vis / TIGHT) * 0.62, vis: han.vis, up: han.up });
+        out.push({ unit: i, t0: u.t0, emph: !!lt.emph[i], ch: u.text, font: "cjk", w: (han.adv / han.vis / TIGHT) * 0.62, vis: han.vis, up: han.up, mid: true });
         return void (glue = false);
       }
       const sign = u.text.normalize("NFKC");

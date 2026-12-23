@@ -139,7 +139,7 @@ export class TypePainter {
   private sprite(g: GlyphBox, px: number, kind: "plate" | "halo", color: string, soft = 0): Sprite {
     const b = bucket(px);
     const sx = g.sx ?? 1;
-    const key = `${kind}|${g.font}|${g.weight}|${b}|${g.font === "latin" ? Math.round((g.tracking / Math.max(1, g.size)) * 1000) : 0}|${color}|${soft}|${sx === 1 ? "" : sx.toFixed(3)}${g.bold ? `b${g.bold}` : ""}|${g.ch}`;
+    const key = `${kind}|${g.font}|${g.weight}|${b}|${g.font === "latin" ? Math.round((g.tracking / Math.max(1, g.size)) * 1000) : 0}|${color}|${soft}|${sx === 1 ? "" : sx.toFixed(3)}${g.bold ? `b${g.bold}` : ""}${g.mid ? "m" : ""}|${g.ch}`;
     const hit = this.sprites.get(key);
     if (hit) {
       hit.used = this.tick;
@@ -161,7 +161,11 @@ export class TypePainter {
     if (g.font === "latin" && tracking) ctx.letterSpacing = `${tracking}px`;
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
-    const cx = w / 2 + (g.font === "latin" && tracking ? tracking / 2 : 0);
+    let cx = w / 2 + (g.font === "latin" && tracking ? tracking / 2 : 0);
+    if (g.mid) {
+      const m = ctx.measureText(g.ch);
+      cx += (((m.actualBoundingBoxLeft || 0) - (m.actualBoundingBoxRight || 0)) / 2) * sx;
+    }
     const cy = h / 2;
     // CJK and Latin share the alphabetic baseline under the CJK em box centre (as CSS lays them out)
     const baseline = cy + this.center(g.weight) * b;

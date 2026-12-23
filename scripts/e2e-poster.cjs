@@ -5,7 +5,7 @@
 //   LIVELYRICS_DATA_DIR=/tmp/livelyrics-e2e-poster LIVELYRICS_STORAGE=local LIVELYRICS_FREE_SOURCES=off \
 //   ANTHROPIC_API_KEY=test ANTHROPIC_BASE_URL=http://127.0.0.1:3469 \
 //   NEXT_DIST_DIR=.next-poster npx next start -p 3402
-//   BASE=http://localhost:3402 STUB_PORT=3469 SHOTS=/tmp/shots [PARTS=stage,panel,old,export,review] node scripts/e2e-poster.cjs
+//   BASE=http://localhost:3402 STUB_PORT=3469 SHOTS=/tmp/shots [PARTS=stage,panel,show,old,export,review] node scripts/e2e-poster.cjs
 //
 // Checks: a new song gets a poster and the stage prints it flat (one ground, sharp letters), another ground
 // for the chorus, WebGL1 included, in every style; the panel's picks (style, inks, what is printed, one
@@ -35,7 +35,7 @@ const REPO = path.resolve(__dirname, "..");
 const ARGS = ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--autoplay-policy=no-user-gesture-required"];
 const WAIT = 180_000;
 /** which parts to run (software GL is slow: they can also run one by one) */
-const PARTS = new Set((process.env.PARTS || "stage,panel,old,export,review").split(","));
+const PARTS = new Set((process.env.PARTS || "stage,panel,show,old,export,review").split(","));
 const STYLES = ["print", "billboard", "labels", "collage", "matrix", "showtime", "wave", "concrete", "monolith"];
 
 const results = [];
@@ -295,6 +295,80 @@ const closeSheet = (page) => page.keyboard.press("Escape");
       check("the console names the poster's style", /滿版大字/.test((await desk.textContent("body")) ?? ""));
       await shot(desk, "poster-console");
       await desk.close();
+    }
+
+    // --- a logo, an operator's override, a line of two sheets -------------------
+    if (PARTS.has("show")) {
+      await setPoster(id, { style: "print", inks: "ember", subject: "umbrella", glyph: "", vary: 0 });
+      const bare = await stageAt(lab, id, 2);
+      // a wide black logo on nothing
+      const png = await lab.evaluate(() => {
+        const c = document.createElement("canvas");
+        c.width = 1200;
+        c.height = 260;
+        const g = c.getContext("2d");
+        g.lineWidth = 30;
+        g.strokeRect(20, 20, 220, 220);
+        g.font = "900 200px sans-serif";
+        g.fillText("TRAM", 300, 200);
+        return c.toDataURL("image/png").split(",")[1];
+      });
+      const form = new FormData();
+      form.set("file", new Blob([Buffer.from(png, "base64")], { type: "image/png" }), "logo.png");
+      form.set("meta", JSON.stringify({ width: 1200, height: 260, name: "團徽", kind: "logo" }));
+      const up = await fetch(`${BASE}/api/projects/${id}/assets`, { method: "POST", body: form });
+      if (!up.ok) throw new Error(`logo: ${up.status} ${await up.text()}`);
+      const logo = (await project(id)).assets.at(-1);
+      const plan = (await project(id)).plan;
+      const sections = plan.sections.map((s, i) => (i === 0 ? { ...s, media: { assetId: logo.id, treatment: "full", fit: "contain", opacity: 0.9, blend: "screen" } } : s));
+      await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sections } });
+      const marked = await stageAt(lab, id, 2);
+      await shot(lab, "poster-logo");
+      check("the band's logo is printed whole in flat ink on the flat ground", marked.share > 0.7 && marked.share < 0.99 && marked.three > 0.97 && (await apart(lab, bare.png, marked.png)) > 5, `ground ${(marked.share * 100).toFixed(0)}%, three inks ${(marked.three * 100).toFixed(0)}%`);
+      await api("PATCH", `/api/projects/${id}`, { plan });
+
+      const desk = await wide.newPage();
+      watch(desk, "override");
+      await desk.goto(`${BASE}/p/${id}`, { waitUntil: "load" });
+      const wall = desk.locator("[data-stage-backend]").first();
+      await desk.waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-program") === "ready", null, { timeout: WAIT });
+      const seen = async () => {
+        await desk.waitForTimeout(5000);
+        return inks(desk, await wall.screenshot());
+      };
+      const sheet = await seen();
+      await desk.keyboard.press("1");
+      const scene = await seen();
+      await shot(desk, "poster-override");
+      check("a scene on the number keys takes the poster off the wall", (await wall.getAttribute("data-scene-program")) !== "ready" && scene.three < sheet.three - 0.15, `${(await wall.getAttribute("data-scene-program"))}, three inks ${(sheet.three * 100).toFixed(0)}% → ${(scene.three * 100).toFixed(0)}%`);
+      await desk.keyboard.press("0");
+      const again = await seen();
+      check("…and 0 puts it back", (await wall.getAttribute("data-scene-program")) === "ready" && Math.abs(again.three - sheet.three) < 0.1 && again.ground === sheet.ground, `${again.ground}, three inks ${(again.three * 100).toFixed(0)}%`);
+      await desk.close();
+
+      await setPoster(id, { style: "billboard" });
+      const { lyrics } = await project(id);
+      const long = "如果思念是一場雨 我願淋成一片海";
+      await api("PATCH", `/api/projects/${id}`, { lyrics: { ...lyrics, lines: lyrics.lines.map((l) => (l.start === 28 ? { ...l, text: long } : l)) } });
+      const set = await wide.newPage();
+      watch(set, "type");
+      await set.goto(`${BASE}/p/${id}/type`, { waitUntil: "load" });
+      await set.getByTestId("line-row").filter({ hasText: "如果思念" }).first().click();
+      await set.getByTestId("line-sheets").waitFor({ timeout: WAIT });
+      const look = async () => {
+        await set.waitForTimeout(4000);
+        return set.getByTestId("type-preview").locator("[data-stage-backend]").first().screenshot();
+      };
+      const one = await look();
+      await set.getByTestId("line-sheets").getByText("第二張").click();
+      const two = await look();
+      await shot(set, "poster-two-sheets");
+      await set.getByTestId("line-sheets").getByText("第一張").click();
+      const back = await look();
+      const [turned, returned] = [await apart(set, one, two), await apart(set, one, back)];
+      check("排版: a line of two sheets says so, and shows either", turned > 5 && returned < turned / 4, `second ${turned.toFixed(1)}, first again ${returned.toFixed(1)}`);
+      await set.close();
+      await api("PATCH", `/api/projects/${id}`, { lyrics });
     }
 
     // --- a song from before there were posters ---------------------------------

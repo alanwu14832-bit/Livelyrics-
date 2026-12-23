@@ -86,7 +86,7 @@ export function glyph(it: Item, plate: PlateId, x: number, rowTop: number, rowH:
   // the visible height fills the row; the width is what the row gives it
   const size = rowH / it.vis;
   const natural = it.w * it.vis * size;
-  return { ch: it.ch, font: it.font, weight, size, x: x + w / 2, y: rowTop + rowH / 2 + it.up * size, w, h: rowH, rotate: 0, plate, order, unit: it.unit, t0: it.t0, tracking: 0, sx: (natural > 0 ? w / natural : 1) * (it.slim ?? 1) };
+  return { ch: it.ch, font: it.font, weight, size, x: x + w / 2, y: rowTop + rowH / 2 + it.up * size, w, h: rowH, rotate: 0, plate, order, unit: it.unit, t0: it.t0, tracking: 0, sx: (natural > 0 ? w / natural : 1) * (it.slim ?? 1), ...(it.mid ? { mid: true } : {}) };
 }
 const main = (glyphs: GlyphBox[], plate: PlateId, extra: Partial<Piece> = {}): Piece => ({ role: "main", glyphs, plate, alpha: 1, delay: 0, vertical: false, readable: true, ...extra });
 /** A rectangle; `knockout` paints it in the sheet's ground. */

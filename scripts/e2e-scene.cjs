@@ -383,7 +383,7 @@ const STRIPES =
     await browser.close();
   }
   // the deliberate compile failure is logged by the stage (expected)
-  const benign = (p) => /Download the React DevTools|favicon|GL Driver Message|READ-usage buffer|專屬畫面|program:|編譯失敗|compile/i.test(p);
+  const benign = (p) => /Download the React DevTools|favicon|GL Driver Message|READ-usage buffer|too many errors, no more errors|專屬畫面|program:|編譯失敗|compile/i.test(p);
   const real = problems.filter((p) => !benign(p));
   console.log("\n--- browser problems ---");
   for (const p of real.slice(0, 30)) console.log(p);
