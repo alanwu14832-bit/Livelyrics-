@@ -336,6 +336,22 @@ describe("a run that is not about the poster", () => {
     await messages(both.id, { steps: ["design", "scene"] });
     expect(two.calls).toHaveLength(2);
     expect((await stored(both.id)).plan!.poster).toMatchObject({ style: "labels", inks: "taxi", subject: "own", glyph: "燈" });
+    // …also when the poster is a new one that words asked for: it waits for its model, and gets it
+    for (const [plan, instruction] of [[null, "更熱血"], [bare, "換成撕紙拼貼"], [{ ...bare, poster: worn }, "換一個新方向"]] as Array<[DesignPlan | null, string]>) {
+      vi.restoreAllMocks();
+      const song = await makeSong(plan);
+      const calls = claude(design(proposal), { ...lighthouse, poster: null }).calls;
+      await messages(song.id, { steps: ["design", "scene"], instruction });
+      expect(calls, instruction).toHaveLength(2);
+      expect((await stored(song.id)).plan!.poster, instruction).toMatchObject({ on: true, style: "print", inks: "moss", subject: "own" });
+    }
+    // a poster that is to be left alone gets no model, whatever else is asked for
+    vi.restoreAllMocks();
+    const left = await makeSong({ ...bare, poster: worn });
+    const one = claude(design(proposal), lighthouse);
+    await messages(left.id, { steps: ["design", "scene"], instruction: "看板不要動，背景做一座燈塔" });
+    expect(one.calls).toHaveLength(1);
+    expect((await stored(left.id)).plan!.poster).toEqual(worn);
   });
 
   it("「重新研究並設計」 keeps the poster with the world: no model is bought for it, and no other one is announced", async () => {

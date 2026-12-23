@@ -719,6 +719,9 @@ export async function designSceneProgram(req: DesignRequest, plan: DesignPlan, c
 async function designPosterScene(req: DesignRequest, plan: DesignPlan, poster: Poster, cbs: SafeCallbacks, d: ReturnType<typeof resolveDeps>, opts: { salt?: number; redraw?: boolean }): Promise<SceneProgramResult> {
   const current = plan.sceneProgram ?? null;
   const instruction = req.instruction?.trim() || undefined;
+  // (「看板不要動」: whatever thing the words name, it is not for the print)
+  const alone = leavesPoster(instruction ?? "");
+  const thing = alone ? null : thingAsked(instruction);
   const redrawn = () => ({ ...offlineSceneProgram(req, plan, redrawSalt(req, plan, opts.salt ?? 0)), enabled: current?.enabled !== false });
   /** What is left without Claude: the composer's program (a written one is never thrown away for it) and the library's models. */
   const without = (why: string, redrawProgram: boolean): SceneProgramResult => {
@@ -726,12 +729,12 @@ async function designPosterScene(req: DesignRequest, plan: DesignPlan, poster: P
     const next = withPoster({ ...req, previous: plan }, { ...plan, sceneProgram: program }, { keep: true }).poster as Poster;
     if (opts.redraw) next.vary = (next.vary + 1) % 1000;
     // the thing that was asked for, drawn by the composer: print that one
-    if (program !== current && storedSculpture(program.sculpture) && thingAsked(instruction)) next.subject = "own";
+    if (program !== current && storedSculpture(program.sculpture) && thing) next.subject = "own";
     const kept = program === current && program.engine !== "offline" ? `沿用目前的主角「${storedSculpture(program.sculpture)?.name ?? program.title}」，` : "";
     cbs.onLog(`${why}${kept}${opts.redraw ? "看板換了一個排法。" : "看板用目前的樣子。"}`);
     return { program, engine: program === current && program.engine === "claude" ? "claude" : "offline", poster: next };
   };
-  const noModel = asksForNothing(instruction);
+  const noModel = !alone && asksForNothing(instruction);
   if (noModel || pieceWish(instruction).kind === "none") {
     // the picture it stood in, or took the place of, is drawn again: free, with or without Claude
     const has = noModel ? current?.sculpture : current?.monument;
@@ -744,9 +747,11 @@ async function designPosterScene(req: DesignRequest, plan: DesignPlan, poster: P
     return { program, engine: "offline", poster: next };
   }
   if (!d.configured) return without(`${d.optedOut ? "這次不呼叫 Claude API" : "未設定 Claude"}，`, !!opts.redraw);
-  // a note about something else (「副歌再亮一點」) is no reason to pay for a model, nor is a style that would not print it
-  const edit = !!instruction && !asksNewDirection(instruction);
-  if ((edit || !printsPicture(poster)) && !thingAsked(instruction)) {
+  // a note about something else (「副歌再亮一點」) is no reason to pay for a model, nor is a style that would not print it;
+  // a new poster that Claude has just designed around a model of its own waits for it, whatever the words were about
+  const waits = poster.subject === "own" && !storedSculpture(current?.sculpture);
+  const note = !!instruction && !asksNewDirection(instruction) && !waits;
+  if ((note || !printsPicture(poster)) && !thing) {
     const why = printsPicture(poster) ? "這個指示沒有要換主角，看板印的東西不變" : `「${POSTER_STYLE_INFO[poster.style].label}」只有字和形狀，不需要另外做畫面`;
     return { ...without(`${why}；`, false), ...(opts.redraw || !current ? {} : { skipped: why }) };
   }
