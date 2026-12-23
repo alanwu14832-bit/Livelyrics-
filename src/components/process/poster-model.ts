@@ -8,7 +8,7 @@ import { normalizePoster, POSTER_STYLE_INFO, type Poster, type PosterStyle } fro
 import { activePoster } from "@/lib/poster/view";
 import { MODELS } from "@/lib/stage/sculpture/library";
 import { sculptureName } from "@/lib/stage/sculpture/compose";
-import { POSTER_FONTS } from "@/lib/type/poster";
+import { posterFaces } from "@/lib/type/poster";
 import type { DesignPlan, FontId, Project } from "@/lib/types";
 
 export type Look = "poster" | "cinema";
@@ -91,7 +91,7 @@ export function posterFacts(plan: DesignPlan | null | undefined): PosterFacts | 
   if (!poster) return null;
   const info = POSTER_STYLE_INFO[poster.style];
   const set = INK_SETS[poster.inks];
-  return { poster, style: info.label, description: info.description, inks: set.label, set, subject: shownSubject(plan, poster).name, fonts: POSTER_FONTS[poster.style] };
+  return { poster, style: info.label, description: info.description, inks: set.label, set, subject: shownSubject(plan, poster).name, fonts: posterFaces(poster.style, set.heat) };
 }
 
 /** The four grounds of a poster as a palette (音樂祭看板 prints nothing in the design's own colours), each once. */

@@ -318,8 +318,16 @@ export class OfflineStage {
     return { state: "failed", ...(st?.log ? { log: st.log } : {}) };
   }
 
+  /** 音樂祭看板: the words that are on the wall — the line unless its section hides it, or the title card. */
+  private wordsOf(frame: Pick<OfflineSceneFrame, "state" | "lyricLook">, t: number): { line: number | null; title: boolean } {
+    const idx = frame.state.lineIndex ?? null;
+    const line = idx != null ? this.project.lyrics?.lines?.[idx] : undefined;
+    const seen = !!line?.text?.trim() && resolveLineDesign(this.project.plan, line.id, frame.lyricLook.lyricStyle, null).style !== "hidden";
+    return { line: seen ? idx : null, title: !seen && titleCardShowing(this.project, t, idx) };
+  }
+
   /** The program's draw for a look at song time t (null = the built-in scene). */
-  private programDraw(look: StageLook | null | undefined, t: number, audio: StageAudioFrame, beatIndex: number, lineIndex: number | null, words: boolean): ProgramDraw | null {
+  private programDraw(look: StageLook | null | undefined, t: number, audio: StageAudioFrame, beatIndex: number, words: { line: number | null; title: boolean } | null): ProgramDraw | null {
     if (!look) return null;
     const draw = programFrame({
       project: this.project,
@@ -331,10 +339,11 @@ export class OfflineStage {
       typeBox: this.typeMode ? this.type.textBounds(this.output) : null,
       typeAmt: this.typeMode && words ? this.lyricAmt : 0,
       color: (hex) => this.color(hex),
-      lineIndex,
+      lineIndex: words?.line ?? null,
+      title: words?.title ?? false,
     });
-    // 音樂祭看板: a song without a model shows its character
-    if (draw?.poster && !draw.poster.subject) draw.poster.glyphImage = this.type.glyphImage(this.project, draw.poster.glyph);
+    // 音樂祭看板: the song's character, alone on the wall or on a board of its own
+    if (draw?.poster) draw.poster.glyphImage = this.type.glyphImage(this.project, draw.poster.glyph);
     return draw;
   }
 
@@ -572,9 +581,9 @@ export class OfflineStage {
     const s = this.safety;
     const limiter = chain === 1 ? this.bgLimiter : this.limiter;
     // 專屬畫面: the program for the section (and the outgoing one during a transition)
-    const line = frame.state.lineIndex ?? null;
-    const pd = this.programDraw(frame.look, t, audio, beatIndex, line, chain === 0);
-    const prevPd = frame.previous ? this.programDraw(frame.previousLook, t, audio, beatIndex, line, chain === 0) : null;
+    const words = chain === 0 ? this.wordsOf(frame, t) : null;
+    const pd = this.programDraw(frame.look, t, audio, beatIndex, words);
+    const prevPd = frame.previous ? this.programDraw(frame.previousLook, t, audio, beatIndex, words) : null;
     let typeDraw: TypeDraw | null = this.typeMode && chain === 0 && this.typeDraw ? { ...this.typeDraw, relation: pd ? pd.relation : 0 } : null;
     // 字卡質感: the same rule as the live stage (the material's layout key is the card's on screen)
     if (typeDraw) typeDraw = await this.withMaterial(typeDraw);
@@ -650,7 +659,7 @@ export class OfflineStage {
     const t = (at.start + at.end) / 2;
     const frame = offlineSceneFrame(this.project, t, this.clock);
     const still: StageAudioFrame = { level: 0, bass: 0, onset: 0, brightness: 0, beat: 0, energy: 0, pulse: 0 };
-    const pd = this.programDraw(frame.look, t, still, 0, null, false);
+    const pd = this.programDraw(frame.look, t, still, 0, null);
     if (!pd?.monument) return false;
     const s = this.safety;
     const ok = r.render({

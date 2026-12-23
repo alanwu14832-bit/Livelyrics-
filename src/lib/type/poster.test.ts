@@ -1,19 +1,20 @@
 // 音樂祭看板 (round 43): the poster layouts, held to what a wall needs — every sung word there once, inside
-// the safe area, rows apart, letters near their own shape, words whole — for every style, every line of the
-// audit songs, three canvases and three safe areas.
+// the safe area, rows apart, letters in the shape they were drawn with, words whole — for every style, every
+// line of the audit songs, three canvases and three safe areas.
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { posterRoom, splitOf } from "../poster/frame";
-import { INK_SETS } from "../poster/inks";
+import { contrast, INK_SETS } from "../poster/inks";
 import { POSTER_STYLES, type Poster, type PosterStyle } from "../poster/spec";
 import { posterTable, type PosterLook } from "../poster/state";
-import { TYPE_RECIPE_IDS } from "../schema";
 import { AUDIT_SONGS, auditLyrics, EMO_LRC } from "../server/designer/testing/audit-songs";
 import { createDemoLines, createDemoPlan, DEMO_DURATION } from "../stage/demo";
 import type { LyricLine, LyricSafeArea } from "../types";
 import { makeFrame, type Frame } from "./frame";
 import { glyphBox, type CanvasSpec, type Composition, type GlyphBox, type Piece, type ResolvedHint, type ResolvedTypeSystem } from "./model";
-import { composePosterLine, contrast, POSTER_FONTS, posterEdges, posterKey, waveAt, type PosterInput } from "./poster";
+import { boardPitch, composePosterLine, partAt, posterEdges, posterFaces, posterKey, waveAt, type PosterInput, type SheetClock } from "./poster";
+import { hanOf, itemsOf, rowW } from "./poster-items";
+import { SHAPE } from "./poster-layouts";
 import { prepareLineText } from "./prepare";
 import { approxMeasure, splitsWord, type LineText } from "./text";
 import { VOICES } from "./vocab";
@@ -40,10 +41,11 @@ function hint(over: Partial<ResolvedHint> = {}): ResolvedHint {
   return { recipe: "poster", emphasis: [], orientation: "h", energy: 0.5, motionWord: "", seed: 1, dx: 0, dy: 0, scale: 1, rotate: 0, enter: "auto", exit: "auto", color: "auto", escalate: false, motion: null, ...over };
 }
 function systemOf(style: PosterStyle): ResolvedTypeSystem {
-  const f = POSTER_FONTS[style];
+  const f = posterFaces(style, 0.85);
   return { voice: "title-sequence", params: PARAMS, color: "solid", fonts: { cjk: f.cjk, latin: f.latin }, weight: f.weight, ornaments: [], seal: "" };
 }
-const posterOf = (style: PosterStyle, vary = 0, inks: Poster["inks"] = "ember"): Poster => ({ on: true, style, inks, subject: "none", glyph: "", vary });
+/** (every other arrangement has something printed beside its words) */
+const posterOf = (style: PosterStyle, vary = 0, inks: Poster["inks"] = "ember"): Poster => ({ on: true, style, inks, subject: vary % 2 ? "none" : "umbrella", glyph: "", vary });
 
 interface Made {
   style: PosterStyle;
@@ -53,6 +55,8 @@ interface Made {
   canvas: CanvasSpec;
   frame: Frame;
   comp: Composition;
+  /** a long line is two sheets, one after the other: which one this is */
+  part: 1 | 2;
   /** for a failure message */
   at: string;
 }
@@ -65,8 +69,14 @@ function inputOf(style: PosterStyle, lines: readonly LyricLine[], index: number,
 function make(style: PosterStyle, lines: readonly LyricLine[], index: number, look: PosterLook, size: readonly [number, number], area: LyricSafeArea, over: Partial<ResolvedHint> = {}, emphasis: string[] = []): Made {
   const canvas = { width: size[0], height: size[1], safe: area };
   const inp = inputOf(style, lines, index, look, canvas, over, emphasis);
-  return { style, line: lines[index], look, lt: inp.lt, canvas, frame: makeFrame(canvas, PARAMS), comp: composePosterLine(inp), at: `${style}/${look.layout} side ${look.side} seed ${look.seed} ${size.join("x")} safe ${area.top} 「${lines[index].text}」` };
+  const comp = composePosterLine(inp);
+  const up = hanOf(posterFaces(style, 0.85).cjk).up;
+  for (const c of [comp, comp.poster!.then?.comp]) for (const p of c?.pieces ?? []) UP.set(p, c!.recipe === "vertical-column" ? 0 : up);
+  return { style, line: lines[index], look, lt: inp.lt, canvas, frame: makeFrame(canvas, PARAMS), comp, part: 1, at: `${style}/${look.layout} side ${look.side} seed ${look.seed} ${size.join("x")} safe ${area.top} 「${lines[index].text}」` };
 }
+
+/** A line as the sheets it is shown on: one, or two. */
+const split = (m: Made): Made[] => (m.comp.poster!.then ? [m, { ...m, comp: m.comp.poster!.then.comp, part: 2, at: `${m.at} (second sheet)` }] : [m]);
 
 /** Every line of `songs` as its sheet sets it. The first phrase is emphasized: that is what the accent marks. */
 function sheets(songs: readonly { lines: LyricLine[] }[], safes: readonly LyricSafeArea[], styles: readonly PosterStyle[] = POSTER_STYLES, inks: readonly Poster["inks"][] = ["ember"]): Made[] {
@@ -77,23 +87,27 @@ function sheets(songs: readonly { lines: LyricLine[] }[], safes: readonly LyricS
         for (const { lines } of songs) {
           const table = posterTable(PLAN, lines, DEMO_DURATION, posterOf(style, vary, ink));
           table.lines.forEach((look, i) => {
-            if (look) for (const size of SIZES) for (const area of safes) out.push(make(style, lines, i, look, size, area, {}, [lines[i].text.split(" ")[0].slice(0, 2)]));
+            if (look) for (const size of SIZES) for (const area of safes) out.push(...split(make(style, lines, i, look, size, area, {}, [lines[i].text.split(" ")[0].slice(0, 2)])));
           });
         }
   return out;
 }
 
+/** how far the visible middle of a piece's characters stands above their em box's */
+const UP = new WeakMap<Piece, number>();
 const mains = (c: Composition): Piece[] => c.pieces.filter((p) => p.readable && p.role === "main");
 /**
  * The letter's visible cell. A GlyphBox is placed by its em box (that is what the painter hangs a face from),
  * and the visible letter stands a little off its middle: Latin capitals stand on the baseline (0.38 em under it).
  */
 function seen(g: GlyphBox, p: Piece): GlyphBox {
-  if (p.vertical || p.role === "translation") return g;
-  const up = (g.font === "latin" ? g.h / g.size / 2 - 0.38 : -0.02) * g.size;
+  if (p.role === "translation" || (p.vertical && g.rotate)) return g;
+  const up = (g.font === "latin" ? g.h / g.size / 2 - 0.38 : (UP.get(p) ?? -0.02)) * g.size;
   return { ...g, x: g.x + up * Math.sin(g.rotate), y: g.y - up * Math.cos(g.rotate) };
 }
 const letters = (c: Composition): GlyphBox[] => mains(c).flatMap((p) => p.glyphs.map((g) => seen(g, p))).sort((a, b) => a.order - b.order);
+/** …of a whole line, both its sheets */
+const wholeLine = (c: Composition): GlyphBox[] => [...letters(c), ...(c.poster!.then ? letters(c.poster!.then.comp) : [])];
 /** How deep two leaning boxes lie in each other (px; negative = apart): the separating axes of both. */
 function depth(a: Pick<GlyphBox, "x" | "y" | "w" | "h" | "rotate">, b: Pick<GlyphBox, "x" | "y" | "w" | "h" | "rotate">): number {
   let least = Infinity;
@@ -116,12 +130,14 @@ function outside(m: Made, pick: (p: Piece) => boolean = () => true): number {
   }
   return worst;
 }
-/** The boundaries where a row (or a column) ends: pairs of neighbouring units on different rows. */
+/** The boundaries where a row (or a column, or an upright board) ends: pairs of neighbouring units on different rows. */
 function rowBreaks(m: Made): [number, number][] {
   const out: [number, number][] = [];
   const gs = letters(m.comp);
+  const upright = mains(m.comp).filter((p) => p.vertical).map((p) => new Set(p.glyphs.map((g) => g.unit)));
   for (let k = 1; k < gs.length; k++) {
     const [a, b] = [gs[k - 1], gs[k]];
+    if (upright.some((u) => u.has(a.unit) && u.has(b.unit))) continue;
     const across = (b.y - a.y) * Math.cos(a.rotate) - (b.x - a.x) * Math.sin(a.rotate);
     const same = m.comp.orientation === "v" ? Math.abs(a.x - b.x) < a.w * 0.3 : b.x > a.x && Math.abs(across) < a.h * 0.3;
     if (!same) out.push([a.unit, b.unit]);
@@ -150,15 +166,16 @@ const others = () => ALL.filter((m) => m.look.layout !== "labels" && m.look.layo
 describe("composePosterLine: every line of the audit songs on every style", () => {
   it("meets every layout, on both sides", () => {
     const seenLayouts = new Set(ALL.map((m) => `${m.look.layout}|${m.look.side}`));
-    for (const want of ["fill|0", "fill|-1", "fill|1", "strip|0", "labels|0", "labels|-1", "labels|1", "columns|0", "columns|-1", "columns|1", "giant|-1", "giant|1"]) expect([...seenLayouts]).toContain(want);
+    for (const want of ["fill|0", "fill|-1", "fill|1", "ragged|0", "ragged|-1", "ragged|1", "hero|0", "strip|0", "labels|0", "labels|-1", "labels|1", "columns|0", "columns|-1", "columns|1", "giant|-1", "giant|1", "boards|0", "lamps|0"]) expect([...seenLayouts]).toContain(want);
     expect(ALL.some((m) => m.comp.recipe === "giant-word")).toBe(true);
     expect(ALL.some((m) => m.comp.poster!.look.block && m.comp.pieces.some((p) => p.knockout))).toBe(true);
+    expect(ALL.filter((m) => m.part === 2).length).toBeGreaterThan(100);
   });
 
   it("shows every sung word exactly once, in reading order; commas and full stops are dropped, shouts are kept", () => {
-    const wrong = ALL.filter((m) => {
+    const wrong = ALL.filter((m) => m.part === 1).filter((m) => {
       const want = m.lt.units.flatMap((u, i) => (u.kind === "cjk" || u.kind === "latin" || /[！？!?]/.test(u.text) ? [i] : []));
-      return JSON.stringify(letters(m.comp).map((g) => g.unit)) !== JSON.stringify(want);
+      return JSON.stringify(wholeLine(m.comp).map((g) => g.unit)) !== JSON.stringify(want);
     });
     expect(wrong.map((m) => m.at)).toEqual([]);
     const shout = make("print", timed(["快走！你聽，見了嗎？"]), 0, sheetOf("print"), SIZES[0], EVEN);
@@ -166,7 +183,7 @@ describe("composePosterLine: every line of the audit songs on every style", () =
   });
 
   it("draws the letters themselves: the unit's own characters, in one of the sheet's inks", () => {
-    const wrong = ALL.filter((m) => letters(m.comp).some((g) => g.ch.toLocaleLowerCase() !== m.lt.units[g.unit].text.toLocaleLowerCase() || !(g.size > 0) || !Number.isFinite(g.x + g.y + g.w + g.h)));
+    const wrong = ALL.filter((m) => letters(m.comp).some((g) => g.ch.toLocaleLowerCase() !== m.lt.units[g.unit].text.toLocaleLowerCase().replace(/'/g, "’") || !(g.size > 0) || !Number.isFinite(g.x + g.y + g.w + g.h)));
     expect(wrong.map((m) => m.at)).toEqual([]);
   });
 
@@ -211,32 +228,17 @@ describe("composePosterLine: every line of the audit songs on every style", () =
     expect(w.score, w.at).toBeLessThanOrEqual(0.1);
   });
 
-  it("no letter is pulled further from its shape than 1.85 taller or 0.62 flatter, except in labels", () => {
-    const pulls = worst([...others(), ...strips()], (m) => Math.max(...letters(m.comp).map((g) => 1 / (g.sx ?? 1))));
-    expect(pulls.score, pulls.at).toBeLessThanOrEqual(1.85 + 1e-6);
-    const flat = worst([...others(), ...strips()], (m) => Math.max(...letters(m.comp).map((g) => g.sx ?? 1)));
-    expect(flat.score, flat.at).toBeLessThanOrEqual(1 / 0.62 + 1e-6);
-  });
-  it("labels keep to it on a 16:9 wall", () => {
-    const w = worst(
-      labels().filter((m) => m.canvas.width === 1920),
-      (m) => Math.max(...letters(m.comp).map((g) => Math.max((g.sx ?? 1) * 0.62, 1 / (g.sx ?? 1) / 1.85))),
-    );
-    expect(w.score, w.at).toBeLessThanOrEqual(1 + 1e-6);
-  });
-  it("labels: on a portrait wall letters are squeezed no further than rows are", () => {
-    const w = worst(
-      labels().filter((m) => m.canvas.height > m.canvas.width),
-      (m) => Math.max(...letters(m.comp).map((g) => 1 / (g.sx ?? 1))),
-    );
-    expect(w.score, w.at).toBeLessThanOrEqual(1.85 + 1e-6);
-  });
-  it("labels: on a 32:9 wall a short label is pulled no wider than rows are", () => {
-    const w = worst(
-      labels().filter((m) => m.canvas.width === 3840),
-      (m) => Math.max(...letters(m.comp).map((g) => g.sx ?? 1)),
-    );
-    expect(w.score, w.at).toBeLessThanOrEqual(1 / 0.62 + 1e-6);
+  it("letters keep the shape they were drawn with: a character between 0.82 and 1.2 of its width, a Latin word between 0.87 and 1.14", () => {
+    // (一 is one stroke, drawn shorter so that it does not touch its neighbours)
+    const slim = (g: GlyphBox) => (g.ch === "一" ? 0.84 : 1);
+    for (const font of ["cjk", "latin"] as const) {
+      const [lo, hi] = SHAPE[font];
+      const of = (m: Made) => letters(m.comp).filter((g) => g.font === font).map((g) => (g.sx ?? 1) / slim(g));
+      const narrow = worst(ALL, (m) => Math.max(-Infinity, ...of(m).map((k) => 1 / k)));
+      expect(1 / narrow.score, narrow.at).toBeGreaterThanOrEqual(lo - 1e-6);
+      const broad = worst(ALL, (m) => Math.max(-Infinity, ...of(m)));
+      expect(broad.score, broad.at).toBeLessThanOrEqual(hi + 1e-6);
+    }
   });
 
   it("lines up to 24 characters are set at 4 % of the short side or more, and minReadable says so", () => {
@@ -323,12 +325,12 @@ describe("composePosterLine: every line of the audit songs on every style", () =
     const stale: string[] = [];
     let changed = 0;
     for (const style of POSTER_STYLES)
-      for (const layout of ["fill", "strip", "labels", "columns", "giant"] as const) {
+      for (const layout of ["fill", "ragged", "hero", "strip", "labels", "boards", "lamps", "columns", "giant"] as const) {
         const look: PosterLook = { ...posterTable(PLAN, line(), DEMO_DURATION, posterOf(style)).lines[0]!, layout, side: -1, beat: 0.5 };
         const base = inputOf(style, line(), 0, look, canvas);
         const [key, was] = [posterKey(base), drawn(base)];
-        const looks: Partial<PosterLook>[] = [{ side: 0 }, { side: 1 }, { tall: 0.5 }, { block: !look.block }, { beat: 0 }, { seed: look.seed + 1 }, { pair: INK_SETS.sky.loud, state: "loud" }, { turn: 77 }, { shape: 3 }, { coarse: 1 }, { style: style === "print" ? "wave" : "print" }];
-        const hints: Partial<ResolvedHint>[] = [{ recipe: "cross", recipeFixed: true } as Partial<ResolvedHint>, { emphasis: ["昨天"] }, { motionWord: "雨" }, { scale: 1.2 }, { dx: 0.1 }, { dy: 0.1 }, { rotate: 4 }, { energy: 1 }, { seed: 9 }, { orientation: "v" }];
+        const looks: Partial<PosterLook>[] = [{ side: 0 }, { side: 1 }, { tall: 0.5 }, { block: !look.block }, { beat: 0 }, { seed: look.seed + 1 }, { pair: INK_SETS.sky.loud, state: "loud" }, { turn: 77 }, { shape: 3 }, { field: !look.field }, { style: style === "print" ? "wave" : "print" }];
+        const hints: Partial<ResolvedHint>[] = [{ emphasis: ["昨天"] }, { motionWord: "雨" }, { scale: 1.2 }, { dx: 0.1 }, { dy: 0.1 }, { rotate: 4 }, { energy: 1 }, { seed: 9 }, { orientation: "v" }];
         const others: [string, PosterInput][] = [
           ...looks.map((o): [string, PosterInput] => [`look ${Object.keys(o)}`, inputOf(style, line(), 0, { ...look, ...o }, canvas)]),
           ...hints.map((o): [string, PosterInput] => [`hint ${Object.keys(o)}`, inputOf(style, line(), 0, look, canvas, o)]),
@@ -375,17 +377,18 @@ describe("composePosterLine: every line of the audit songs on every style", () =
     expect([...new Set(over)].slice(0, 5)).toEqual([]);
   });
 
-  // (labels in five of the ink sets do not: inks.test.ts)
-  it("the words read on what is under them: ink on the ground, the ground's colour on a block, 4.5 : 1", () => {
-    for (const m of [...ALL.filter((x) => x.canvas.safe === EVEN), ...sheets(SONGS.slice(0, 3), [EVEN], ["print", "billboard", "collage"], ["blush", "show", "cobalt"]), ...sheets(SONGS.slice(0, 3), [EVEN], ["labels"], ["blush", "acid", "night"])]) {
+  it("the words read on what is under them, whichever paper, board or band that is: 4.5 : 1", () => {
+    for (const m of [...ALL.filter((x) => x.canvas.safe === EVEN), ...sheets(SONGS.slice(0, 3), [EVEN], ["print", "billboard", "collage", "labels", "showtime"], ["blush", "show", "cobalt", "violet"])]) {
       const c = m.comp.poster!.colors;
       const colorOf = { ink: c.ink, accent: c.accent, spot: c.spot };
       m.comp.pieces.forEach((p, i) => {
         if (p.role !== "main") return;
-        const before = m.comp.pieces[i - 1];
-        // a label or a cut row lies on the block painted just before it
-        const paper = before?.rect && (p.knockout || before.tilt != null) ? colorOf[before.plate] : null;
-        for (const g of p.glyphs) expect(contrast(p.knockout ? c.ground : colorOf[g.plate], paper ?? c.ground), m.at).toBeGreaterThanOrEqual(4.5);
+        for (const g of p.glyphs) {
+          // the last rectangle painted before it that holds its middle
+          const under = m.comp.pieces.slice(0, i).filter((q) => q.rect && Math.abs(g.x - q.rect.x - q.rect.w / 2) <= q.rect.w / 2 && Math.abs(g.y - q.rect.y - q.rect.h / 2) <= q.rect.h / 2 && Math.min(q.rect.w, q.rect.h) > g.h * 0.3).pop();
+          const paper = !under || under.knockout ? c.ground : colorOf[under.plate];
+          expect(contrast(p.knockout ? c.ground : colorOf[g.plate], paper), m.at).toBeGreaterThanOrEqual(4.5);
+        }
       });
     }
   });
@@ -429,11 +432,14 @@ describe("composePosterLine: accent, translation, mixed scripts", () => {
     for (const m of list) {
       const t = m.comp.pieces.filter((p) => p.role === "translation");
       expect(t, m.at).toHaveLength(1);
-      const g = t[0].glyphs[0];
-      expect(g.ch).toBe(m.lt.translation);
-      expect(g.size / m.frame.short, m.at).toBeGreaterThanOrEqual(0.025);
-      if (m.look.layout === "labels") continue; // (a leaning label's corner may touch it)
-      for (const l of letters(m.comp)) expect(depth(l, g), m.at).toBeLessThanOrEqual(1);
+      expect(t[0].glyphs.map((g) => g.ch).join(" ").replace(/\s+/g, ""), m.at).toBe(m.lt.translation!.replace(/\s+/g, ""));
+      for (const g of t[0].glyphs) {
+        expect(g.size / m.frame.short, m.at).toBeGreaterThanOrEqual(0.025);
+        for (const l of letters(m.comp)) expect(depth(l, g), m.at).toBeLessThanOrEqual(1);
+        // …nor in the towering character, nor on a leaning label
+        for (const p of m.comp.pieces) if (p.role === "giant") for (const big of p.glyphs) expect(depth({ ...big, w: big.w * 0.94 }, g), m.at).toBeLessThanOrEqual(1);
+        for (const p of m.comp.pieces) if (p.rect && p.tilt) expect(depth({ x: p.rect.x + p.rect.w / 2, y: p.rect.y + p.rect.h / 2, w: p.rect.w, h: p.rect.h, rotate: p.tilt }, g), m.at).toBeLessThanOrEqual(1);
+      }
     }
   });
   it("it stays inside the safe area under words that start at its left edge", () => {
@@ -446,6 +452,19 @@ describe("composePosterLine: accent, translation, mixed scripts", () => {
   it("… and under words on the right half, however long it is", () => {
     const w = worst(second(), (m) => outside(m, (p) => p.role === "translation"));
     expect(w.score, w.at).toBeLessThanOrEqual(0.0005);
+  });
+
+  it("a long second language is broken into rows instead of being left out, also on a tall wall", () => {
+    const lines: LyricLine[] = [{ id: "a", text: "你留下的傘 在門邊慢慢風乾", translation: "The umbrella that you left behind is drying slowly by the door, one drop and then another", start: 10, end: 16 }];
+    for (const style of POSTER_STYLES)
+      for (const size of SIZES)
+        for (const area of SAFES)
+          for (const m of split(make(style, lines, 0, posterTable(PLAN, lines, DEMO_DURATION, posterOf(style)).lines[0]!, size, area))) {
+            const t = m.comp.pieces.find((p) => p.role === "translation")!;
+            expect(t, m.at).toBeDefined();
+            expect(t.glyphs.map((g) => g.ch).join(" "), m.at).toBe(lines[0].translation);
+            expect(outside(m), m.at).toBeLessThanOrEqual(m.look.layout === "labels" ? 0.015 : 0.0005);
+          }
   });
 
   it("a Latin word in an upright line lies along its column (「在 California 的海邊等你回來」)", () => {
@@ -461,10 +480,10 @@ describe("composePosterLine: accent, translation, mixed scripts", () => {
   });
 
   it("odd lines do not break it: one character, only shouts, digits, a very long word", () => {
-    for (const text of ["走", "OK", "1999 年的夏天", "É tarde", "Supercalifragilisticexpialidocious", "！？", "ありがとう さようなら"]) {
+    for (const text of ["走", "OK", "1999 年的夏天", "É tarde", "Supercalifragilisticexpialidocious", "！？", "ありがとう さようなら", "一二三四五 ❤️", "3:45 的 R&B", "啦啦啦啦啦啦啦啦"]) {
       const lines = timed([text]);
       for (const style of POSTER_STYLES)
-        for (const layout of ["fill", "strip", "labels", "columns", "giant"] as const)
+        for (const layout of ["fill", "ragged", "hero", "strip", "labels", "boards", "lamps", "columns", "giant"] as const)
           for (const size of SIZES) {
             const lt = prepareLineText(lines, 0, [], DEMO_DURATION);
             if (!lt) continue; // (nothing sung in it)
@@ -492,68 +511,286 @@ function misfit(m: Made, font: "cjk" | "latin"): number {
 }
 
 describe("composePosterLine: the 排版 editor", () => {
-  const lines = timed(["我們把名字寫進風裡面"]);
+  const lines = timed(["把名字寫進風裡"]);
   const middle = (c: Composition) => ({ x: c.readBounds.x + c.readBounds.w / 2, y: c.readBounds.y + c.readBounds.h / 2 });
 
-  it("a nudge, a size and a turn move the words, the blocks behind them and the rows' edges", () => {
+  it("a nudge, a size and a turn move the words, the papers behind them and the rows' edges", () => {
     for (const style of POSTER_STYLES) {
-      const look = sheetOf(style, style === "billboard" ? { layout: "fill", block: true } : {});
-      const plain = make(style, lines, 0, look, SIZES[0], EVEN).comp;
-      const moved = make(style, lines, 0, look, SIZES[0], EVEN, { dx: 0.1, dy: -0.05 }).comp;
-      expect(middle(moved).x - middle(plain).x, style).toBeCloseTo(192, 3);
-      expect(middle(moved).y - middle(plain).y, style).toBeCloseTo(-54, 3);
-      const larger = make(style, lines, 0, look, SIZES[0], EVEN, { scale: 1.25 }).comp;
-      expect(larger.minReadable / plain.minReadable, style).toBeCloseTo(1.25, 5);
-      expect(middle(larger).x, style).toBeCloseTo(middle(plain).x, 3);
-      const turnedBy = make(style, lines, 0, look, SIZES[0], EVEN, { rotate: 10 }).comp;
+      const look = sheetOf(style, style === "billboard" ? { layout: "fill", block: true, tall: 1, field: false } : {});
+      const at = (over: Partial<ResolvedHint> = {}) => make(style, lines, 0, look, SIZES[0], EVEN, over).comp;
+      const plain = at();
+      const nudged = at({ dx: -0.02, dy: 0.01 });
+      expect(middle(nudged).x - middle(plain).x, style).toBeCloseTo(-38.4, 3);
+      expect(middle(nudged).y - middle(plain).y, style).toBeCloseTo(10.8, 3);
+      const smaller = at({ scale: 0.8 });
+      expect(smaller.minReadable / plain.minReadable, style).toBeCloseTo(0.8, 5);
+      expect(middle(smaller).x, style).toBeCloseTo(middle(plain).x, 3);
+      const turnedBy = at({ rotate: 10 });
       const before = letters(plain);
       letters(turnedBy).forEach((g, i) => expect(g.rotate - before[i].rotate, style).toBeCloseTo((10 * Math.PI) / 180, 6));
       plain.pieces.forEach((p, i) => {
         if (!p.rect) return;
-        expect(moved.pieces[i].rect!.x - p.rect.x).toBeCloseTo(192, 3);
-        expect(moved.pieces[i].rect!.y - p.rect.y).toBeCloseTo(-54, 3);
-        expect(larger.pieces[i].rect!.w / p.rect.w).toBeCloseTo(1.25, 5);
+        // (a band from edge to edge of the wall keeps its ends)
+        const across = p.rect.x <= 0 && p.rect.w >= 1920;
+        const q = nudged.pieces[i].rect!;
+        if (across) expect([q.x, q.w]).toEqual([0, 1920]);
+        else {
+          expect(q.x - p.rect.x).toBeCloseTo(-38.4, 3);
+          expect(q.y - p.rect.y).toBeCloseTo(10.8, 3);
+          expect(smaller.pieces[i].rect!.w / p.rect.w).toBeCloseTo(0.8, 5);
+        }
         expect((turnedBy.pieces[i].tilt ?? 0) - (p.tilt ?? 0)).toBeCloseTo((10 * Math.PI) / 180, 6);
       });
       if (plain.poster!.rows) {
-        moved.poster!.rows!.edges.forEach((e, i) => expect(e - plain.poster!.rows!.edges[i]).toBeCloseTo(-54, 3));
+        nudged.poster!.rows!.edges.forEach((e, i) => expect(e - plain.poster!.rows!.edges[i]).toBeCloseTo(10.8, 3));
         // (a turned block has no level edges to move)
         expect(turnedBy.poster!.rows).toBeNull();
       }
     }
   });
 
-  it("a recipe chosen by hand still means something, and keeps every word", () => {
-    const at = (recipe: ResolvedHint["recipe"]) => make("print", lines, 0, sheetOf("print", { side: -1 }), SIZES[0], EVEN, { recipe, recipeFixed: true });
-    expect(at("whisper").comp.recipe).toBe("whisper");
-    expect(at("vertical-column").comp.orientation).toBe("v");
-    expect(at("giant-word").comp.pieces.some((p) => p.role === "giant")).toBe(true);
-    expect(at("scatter").comp.pieces.some((p) => p.tilt)).toBe(true);
-    for (const recipe of TYPE_RECIPE_IDS) expect(letters(at(recipe).comp).map((g) => g.ch).join(""), recipe).toBe(lines[0].text);
-    // the generated hint's recipe is not a choice
-    expect(make("print", lines, 0, sheetOf("print"), SIZES[0], EVEN, { recipe: "whisper" }).comp.recipe).toBe("poster");
+  it("whatever is asked for, the words stay on the wall", () => {
+    const asked: Partial<ResolvedHint>[] = [{ scale: 2 }, { scale: 1.3, dx: 0.2 }, { dx: 0.5 }, { dx: -0.5, dy: 0.5 }, { dy: -0.5 }, { rotate: 30 }, { rotate: -30, scale: 2, dx: 0.5, dy: 0.5 }];
+    for (const style of POSTER_STYLES)
+      for (const size of SIZES)
+        for (const text of ["走", "把名字寫進風裡", "我們把昨天的雨留在你的窗邊 就算世界再大再遠", "Hold me closer tonight"])
+          for (const over of asked)
+            for (const m of split(make(style, timed([text]), 0, posterTable(PLAN, timed([text]), DEMO_DURATION, posterOf(style)).lines[0]!, size, EVEN, over))) {
+              const b = m.comp.readBounds;
+              expect([b.x >= -1, b.y >= -1, b.x + b.w <= size[0] + 1, b.y + b.h <= size[1] + 1], `${m.at} ${JSON.stringify(over)}`).toEqual([true, true, true, true]);
+            }
+  });
+});
+
+describe("the layouts", () => {
+  const on = (style: PosterStyle, layout: PosterLook["layout"], text: string, over: Partial<PosterLook> = {}, size: readonly [number, number] = SIZES[0], emphasis: string[] = []) =>
+    make(style, timed([text]), 0, sheetOf(style, { layout, side: 0, tall: 1, field: false, block: false, ...over }), size, EVEN, {}, emphasis);
+
+  it("hero: one phrase is far larger than the rest, the rest is one small size, all start at one edge", () => {
+    for (const text of ["把你的名字放回心裡來", "拆掉這面牆", "Hold me closer tonight"]) {
+      const m = on("print", "hero", text);
+      const sizes = [...new Set(letters(m.comp).map((g) => Math.round(g.h)))].sort((a, b) => b - a);
+      expect(sizes.length, text).toBeGreaterThanOrEqual(2);
+      expect(sizes[0] / 1080, text).toBeGreaterThanOrEqual(0.3);
+      expect(sizes[1] / 1080, text).toBeLessThanOrEqual(0.16);
+      const starts = m.comp.pieces.filter((p) => p.role === "main").map((p) => Math.min(...p.glyphs.map((g) => g.x - g.w / 2)));
+      for (const x of starts) expect(x).toBeCloseTo(96, 0);
+    }
+    // what the operator emphasized is the phrase
+    const m = on("print", "hero", "把你的名字放回心裡來", {}, SIZES[0], ["名字"]);
+    const big = Math.max(...letters(m.comp).map((g) => g.h));
+    expect(letters(m.comp).filter((g) => g.h > big * 0.99).map((g) => g.ch).join("")).toContain("名字");
+  });
+  it("hero: a phrase sung again and again is as large every time", () => {
+    for (const text of ["我不要 我不要", "Hey Hey Hey", "拆掉它 拆掉它 拆掉它"]) {
+      const h = letters(on("print", "hero", text).comp).map((g) => g.h);
+      expect(Math.max(...h) / Math.min(...h), text).toBeLessThan(1.25);
+    }
+  });
+
+  it("bands: they tile the wall, one is turned over, and every row stands in the middle of its own", () => {
+    for (const size of SIZES)
+      for (const text of ["我不要 我不要", "把名字寫進風裡", "Hold me closer tonight"]) {
+        const m = on("billboard", "fill", text, { block: true }, size);
+        const { edges } = m.comp.poster!.rows!;
+        if (edges.length === 2) continue; // (one row has no bands)
+        expect([edges[0], edges.at(-1)], m.at).toEqual([0, size[1]]);
+        const band = m.comp.pieces.filter((p) => p.rect);
+        expect(band, m.at).toHaveLength(1);
+        expect([band[0].rect!.x, band[0].rect!.w]).toEqual([0, size[0]]);
+        const rows = m.comp.pieces.filter((p) => p.role === "main");
+        rows.forEach((p, i) => {
+          const g = seen(p.glyphs[0], p);
+          const [above, below] = [g.y - g.h / 2 - edges[i], edges[i + 1] - g.y - g.h / 2];
+          // (the first and the last keep to the safe area)
+          expect(Math.min(above, below), m.at).toBeGreaterThan(size[1] * 0.012);
+          if (i > 0 && i < rows.length - 1) expect(above, m.at).toBeCloseTo(below, 0);
+        });
+        expect(rows.filter((p) => p.knockout), m.at).toHaveLength(1);
+      }
+  });
+
+  it("street signs: the boards fill the wall without a gap, neighbours differ, and each holds its own phrase", () => {
+    for (const size of SIZES)
+      for (const seed of [1, 2, 3, 4, 5])
+        for (const text of ["把你的名字 一字一字放回心裡來", "拆掉這面牆", "Midnight avenida, llévame contigo", "走"]) {
+          const m = on("showtime", "boards", text, { seed }, size);
+          const thin = (r: { w: number; h: number }) => Math.min(r.w, r.h) < size[1] * 0.02;
+          const boards = m.comp.pieces.filter((p) => p.rect && !thin(p.rect));
+          // (a board in the ground's own colour is not painted: its inner line says where it is)
+          const lines = m.comp.pieces.filter((p) => p.rect && thin(p.rect));
+          expect(lines.length % 4, m.at).toBe(0);
+          expect(lines.length / 4, m.at).toBeGreaterThanOrEqual(Math.max(1, boards.length));
+          const c = m.comp.poster!.colors;
+          const sampled = (x: number, y: number) => boards.filter((p) => x >= p.rect!.x && x < p.rect!.x + p.rect!.w && y >= p.rect!.y && y < p.rect!.y + p.rect!.h).map((p) => c[p.plate])[0] ?? c.ground;
+          for (const p of boards) {
+            const r = p.rect!;
+            // just over its edges the wall has another colour
+            for (const [x, y] of [[r.x + r.w / 2, r.y - 3], [r.x + r.w / 2, r.y + r.h + 3], [r.x - 3, r.y + r.h / 2], [r.x + r.w + 3, r.y + r.h / 2]] as const) if (x > 0 && y > 0 && x < size[0] && y < size[1]) expect(sampled(x, y), m.at).not.toBe(c[p.plate]);
+          }
+          for (const p of m.comp.pieces.filter((q) => q.role === "main"))
+            for (const g of p.glyphs) for (const l of lines) expect(depth(seen(g, p), { x: l.rect!.x + l.rect!.w / 2, y: l.rect!.y + l.rect!.h / 2, w: l.rect!.w, h: l.rect!.h, rotate: 0 }), m.at).toBeLessThanOrEqual(0);
+        }
+  });
+
+  it("the lamp board: letters stand on its grid, whole lamps high, a character at least 15 of them", () => {
+    for (const size of SIZES) {
+      const pitch = boardPitch(size[0], size[1]);
+      for (const text of ["把燈調暗", "拆掉這面牆", "Midnight avenida", "你靠著車窗 數著經過的霓虹"]) {
+        const whole = on("matrix", "lamps", text, { tall: 1 }, size);
+        for (const m of split(whole)) {
+          // (a word too long for its lamps is printed on the board instead)
+          if (size[0] < size[1] && m.comp.poster!.dots === 0) continue;
+          expect(m.comp.poster!.dots, m.at).toBe(pitch);
+          for (const g of letters(m.comp)) {
+            const [top, tall] = [(g.y - g.h / 2) / pitch, g.h / pitch];
+            expect(Math.abs(top - Math.round(top)), m.at).toBeLessThan(0.02);
+            expect(Math.abs(tall - Math.round(tall)), m.at).toBeLessThan(0.02);
+            if (g.font === "cjk") {
+              expect(tall, m.at).toBeGreaterThanOrEqual(15);
+              const left = (g.x - g.w / 2) / pitch;
+              expect(Math.abs(left - Math.round(left)), m.at).toBeLessThan(0.02);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it("一字頂天: the character the operator emphasized, else one that is a picture, never a function word; without one the words take the wall", () => {
+    const tower = (text: string, emphasis: string[] = []) => on("monolith", "giant", text, { side: -1 }, SIZES[0], emphasis).comp.pieces.find((p) => p.role === "giant")?.glyphs[0].ch ?? null;
+    expect(tower("我愛這片海")).toBe("海");
+    expect(tower("我愛這片海", ["愛"])).toBe("愛");
+    expect(tower("把你的夢塞進抽屜鎖上")).toBe("鎖");
+    expect(tower("把你的夢塞進抽屜鎖上", ["你的夢"])).toBe("夢");
+    for (const text of ["我不要 我不要", "Hold me closer tonight"]) {
+      expect(tower(text), text).toBeNull();
+      const m = on("monolith", "giant", text, { side: -1 });
+      expect(m.comp.readBounds.w / 1920, text).toBeGreaterThan(0.7);
+    }
+    // on a tall wall it is as wide as the wall, and the line keeps clear of it
+    const tall = on("monolith", "giant", "拆掉這面牆", { side: -1 }, SIZES[1]);
+    const big = tall.comp.pieces.find((p) => p.role === "giant")!.glyphs[0];
+    expect(big.ch).toBe("牆");
+    expect(big.w).toBeGreaterThan(1080);
+    for (const g of letters(tall.comp)) expect(g.y + g.h / 2).toBeLessThanOrEqual(big.y - big.h * 0.47);
+  });
+
+  it("a quiet sheet's words hang from the top and end above the band's heads", () => {
+    const quiet = ALL.filter((m) => m.look.field && m.canvas.safe === EVEN);
+    expect(quiet.length).toBeGreaterThan(100);
+    for (const m of quiet) {
+      const floor = m.frame.H * (m.frame.aspect < 0.8 ? 0.52 : 0.66);
+      const boxes = letters(m.comp).map(glyphBox);
+      expect(Math.max(...boxes.map((b) => b.y + b.h)), m.at).toBeLessThanOrEqual(floor + 1);
+      expect(Math.min(...boxes.map((b) => b.y)), m.at).toBeLessThan(m.frame.H * 0.2);
+    }
+  });
+});
+
+describe("a long line of a chorus is two sheets", () => {
+  const LONG = "如果思念是一場雨 我願淋成一片海";
+  const loud = (style: PosterStyle, layout: PosterLook["layout"], text = LONG, end = 10, over: Partial<PosterLook> = {}) => {
+    const lines: LyricLine[] = [{ id: "a", text, start: 4, end }];
+    return make(style, lines, 0, sheetOf(style, { layout, side: 0, tall: 1, field: false, ...over }), SIZES[0], EVEN);
+  };
+
+  it("cut where the singer reaches the second phrase, each long enough to be read", () => {
+    for (const [style, layout] of [["print", "fill"], ["billboard", "hero"], ["matrix", "lamps"], ["wave", "fill"]] as const) {
+      const m = loud(style, layout);
+      const then = m.comp.poster!.then!;
+      expect(then, style).not.toBeNull();
+      expect(letters(m.comp).map((g) => g.ch).join(""), style).toBe("如果思念是一場雨");
+      expect(letters(then.comp).map((g) => g.ch).join(""), style).toBe("我願淋成一片海");
+      expect(then.at).toBeGreaterThanOrEqual(1.25);
+      // it comes up a moment before its first word is sung
+      const first = Math.min(...letters(then.comp).map((g) => g.t0));
+      expect(first - then.at).toBeGreaterThan(0);
+      expect(first - then.at).toBeLessThan(0.5);
+      expect(then.comp.key).not.toBe(m.comp.key);
+      expect(then.comp.poster!.look.pair).toEqual(m.comp.poster!.look.pair);
+    }
+  });
+  it("not when either would be up for less than that, when the line is short, quiet, or beside a picture", () => {
+    expect(loud("print", "fill", LONG, 6).comp.poster!.then).toBeNull();
+    expect(loud("print", "fill", "拆掉這面牆").comp.poster!.then).toBeNull();
+    expect(loud("print", "ragged", LONG, 10, { tall: 0.8 }).comp.poster!.then).toBeNull();
+    expect(loud("print", "fill", LONG, 10, { side: -1, tall: 0.95 }).comp.poster!.then).toBeNull();
+  });
+  it("partAt: the first sheet until the cut, then the second on its own clock", () => {
+    const { comp } = loud("print", "fill");
+    const { at, comp: second } = comp.poster!.then!;
+    expect(partAt(comp, 0.5)).toEqual({ comp, since: 0.5, left: at - 0.5 });
+    expect(partAt(comp, at - 1e-6).comp).toBe(comp);
+    expect(partAt(comp, at)).toEqual({ comp: second, since: 0, left: Infinity });
+    expect(partAt(comp, at + 2).since).toBeCloseTo(2, 9);
+    const short = loud("print", "fill", "拆掉這面牆").comp;
+    expect(partAt(short, 3)).toEqual({ comp: short, since: 3, left: Infinity });
+  });
+});
+
+describe("itemsOf: a line as things to set", () => {
+  const items = (text: string) => itemsOf(prepareLineText(timed([text]), 0, [], DEMO_DURATION)!, { cjk: "noto-sans-tc", latin: "anton" }, 900, (t, f, w) => (/^[\ufe0f\u200d]+$/.test(t) ? 0 : approxMeasure(t, f, w)));
+  const said = (text: string) => items(text).map((it) => it.ch).join("|");
+
+  it("signs that are sung, or that hold a number together, stay with their word", () => {
+    expect(said("3:45 的 R&B")).toBe("3:45|的|R&B");
+    expect(said("100% 的愛")).toBe("100%|的|愛");
+    expect(said("$100, No.1, 24/7, 3.5")).toBe("$100|NO.1|24/7|3.5");
+    expect(said("Rock & Roll hip-hop")).toBe("ROCK|&|ROLL|HIP-HOP");
+  });
+  it("commas, full stops, brackets and quotes go; the shouts stay", () => {
+    expect(said("「你聽，」他說。")).toBe("你|聽|他|說");
+    expect(said("快走！Wait, what?")).toBe("快|走|！|WAIT|WHAT|?");
+  });
+  it("an emoji, with or without its invisible companions, takes no room and breaks nothing", () => {
+    for (const text of ["一二三四五 ❤️", "晴天 ☀️ 出發", "👨‍👩‍👧 回家"]) {
+      const got = items(text);
+      expect(got.every((it) => it.w > 0 && Number.isFinite(it.w)), text).toBe(true);
+      expect(got.map((it) => it.ch).join(""), text).toBe(text.replace(/[^\p{Script=Han}]/gu, ""));
+    }
+  });
+  it("a chant may be cut anywhere: the line the crowd sings is not the smallest on the wall", () => {
+    for (const c of ["啦", "喔", "啊"]) {
+      const chant = make("print", timed([c.repeat(12)]), 0, sheetOf("print", { layout: "fill", side: 0, tall: 1, field: false }), SIZES[0], EVEN);
+      const plain = make("print", timed(["拆掉這面牆讓光走進來吧天亮"]), 0, sheetOf("print", { layout: "fill", side: 0, tall: 1, field: false }), SIZES[0], EVEN);
+      const least = (m: Made) => Math.min(...wholeLine(m.comp).map((g) => g.h));
+      expect(least(chant), c).toBeGreaterThan(least(plain) * 0.6);
+    }
+  });
+  it("a character is as wide as the face draws it", () => {
+    const w = (cjk: "noto-sans-tc" | "wdxl-lubrifont-tc") => rowW(itemsOf(prepareLineText(timed(["拆掉這面牆"]), 0, [], DEMO_DURATION)!, { cjk, latin: "anton" }, 900, approxMeasure));
+    expect(w("wdxl-lubrifont-tc")).toBeLessThan(w("noto-sans-tc") * 0.9);
   });
 });
 
 describe("posterEdges: how the rows move", () => {
-  const rows = (style: PosterStyle, beat: number, text = "我們把名字寫進風裡面 就算世界再大再遠"): Composition => make(style, timed([text]), 0, sheetOf(style, { layout: "fill", side: 0, tall: 1, beat, block: false }), SIZES[0], EVEN).comp;
-  /** A line of `span` seconds that starts `offset` beats into the song, seen 100 times a second. */
-  function* played(comp: Composition, bpm: number, offset: number, span: number) {
+  const rows = (style: PosterStyle, beat: number, text = "我們把名字寫進風裡面"): Composition => make(style, timed([text]), 0, sheetOf(style, { layout: "fill", side: 0, tall: 1, field: false, block: false, beat }), SIZES[0], EVEN).comp;
+  /** The grid of a song at `bpm`, whose beats may drift (`wobble`: of a beat). */
+  const gridOf = (bpm: number, wobble = 0) => {
     const beat = 60 / bpm;
-    const start = 20 * beat + offset * beat;
+    const start = (k: number) => beat * (k + wobble * Math.sin(k * 1.7));
+    return { start, at: (t: number): SheetClock["grid"] => {
+      let index = Math.floor(t / beat) + 2;
+      while (start(index) > t) index--;
+      return { index, start };
+    } };
+  };
+  /** A sheet of `span` seconds that starts `offset` beats into the song, seen 100 times a second. */
+  function* played(comp: Composition, bpm: number, offset: number, span: number, wobble = 0) {
+    const g = gridOf(bpm, wobble);
+    const start = ((20 + offset) * 60) / bpm;
     for (let k = 0; k <= span * 100; k++) {
       const since = k / 100;
-      const t = start + since;
-      const n = t / beat;
-      yield { since, left: span - since, w: posterEdges(comp, { since, t, beat: { phase: n - Math.floor(n), index: Math.floor(n), known: true }, beatSeconds: beat, left: span - since })! };
+      yield { since, left: span - since, t: start + since, g, w: posterEdges(comp, { since, t: start + since, grid: g.at(start + since), left: span - since })! };
     }
   }
 
   it("the block never moves, no row ever turns over, and rows are uncovered once, from the left", () => {
-    for (const [style, beat] of [["print", 1], ["billboard", 0.6], ["wave", 0], ["matrix", 1]] as const) {
+    for (const [style, beat] of [["print", 1], ["billboard", 0.6], ["wave", 0], ["collage", 1]] as const) {
       const comp = rows(style, beat);
       const base = comp.poster!.rows!.edges;
-      expect(base.length).toBeGreaterThan(2);
+      expect(base.length, style).toBeGreaterThan(2);
       let open = base.slice(1).map(() => 0);
       for (const { w } of played(comp, 128, 0.3, 9)) {
         expect(w.base).toEqual(base);
@@ -567,45 +804,74 @@ describe("posterEdges: how the rows move", () => {
         open = w.open;
       }
       expect(open.every((o) => o === 1)).toBe(true);
-      expect(posterEdges(comp, { since: 0, t: 0, beat: { phase: 0, index: 0, known: true } })!.open.every((o) => o === 0)).toBe(true);
+      expect(posterEdges(comp, { since: 0, t: 0 })!.open.every((o) => o === 0)).toBe(true);
     }
   });
 
-  it("the rows take new shares at most once a second, never within a second of the line's coming or going, at any tempo", () => {
+  it("the letters keep their shape while the rows trade", () => {
+    let traded = 0;
+    for (const text of ["我們把名字寫進風裡面", "拆掉這面牆讓光進來", "我不要 我不要", "Hold me closer tonight"]) {
+      const comp = rows("print", 1, text);
+      const [lo, hi] = /[a-z]/.test(text) ? SHAPE.latin : SHAPE.cjk;
+      const of = comp.pieces.filter((p) => p.role === "main").map((p) => p.glyphs.find((g) => g.ch !== "一")!.sx ?? 1);
+      for (const { w } of played(comp, 120, 0.3, 9)) {
+        const now = w.shown.slice(1).map((y, i) => of[i] / ((y - w.shown[i]) / (w.base[i + 1] - w.base[i])));
+        if (w.shown.some((y, i) => Math.abs(y - w.base[i]) > 1)) traded++;
+        // (a row's edges lie half a gap outside its letters: the shape may miss by the share of that gap)
+        for (const k of now) {
+          expect(k, text).toBeGreaterThanOrEqual(lo - 0.02);
+          expect(k, text).toBeLessThanOrEqual(hi + 0.02);
+        }
+      }
+    }
+    expect(traded).toBeGreaterThan(0);
+  });
+
+  it("the rows take new shares at most once a second, never within a second of the sheet's coming or going, at any tempo", () => {
     const comp = rows("print", 1);
     let changes = 0;
     for (let bpm = 60; bpm <= 200; bpm += 5) {
       for (const offset of [0, 0.4, 1.7, 3.9]) {
-        const starts: number[] = [];
+        const at: number[] = [];
         let before: number[] | null = null;
-        let moving = false;
         for (const { since, left, w } of played(comp, bpm, offset, 8.5)) {
-          const now = !!before && w.shown.some((y, i) => Math.abs(y - before![i]) > 0.01);
-          if (now) {
+          if (before && w.shown.some((y, i) => Math.abs(y - before![i]) > 0.01)) {
             const where = `${bpm} bpm, offset ${offset}, ${since.toFixed(2)} s`;
             expect(since, where).toBeGreaterThanOrEqual(1);
-            expect(left, where).toBeGreaterThanOrEqual(0.75); // (it begins a second before the next line at the latest and takes a quarter of one)
-            if (!moving) {
-              expect(left, where).toBeGreaterThanOrEqual(1);
-              starts.push(since);
-            }
+            expect(left, where).toBeGreaterThanOrEqual(1);
+            at.push(since);
           }
-          moving = now;
           before = w.shown;
         }
-        for (let i = 1; i < starts.length; i++) expect(starts[i] - starts[i - 1], `${bpm} bpm, offset ${offset}`).toBeGreaterThanOrEqual(1);
-        changes += starts.length;
+        for (let i = 1; i < at.length; i++) expect(at[i] - at[i - 1], `${bpm} bpm, offset ${offset}`).toBeGreaterThanOrEqual(1);
+        changes += at.length;
       }
     }
     // (they do move)
     expect(changes).toBeGreaterThan(100);
   });
 
+  it("they do it on the first beat of a bar, also where the grid drifts", () => {
+    const comp = rows("print", 1);
+    let before: number[] | null = null;
+    let n = 0;
+    for (const { t, g, w } of played(comp, 96, 0.4, 30, 0.12)) {
+      if (before && w.shown.some((y, i) => Math.abs(y - before![i]) > 0.01)) {
+        n++;
+        const { index } = g.at(t)!;
+        expect(index % 4).toBe(0);
+        expect(t - g.start(index)).toBeLessThan(0.011);
+      }
+      before = w.shown;
+    }
+    expect(n).toBeGreaterThan(5);
+  });
+
   it("a short line, a quiet sheet or one row alone: nothing moves", () => {
+    const g = gridOf(120);
     const still = (comp: Composition, known = true, span = 8) => {
       for (let since = 0; since <= span; since += 0.05) {
-        const n = since / 0.5;
-        const w = posterEdges(comp, { since, t: since, beat: { phase: n % 1, index: Math.floor(n), known }, beatSeconds: 0.5, left: span - since })!;
+        const w = posterEdges(comp, { since, t: since, grid: known ? g.at(since) : null, left: span - since })!;
         w.shown.forEach((y, i) => expect(y).toBeCloseTo(w.base[i], 4));
       }
     };
@@ -615,28 +881,33 @@ describe("posterEdges: how the rows move", () => {
     still(rows("print", 1, "走"), false);
     // sheets without rows have nothing to warp
     const label = make("labels", timed(["我們把名字寫進風裡面"]), 0, sheetOf("labels"), SIZES[0], EVEN).comp;
-    expect(posterEdges(label, { since: 1, t: 1, beat: { phase: 0, index: 2, known: true } })).toBeNull();
+    expect(posterEdges(label, { since: 1, t: 1 })).toBeNull();
   });
 
   it("a song without a beat grid moves too, on a plain clock of its own", () => {
     const comp = rows("print", 1);
-    const at = (since: number) => posterEdges(comp, { since, t: 40 + since, beat: { phase: 0, index: 0, known: false }, left: 20 })!.shown.join();
-    const seen = Array.from({ length: 80 }, (_, k) => at(k / 10));
-    expect(seen[5]).toBe(at(0));
-    expect(new Set(seen).size).toBeGreaterThanOrEqual(3);
+    const at = (since: number) => posterEdges(comp, { since, t: 40 + since, left: 20 })!.shown.join();
+    const seenAt = Array.from({ length: 80 }, (_, k) => at(k / 10));
+    expect(seenAt[5]).toBe(at(0));
+    expect(new Set(seenAt).size).toBeGreaterThanOrEqual(3);
     // never twice within a second
-    const cuts = seen.flatMap((v, k) => (k && v !== seen[k - 1] ? [k / 10] : []));
+    const cuts = seenAt.flatMap((v, k) => (k && v !== seenAt[k - 1] ? [k / 10] : []));
     cuts.forEach((c, k) => expect(k ? c - cuts[k - 1] : c).toBeGreaterThanOrEqual(1));
   });
 
-  it("the wave runs along the inner edges only, and never lets two rows touch", () => {
+  it("the wave runs along the inner edges only, never lets two rows touch, and keeps the letters of a row alike", () => {
     const comp = rows("wave", 0);
     for (const { w } of played(comp, 100, 0, 6)) {
       const n = w.base.length - 1;
+      const high = w.base.slice(1).map((): number[] => []);
       for (let x = 0; x <= 1; x += 0.05) {
         expect(waveAt(w, 0, x)).toBe(0);
         expect(waveAt(w, n, x)).toBe(0);
-        for (let i = 1; i <= n; i++) expect(w.shown[i] + waveAt(w, i, x)).toBeGreaterThan(w.shown[i - 1] + waveAt(w, i - 1, x));
+        for (let i = 1; i <= n; i++) high[i - 1].push(w.shown[i] + waveAt(w, i, x) - w.shown[i - 1] - waveAt(w, i - 1, x));
+      }
+      for (const row of high) {
+        expect(Math.min(...row)).toBeGreaterThan(0);
+        expect(Math.max(...row) / Math.min(...row)).toBeLessThanOrEqual(1.9);
       }
     }
     expect(rows("print", 1).poster!.move).toBe("beat");
@@ -644,8 +915,9 @@ describe("posterEdges: how the rows move", () => {
   });
 
   it("the same moment gives the same edges (live and in the export)", () => {
-    const comp = rows("showtime", 0.8);
-    const c = { since: 3.21, t: 33.21, beat: { phase: 0.1, index: 72, known: true }, beatSeconds: 0.46, left: 4 };
-    expect(posterEdges(comp, c)).toEqual(posterEdges(structuredClone(comp), { ...c, beat: { ...c.beat } }));
+    const comp = rows("collage", 0.8);
+    const g = gridOf(130);
+    const c = { since: 3.21, t: 33.21, grid: g.at(33.21), left: 4 };
+    expect(posterEdges(comp, c)).toEqual(posterEdges(structuredClone(comp), { ...c, grid: { ...c.grid! } }));
   });
 });

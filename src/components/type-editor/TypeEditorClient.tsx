@@ -414,7 +414,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
       const r = resolveLine(wall, lines, i, { duration });
       const si = sectionIndexForLine(plan, lines, i, duration);
       const own = system.lines.find((x) => x.lineId === l.id);
-      return { index: i, id: l.id, text: l.text, start: l.start, layout: facts && r ? POSTER_RECIPES[posterRecipe(wall, i, r)].label : RECIPES[r?.hint.recipe ?? "title-card"].label, locked: !!own?.locked, edited: !!own?.edit && Object.keys(own.edit).length > 0, section: si != null ? (plan.sections[si]?.label ?? null) : null };
+      return { index: i, id: l.id, text: l.text, start: l.start, layout: facts && r ? POSTER_RECIPES[posterRecipe(wall, i)].label : RECIPES[r?.hint.recipe ?? "title-card"].label, locked: !!own?.locked, edited: !!own?.edit && Object.keys(own.edit).length > 0, section: si != null ? (plan.sections[si]?.label ?? null) : null };
     });
   }, [system, wall, facts, sung, lines, plan, duration]);
 
@@ -554,7 +554,7 @@ function TypeEditor({ initialProject }: { initialProject: Project }) {
 
   const linePanel =
     line && res ? (
-      <LinePanel project={previewProject} system={system} ctx={ctx} lineIndex={selected!} res={res} locked={!!own?.locked} edited={!!own?.edit && Object.keys(own.edit).length > 0} repeats={repeats} isFirst={firstIdx === selected} poster={facts && wall ? posterRecipe(wall, selected!, res) : null} actions={lineActions} />
+      <LinePanel project={previewProject} system={system} ctx={ctx} lineIndex={selected!} res={res} locked={!!own?.locked} edited={!!own?.edit && Object.keys(own.edit).length > 0} repeats={repeats} isFirst={firstIdx === selected} poster={facts && wall ? posterRecipe(wall, selected!) : null} actions={lineActions} />
     ) : (
       <EmptyState icon={TextAaIcon} title="這首歌沒有歌詞" description="在歌詞編輯器加入歌詞後，每一句都會排成一張構圖。" />
     );

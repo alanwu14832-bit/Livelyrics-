@@ -11,7 +11,6 @@ import { monumentPose, monumentSeed, type MonumentPose } from "../monument/state
 import { storedSculpture } from "../sculpture/stored";
 import { posterFrame } from "../../poster/frame";
 import { posterViewOf } from "../../poster/view";
-import { titleCardShowing } from "../../type/title-card";
 import { activeProgram, canvasZone, planSection, programCode } from "./model";
 
 export interface ProgramFrameInput {
@@ -27,8 +26,13 @@ export interface ProgramFrameInput {
   /** the lyric's bounds (fractions of the canvas, x0, y0, x1, y1; y down) or null */
   typeBox: [number, number, number, number] | null;
   typeAmt: number;
-  /** 音樂祭看板: the line on the wall (null between lines) */
+  /** 音樂祭看板: the line that is seen (null between lines, and while the words are off), and the title card in its place */
   lineIndex?: number | null;
+  title?: boolean;
+  /** …the operator holds the section on stage */
+  held?: boolean;
+  /** …the picture's own clock (s) where it is not the song's */
+  clock?: number;
   /** program keys this stage switched off (compile failure, over budget) */
   disabled?: ReadonlySet<string>;
   color?: (hex: string) => RGB;
@@ -95,7 +99,7 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
 function posterOf(f: ProgramFrameInput, plan: NonNullable<Project["plan"]>): ProgramDraw["poster"] {
   const view = posterViewOf(plan);
   if (!view) return null;
-  return posterFrame({ view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, t: f.t, beat: clamp01(f.beat), beatIndex: f.beatIndex, master: f.master, words: f.typeAmt, title: titleCardShowing(f.project, f.t, f.lineIndex), color: f.color });
+  return posterFrame({ view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, t: f.t, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.beatIndex, master: f.master, title: f.title, color: f.color });
 }
 
 /** 雕塑畫面 (round 42): the piece and where the song has it now (null = the program's own picture). */

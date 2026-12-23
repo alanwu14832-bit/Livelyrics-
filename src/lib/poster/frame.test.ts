@@ -9,8 +9,8 @@ import { beatPhaseAt, lineIndexAt, sectionIndexAt } from "../timeline";
 import { DEFAULT_OUTPUT } from "../output";
 import { stageRoom } from "../stage/sculpture/pose";
 import type { LyricLine, LyricSafeArea, Project } from "../types";
-import { posterFrame, PRINT_FPS, printedModel, WIPE_SECONDS, type PosterDraw, posterRoom, splitOf } from "./frame";
-import { INK_SET_IDS } from "./inks";
+import { DOT_PITCH, fieldColor, posterFrame, PRINT_FPS, printedModel, slender, WIPE_SECONDS, type PosterDraw, posterRoom, splitOf } from "./frame";
+import { apart, INK_SET_IDS, INK_SETS, INK_STATES } from "./inks";
 import { POSTER_STYLES, type Poster } from "./spec";
 import { posterProject, posterViewOf } from "./view";
 
@@ -23,11 +23,11 @@ function shown(lines: LyricLine[], poster: Partial<Poster>, lyricSafe?: LyricSaf
   return posterProject({ ...p, ...(lyricSafe ? { output: { ...DEFAULT_OUTPUT, lyricSafe } } : {}), lyrics: { source: "user", synced: true, lines }, plan: { ...PLAN, poster: { on: true, style: "print", inks: "ember", subject: LIBRARY_IDS[0], glyph: "", vary: 0, ...poster } } });
 }
 /** One frame as the stage asks for it (the words are there while their line is). */
-function frameAt(p: Project, t: number, over: { words?: number; master?: number } = {}): PosterDraw | null {
+function frameAt(p: Project, t: number, over: { off?: boolean; master?: number; title?: boolean; clock?: number; held?: boolean; section?: number } = {}): PosterDraw | null {
   const plan = p.plan!;
-  const line = lineIndexAt(p.lyrics, t, T);
+  const line = over.off ? null : lineIndexAt(p.lyrics, t, T);
   const beatIndex = Math.max(0, BEATS.beats.findLastIndex((b) => b <= t));
-  return posterFrame({ view: posterViewOf(plan)!, plan, sectionIndex: sectionIndexAt(plan, t), lineIndex: line, t, beat: beatPhaseAt(BEATS, t), beatIndex, master: over.master ?? 1, words: over.words ?? (line == null ? 0 : 1) });
+  return posterFrame({ view: posterViewOf(plan)!, plan, sectionIndex: over.section ?? sectionIndexAt(plan, t), lineIndex: line, t, clock: over.clock, held: over.held, title: over.title, beat: beatPhaseAt(BEATS, t), beatIndex, master: over.master ?? 1 });
 }
 const lum = (c: RGB) => {
   const [r, g, b] = c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -46,12 +46,13 @@ describe("posterFrame", () => {
           const f = frameAt(p, t)!;
           const at = `${style} ${s.key} ${t}`;
           if (!f) throw new Error(`no frame: ${at}`);
-          const numbers = [...f.ground, ...f.from, ...f.ink, ...f.light, ...f.dark, ...f.accent, ...f.shape, ...f.vary, f.wipe, f.coarse, f.open, f.songProgress, f.beat];
+          const numbers = [...f.ground, ...f.from, ...f.ink, ...f.light, ...f.dark, ...f.accent, ...f.shape, ...f.vary, f.wipe, f.open, f.songProgress, f.beat];
           // (one check a frame: half a million expects would take a minute)
           if (!numbers.every((x) => x >= 0 && x <= 1)) throw new Error(`out of range: ${at} ${JSON.stringify(f)}`);
           const ticks = f.time * PRINT_FPS;
           if (Math.abs(ticks - Math.round(ticks)) > 1e-6 || f.time > t + 1e-9 || t - f.time > 1 / PRINT_FPS + 1e-9) throw new Error(`the clock: ${at} ${f.time}`);
-          if (f.pitch < 1 / 78 - 1e-9 || f.pitch > 1 / 26 + 1e-9 || !Number.isInteger(f.crop) || f.crop < 0 || f.crop > 5) throw new Error(`pitch or crop: ${at}`);
+          if (f.pitch !== DOT_PITCH || !Number.isInteger(f.crop) || f.crop < 0 || f.crop > 5) throw new Error(`pitch or crop: ${at}`);
+          if (f.alone && f.words) throw new Error(`alone with words: ${at}`);
           if (f.words !== (lineIndexAt(p.lyrics, t, T) != null)) throw new Error(`words: ${at}`);
         }
       }
@@ -78,29 +79,45 @@ describe("posterFrame", () => {
     for (const dt of [0, 0.1, 0.2]) expect(frameAt(sung, start + dt)!.wipe).toBe(1);
   });
 
-  it("a picture that words cross is a tint they read on: 4.5 : 1 with the ink, in every style and ink set", { timeout: 60_000 }, () => {
+  it("words across the wall stand on a flat ground: no picture under them, not even a pale one, nor after they are gone", { timeout: 60_000 }, () => {
     let crossed = 0;
     for (const style of POSTER_STYLES)
       for (const inks of INK_SET_IDS)
         for (const s of AUDIT_SONGS) {
           const lines = auditLyrics(s).lines;
-          const p = shown(lines, { style, inks });
+          const p = shown(lines, { style, inks, subject: "umbrella" });
           for (const l of lines) {
             const f = frameAt(p, l.start! + 0.5)!;
             expect(ratio(f.ink, f.ground), `${style} ${inks} ${l.text}`).toBeGreaterThanOrEqual(4.5);
             if (!f.words || f.side !== 0) continue;
             crossed++;
-            for (const part of ["light", "dark"] as const) expect(ratio(f.ink, f[part]), `${style} ${inks} ${l.text} ${part}`).toBeGreaterThanOrEqual(4.5);
-            // no plain shape under them, and the picture can still be seen
-            expect(f.shapeKind).toBe(0);
-            expect(same(f.light, f.dark), `${style} ${inks} ${l.text}`).toBe(false);
+            expect([f.subject, f.still, f.pictured, f.shapeKind, f.glyph], `${style} ${inks} ${l.text}`).toEqual([null, false, false, 0, ""]);
           }
         }
     expect(crossed).toBeGreaterThan(1000);
   });
 
-  it("words on one side leave the other to the picture; alone it takes the middle and its dots grow", () => {
-    const p = shown(auditLyrics(AUDIT_SONGS.find((s) => s.key === "ballad")!).lines, { style: "print" });
+  it("a picture is printed at full strength, and its dark side is seen: on the ground, on a shape, or inside a line", { timeout: 60_000 }, () => {
+    let seen = 0;
+    for (const style of POSTER_STYLES)
+      for (const inks of INK_SET_IDS)
+        for (const s of AUDIT_SONGS.slice(0, 3)) {
+          const p = shown(auditLyrics(s).lines, { style, inks, subject: "umbrella" });
+          for (let t = 0.5; t < T; t += 2.5) {
+            const f = frameAt(p, t)!;
+            if (!f.subject || style === "matrix") continue;
+            seen++;
+            const at = `${style} ${inks} ${t} side ${f.side} shape ${f.shapeKind}`;
+            expect(ratio(f.light, f.dark), at).toBeGreaterThanOrEqual(2.5);
+            const under = f.shapeKind >= 2 ? f.shape : f.ground;
+            expect(ratio(f.dark, under) >= 2.3 || f.rim > 0 || style === "collage", at).toBe(true);
+          }
+        }
+    expect(seen).toBeGreaterThan(1000);
+  });
+
+  it("words on one side leave the other to the picture; alone it has the wall, and is larger than its room", () => {
+    const p = shown(auditLyrics(AUDIT_SONGS.find((s) => s.key === "ballad")!).lines, { style: "print", subject: "umbrella" });
     const sides = new Set<number>();
     for (let t = 0; t < T; t += 0.5) {
       const f = frameAt(p, t)!;
@@ -117,10 +134,59 @@ describe("posterFrame", () => {
       }
     }
     expect(sides.has(-1) || sides.has(1)).toBe(true);
-    const alone = frameAt(shown([], { style: "print" }), 43)!;
-    expect(alone.side).toBe(0);
-    expect(alone.coarse).toBe(1);
-    expect(alone.pitch).toBeCloseTo(1 / 26, 6);
+    const own = posterViewOf(p.plan)!.subject!;
+    const alone = frameAt(shown([], { style: "print", subject: "umbrella" }), 43)!;
+    expect([alone.side, alone.alone, alone.words, alone.copies]).toEqual([0, true, false, 1]);
+    expect(alone.subject!.size).toBeGreaterThan(own.size * 1.5);
+  });
+
+  it("a slender thing alone stands there three times, or on a narrow board of its own", () => {
+    const thin = LIBRARY_IDS.filter((id) => slender(posterViewOf(shown([], { subject: id }).plan)!.subject!));
+    expect(thin).toContain("guitar");
+    expect(thin).not.toContain("tram");
+    for (const id of thin.slice(0, 4)) {
+      const f = frameAt(shown([], { style: "print", subject: id }), 43)!;
+      expect(f.copies, id).toBe(3);
+      // the shader shows the middle third of its picture three times: the model stands in the middle of the wall
+      const room = stageRoom(f.zone, 16 / 9);
+      expect((room.x0 + room.x1) / 2).toBeCloseTo(0.5, 2);
+      const sign = frameAt(shown([], { style: "showtime", subject: id }), 43)!;
+      expect([sign.copies, sign.sign < 0.5]).toEqual([1, true]);
+      const own = stageRoom(sign.zone, 16 / 9);
+      expect(own.x1, id).toBeLessThanOrEqual(sign.sign);
+    }
+    const wide = frameAt(shown([], { style: "showtime", subject: "tram" }), 43)!;
+    expect(wide.sign).toBeGreaterThan(0.5);
+    expect(stageRoom(wide.zone, 16 / 9).x1).toBeLessThanOrEqual(wide.sign);
+  });
+
+  it("the people in a tram's windows are not printed, and the song's own model is not touched", () => {
+    const own = posterViewOf(shown([], { subject: "tram" }).plan)!.subject!;
+    const parts = own.parts.length;
+    const a = printedModel(own, 1, 1.2);
+    expect(own.parts.some((q) => q.mat === "person")).toBe(true);
+    expect(a.parts.some((q) => q.mat === "person")).toBe(false);
+    expect(own.parts).toHaveLength(parts);
+    // (one mesh for every angle)
+    expect(printedModel(own, 2, 1.7).parts).toBe(a.parts);
+  });
+
+  it("a quiet sheet's lower third is a second colour, told from the ground in every set", () => {
+    for (const id of INK_SET_IDS) for (const state of INK_STATES) expect(apart(fieldColor(INK_SETS[id][state]), INK_SETS[id][state].ground), `${id}.${state}`).toBeGreaterThan(0.15);
+    const long = shown([{ id: "l0", text: "我們曾經在午夜的高速公路上追逐一盞永遠不會熄滅的燈", start: 10, end: 20 }], { style: "print" });
+    expect(frameAt(long, 12)!.field).not.toBeNull();
+    expect(frameAt(shown([{ id: "l0", text: "拆掉這面牆", start: 25, end: 30 }], { style: "billboard" }), 26)!.field).toBeNull();
+  });
+
+  it("a lamp board shows the picture and the character in turn, and its lamps are counted on the output's shorter side", () => {
+    const p = shown([], { style: "matrix", subject: "lantern", glyph: "夜" });
+    const seen = new Set(PLAN.sections.map((s) => frameAt(p, s.start + 1)!).map((f) => (f.subject ? "picture" : f.glyph)));
+    expect(seen).toEqual(new Set(["picture", "夜"]));
+    const lamp = (width: number, height: number) => {
+      const q = createDemoProject();
+      return frameAt(posterProject({ ...q, output: { ...DEFAULT_OUTPUT, preset: "custom", width, height }, plan: { ...PLAN, poster: { on: true, style: "matrix", inks: "night", subject: "none", glyph: "", vary: 0 } } } as Project), 3)!.lamp * height;
+    };
+    for (const [w, h] of [[1920, 1080], [1080, 1920], [3840, 2160], [1920, 640]]) expect(lamp(w, h), `${w}x${h}`).toBe(Math.round(w < h ? w / 72 : h / 54));
   });
 
   it("a wall whose one side is hidden: the halves meet in the middle of what is seen, and the model stays beside the words", () => {
@@ -145,13 +211,13 @@ describe("posterFrame", () => {
     expect(frameAt(shown(auditLyrics(AUDIT_SONGS[0]).lines, { style: "print" }), 20)!.split[0]).toBeCloseTo(0.5, 6);
   });
 
-  it("behind one character as tall as the wall there is no disc and no box", () => {
+  it("behind one character as tall as the wall there is no disc", () => {
     const kinds = new Set<number>();
     for (let vary = 0; vary < 12; vary++) {
       const p = shown([], { style: "print", subject: "none", glyph: "岸", vary });
       for (let t = 1; t < T; t += 3) kinds.add(frameAt(p, t)!.shapeKind);
     }
-    expect([...kinds].filter((k) => k % 2 === 1)).toEqual([]);
+    expect(kinds.has(1)).toBe(false);
     expect(kinds.size).toBeGreaterThan(1);
   });
 
@@ -181,21 +247,36 @@ describe("posterFrame", () => {
     const view = posterViewOf(shown([], {}).plan)!;
     const own = view.subject!;
     const before = JSON.stringify(own);
-    const a = printedModel(own, 3, -1);
+    const a = printedModel(own, 3, 1.24);
     expect(a).not.toBe(own);
     expect(a.size).toBeGreaterThan(own.size);
     expect(a.floor).toBe("none");
-    expect(a.camera.yaw).not.toBe(printedModel(own, 4, -1).camera.yaw);
-    expect(printedModel(own, 3, -1)).toBe(a);
-    for (let turn = 0; turn < 200; turn++) printedModel(own, turn, 0);
-    expect(printedModel(own, 3, -1)).toEqual(a);
+    expect(a.camera.yaw).not.toBe(printedModel(own, 4, 1.24).camera.yaw);
+    expect(printedModel(own, 3, 1.24)).toBe(a);
+    for (let turn = 0; turn < 200; turn++) printedModel(own, turn, 1.7);
+    expect(printedModel(own, 3, 1.24)).toEqual(a);
     expect(JSON.stringify(own)).toBe(before);
   });
 
-  it("the operator's master is passed on, and faded words leave the sheet to the picture", () => {
-    const p = shown([{ id: "l0", text: "把燈調暗", start: 10, end: 18 }], {});
+  it("the operator's master is passed on, and words that are switched off leave the wall to the picture at once", () => {
+    const p = shown([{ id: "l0", text: "把燈調暗", start: 10, end: 18 }], { subject: "umbrella" });
     expect(frameAt(p, 12, { master: 0.4 })!.master).toBe(0.4);
-    expect(frameAt(p, 12, { words: 0 })!.words).toBe(false);
-    expect(frameAt(p, 12, { words: 1 })!.words).toBe(true);
+    expect(frameAt(p, 12)!.words).toBe(true);
+    const off = frameAt(p, 12, { off: true })!;
+    expect([off.words, off.alone, off.subject != null]).toEqual([false, true, true]);
+    // the first moment of a line already has its words
+    expect(frameAt(p, 10)!.words).toBe(true);
+  });
+
+  it("a frozen stage holds the picture still, whatever the song does", () => {
+    const p = shown([], { subject: "umbrella" });
+    expect(frameAt(p, 12, { clock: 3 })!.time).toBe(3);
+    expect(frameAt(p, 12.9, { clock: 3 })!.time).toBe(3);
+  });
+
+  it("a held section keeps its ground under a line of another one", () => {
+    const p = shown([{ id: "l0", text: "拆掉這面牆", start: 25, end: 30 }], {});
+    const verse = PLAN.sections.findIndex((s) => s.kind === "verse");
+    expect(same(frameAt(p, 26)!.ground, frameAt(p, 26, { section: verse, held: true })!.ground)).toBe(false);
   });
 });

@@ -36,22 +36,41 @@ export interface InkSet extends Record<InkState, Pair> {
  * The flash rules (WCAG 2.3.1) call a colour saturated red when red is four fifths of its light, and count
  * its changes far more strictly than any other's: on such a ground two lines a second would already make
  * the LED safety pass blur the wall. So no ink here is one (inks.test.ts); the oranges, corals and pinks
- * stop just short of it (#ff8f00).
+ * stop just short of it (#ff8040).
  */
 export function saturatedRed(hex: string): boolean {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return r / Math.max(r + g + b, 1e-6) >= 0.8 && (r - g - b) * 320 > 20;
 }
 
+function lum(hex: string): number {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+/** WCAG contrast of two hex colours. */
+export function contrast(a: string, b: string): number {
+  const x = lum(a);
+  const y = lum(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+/** How far two colours are apart to the eye, whatever their lightness (0–1): a yellow paper on sky blue is another paper. */
+export function apart(a: string, b: string): number {
+  const c = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+  const [p, q] = [c(a), c(b)];
+  return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) / Math.sqrt(3);
+}
+/** A picture's dark ink is seen on this ground: on its own shadow colour an umbrella loses half of itself. */
+export const printsOn = (p: Pair): boolean => contrast(p.dark, p.ground) >= 2.4;
+
 const pair = (ground: string, ink: string, light: string, dark: string, accent: string): Pair => ({ ground, ink, light, dark, accent });
 
 export const INK_SETS: Record<InkSetId, InkSet> = {
   ember: {
     label: "橘火", heat: 0.85,
-    calm: pair("#0d0b0a", "#f4efe4", "#ff8f00", "#0d0b0a", "#ff8f00"),
-    rise: pair("#f0eadc", "#0d0b0a", "#ff8f00", "#0d0b0a", "#ff8f00"),
-    loud: pair("#ff8f00", "#0d0b0a", "#f4efe4", "#0d0b0a", "#f4efe4"),
-    flip: pair("#0d0b0a", "#ff8f00", "#f4efe4", "#0d0b0a", "#f4efe4"),
+    calm: pair("#0d0b0a", "#f4efe4", "#ff8040", "#0d0b0a", "#ff8040"),
+    rise: pair("#f0eadc", "#0d0b0a", "#ff8040", "#0d0b0a", "#ff8040"),
+    loud: pair("#ff8040", "#0d0b0a", "#f4efe4", "#0d0b0a", "#f4efe4"),
+    flip: pair("#0d0b0a", "#ff8040", "#f4efe4", "#0d0b0a", "#f4efe4"),
   },
   cobalt: {
     label: "鈷藍", heat: 0.45,
@@ -111,10 +130,10 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
   },
   concrete: {
     label: "水泥", heat: 0.2,
-    calm: pair("#5a5f62", "#fbfaf6", "#aeb2b4", "#1b1d1f", "#1b1d1f"),
-    rise: pair("#c2c5c6", "#141617", "#ffffff", "#141617", "#ff8457"),
-    loud: pair("#ff8f00", "#141617", "#fbfaf6", "#141617", "#fbfaf6"),
-    flip: pair("#141617", "#fbfaf6", "#8a8e91", "#141617", "#ff8f00"),
+    calm: pair("#c2c5c6", "#141617", "#fbfaf6", "#141617", "#ff8457"),
+    rise: pair("#141617", "#fbfaf6", "#c2c5c6", "#141617", "#ff8040"),
+    loud: pair("#ff8040", "#141617", "#fbfaf6", "#141617", "#fbfaf6"),
+    flip: pair("#eceae3", "#141617", "#ff8457", "#141617", "#ff8457"),
   },
   teal: {
     label: "海與珊瑚", heat: 0.4,
@@ -138,18 +157,18 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
     flip: pair("#ff8a52", "#1e0b30", "#f3ecff", "#1e0b30", "#f3ecff"),
   },
   show: {
-    label: "秀場桃金", heat: 0.9,
-    calm: pair("#3f0a1e", "#ffe6b0", "#ee4a82", "#3f0a1e", "#b02468"),
-    rise: pair("#ffd23f", "#430815", "#ec6397", "#430815", "#fff6d6"),
-    loud: pair("#a81f62", "#ffe98a", "#ffd23f", "#2c0216", "#2c0216"),
-    flip: pair("#0a5f3c", "#fff3c4", "#ffd23f", "#04251a", "#04251a"),
+    label: "街頭招牌", heat: 0.9,
+    calm: pair("#0a5f3c", "#fff6d6", "#ffd23f", "#04251a", "#ffd23f"),
+    rise: pair("#fffdf4", "#17130a", "#ec6397", "#17130a", "#ffd23f"),
+    loud: pair("#ffd23f", "#17130a", "#fffdf4", "#17130a", "#ec6397"),
+    flip: pair("#ec6397", "#17130a", "#fffdf4", "#17130a", "#ffd23f"),
   },
   night: {
     label: "夜行燈牌", heat: 0.6,
-    calm: pair("#08090a", "#ffb31a", "#ffb31a", "#08090a", "#ff7d52"),
-    rise: pair("#08090a", "#f2f4ee", "#57e08a", "#08090a", "#57e08a"),
-    loud: pair("#ffb31a", "#0b0904", "#fff6dd", "#0b0904", "#fff6dd"),
-    flip: pair("#08090a", "#ff7e63", "#ff7e63", "#08090a", "#ffb31a"),
+    calm: pair("#08090a", "#c4e4ff", "#c4e4ff", "#08090a", "#ffb547"),
+    rise: pair("#e6eef2", "#08090a", "#ffb547", "#08090a", "#ffb547"),
+    loud: pair("#c4e4ff", "#08090a", "#ffffff", "#08090a", "#ffb547"),
+    flip: pair("#08090a", "#ffb547", "#ffb547", "#08090a", "#c4e4ff"),
   },
   peach: {
     label: "蜜桃與深綠", heat: 0.35,
@@ -159,3 +178,28 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
     flip: pair("#1a4933", "#ffe9dc", "#ff9a76", "#0e261c", "#0e261c"),
   },
 };
+
+/** What a lamp board is wherever no lamp is lit. */
+const UNLIT = "#08090a";
+const LAMP_WHITE = "#f5f7fa";
+
+/**
+ * 點陣燈牌 on any set: the board is black on every sheet and the inks are its lamps — the set's clearest
+ * colour in the verses, its second before the chorus, white in the chorus (a whole field of lit lamps
+ * with brown letters on it was graph paper, not a lamp board).
+ */
+function lampPairs(set: InkSet): InkSet {
+  const all = [set.loud.ground, set.flip.ground, set.flip.ink, set.calm.light, set.calm.accent, set.rise.light, set.loud.light, LAMP_WHITE].filter((c) => contrast(c, UNLIT) >= 6);
+  const a = all[0];
+  const b = all.find((c) => apart(c, a) > 0.25) ?? LAMP_WHITE;
+  return { ...set, calm: pair(UNLIT, a, a, UNLIT, b), rise: pair(UNLIT, b, b, UNLIT, a), loud: pair(UNLIT, LAMP_WHITE, a, UNLIT, b), flip: pair(UNLIT, a, LAMP_WHITE, UNLIT, b) };
+}
+const LAMPS = new Map<InkSetId, InkSet>();
+
+/** The four sheets' inks as a style prints them. */
+export function inksFor(style: string, id: InkSetId): InkSet {
+  if (style !== "matrix") return INK_SETS[id];
+  let made = LAMPS.get(id);
+  if (!made) LAMPS.set(id, (made = lampPairs(INK_SETS[id])));
+  return made;
+}

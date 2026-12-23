@@ -41,8 +41,7 @@ import { SculpturePass } from "../sculpture/gl";
 import { LAY_FRAGMENT, LAY_UNIFORMS } from "../sculpture/shader";
 import type { Sculpture } from "../sculpture/spec";
 import { posterRoom, type PosterDraw } from "../../poster/frame";
-import { boardPitch } from "../../type/poster";
-import { POSTER_UNIFORMS, posterFragment } from "../poster/shader";
+import { POSTER_UNIFORMS, posterFragment, programStyle } from "../poster/shader";
 import { MODE_CUT, blendProgramDraw, blendSlotColors, sameProgram } from "../program/runtime";
 
 type GL = WebGL2RenderingContext | WebGLRenderingContext;
@@ -751,19 +750,19 @@ export class StageRenderer {
 
   /** 音樂祭看板: a style's program. */
   private posterProgram(style: PosterDraw["style"]): ProgramEntry | null {
-    const key = `poster:${style}`;
+    const key = `poster:${programStyle(style)}`;
     return this.entryFor(key, () => this.compile(key, buildFragmentWithHeader(posterFragment(style), this.gl2), POSTER_UNIFORMS));
   }
 
   posterState(style: PosterDraw["style"]): "ready" | "pending" | "failed" {
-    const s = this.programs.get(`poster:${style}`)?.state;
+    const s = this.programs.get(`poster:${programStyle(style)}`)?.state;
     return s === "ready" || s === "failed" ? s : "pending";
   }
 
   /** 音樂祭看板: queue the style's program and the printed model ahead of the first frame. */
   prewarmPoster(poster: { style: PosterDraw["style"]; subject: Sculpture | null } | null) {
     if (!poster) return;
-    const key = `poster:${poster.style}`;
+    const key = `poster:${programStyle(poster.style)}`;
     this.warm.add(key);
     if (!this.queue.includes(key) && !this.programs.has(key)) this.queue.unshift(key);
     if (poster.subject && !this.waiting.includes(poster.subject)) this.waiting.push(poster.subject);
@@ -1420,7 +1419,7 @@ export class StageRenderer {
     let tex: WebGLTexture | null = null;
     const aspect = this.width / Math.max(1, this.height);
     try {
-      tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: posterRoom(p.side, aspect, p.split).words, aspect }, this.width, this.height);
+      tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: p.zone, aspect }, this.width, this.height);
     } catch (e) {
       this.broken.add(s.parts);
       this.report("sculpture", `看板的主角無法繪製：${e instanceof Error ? e.message : String(e)}`);
@@ -1440,14 +1439,15 @@ export class StageRenderer {
     const gl = this.gl;
     const entry = this.posterProgram(p.style);
     if (!entry?.program) {
-      if (this.programs.get(`poster:${p.style}`)?.state === "failed") return false;
+      if (this.programs.get(`poster:${programStyle(p.style)}`)?.state === "failed") return false;
       gl.clearColor(p.ground[0], p.ground[1], p.ground[2], 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
       return true;
     }
-    const photo = this.posterPhoto?.source ? this.mediaTexture(this.posterPhoto, 3) : null;
+    const photo = p.pictured && this.posterPhoto?.source ? this.mediaTexture(this.posterPhoto, 3) : null;
     const pic = photo ? null : this.posterPicture(p);
-    const glyph = pic || photo ? null : this.glyphTexture(p.glyphImage);
+    // (a street sign has room for both: the picture on one board, the character on another)
+    const glyph = (pic || photo) && p.style !== "showtime" ? null : this.glyphTexture(p.glyphImage);
     const none = this.emptyTexture();
     gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
     gl.viewport(0, 0, this.width, this.height);
@@ -1475,15 +1475,22 @@ export class StageRenderer {
     f3("uAcc", p.accent);
     f3("uShapeC", p.shape);
     f1("uShape", p.shapeKind);
+    const lean = L.get("uLean");
+    if (lean) gl.uniform2f(lean, p.lean[0], p.lean[1]);
+    f3("uField", p.field ?? p.ground);
+    f1("uFieldOn", p.field ? 1 : 0);
+    f1("uRim", p.rim);
     f1("uSide", p.side);
     f1("uSplit", p.side === 0 ? 0.5 : p.split[this.width < this.height * 0.8 ? 1 : 0]);
     f1("uWords", p.words ? 1 : 0);
+    f1("uAlone", p.alone ? 1 : 0);
+    f1("uCopies", p.copies);
+    f1("uSign", p.sign);
     const v = L.get("uVary");
     if (v) gl.uniform4f(v, p.vary[0], p.vary[1], p.vary[2], p.vary[3]);
     f1("uPitch", Math.max(2.5, p.pitch * this.height));
-    f1("uCoarse", p.coarse);
-    // the lamps are counted on the output's canvas, so a small preview shows the same board
-    f1("uBoard", (boardPitch(1080) / 1080) * this.height);
+    // the lamps are counted on the output's canvas, so a small preview shows the same board as its words
+    f1("uBoard", p.lamp * this.height);
     f1("uCrop", p.crop);
     f1("uMaster", p.master);
     f1("uPicOn", pic || photo ? 1 : 0);

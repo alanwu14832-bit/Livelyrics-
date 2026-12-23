@@ -200,6 +200,8 @@ export class StageEngine {
   private mediaKey = "";
   private lyricAmt = 0;
   private frozenAt: number | null = null;
+  /** 音樂祭看板: the clock of the printed picture (s) */
+  private printClock = 0;
   private lastMediaT: number | null = null;
   private lastMediaSection: number | null = null;
   private fadeOk = false;
@@ -671,6 +673,14 @@ export class StageEngine {
   private presence: { showing: boolean; style: LyricStyleId } = { showing: false, style: "hidden" };
 
   /** Is a lyric line on screen (not hidden)? Updates the smoothed lyric amount. */
+  /** The lyric line on the wall: null while there is none, it has no words, its section hides them or the operator does. */
+  private seenLine(project: Project, state: StageState, lyricLook: StageLook, typeMode: boolean): number | null {
+    const idx = state.lineIndex;
+    const line = typeof idx === "number" ? project.lyrics?.lines?.[idx] : undefined;
+    if (!line?.text?.trim() || state.overrides?.lyricsVisible === false) return null;
+    return resolveLineDesign(project.plan, line.id, lyricLook.lyricStyle, typeMode ? null : state.overrides?.lyricStyle).style === "hidden" ? null : (idx as number);
+  }
+
   private updatePresence(project: Project, state: StageState, lyricLook: StageLook, dt: number, t: number) {
     const lines = project.lyrics?.lines ?? [];
     const idx = state.lineIndex;
@@ -756,7 +766,7 @@ export class StageEngine {
   }
 
   /** 專屬畫面: this frame's program values (null = the built-in scene). */
-  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, lineIndex: number | null = null): ProgramDraw | null {
+  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, words: { line: number | null; title: boolean; held: boolean } = { line: null, title: false, held: false }): ProgramDraw | null {
     if (!activeProgram(project.plan)) return null;
     const draw = programFrame({
       project,
@@ -769,11 +779,14 @@ export class StageEngine {
       typeAmt: this.typeMode ? this.lyricAmt : 0,
       disabled: this.programOffKeys,
       color: (hex) => this.color(hex),
-      lineIndex,
+      lineIndex: words.line,
+      title: words.title,
+      held: words.held,
+      clock: this.printClock,
     });
     if (draw?.poster) {
       if (this.opts.hideModel) draw.poster = { ...draw.poster, subject: null, glyph: "" };
-      else if (!draw.poster.subject) draw.poster.glyphImage = this.type.glyphImage(project, draw.poster.glyph);
+      else draw.poster.glyphImage = this.type.glyphImage(project, draw.poster.glyph);
     }
     return draw && this.opts.hideModel ? { ...draw, sculpture: null, monument: null } : draw;
   }
@@ -934,8 +947,17 @@ export class StageEngine {
     this.masterIntensity += (targetIntensity - this.masterIntensity) * (1 - Math.exp(-dt / 0.15));
     if (dt === 0) this.masterIntensity = targetIntensity;
 
+    // lyrics: styled by the section the line is sung in (a pickup keeps its style across the boundary)
+    const lyricLook = lyricLookAt(project, state, t, look);
+    // 音樂祭看板: the picture is printed on the song's clock, or on the stage's own while a song waits for its
+    // cue; a frozen stage stops both. Whether a line is seen is asked before the picture is made, not taken
+    // from the last frame: the first frame of a line would show the picture without its words
+    if (!frozen) this.printClock = state.mode === "track" || this.inspect ? t : this.printClock + dt;
+    const line = this.seenLine(project, state, lyricLook, typeModeActive(project.plan, ov));
+    const words = { line, title: line == null && ov?.lyricsVisible !== false && titleCardShowing(project, t, state.lineIndex), held: state.sectionHeld === true };
+
     // 專屬畫面: the song's program for this frame (null = the section's built-in scene)
-    const pd = this.renderer && !this.renderer.lost ? this.programDraw(project, look, t, audio, state.lineIndex ?? null) : null;
+    const pd = this.renderer && !this.renderer.lost ? this.programDraw(project, look, t, audio, words) : null;
     // round 12: in track playback the section transition follows the song clock (a seek into the
     // first second of a section, a frame capture and the export show the same moment of it); a
     // stage that opens inside the window gets the previous section as its outgoing slot
@@ -978,8 +1000,6 @@ export class StageEngine {
     const b = this.blackAmt;
     this.overlay.style.opacity = String(Math.round(b * b * (3 - 2 * b) * 1000) / 1000);
 
-    // lyrics: styled by the section the line is sung in (a pickup keeps its style across the boundary)
-    const lyricLook = lyricLookAt(project, state, t, look);
     // 字體藝術: a plan with a type system composes every line (unless the operator forces a legacy style)
     const typeMode = typeModeActive(project.plan, ov);
     if (typeMode !== this.typeMode) {

@@ -7,10 +7,12 @@
 import { normalizeOutput } from "../output";
 import { storedSculpture } from "../stage/sculpture/stored";
 import type { Sculpture } from "../stage/sculpture/spec";
-import { POSTER_FONTS } from "../type/poster";
+import { boardPitch, posterFaces } from "../type/poster";
+import { resolveLine } from "../type/resolve";
 import { VOICES } from "../type/vocab";
 import type { DesignPlan, LyricLine, Project, SceneProgram, SectionDesign, TypeSystem } from "../types";
 import { splitOf } from "./frame";
+import { INK_SETS } from "./inks";
 import { titleGlyph } from "./glyph";
 import { normalizePoster, type Poster } from "./spec";
 import { posterTable, titleLook, type PosterLook, type PosterTable } from "./state";
@@ -27,6 +29,10 @@ export interface PosterView {
   title: PosterLook | null;
   /** where the words' half of the wall ends (frame.ts splitOf) */
   split: [number, number];
+  /** the output's shape */
+  aspect: number;
+  /** the lamp board's pitch, as a fraction of the output's height */
+  lamp: number;
 }
 
 type PosterPlan = DesignPlan & { posterView?: PosterView };
@@ -62,16 +68,12 @@ function subjectOf(plan: DesignPlan, poster: Poster): Sculpture | null {
   return storedSculpture(plan.sceneProgram?.sculpture ?? null);
 }
 
-function derive(plan: DesignPlan, lines: readonly LyricLine[], duration: number, title: string, poster: Poster, split: [number, number]): PosterPlan {
-  const table = posterTable(plan, lines, duration, poster);
+function derive(plan: DesignPlan, lines: readonly LyricLine[], duration: number, title: string, poster: Poster, split: [number, number], aspect: number, lamp: number): PosterPlan {
   const subject = subjectOf(plan, poster);
+  const pictured = !!subject || poster.subject === "still";
   // the giant character: the designer's, or the title's own
   const glyph = poster.glyph || titleGlyph(title);
-  const sections: SectionDesign[] = plan.sections.map((s, i) => {
-    const p = table.sections[i].pair;
-    return { ...s, colorway: [p.ground, p.light, p.accent], lyricColor: p.ink, transitionIn: "cut" };
-  });
-  const faces = POSTER_FONTS[poster.style];
+  const faces = posterFaces(poster.style, INK_SETS[poster.inks].heat);
   const base = plan.typeSystem;
   const typeSystem: TypeSystem = {
     ...(base ?? { lines: [], seal: "", ornaments: [] }),
@@ -85,6 +87,17 @@ function derive(plan: DesignPlan, lines: readonly LyricLine[], duration: number,
     lines: base?.lines ?? [],
     sections: [],
   } as TypeSystem;
+  // (the 構圖 the operator picked for a line: its sheet is laid out for it, ground and all)
+  const picked = typeSystem.lines.some((l) => l?.edit?.recipe != null);
+  const edited = (index: number) => {
+    const hint = picked ? resolveLine({ ...plan, typeSystem }, lines, index, { duration, songTitle: title })?.hint : null;
+    return hint?.recipeFixed ? hint.recipe : null;
+  };
+  const table = posterTable(plan, lines, duration, poster, pictured, edited);
+  const sections: SectionDesign[] = plan.sections.map((s, i) => {
+    const p = table.sections[i].pair;
+    return { ...s, colorway: [p.ground, p.light, p.accent], lyricColor: p.ink, transitionIn: "cut" };
+  });
   const own = plan.sceneProgram;
   const sceneProgram: SceneProgram = {
     version: 1,
@@ -96,7 +109,7 @@ function derive(plan: DesignPlan, lines: readonly LyricLine[], duration: number,
     keyMoment: own?.keyMoment ?? null,
     enabled: true,
   };
-  return { ...plan, sections, typeSystem, sceneProgram, posterView: { poster, table, lines, duration, subject, glyph, title: titleLook(table, poster.style, title, !!subject || poster.subject === "still"), split } };
+  return { ...plan, sections, typeSystem, sceneProgram, posterView: { poster, table, lines, duration, subject, glyph, title: titleLook(table, poster.style, title, pictured), split, aspect, lamp } };
 }
 
 const plans = new WeakMap<DesignPlan, { lines: readonly LyricLine[]; duration: number; title: string; split: string; out: PosterPlan }>();
@@ -114,11 +127,14 @@ export function posterProject<P extends Project | null>(project: P): P {
   const lines = project.lyrics?.lines ?? [];
   const duration = project.meta?.duration || project.analysis?.duration || plan.sections[plan.sections.length - 1]?.end || 0;
   const title = project.meta?.title ?? "";
-  const at = splitOf(normalizeOutput(project.output).lyricSafe);
-  const split = at.join();
+  const output = normalizeOutput(project.output);
+  const at = splitOf(output.lyricSafe);
+  const aspect = output.width > 0 && output.height > 0 ? output.width / output.height : 16 / 9;
+  const lamp = output.width > 0 && output.height > 0 ? boardPitch(output.width, output.height) / output.height : 1 / 54;
+  const split = `${at.join()}|${aspect.toFixed(4)}|${lamp.toFixed(5)}`;
   let made = plans.get(plan);
   if (!made || made.lines !== lines || made.duration !== duration || made.title !== title || made.split !== split) {
-    made = { lines, duration, title, split, out: derive(plan, lines, duration, title, poster, at) };
+    made = { lines, duration, title, split, out: derive(plan, lines, duration, title, poster, at, aspect, lamp) };
     plans.set(plan, made);
   }
   const out = { ...project, plan: made.out } as Project;

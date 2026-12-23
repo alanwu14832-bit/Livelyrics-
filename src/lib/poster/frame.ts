@@ -1,14 +1,17 @@
-// 音樂祭看板: one frame of the picture under the words, as numbers for the poster pass. Printed things do
+// 音樂祭看板: one frame of the picture beside the words, as numbers for the poster pass. Printed things do
 // not glide: the picture moves on twelfths of a second, takes a new angle when the sheet changes, and a
-// new section comes over the old one in hard strips. Pure: the live stage and the export share it.
+// new section comes over the old one in hard strips. It is always at full strength: beside the words, or
+// alone and larger than the wall — never a tint behind them. Pure: the live stage and the export share it.
 
 import { parseHex, type RGB } from "../stage/color";
 import type { Sculpture } from "../stage/sculpture/spec";
-import { contrast } from "../type/poster";
+import { boardPitch, QUIET_FLOOR, QUIET_FLOOR_TALL } from "../type/poster";
 import { hash32, mixUnit } from "../type/rng";
 import { lineIndexAt, sectionIndexAt } from "../timeline";
 import { BOTTOM_BAND } from "../type/frame";
 import type { DesignPlan, LyricSafeArea } from "../types";
+import { sculptureMesh } from "../stage/sculpture/mesh";
+import { apart, contrast, printsOn, type Pair } from "./inks";
 import type { PosterStyle } from "./spec";
 import { posterLookAt, type PosterLook } from "./state";
 import type { PosterView } from "./view";
@@ -17,6 +20,13 @@ import type { PosterView } from "./view";
 export const PRINT_FPS = 12;
 /** How long a new section takes to cover the old one (s). */
 export const WIPE_SECONDS = 0.32;
+/** The dots of the print, as a fraction of the height: large enough to be seen as dots from the back. */
+export const DOT_PITCH = 1 / 52;
+/** Where the flat field of a quiet sheet begins (of the height, from the top): right under the words. */
+export const FIELD_TOP = QUIET_FLOOR + 0.03;
+export const FIELD_TOP_TALL = QUIET_FLOOR_TALL + 0.03;
+
+type Room = [number, number, number, number];
 
 export interface PosterDraw {
   style: PosterStyle;
@@ -29,20 +39,36 @@ export interface PosterDraw {
   light: RGB;
   dark: RGB;
   accent: RGB;
-  /** the plain shape behind the picture */
+  /** the plain shape behind the picture: 0 none, 1 a disc, 2 a half of the wall, 3 the same on a diagonal */
   shape: RGB;
   shapeKind: number;
+  /** the diagonal's edge: x = lean[0] · y + lean[1] from where the halves meet (heights, y up) */
+  lean: [number, number];
+  /** the flat colour of a quiet sheet's lower third (null = none) */
+  field: RGB | null;
+  /** a line round the picture in its paper's colour, where its shadows would sink into the ground (of the height; 0 = none) */
+  rim: number;
   /** -1 the words on the left, 1 on the right, 0 across the wall */
   side: number;
   /** where the words' half ends (uv): across a wide wall, up a tall one (see `splitOf`) */
   split: [number, number];
+  /** what the picture is told the words take (uv, y up) */
+  zone: Room;
   /** words on the wall */
   words: boolean;
+  /** nothing is sung: the picture has the wall to itself */
+  alone: boolean;
+  /** the sheet has room for a picture: a photograph of the band is printed on it as well */
+  pictured: boolean;
+  /** the picture stands this many times side by side (a slender one alone: three times, on three grounds) */
+  copies: number;
+  /** 街頭招牌, alone: how much of the wall's width the picture's board takes */
+  sign: number;
   vary: [number, number, number, number];
   /** the screen's pitch as a fraction of the height */
   pitch: number;
-  /** 0–1: the dots show the picture, not its details */
-  coarse: number;
+  /** the lamps' pitch as a fraction of the height: the board the words are set on (type/poster.ts) */
+  lamp: number;
   time: number;
   beat: number;
   beatIndex: number;
@@ -58,46 +84,51 @@ export interface PosterDraw {
   master: number;
 }
 
-const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const lum = (c: RGB) => 0.2126 * c[0] ** 2.2 + 0.7152 * c[1] ** 2.2 + 0.0722 * c[2] ** 2.2;
 
-/** The strongest tint of `ground` toward `to` the words still read on (5 : 1), at most `most` of the way. */
-function tint(ground: RGB, to: RGB, ink: RGB, most: number): RGB {
-  const ratio = (c: RGB) => (Math.max(lum(c), lum(ink)) + 0.05) / (Math.min(lum(c), lum(ink)) + 0.05);
-  let lo = 0;
-  let hi = most;
-  if (ratio(mix(ground, to, most)) >= 5) return mix(ground, to, most);
-  for (let i = 0; i < 12; i++) {
-    const m = (lo + hi) / 2;
-    if (ratio(mix(ground, to, m)) >= 5) lo = m;
-    else hi = m;
+const posed = new WeakMap<object, Map<string, Sculpture>>();
+const plain = new WeakMap<Sculpture["parts"], Sculpture["parts"]>();
+/** What of a model is printed: the people behind a tram's windows come out as the icon of a user account. */
+function partsOf(s: Sculpture): Sculpture["parts"] {
+  let out = plain.get(s.parts);
+  if (!out) {
+    const kept = s.parts.filter((p) => p.mat !== "person");
+    plain.set(s.parts, (out = kept.length && kept.length < s.parts.length ? kept : s.parts));
   }
-  return mix(ground, to, lo);
+  return out;
 }
 
-const posed = new WeakMap<object, Map<string, Sculpture>>();
-
-/** The model as it is printed: larger than its room (the wall crops it), no floor, turned for this sheet. */
-export function printedModel(s: Sculpture, turn: number, side: number): Sculpture {
+/** The model as it is printed: no floor, turned for this sheet, `scale` times its room (the wall crops it). */
+export function printedModel(s: Sculpture, turn: number, scale: number): Sculpture {
   let held = posed.get(s);
   if (!held) posed.set(s, (held = new Map()));
-  const key = `${turn}|${side}`;
+  const key = `${turn}|${scale}`;
   let out = held.get(key);
   if (!out) {
     if (held.size > 64) held.clear();
     const yaw = (mixUnit(`yaw|${turn}`) - 0.5) * 64;
     const lift = (mixUnit(`lift|${turn}`) - 0.5) * 16;
-    out = { ...s, floor: "none", size: s.size * (side === 0 ? 1.08 : 1.24), camera: { ...s.camera, yaw: s.camera.yaw + yaw, pitch: s.camera.pitch + lift, bleed: Math.max(1.3, s.camera.bleed) } };
+    out = { ...s, parts: partsOf(s), floor: "none", size: s.size * scale, camera: { ...s.camera, yaw: s.camera.yaw + yaw, pitch: s.camera.pitch + lift, bleed: Math.max(1.3, s.camera.bleed) } };
     held.set(key, out);
   }
   return out;
 }
 
-type Room = [number, number, number, number];
+const slim = new WeakMap<object, boolean>();
+/** A thing much taller than it is wide (a lantern, a bottle, a tower): alone, one of it leaves most of the wall empty. */
+export function slender(s: Sculpture): boolean {
+  let is = slim.get(s.parts);
+  if (is === undefined) {
+    const { min, max } = sculptureMesh(s);
+    is = Math.hypot(max[0] - min[0], max[2] - min[2]) < 0.72 * (max[1] - min[1]);
+    slim.set(s.parts, is);
+  }
+  return is;
+}
 
 /**
  * Where the two halves of a wall meet (uv, y up): the middle of what may be read, which is the box the
- * type engine halves (type/poster.ts fieldOf). A venue whose set hides one side of the screen moves it.
+ * type engine halves (type/poster-layouts.ts fieldOf). A venue whose set hides one side of the screen moves it.
  */
 export function splitOf(safe: LyricSafeArea): [number, number] {
   const high = 1 - safe.top - safe.bottom;
@@ -107,11 +138,21 @@ export function splitOf(safe: LyricSafeArea): [number, number] {
 /** Where a sheet's words stand and what they leave for its picture (uv, y up): the wall's two halves, side by side, or over each other on a tall wall. */
 export function posterRoom(side: number, aspect: number, split: readonly [number, number] = [0.5, 0.5]): { words: Room; free: Room } {
   const tall = aspect < 0.8;
-  if (side === 0) return { words: tall ? [0, -0.1, 1, 0] : [0, 0.4, 0.02, 0.6], free: [0, 0, 1, 1] };
+  // (nobody sings: a sliver at the edge tells the model that the wall is its own, its middle a little to the right)
+  if (side === 0) return { words: tall ? [0, -0.1, 1, 0] : [0, 0.4, 0.12, 0.6], free: [0, 0, 1, 1] };
   const [x, y] = split;
   if (tall) return side < 0 ? { words: [0.03, y, 0.97, 0.97], free: [0, 0, 1, y - 0.015] } : { words: [0.03, 0.03, 0.97, y], free: [0, y + 0.015, 1, 1] };
   // (never as wide as the sculpture's idea of a line across the wall: the model would go under it)
   return side < 0 ? { words: [Math.max(0.03, x - 0.58), 0.1, x, 0.9], free: [x + 0.015, 0, 1, 1] } : { words: [x, 0.1, Math.min(0.97, x + 0.58), 0.9], free: [0, 0, x - 0.015, 1] };
+}
+
+/** 街頭招牌, nobody singing: the picture's board is this much of the wall (a slender thing's is narrow), the others stand beside it. */
+const SIGN_SPLIT = { wide: 0.64, slender: 0.4 } as const;
+
+/** The flat colour of a quiet sheet's lower third: the second colour that leaves the ground most clearly. */
+export function fieldColor(p: Pair): string {
+  const seen = (c: string) => apart(c, p.ground) + 0.12 * Math.min(4, contrast(c, p.ground));
+  return seen(p.accent) > seen(p.light) * 1.15 ? p.accent : p.light;
 }
 
 const OPEN: Record<PosterLook["state"], number> = { calm: 0.5, rise: 0.62, loud: 0.85, flip: 0.85 };
@@ -120,27 +161,31 @@ export interface PosterFrameInput {
   view: PosterView;
   plan: DesignPlan;
   sectionIndex: number | null;
+  /** the line that is seen now: null between lines, and while the words are switched off */
   lineIndex: number | null;
+  /** the operator holds this section (保持段落) */
+  held?: boolean;
+  /** song time (s) */
   t: number;
+  /** the picture's own clock (s) where it is not the song's: a frozen stage, a song that waits for a cue */
+  clock?: number;
   beat: number;
   beatIndex: number;
   master: number;
-  /** the words are on the wall now (0–1) */
-  words: number;
-  /** …and they are the song's title card */
+  /** the song's title card is what is on the wall */
   title?: boolean;
   color?: (hex: string) => RGB;
 }
 
 export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const { view, t } = f;
-  const at = posterLookAt(view.table, view.lines, view.duration, f.sectionIndex, f.lineIndex, t);
-  const carded = !!f.title && at.line == null && !!view.title && f.words > 0.02;
+  const at = posterLookAt(view.table, view.lines, view.duration, f.sectionIndex, f.lineIndex, t, f.held);
+  const carded = !!f.title && at.line == null && !!view.title;
   const look = carded ? view.title : at.look;
   if (!look) return null;
   const color = f.color ?? parseHex;
   const p = look.pair;
-  const words = carded || (at.line != null && f.words > 0.02);
+  const words = carded || at.line != null;
   const ground = color(p.ground);
   const ink = color(p.ink);
 
@@ -150,7 +195,7 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   let from = ground;
   let wipe = 1;
   // (words that enter with the section get a plain cut: covered twice in a moment, the wall would flicker)
-  if (!words && section && f.sectionIndex! > 0 && since >= 0 && since < WIPE_SECONDS) {
+  if (!words && !f.held && section && f.sectionIndex! > 0 && since >= 0 && since < WIPE_SECONDS) {
     const t0 = section.start - 0.05;
     const before = posterLookAt(view.table, view.lines, view.duration, sectionIndexAt(f.plan, t0), lineIndexAt({ lines: view.lines as never } as never, t0, view.duration), t0).look;
     if (before && before.pair.ground !== p.ground) {
@@ -159,39 +204,31 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     }
   }
 
-  // what is printed, in which inks. Under words that cross it the picture is a tint of the ground, moved
-  // away from the ink; behind it a shape takes the picture's colour and the picture the paper's.
+  const alone = look.layout === "none";
+  // a sheet that gave the wall, or the towering character, to its words prints nothing else, with them or after them
+  const pictured = alone || (look.side !== 0 && look.layout !== "giant");
+  const hasPicture = !!view.subject || view.poster.subject === "still";
+  // (behind one character as tall as the wall only a cut of the whole ground reads: a disc shows through its strokes)
+  const shapeKind = !pictured || (!hasPicture && look.shape === 1) ? 0 : look.shape;
+  // behind the picture a shape takes its colour and the picture the paper of whichever of the sheet's inks is lighter
   let light = color(p.light);
-  let dark = color(p.dark);
-  let shape = light;
-  const across = words && look.side === 0;
-  // (behind one character as tall as the wall only a cut of the whole ground reads: a disc or a box shows through its strokes)
-  const towering = !words && !view.subject && view.poster.subject !== "still";
-  const shapeKind = across || (towering && look.shape % 2 === 1) ? 0 : look.shape;
-  if (across) {
-    // dark words: a lighter print; light words: the picture's own colour as far as they allow, or a deeper ground
-    if (lum(ink) < lum(ground)) {
-      light = tint(ground, light, ink, 0.42);
-      dark = ground;
-    } else {
-      const own = tint(ground, light, ink, 0.75);
-      const seen = Math.abs(lum(own) - lum(ground)) > 0.012;
-      light = seen ? own : ground;
-      dark = seen ? ground : mix(ground, [0, 0, 0], 0.42);
-    }
-  } else if (shapeKind > 0) {
-    light = lum(ink) > lum(ground) ? ink : ground;
-    shape = color(p.light);
-    if (contrast(p.dark, lum(ink) > lum(ground) ? p.ink : p.ground) < 3) dark = color(p.dark);
-  }
-  if (look.style === "concrete" && !across) light = mix(ground, light, 0.35);
+  const shape = light;
+  if (shapeKind > 0) light = lum(ink) > lum(ground) ? ink : ground;
 
-  const alone = !words && look.layout === "none";
-  const step = Math.floor(t * PRINT_FPS) / PRINT_FPS;
   const seed = look.seed;
-  // between the words of a sheet the picture keeps its place; alone it takes the middle
-  const side = alone ? 0 : look.side;
-  const subject = view.subject ? printedModel(view.subject, look.turn + (alone ? Math.floor(f.beatIndex / 8) : 0), side) : null;
+  const step = Math.floor((f.clock ?? t) * PRINT_FPS) / PRINT_FPS;
+  // alone it takes a new angle every second bar, and three of a slender one share the wall
+  // (a board of lamps shows the song's character as well as its picture: in turn, section by section)
+  const letter = look.style === "matrix" && alone && !!view.glyph && seed % 2 === 1;
+  const model = pictured && !letter ? view.subject : null;
+  const signs = look.style === "showtime" && alone;
+  const aspect = view.aspect > 0 ? view.aspect : 16 / 9;
+  const copies = alone && model && !signs && aspect >= 0.8 && look.style !== "matrix" && look.style !== "wave" && look.style !== "collage" && slender(model) ? 3 : 1;
+  const thin = !!model && slender(model);
+  const sign = thin ? SIGN_SPLIT.slender : SIGN_SPLIT.wide;
+  // (a board of lamps has few of them: there the whole outline is what is recognized)
+  const scale = !alone ? 1.24 : look.style === "matrix" ? 1.5 : copies > 1 ? 1.16 : signs ? 1.3 : 1.7;
+  const zone = signs && aspect >= 0.8 ? ([sign, 0.1, sign + 0.55, 0.9] as Room) : copies > 1 ? ([-0.05, 0.4, -0.01, 0.6] as Room) : posterRoom(look.side, aspect, view.split).words;
   return {
     style: look.style,
     ground,
@@ -199,24 +236,35 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     wipe,
     ink,
     light,
-    dark,
+    dark: color(p.dark),
     accent: color(p.accent),
     shape,
     shapeKind,
-    side,
+    // it passes the lower end of the words with a little air, and leans in under them where they end high
+    lean: look.side === 0 ? [0.42, 0.06] : look.tall >= 0.95 ? [0.2, 0.108] : look.tall >= 0.9 ? [0.3, 0.108] : [0.42, 0.095],
+    field: look.field ? color(fieldColor(p)) : null,
+    // (a half or a diagonal lies under all of the picture; on a disc, or on nothing, its dark side needs an edge)
+    rim: look.style === "labels" ? 0.009 : !printsOn(p) && shapeKind < 2 && look.style !== "matrix" ? 0.005 : 0,
+    side: look.side,
     split: view.split,
+    zone,
     words,
+    alone,
+    pictured,
+    copies,
+    sign,
     vary: [0, 1, 2, 3].map((i) => mixUnit(`v|${view.poster.vary}|${seed}|${i}`)) as PosterDraw["vary"],
-    pitch: 1 / 78 + (1 / 26 - 1 / 78) * (alone ? look.coarse : 0),
-    coarse: alone ? look.coarse : 0,
+    pitch: DOT_PITCH,
+    lamp: view.lamp,
     time: step,
     beat: f.beat,
     beatIndex: f.beatIndex,
-    subject,
-    still: view.poster.subject === "still",
-    open: OPEN[look.state],
+    subject: model ? printedModel(model, look.turn + (alone ? Math.floor(f.beatIndex / 8) : 0), scale) : null,
+    still: pictured && !letter && view.poster.subject === "still",
+    open: alone ? 1 : OPEN[look.state],
     songProgress: view.duration > 0 ? Math.min(1, Math.max(0, t / view.duration)) : 0,
-    glyph: view.glyph,
+    // (the character stands alone, or on the board beside the picture; never as the leftover of a sheet of words)
+    glyph: alone ? view.glyph : "",
     // (every second bar: a whole wall of black and white must not change more often)
     crop: hash32(`crop|${seed}|${Math.floor(f.beatIndex / 8)}`) % 6,
     master: f.master,

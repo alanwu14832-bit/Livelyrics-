@@ -177,8 +177,6 @@ export interface Piece {
   knockout?: boolean;
   /** 音樂祭看板: the rect leans (radians, about its centre) */
   tilt?: number;
-  /** 音樂祭看板: the letters have a thickness in the accent plate, this far down and across (px) */
-  extrude?: { x: number; y: number };
 }
 
 export interface Composition {

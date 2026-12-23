@@ -7,7 +7,6 @@ import { DEFAULT_OUTPUT } from "@/lib/output";
 import { createTypeSystem, nudgeTo, setRecipe, type EditContext } from "@/lib/type/edit";
 import type { Composition } from "@/lib/type/model";
 import { composeProjectLine } from "@/lib/type/prepare";
-import { resolveLine } from "@/lib/type/resolve";
 import type { Project, TypeSystem } from "@/lib/types";
 import { giantFits, POSTER_RECIPE_IDS, posterPlan, posterRecipe, type PosterRecipe } from "./poster-lines";
 
@@ -26,15 +25,19 @@ function make(poster: Partial<Poster> = {}) {
 }
 const line = (project: Project, system: TypeSystem, index = 0) => {
   const plan = posterPlan(project, system)!;
-  const res = resolveLine(plan, lyrics.lines, index, { duration: 40 })!;
-  return { plan, shown: posterRecipe(plan, index, res), comp: composeProjectLine(plan, lyrics.lines, index, canvas, measure, { duration: 40 })!.comp };
+  return { plan, shown: posterRecipe(plan, index), comp: composeProjectLine(plan, lyrics.lines, index, canvas, measure, { duration: 40 })!.comp };
 };
 
 /** The layout a composition was really set in, read off its pieces. */
 function laidAs(c: Composition): PosterRecipe {
   if (c.pieces.some((p) => p.role === "chip" && p.tilt)) return "scatter";
   if (c.pieces.some((p) => p.role === "giant")) return "giant-word";
-  return c.recipe as PosterRecipe;
+  // (a board has four lines drawn inside it)
+  if (c.pieces.filter((p) => p.role === "chip" && p.rect!.w < 20).length >= 2) return "title-card";
+  if (c.recipe !== "poster" || c.poster!.look.style === "matrix") return c.recipe as PosterRecipe;
+  // one size far above the others: a phrase of one row among small ones
+  const sizes = c.pieces.filter((p) => p.role === "main").map((p) => p.glyphs[0].h);
+  return c.poster!.rows?.up === 1 && Math.max(...sizes) > Math.min(...sizes) * 1.6 ? "split" : "poster";
 }
 
 describe("排版 on a 音樂祭看板", () => {
@@ -43,7 +46,7 @@ describe("排版 on a 音樂祭看板", () => {
     expect(posterPlan(project, system)).toBeNull();
   });
 
-  it("each of the five picks is set as its tile says, and every stored 構圖 as the engine sets it", () => {
+  it("each of the seven picks is set as its tile says, and every stored 構圖 as the engine sets it", () => {
     // 一字頂天 stands on one side of the wall: a sheet that has one
     const { project, system, ctx } = make({ style: "monolith" });
     expect(giantFits(project, system, 0, ctx, canvas)).toBe(true);
@@ -66,18 +69,19 @@ describe("排版 on a 音樂祭看板", () => {
     }
   });
 
-  it("says when a giant character does not fit: a Latin line, or a sheet that takes the whole wall", () => {
-    const { project, system, ctx } = make({ style: "monolith" });
-    expect(giantFits(project, system, 1, ctx, canvas)).toBe(false);
-    const wide = make({ style: "wave" });
-    expect(giantFits(wide.project, wide.system, 0, wide.ctx, canvas)).toBe(false);
+  it("says when a giant character does not fit: a Latin line; a sheet that takes the whole wall makes room for one", () => {
+    for (const style of POSTER_STYLES) {
+      const { project, system, ctx } = make({ style });
+      expect(giantFits(project, system, 1, ctx, canvas), style).toBe(false);
+      expect(giantFits(project, system, 0, ctx, canvas), style).toBe(true);
+    }
   });
 
   it("the tiles' plan carries the sheet's own inks; a nudge moves the words", () => {
     const { project, system, ctx } = make();
     const now = line(project, system);
     expect(now.comp.poster!.colors.ground).toBe(posterViewOf(now.plan)!.table.lines[0]!.pair.ground);
-    const moved = line(project, nudgeTo(system, "l0", 0.1, 0, ctx));
-    expect(moved.comp.readBounds.x - now.comp.readBounds.x).toBeCloseTo(192, 0);
+    const moved = line(project, nudgeTo(system, "l0", -0.03, 0, ctx));
+    expect(moved.comp.readBounds.x - now.comp.readBounds.x).toBeCloseTo(-57.6, 0);
   });
 });

@@ -219,20 +219,21 @@ vec3 materialInk(vec3 ink, vec3 floorC, vec3 m, float k, bool light, float soft,
   return legToSrgb(o);
 }
 
-// 音樂祭看板: the plates as flat inks. A board shows them by its lamps: each takes the ink under its
-// middle, and shines as far as the ink covers it.
+// 音樂祭看板: the plates as flat inks. A board shows them by its lamps.
 bool printed(vec2 uv) { return uDots < 1.0 || (uv.x > uPrintBox.x && uv.y > uPrintBox.y && uv.x < uPrintBox.z && uv.y < uPrintBox.w); }
 vec4 flatPlates(vec2 fc) {
   if (printed(fc / uRes)) return plates(fc / uRes);
+  // a lamp is on when the letter covers near half of its cell (nine spots of it), and all lamps are one size
   vec2 mid = (floor(fc / uDots) + 0.5) * uDots;
-  float o = uDots * 0.27;
-  vec4 t = plates(mid / uRes) * 2.0 + plates((mid + vec2(o, o)) / uRes) + plates((mid - vec2(o, o)) / uRes) + plates((mid + vec2(o, -o)) / uRes) + plates((mid + vec2(-o, o)) / uRes);
-  t /= 6.0;
-  float k = t.r + t.g + t.b - 2.0 * min(t.r, min(t.g, t.b));
-  float r = 0.47 * sqrt(smoothstep(0.18, 0.72, k));
+  vec4 t = vec4(0.0);
+  for (int i = 0; i < 9; i++) t += plates((mid + (vec2(mod(float(i), 3.0), floor(float(i) / 3.0)) - 1.0) * uDots * 0.32) / uRes);
+  t /= 9.0;
+  // (letters cut out of a lit strip are all three plates at once: lamps that are off)
+  vec3 c = t.rgb - min(t.r, min(t.g, t.b));
+  float k = c.r + c.g + c.b;
   float w = clamp(0.8 / uDots, 0.02, 0.4);
-  float lamp = (1.0 - smoothstep(r - w, r + w, length(fc - mid) / uDots)) * step(0.05, r);
-  return t / max(k, 0.001) * lamp;
+  float lamp = (1.0 - smoothstep(0.35 - w, 0.35 + w, length(fc - mid) / uDots)) * step(0.45, k);
+  return vec4(c / max(k, 0.001) * lamp, lamp);
 }
 void flatType(vec2 fc) {
   vec2 uv = fc / uRes;

@@ -88,7 +88,6 @@ export class TypePainter {
   /** Fonts changed (loaded, another system): every sprite and measurement is stale. */
   invalidate() {
     this.sprites.clear();
-    this.thick.clear();
     this.spritePixels = 0;
     this.measured.clear();
     this.centers.clear();
@@ -265,7 +264,7 @@ export class TypePainter {
   /**
    * 音樂祭看板: the pieces lie over each other like paper (a later label covers an earlier one), so each
    * replaces the plates under it instead of adding to them; no halo. Letters cut out of a block are printed
-   * in the ground's colour (all three plates at once): the picture must not show through them.
+   * in the ground's colour (all three plates at once), and so are the lines on a board.
    */
   private paintPoster(it: PaintItem, scale: number, colorOf: (plate: PlateId) => string, ground: string) {
     const ctx = this.ctx;
@@ -277,11 +276,10 @@ export class TypePainter {
         const r = p.rect;
         ctx.setTransform(scale, 0, 0, scale, (r.x + r.w / 2) * scale, (r.y + r.h / 2) * scale);
         if (p.tilt) ctx.rotate(p.tilt);
-        ctx.fillStyle = colorOf(p.plate);
+        ctx.fillStyle = p.knockout ? ground : colorOf(p.plate);
         ctx.fillRect(-r.w / 2, -r.h / 2, r.w, r.h);
       }
       if (!p.glyphs.length) continue;
-      if (p.extrude) for (const g of p.glyphs) this.drawThickness(g, p.extrude, scale, colorOf("accent"));
       for (const g of p.glyphs) {
         const px = g.size * scale;
         const s = this.sprite(g, px, "plate", p.knockout ? ground : colorOf(g.plate));
@@ -294,29 +292,6 @@ export class TypePainter {
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
-  }
-
-  private thick = new Map<string, HTMLCanvasElement>();
-
-  /** 音樂祭看板 (秀場): a letter's thickness, one sprite of its shape dragged down and across. */
-  private drawThickness(g: GlyphBox, by: { x: number; y: number }, scale: number, color: string) {
-    const px = g.size * scale;
-    const s = this.sprite(g, px, "plate", color);
-    const f = px / bucket(px);
-    const dx = (by.x * scale) / f;
-    const dy = (by.y * scale) / f;
-    const key = `${g.font}|${g.weight}|${g.ch}|${(g.sx ?? 1).toFixed(3)}|${s.canvas.width}x${s.canvas.height}|${color}|${dx.toFixed(1)},${dy.toFixed(1)}`;
-    let t = this.thick.get(key);
-    if (!t) {
-      if (this.thick.size > 60) this.thick.clear();
-      t = makeCanvas(s.canvas.width + Math.ceil(dx), s.canvas.height + Math.ceil(dy));
-      const c = t.getContext("2d")!;
-      const n = Math.max(2, Math.ceil(Math.hypot(dx, dy) / 1.5));
-      for (let k = 0; k <= n; k++) c.drawImage(s.canvas, (dx * k) / n, (dy * k) / n);
-      this.thick.set(key, t);
-    }
-    this.ctx.setTransform(f, 0, 0, f, g.x * scale, g.y * scale);
-    this.ctx.drawImage(t, -s.cx, -s.cy);
   }
 
   /** 音樂祭看板: one character, as large as `size` px allows, in the middle of a square. */

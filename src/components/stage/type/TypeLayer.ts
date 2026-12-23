@@ -24,11 +24,11 @@ import { compositionUniforms, mergeUniforms, type TypeClock } from "@/lib/type/a
 import { ORNAMENT_CHARS } from "@/lib/type/compose";
 import { EMPTY_BOX, pieceBox, unionBox, type Box, type CanvasSpec, type Composition } from "@/lib/type/model";
 import { posterViewOf } from "@/lib/poster/view";
-import { BOIL_FPS, boiled, boils, posterEdges } from "@/lib/type/poster";
+import { BOIL_FPS, boiled, boils, partAt, posterEdges } from "@/lib/type/poster";
 import { composeProjectLine } from "@/lib/type/prepare";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
 import { SEAL_COLOR } from "@/lib/type/vocab";
-import type { AudioAnalysis, Project, ProjectOutput } from "@/lib/types";
+import type { AudioAnalysis, Project, ProjectOutput, LyricLine } from "@/lib/types";
 import { TITLE_CARD_INDEX, TITLE_CARD_SCALES, titleCardEnabled, titleCardLine, titleCardShowing, titleCardText, titleCardWindow } from "@/lib/type/title-card";
 import { loadFaces, resolveFamilies, type TypeFamilies } from "./fonts";
 import { TypePainter, type PaintItem } from "./TypePainter";
@@ -105,16 +105,21 @@ export function entranceDelay(incoming: Composition, leaving: Composition, exitE
   return left > 0.08 ? Math.min(0.6, left) : 0;
 }
 
-/** Seconds until the next timed line starts (Infinity after the last, or when lines are cued by hand). */
-function untilNext(lines: readonly { start: number | null; text?: string }[], index: number, t: number): number {
-  for (let i = Math.max(0, index + 1); i < lines.length; i++) if (lines[i].start != null && lines[i].text?.trim()) return Math.max(0, (lines[i].start as number) - t);
-  return Infinity;
+/** Seconds until a timed line leaves the wall: its own end, or the next line's start. */
+function untilGone(lines: readonly LyricLine[], index: number, t: number, duration: number): number {
+  const end = lineSpan(lines as LyricLine[], index, duration)?.[1] ?? Infinity;
+  for (let i = Math.max(0, index + 1); i < lines.length; i++) if (lines[i].start != null && lines[i].text?.trim()) return Math.max(0, Math.min(end, lines[i].start as number) - t);
+  return Math.max(0, end - t);
 }
 
-/** One beat of the song in seconds (half a second without a grid). */
-function beatLength(analysis: AudioAnalysis | null): number {
-  const bpm = analysis?.bpm;
-  return typeof bpm === "number" && bpm > 30 && bpm < 300 ? 60 / bpm : 0.5;
+/** When any beat of the song falls (s), the grid carried on before its first and after its last one. */
+export function beatStarts(analysis: AudioAnalysis | null): ((index: number) => number) | null {
+  const beats = analysis?.beats;
+  if (!beats || beats.length < 2) return null;
+  const last = beats.length - 1;
+  const bpm = analysis!.bpm;
+  const period = typeof bpm === "number" && bpm > 30 && bpm < 300 ? 60 / bpm : Math.max(0.2, (beats[last] - beats[0]) / last);
+  return (i) => (i < 0 ? beats[0] + i * period : i > last ? beats[last] + (i - last) * period : beats[i]);
 }
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : Number.isFinite(x) ? x : 0);
@@ -193,7 +198,7 @@ export class TypeLayer {
   private version = 0;
   private domMode = false;
   private dom: HTMLCanvasElement | null = null;
-  private failed = false;
+  private failed = new Set<string>();
   private staticKey = "";
   private liveBeatN = 0;
   private lastLivePhase = 0;
@@ -283,6 +288,8 @@ export class TypeLayer {
   /** Fonts finished loading: measurements and sprites are stale. */
   invalidate() {
     this.cache.clear();
+    this.last = null;
+    this.glyphs.clear();
     // the card's scale was chosen with the faces' metrics
     this.titleScale = null;
     this.painter.invalidate();
@@ -345,7 +352,7 @@ export class TypeLayer {
     // load the faces for the characters this song shows (once per lyric set and system)
     const chars = new Set<string>();
     for (const l of project.lyrics?.lines ?? []) for (const ch of `${l.text ?? ""}${l.translation ?? ""}`) chars.add(ch);
-    for (const ch of `${ts.seal ?? ""}${project.meta?.title ?? ""}${titleCardEnabled(project.output) ? (project.meta?.artist ?? "") : ""}0123456789「」﹁﹂—CHORUSVERSEBRIDGEINTROUTLPEAKDWN`) chars.add(ch);
+    for (const ch of `${ts.seal ?? ""}${project.meta?.title ?? ""}${titleCardEnabled(project.output) ? (project.meta?.artist ?? "") : ""}0123456789「」﹁﹂—CHORUSVERSEBRIDGEINTROUTLPEAKDWN${posterViewOf(project.plan)?.glyph ?? ""}`) chars.add(ch);
     // the plan's section labels (副歌一) are drawn as ornaments
     for (const s of project.plan?.sections ?? []) for (const ch of s.label ?? "") chars.add(ch);
     chars.delete(" ");
@@ -389,7 +396,7 @@ export class TypeLayer {
     const sys = resolveSystem(project.plan.typeSystem);
     const chars = new Set<string>();
     for (const l of project.lyrics?.lines ?? []) for (const ch of `${l.text ?? ""}${l.translation ?? ""}`) chars.add(ch);
-    for (const ch of `${project.plan.typeSystem.seal ?? ""}${project.meta?.title ?? ""}${titleCardEnabled(project.output) ? (project.meta?.artist ?? "") : ""}${ORNAMENT_CHARS}`) chars.add(ch);
+    for (const ch of `${project.plan.typeSystem.seal ?? ""}${project.meta?.title ?? ""}${titleCardEnabled(project.output) ? (project.meta?.artist ?? "") : ""}${ORNAMENT_CHARS}${posterViewOf(project.plan)?.glyph ?? ""}`) chars.add(ch);
     for (const s of project.plan.sections ?? []) for (const ch of s.label ?? "") chars.add(ch);
     chars.delete(" ");
     const ok = await loadFaces(this.families, [...new Set([sys.weight, Math.max(500, sys.weight - 100), Math.max(500, sys.weight - 200), 700])], [...chars].join(""), 20000);
@@ -425,7 +432,7 @@ export class TypeLayer {
     // the largest of the card's scales whose drawing stays inside the lyric safe area (found once per layout)
     const safe = canvas.safe;
     const rect = { x0: canvas.width * (safe?.left ?? 0), y0: canvas.height * (safe?.top ?? 0), x1: canvas.width * (1 - (safe?.right ?? 0)), y1: canvas.height * (1 - (safe?.bottom ?? 0)) };
-    const scaleKey = `${this.familiesKey}|${canvas.width}x${canvas.height}|${rect.x0},${rect.y0},${rect.x1},${rect.y1}|${text.title}|${text.artist}|${plan.typeSystem.generation ?? 0}`;
+    const scaleKey = `${posterViewOf(plan) ? "poster" : ""}|${this.familiesKey}|${canvas.width}x${canvas.height}|${rect.x0},${rect.y0},${rect.x1},${rect.y1}|${text.title}|${text.artist}|${plan.typeSystem.generation ?? 0}`;
     const composeAt = (scale: number) => composeProjectLine(titleCardLine(plan, text, window, scale).plan, titleCardLine(plan, text, window, scale).lines, 0, canvas, this.painter.measure, { duration, songTitle: "", generated: false });
     if (this.titleScale?.key !== scaleKey) {
       let chosen = 1;
@@ -483,29 +490,45 @@ export class TypeLayer {
     return { canvas: out, key: this.cardLayout?.key === card.key ? this.cardLayout.layout : "" };
   }
 
-  private compose(project: Project, index: number, canvas: CanvasSpec, generated: boolean): { comp: Composition; key: string } | null {
+  /** the line composed last: the same project, line and canvas give the same composition, so it is not laid out again every frame */
+  private last: { project: Project; at: string; out: { comp: Composition; key: string } | null } | null = null;
+
+  private compose(project: Project, index: number, canvas: CanvasSpec, generated: boolean, stage?: { section: number | null; held?: boolean }): { comp: Composition; key: string } | null {
     const plan = project.plan;
     if (!hasTypeSystem(plan)) return null;
+    const { safe } = canvas;
+    const at = `${index}|${canvas.width}x${canvas.height}|${safe ? `${safe.top},${safe.right},${safe.bottom},${safe.left}` : ""}|${generated ? 1 : 0}|${stage?.section ?? ""}|${stage?.held ? 1 : 0}|${this.familiesKey}`;
+    if (this.last?.project === project && this.last.at === at) return this.last.out;
     const lines = project.lyrics?.lines ?? [];
     const duration = project.meta?.duration || project.analysis?.duration || 0;
-    const r = composeProjectLine(plan, lines, index, canvas, this.painter.measure, { duration, songTitle: project.meta?.title ?? "", generated });
-    if (!r) return null;
-    const key = `${r.key}|${this.familiesKey}`;
-    const hit = this.cache.get(key);
-    if (hit) return { comp: hit, key };
-    if (this.cache.size > 96) this.cache.clear();
-    this.cache.set(key, r.comp);
-    return { comp: r.comp, key };
+    const r = composeProjectLine(plan, lines, index, canvas, this.painter.measure, { duration, songTitle: project.meta?.title ?? "", generated, stage });
+    let out: { comp: Composition; key: string } | null = null;
+    if (r) {
+      const key = `${r.key}|${this.familiesKey}`;
+      const hit = this.cache.get(key);
+      if (!hit) {
+        if (this.cache.size > 96) this.cache.clear();
+        this.cache.set(key, r.comp);
+      }
+      out = { comp: hit ?? r.comp, key };
+    }
+    this.last = { project, at, out };
+    return out;
   }
 
   update(f: TypeLayerFrame): TypeDraw | null {
-    if (this.failed) return null;
+    const line = `${f.project.id}|${f.state.lineIndex ?? "-"}`;
+    if (this.failed.size > 6 || this.failed.has(line)) return null;
     try {
       return this.frame(f);
     } catch (e) {
-      // the output must never go down because of one line: log once and stop the layer
-      this.failed = true;
-      console.error("[Livelyrics] 歌詞排版圖層發生錯誤，已停用：", e);
+      // the output must never go down because of one line: that line is left out, the next one is tried again
+      // (after several the layer is what is broken, and stops)
+      this.failed.add(line);
+      this.current = null;
+      this.leaving = [];
+      this.staticKey = "";
+      console.error("[Livelyrics] 這一行歌詞排版時發生錯誤，已略過：", e);
       return null;
     }
   }
@@ -532,7 +555,7 @@ export class TypeLayer {
     // 歌名字卡 (round 38): with no line current, inside the intro's window, the title is the composition
     const card = valid == null ? this.composeTitleCard(project, f.t, idx, canvas) : null;
     // the current line: a new line enters (the old one leaves); a changed layout of the same line swaps in place
-    const next = valid != null ? this.compose(project, valid, canvas, !!f.generated) : card;
+    const next = valid != null ? this.compose(project, valid, canvas, !!f.generated, { section: state.sectionIndex ?? null, held: state.sectionHeld === true }) : card;
     const nextIndex = valid != null ? valid : card ? TITLE_CARD_INDEX : null;
     const cur = this.current;
     if (!next || !cur || cur.index !== nextIndex) {
@@ -584,10 +607,23 @@ export class TypeLayer {
       items.push({ comp: a.comp, clock, alpha: ease(this.visibleAmt) });
       uniforms.push(compositionUniforms(a.comp, clock, sys.params.texture, sys.color === "overprint"));
     }
+    // 音樂祭看板: a long line is two sheets, and the words of a sheet are there or not there
+    let sheetClock: { since: number; left: number } | null = null;
     if (this.current) {
-      const clock = clockOf(this.current, false);
-      items.push({ comp: this.current.comp, clock, alpha: ease(this.visibleAmt) });
-      uniforms.push(compositionUniforms(this.current.comp, clock, sys.params.texture, sys.color === "overprint"));
+      let { comp } = this.current;
+      let clock = clockOf(this.current, false);
+      let alpha = ease(this.visibleAmt);
+      if (comp.poster) {
+        const timed = this.current.enterAt != null && this.current.index >= 0;
+        const gone = timed ? untilGone(lines, this.current.index, f.t, project.meta?.duration || project.analysis?.duration || 0) : Infinity;
+        const part = partAt(comp, clock.since);
+        comp = part.comp;
+        clock = { ...clock, since: part.since };
+        sheetClock = { since: part.since, left: Math.min(part.left, gone) };
+        alpha = f.visible ? 1 : 0;
+      }
+      items.push({ comp, clock, alpha });
+      uniforms.push(compositionUniforms(comp, clock, sys.params.texture, sys.color === "overprint"));
     }
 
     const W = Math.max(1, Math.round(f.width));
@@ -602,7 +638,8 @@ export class TypeLayer {
         this.dom.height = H;
       }
       this.painter.resize(W, H);
-      this.painter.paint(items, scale, "color", { ink: T(look.lyricColor), accent: T(look.accentColor), spot: T(SEAL_COLOR) });
+      const own = items[items.length - 1]?.comp.poster?.colors;
+      this.painter.paint(items, scale, "color", { ink: T(own?.ink ?? look.lyricColor), accent: T(own?.accent ?? look.accentColor), spot: T(own?.spot ?? SEAL_COLOR) });
       const ctx = this.dom.getContext("2d");
       if (ctx) {
         ctx.clearRect(0, 0, W, H);
@@ -626,8 +663,11 @@ export class TypeLayer {
     const u = mergeUniforms(uniforms);
     const rgb = (hex: string): RGB => parseHex(hex);
     // 音樂祭看板: the sheet's own inks, its rows' edges as they are now, the board's pitch in these pixels
-    const sheet = this.current?.comp.poster ?? items[items.length - 1].comp.poster ?? null;
-    const edges = sheet && this.current ? posterEdges(this.current.comp, { ...clockOf(this.current, false), beatSeconds: beatLength(project.analysis), left: untilNext(lines, this.current.index, f.t) }) : null;
+    const shown = items[items.length - 1].comp;
+    const sheet = shown.poster ?? null;
+    // (the song's own grid, and only while its clock runs with the line's: a live level or a cue has no bars)
+    const starts = sheet?.rows && this.current?.enterAt != null ? beatStarts(project.analysis) : null;
+    const edges = sheet && sheetClock ? posterEdges(shown, { ...sheetClock, t: f.t, grid: starts && beatInfo ? { index: beatInfo.index, start: starts } : null }) : null;
     const poster = sheet
       ? {
           dots: (sheet.dots / canvas.height) * H,

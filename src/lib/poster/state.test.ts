@@ -5,10 +5,10 @@ import { AUDIT_SONGS, auditLyrics, EMO_LRC } from "../server/designer/testing/au
 import { createDemoPlan, DEMO_DURATION } from "../stage/demo";
 import { lineIndexAt, lineSpan, sectionIndexAt } from "../timeline";
 import { hasDarkWord } from "../type/sensitive";
-import type { DesignPlan, LyricLine, SectionKind } from "../types";
-import { INK_SETS } from "./inks";
+import type { DesignPlan, LyricLine, SectionKind, TypeRecipeId } from "../types";
+import { INK_SET_IDS, inksFor, printsOn } from "./inks";
 import { POSTER_STYLES, type Poster, type PosterStyle } from "./spec";
-import { PICTURE_STYLES, posterLookAt, posterTable, roughEms, type PosterLook } from "./state";
+import { lineLook, PICTURE_STYLES, posterLookAt, posterTable, roughEms, titleLook, type PosterLook } from "./state";
 
 const PLAN = createDemoPlan();
 const T = DEMO_DURATION;
@@ -28,15 +28,17 @@ afterEach(() => {
 
 function usable(l: PosterLook, p: Poster, at: string) {
   expect(l.style, at).toBe(p.style);
-  expect(l.pair, at).toEqual(INK_SETS[p.inks][l.state]);
+  expect(l.pair, at).toEqual(inksFor(p.style, p.inks)[l.state]);
   expect([-1, 0, 1], at).toContain(l.side);
-  for (const x of [l.tall, l.beat, l.coarse]) {
+  for (const x of [l.tall, l.beat]) {
     expect(x, at).toBeGreaterThanOrEqual(0);
     expect(x, at).toBeLessThanOrEqual(1);
   }
   expect(l.tall, at).toBeGreaterThan(0.2);
   expect(l.shape, at).toBeGreaterThanOrEqual(0);
-  expect(l.shape, at).toBeLessThan(5);
+  expect(l.shape, at).toBeLessThan(4);
+  // a flat field lies under quiet words across the wall, a shape behind a picture beside them: never both
+  if (l.field) expect([l.side, l.shape, l.tall < 0.95], at).toEqual([0, 0, true]);
   for (const n of [l.seed, l.turn, l.shape]) expect(Number.isInteger(n), at).toBe(true);
 }
 
@@ -120,13 +122,66 @@ describe("posterTable", () => {
     const long = "我們曾經在午夜的高速公路上追逐一盞永遠不會熄滅的燈";
     expect(roughEms(long)).toBeGreaterThan(15);
     for (const style of POSTER_STYLES)
-      for (const kind of ["verse", "chorus", "pre-chorus", "bridge"] as const) {
-        const table = posterTable(allOf(kind), [0, 1, 2, 3, 4, 5].map((i) => line(i, long, 4 + i * 5)), T, poster(style));
-        // (水泥直排 stands its columns beside the picture, 一字頂天 fits its giant character in a chorus)
-        if (style !== "concrete" && !(style === "monolith" && kind === "chorus")) expect(table.lines.every((l) => l!.side === 0), `${style} ${kind}`).toBe(true);
-      }
+      for (const kind of ["verse", "chorus", "pre-chorus", "bridge"] as const)
+        expect(posterTable(allOf(kind), [0, 1, 2, 3, 4, 5].map((i) => line(i, long, 4 + i * 5)), T, poster(style)).lines.every((l) => l!.side === 0), `${style} ${kind}`).toBe(true);
     // and in the styles with a picture, short verse lines do
     for (const style of PICTURE_STYLES) expect(posterTable(allOf("verse"), [line(0, "把燈調暗", 10)], T, poster(style)).lines[0]!.side, style).not.toBe(0);
+  });
+
+  it("without anything to print no sheet keeps a half for it, but beside the towering character", () => {
+    for (const style of POSTER_STYLES)
+      for (const kind of ["verse", "chorus", "pre-chorus", "bridge"] as const)
+        for (const l of posterTable(allOf(kind), [0, 1, 2, 3, 4, 5].map((i) => line(i, "把燈調暗", 4 + i * 5)), T, poster(style, { subject: "none" })).lines) if (l!.layout !== "giant") expect(l!.side, `${style} ${kind}`).toBe(0);
+  });
+
+  it("a section with a photograph of the band prints it beside most of its lines, in every style", () => {
+    const media = { assetId: "p1", treatment: "full", fit: "cover", opacity: 1, blend: "normal" } as never;
+    for (const style of POSTER_STYLES)
+      for (const kind of ["verse", "chorus"] as const) {
+        const plan = { ...allOf(kind), sections: allOf(kind).sections.map((s) => ({ ...s, media })) };
+        const looks = posterTable(plan, [0, 1, 2, 3, 4, 5].map((i) => line(i, "把燈調暗", 4 + i * 5)), T, poster(style, { subject: "none" })).lines;
+        const beside = looks.filter((l) => l!.side !== 0 && l!.layout !== "giant").length;
+        if (style !== "monolith") expect(beside, `${style} ${kind}`).toBeGreaterThanOrEqual(kind === "verse" ? 6 : 3);
+      }
+  });
+
+  it("a chorus never shows the same arrangement twice in a row in the styles with rows and phrases", () => {
+    for (const style of ["print", "billboard", "collage", "matrix"] as const) {
+      const plan = { sections: [{ ...allOf("chorus").sections[0], start: 0, end: T }] };
+      const looks = posterTable(plan, [0, 1, 2, 3, 4, 5].map((i) => line(i, "把燈調暗", 4 + i * 5)), T, poster(style)).lines;
+      looks.forEach((l, i) => i && expect(`${l!.layout}|${l!.side}|${l!.block}`, `${style} ${i}`).not.toBe(`${looks[i - 1]!.layout}|${looks[i - 1]!.side}|${looks[i - 1]!.block}`));
+    }
+  });
+
+  it("alone, the picture stands on a ground its dark ink is seen on, in every set", () => {
+    for (const inks of INK_SET_IDS)
+      for (const style of POSTER_STYLES)
+        if (style !== "matrix") for (const l of posterTable(PLAN, [], T, poster(style, { inks })).sections) expect(printsOn(l.pair), `${style} ${inks} ${l.state}`).toBe(true);
+  });
+
+  it("a line without a letter in it (♪, ……, an emoji) is an empty line: the picture keeps the wall", () => {
+    const lines = [line(0, "拆掉這面牆", 25), line(1, "♪", 28), line(2, "……", 29), line(3, "❤️", 30), line(4, "！？", 31), line(5, "讓光進來", 32)];
+    const table = posterTable(PLAN, lines, T, poster("print"));
+    expect(table.lines.map((l) => l != null)).toEqual([true, false, false, false, false, true]);
+  });
+
+  it("a 構圖 picked in the editor shapes the whole sheet: the ground is made for it", () => {
+    const lines = [line(0, "把燈調暗", 10), line(1, "夜太長", 14), line(2, "拆掉這面牆", 25), line(3, "讓光進來", 28)];
+    const as = (style: PosterStyle, recipe: TypeRecipeId) => posterTable(PLAN, lines, T, poster(style), true, () => recipe).lines.map((l) => l!);
+    const want: [TypeRecipeId, string][] = [["poster", "fill"], ["split", "hero"], ["whisper", "ragged"], ["scatter", "labels"], ["title-card", "boards"], ["vertical-column", "columns"], ["giant-word", "giant"]];
+    for (const style of POSTER_STYLES)
+      for (const [recipe, layout] of want)
+        for (const l of as(style, recipe)) {
+          expect(l.layout, `${style} ${recipe}`).toBe(style === "matrix" && layout !== "giant" ? "lamps" : layout);
+          usable(l, poster(style), `${style} ${recipe}`);
+          // boards take the wall, a towering character a side of it, and neither leaves room for a field
+          if (layout === "boards" && style !== "matrix") expect([l.side, l.field, l.shape]).toEqual([0, false, 0]);
+          if (layout === "giant") expect([l.side !== 0, l.field, l.shape]).toEqual([true, false, 0]);
+        }
+    // as designed, for the A/B comparison
+    const bare = posterTable(PLAN, lines, T, poster("print"), true);
+    const picked = posterTable(PLAN, lines, T, poster("print"), true, () => "title-card");
+    lines.forEach((_, i) => expect(lineLook(picked, i, { section: null, bare: true })).toEqual(bare.lines[i]));
   });
 
   it("depends on the song and the poster alone: no clock, no chance; `vary` gives another arrangement", () => {
@@ -151,6 +206,45 @@ describe("posterTable", () => {
   });
 });
 
+describe("lineLook", () => {
+  const CHORUS = PLAN.sections.findIndex((s) => s.kind === "chorus");
+  const VERSE = PLAN.sections.findIndex((s) => s.kind === "verse");
+  const lines = [line(0, "把燈調暗", null), line(1, "夜太長", null), line(2, "拆掉這面牆", 25)];
+  const table = posterTable(PLAN, lines, T, poster("print"));
+
+  it("a line without a time gets the sheet of the section it is cued in", () => {
+    expect(table.sectionOf[0]).toBeNull();
+    const loud = lineLook(table, 0, { section: CHORUS })!;
+    expect(["loud", "flip"]).toContain(loud.state);
+    expect(loud.beat).toBeGreaterThan(0);
+    expect(lineLook(table, 0, { section: VERSE })!.state).toBe("calm");
+    // …the same one every frame, and the one the ground asks for
+    expect(lineLook(table, 0, { section: CHORUS })).toBe(loud);
+    expect(posterLookAt(table, lines, T, CHORUS, 0, 30).look).toBe(loud);
+  });
+
+  it("a line with a time keeps its own, unless the operator holds a section", () => {
+    expect(lineLook(table, 2, { section: VERSE })).toBe(table.lines[2]);
+    expect(lineLook(table, 2, { section: VERSE, held: true })!.state).toBe("calm");
+    expect(posterLookAt(table, lines, T, VERSE, 2, 26, true).look).toBe(lineLook(table, 2, { section: VERSE, held: true }));
+    expect(lineLook(table, 2, { section: CHORUS, held: true })).toBe(table.lines[2]);
+  });
+});
+
+describe("titleLook", () => {
+  it("a short title stands beside the picture, a long one across the wall, each in its style's own layout", () => {
+    for (const style of POSTER_STYLES) {
+      const table = posterTable(PLAN, [], T, poster(style));
+      const short = titleLook(table, style, "夜雨未眠", true)!;
+      const long = titleLook(table, style, "這是一個非常非常非常非常長的歌名", true)!;
+      expect(short.side !== 0, style).toBe(PICTURE_STYLES.has(style));
+      expect(long.side, style).toBe(0);
+      expect(titleLook(table, style, "夜雨未眠", false)!.side, style).toBe(0);
+      expect(short.layout).toBe({ labels: "labels", matrix: "lamps", showtime: "boards", concrete: "columns" }[style as string] ?? "fill");
+    }
+  });
+});
+
 describe("posterLookAt", () => {
   // the verse of the demo plan runs from 8 to 24 s; the lines end on their own
   const lines = [line(0, "把燈調暗", 10, 12), line(1, "夜太長", 13, 15), line(2, "想念卻太短", 21, 23)];
@@ -165,6 +259,16 @@ describe("posterLookAt", () => {
       expect(at(t).look, String(t)).toBe(table.lines[0]);
       expect(at(t).line).toBeNull();
     }
+  });
+  it("a sheet with nothing beside its words stays only for a breath", () => {
+    const wide = [line(0, "拆掉這面牆", 25, 27), line(1, "讓光進來", 27.8, 29), line(2, "拆掉這面牆", 31, 33)];
+    const tab = posterTable(PLAN, wide, T, poster("billboard"));
+    const look = (t: number) => posterLookAt(tab, wide, T, sectionIndexAt(PLAN, t), lineIndexAt({ source: "user", synced: true, lines: wide }, t, T), t).look;
+    expect(look(27.5)).toBe(tab.lines[0]);
+    expect(look(29.1)).toBe(tab.sections[sectionIndexAt(PLAN, 29.1)!]);
+  });
+  it("words that are switched off leave the wall to the picture", () => {
+    expect(posterLookAt(table, lines, T, 1, null, 11)).toEqual({ look: table.sections[1], line: null });
   });
   it("in a long gap the section's own picture takes the wall", () => {
     for (const t of [17.5, 19, 20.99]) expect(at(t), String(t)).toEqual({ look: table.sections[1], line: null });

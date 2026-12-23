@@ -3,13 +3,13 @@
 // design's. Kept free of the stage's modules, so a light page may import it.
 
 import type { DesignPlan, SectionDesign, SectionKind } from "../types";
-import { INK_SETS, SECTION_INK, type InkSet, type InkSetId, type Pair } from "./inks";
+import { INK_SETS, inksFor, SECTION_INK, type InkSet, type InkSetId, type Pair } from "./inks";
 
 type PlanLike = Pick<DesignPlan, "poster"> & { keyVisual?: { palette?: { hex?: string }[] } };
 
 function inksOf(plan: Pick<DesignPlan, "poster"> | null | undefined): InkSet | null {
   const p = plan?.poster;
-  return p?.on ? (INK_SETS[p.inks as InkSetId] ?? null) : null;
+  return p?.on && INK_SETS[p.inks as InkSetId] ? inksFor(p.style, p.inks as InkSetId) : null;
 }
 
 /** A 音樂祭看板 is on the wall (the design's own scene, styles and transitions are not). */

@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { POSTER_STYLES, type PosterStyle } from "../../poster/spec";
 import { buildFragmentWithHeader } from "../scenes/common";
-import { POSTER_UNIFORMS, posterFragment } from "./shader";
+import { POSTER_UNIFORMS, posterFragment, programStyle } from "./shader";
 
 const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ");
 const SOURCES = POSTER_STYLES.map((style): [PosterStyle, string] => [style, strip(posterFragment(style))]);
@@ -84,8 +84,11 @@ describe("posterFragment", () => {
     for (const [lo, hi] of edges) expect(at(lo), `smoothstep(${lo}, ${hi}, …)`).toBeLessThan(at(hi));
   });
 
-  it("has one program per style, no two alike", () => {
-    expect(new Set(SOURCES.map(([, s]) => s)).size).toBe(POSTER_STYLES.length);
+  it("compiles one program for the styles that share it, and no two programs are alike", () => {
+    for (const [style, code] of SOURCES) expect(strip(posterFragment(programStyle(style))), style).toBe(code);
+    const programs = new Set(POSTER_STYLES.map(programStyle));
+    expect(programs.size).toBe(new Set(SOURCES.map(([, s]) => s)).size);
+    expect(programs.size).toBeLessThan(POSTER_STYLES.length);
     expect(new Set(POSTER_UNIFORMS).size).toBe(POSTER_UNIFORMS.length);
   });
 

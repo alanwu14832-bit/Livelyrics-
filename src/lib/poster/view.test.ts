@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { composeProjectLine } from "../type/prepare";
-import { POSTER_FONTS } from "../type/poster";
+import { posterFaces } from "../type/poster";
 import { normalizeTypeSystem } from "../type/normalize";
 import { resolveLine } from "../type/resolve";
 import { approxMeasure } from "../type/text";
@@ -33,7 +33,7 @@ function project(poster: unknown = PRINT, change: (p: Project) => void = () => {
 function withType(p: Project) {
   const { lines } = p.lyrics;
   const { system } = normalizeTypeSystem({ voice: "mv-card" }, { lines, sections: p.plan!.sections, duration: p.meta.duration, voice: "mv-card" });
-  const typed: TypeSystem = { ...system, lines: system.lines.map((l, i) => (i === 1 ? { ...l, edit: { dx: 0.12, scale: 1.3 } as never } : l)) };
+  const typed: TypeSystem = { ...system, lines: system.lines.map((l, i) => (i === 1 ? { ...l, edit: { dx: 0.12, scale: 0.8 } as never } : l)) };
   p.plan!.typeSystem = typed;
 }
 const PROGRAM: SceneProgram = {
@@ -107,10 +107,17 @@ describe("posterProject", () => {
   it("the words take the style's faces, without texture, ornaments or a seal", () => {
     for (const style of POSTER_STYLES) {
       const ts = posterProject(project({ ...PRINT, style }, withType)).plan!.typeSystem!;
-      expect(ts.fonts).toEqual({ cjk: POSTER_FONTS[style].cjk, latin: POSTER_FONTS[style].latin });
-      expect(ts.weight).toBe(POSTER_FONTS[style].weight);
+      const faces = posterFaces(style, INK_SETS[PRINT.inks].heat);
+      expect(ts.fonts).toEqual({ cjk: faces.cjk, latin: faces.latin });
+      expect(ts.weight).toBe(faces.weight);
       expect([ts.params.texture, ts.params.ornament, ts.ornaments, ts.seal]).toEqual([0, 0, [], ""]);
     }
+  });
+
+  it("a calm song's 網點海報 is set in a heavy Ming, a loud one's in a black gothic", () => {
+    const face = (inks: string) => posterProject(project({ ...PRINT, inks }, withType)).plan!.typeSystem!.fonts.cjk;
+    expect(face("cobalt")).toBe("noto-serif-tc");
+    expect(face("ember")).toBe("noto-sans-tc");
   });
 
   it("keeps what the operator did to a line: the edit reaches the sheet", () => {
@@ -121,12 +128,12 @@ describe("posterProject", () => {
     const plan = q.plan as DesignPlan & { typeSystem: TypeSystem };
     const res = resolveLine(plan, q.lyrics.lines, 1, { duration: q.meta.duration })!;
     expect(res.hint.dx).toBeCloseTo(0.12, 6);
-    expect(res.hint.scale).toBeCloseTo(1.3, 6);
+    expect(res.hint.scale).toBeCloseTo(0.8, 6);
     const canvas = { width: 1920, height: 1080, safe: q.output!.lyricSafe };
     const edited = composeProjectLine(plan, q.lyrics.lines, 1, canvas, approxMeasure, { duration: q.meta.duration })!.comp;
     const plain = composeProjectLine(plan, q.lyrics.lines, 1, canvas, approxMeasure, { duration: q.meta.duration, generated: true })!.comp;
     expect(edited.poster).toBeDefined();
-    expect(edited.minReadable / plain.minReadable).toBeCloseTo(1.3, 4);
+    expect(edited.minReadable / plain.minReadable).toBeCloseTo(0.8, 4);
     expect(edited.readBounds.x + edited.readBounds.w / 2 - plain.readBounds.x - plain.readBounds.w / 2).toBeCloseTo(0.12 * 1920, 2);
   });
 

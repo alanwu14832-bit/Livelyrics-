@@ -4,6 +4,7 @@
 
 import { prepareLine } from "../stage/lyrics/model";
 import type { DesignPlan, LyricLine, TypeSystem } from "../types";
+import { lineLook } from "../poster/state";
 import { posterViewOf } from "../poster/view";
 import { composeKey, composeLine } from "./compose";
 import { composePosterLine, posterKey } from "./poster";
@@ -22,6 +23,8 @@ export interface ComposeProjectOptions {
   songTitle?: string;
   /** compose the generated version (no editor edits): the A/B comparison */
   generated?: boolean;
+  /** the section on stage, and whether the operator holds it (音樂祭看板: a line without a time gets its sheet from there) */
+  stage?: { section: number | null; held?: boolean };
 }
 
 export interface ProjectLineComposition {
@@ -40,9 +43,13 @@ export function composeProjectLine(plan: DesignPlan & { typeSystem: TypeSystem }
   // 音樂祭看板 (round 43): the line is a sheet of the flat look
   const view = posterViewOf(plan);
   // (a line that is not one of the song's is its title card)
-  const look = view ? (view.lines === lines ? view.table.lines[index] : view.title) : null;
+  const own = view?.lines === lines;
+  const look = view ? (own ? lineLook(view.table, index, { section: null, ...opts.stage, bare: opts.generated }) : view.title) : null;
   if (look) {
-    const sheet = { lt, lineId: lines[index].id, hint: res.hint, system, canvas, ctx: res.ctx, look };
+    // a repeat takes over the first one's nudge; on the other side of the wall it goes the other way
+    const from = own && res.sourceIndex !== index ? view!.table.lines[res.sourceIndex] : null;
+    const hint = from && res.hint.dx && from.side !== look.side ? { ...res.hint, dx: from.side === -look.side ? -res.hint.dx : 0 } : res.hint;
+    const sheet = { lt, lineId: lines[index].id, hint, system, canvas, ctx: res.ctx, look };
     return { comp: composePosterLine({ ...sheet, measure }), res, key: posterKey(sheet) };
   }
   const input = { lt, lineId: lines[index].id, hint: res.hint, system, canvas, ctx: res.ctx, measure };
