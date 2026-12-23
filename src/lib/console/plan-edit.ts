@@ -76,14 +76,16 @@ export function patchSection(plan: DesignPlan, index: number, patch: SectionPatc
 
 /**
  * What another window changed in this song's plan and saved itself: the type system (the 排版 editor) and
- * the poster (the design overview). The rest of `plan` stays, so section edits made here, saved or not,
- * survive. The same plan object when nothing changed.
+ * the poster (the design overview), with the picture under it (a poster may print its 3D model). The rest of
+ * `plan` stays, so section edits made here, saved or not, survive. The same plan object when nothing changed.
  */
-export function adoptShared(plan: DesignPlan, from: Pick<DesignPlan, "typeSystem" | "poster">): DesignPlan {
+export function adoptShared(plan: DesignPlan, from: Pick<DesignPlan, "typeSystem" | "poster" | "sceneProgram">): DesignPlan {
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const type = !same(plan.typeSystem, from.typeSystem);
   const poster = !same(plan.poster, from.poster);
-  if (!type && !poster) return plan;
+  // (a song without a poster: only its own page and the next load show another picture)
+  const program = from.poster != null && from.sceneProgram != null && !same(plan.sceneProgram, from.sceneProgram);
+  if (!type && !poster && !program) return plan;
   const next: DesignPlan = { ...plan };
   if (type) {
     if (from.typeSystem) next.typeSystem = from.typeSystem;
@@ -93,6 +95,7 @@ export function adoptShared(plan: DesignPlan, from: Pick<DesignPlan, "typeSystem
     if (from.poster) next.poster = from.poster;
     else delete next.poster;
   }
+  if (program) next.sceneProgram = from.sceneProgram;
   return next;
 }
 

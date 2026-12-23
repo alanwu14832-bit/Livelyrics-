@@ -45,7 +45,7 @@ import { MANUAL_KEY } from "./hotkeys";
 import { aiStills, errorText, withStillsOnStage } from "./ai-backgrounds";
 import type { SafetyPatch } from "@/lib/stage/safety";
 import type { CollectedVisual, Asset, DesignPlan, LyricLine, PipelineEvent, PipelineStepId, Project, ProjectOutput, SceneId } from "@/lib/types";
-import { DISCONNECTED, HEARTBEAT_MS, openProjectionWindow, ProjectionLink, randomId, type OutputStatus, type OutputTarget } from "./link";
+import { DISCONNECTED, HEARTBEAT_MS, listenPlans, openProjectionWindow, ProjectionLink, randomId, type OutputStatus, type OutputTarget } from "./link";
 import { LiveClock } from "./live-clock";
 import {
   effectiveDuration,
@@ -62,7 +62,7 @@ import {
   trackPrevLine,
 } from "./navigation";
 import { computeWaveformPeaks } from "./peaks";
-import { adoptShared, patchSection, sceneBank, type SectionPatch } from "./plan-edit";
+import { adoptShared, patchSection, sceneBank, withoutPoster, type SectionPatch } from "./plan-edit";
 import { loadSession, saveSession } from "./session";
 import { clampOffset, defaultSettings, hasStoredSettings, loadPreferredMode, loadSettings, PLAYBACK_RATES, savePreferredMode, saveSettings, type ConsoleSettings } from "./settings";
 import { TapClock } from "./tap";
@@ -308,6 +308,10 @@ export class ConsoleController {
 
   // projection link
   private outputWindow: Window | null = null;
+  /** in a show (another channel, or none yet): stops listening on the song's own for a poster picked on the overview */
+  private songUnsub: (() => void) | null = null;
+  /** the plan another window posted while the song is being loaded */
+  private heardPlan: DesignPlan | null = null;
   private projectBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
   /** the latest AI 背景圖 on / off press (an older press's answers are not applied) */
   private aiStageOp = 0;
@@ -449,6 +453,9 @@ export class ConsoleController {
     }
     this.syncUnsub = this.sync.subscribe(() => this.onSyncChange());
     if (this.channelTarget) this.openLink(this.channelTarget);
+    if (this.channelTarget !== channelName(this.id)) {
+      this.songUnsub = listenPlans(this.id, (plan) => this.adoptPlan(this.id, { ...plan, typeSystem: this.snapshot.project?.plan?.typeSystem }));
+    }
     this.heartbeatTimer = setInterval(() => this.heartbeat(), HEARTBEAT_MS);
     this.listenWindow();
     if (this.snapshot.project) this.onProjectReady(this.snapshot.project);
@@ -482,6 +489,8 @@ export class ConsoleController {
     this.releaseMic();
     this.releaseAudio();
     this.link.close();
+    this.songUnsub?.();
+    this.songUnsub = null;
     for (const t of this.noticeTimers.values()) clearTimeout(t);
     this.noticeTimers.clear();
     // a running re-design keeps going on the server; the next load shows its result
@@ -585,11 +594,14 @@ export class ConsoleController {
     this.loadAbort?.abort();
     const abort = new AbortController();
     this.loadAbort = abort;
+    this.heardPlan = null;
     if (!quiet && !this.snapshot.project) this.set({ load: { status: "loading" } });
     try {
       const project = await api.getProject(this.id);
       if (abort.signal.aborted || !this.attached) return;
-      this.applyProject(project, { keepPlan: this.pendingPlan != null });
+      // a poster picked while the answer was on its way is newer than the answer
+      const poster = (this.heardPlan as DesignPlan | null)?.poster;
+      this.applyProject(poster && project.plan ? { ...project, plan: { ...project.plan, poster } } : project, { keepPlan: this.pendingPlan != null });
       this.set({ load: { status: "ready" } });
     } catch (err) {
       if (abort.signal.aborted || !this.attached) return;
@@ -606,8 +618,8 @@ export class ConsoleController {
   /** Replace the project (load, reload, re-design) and resync everything. */
   private applyProject(project: Project, opts: { keepPlan?: boolean } = {}): void {
     const current = this.snapshot.project;
-    // (the poster is never edited here: the server's copy is the newer one)
-    const edited = opts.keepPlan && current?.plan ? adoptShared(current.plan, { typeSystem: current.plan.typeSystem, poster: project.plan ? project.plan.poster : current.plan.poster }) : null;
+    // (the poster and the picture under it are never edited here: the server's copy is the newer one)
+    const edited = opts.keepPlan && current?.plan ? adoptShared(current.plan, { ...(project.plan ?? current.plan), typeSystem: current.plan.typeSystem }) : null;
     if (edited && this.pendingPlan) this.pendingPlan = adoptShared(this.pendingPlan, edited);
     let next = edited ? { ...project, plan: edited } : project;
     // an output edit still waiting to be saved wins over the server's copy
@@ -2035,11 +2047,12 @@ export class ConsoleController {
 
   /**
    * Another window changed this song's plan and saves it itself: the 排版 editor its type system (字體藝術),
-   * the design overview its poster (音樂祭看板). The console takes those two (keeping its own section
-   * edits, saved or not) and shows them on the projection at once; it does not save them again.
+   * the design overview its poster (音樂祭看板) and the picture under it. The console takes those (keeping
+   * its own section edits, saved or not) and shows them on the projection at once; it does not save them again.
    */
   adoptPlan(projectId: string, plan: DesignPlan): void {
     const project = this.snapshot.project;
+    if (this.loadAbort && projectId === this.id) this.heardPlan = plan;
     if (!project?.plan || project.id !== projectId || this.snapshot.redesign.running) return;
     const next = adoptShared(project.plan, plan);
     if (next === project.plan) return;
@@ -2194,7 +2207,8 @@ export class ConsoleController {
       this.pendingPlan = null;
       this.set({ save: { status: "saving", error: null } });
       try {
-        const saved = await api.updateProject(this.id, { plan });
+        // (the poster is the overview's to save: this window may not have heard of the last pick)
+        const saved = await api.updateProject(this.id, { plan: withoutPoster(plan) });
         const current = this.snapshot.project;
         if (current && saved?.updatedAt) this.set({ project: { ...current, updatedAt: saved.updatedAt } });
         if (!this.pendingPlan) this.set({ save: { status: "saved", error: null } });
@@ -2218,7 +2232,7 @@ export class ConsoleController {
       void fetch(`/api/projects/${encodeURIComponent(this.id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ plan }),
+        body: JSON.stringify({ plan: withoutPoster(plan) }),
         keepalive: true,
       }).catch(() => {});
     } catch {

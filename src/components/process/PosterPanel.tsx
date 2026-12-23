@@ -12,12 +12,11 @@ import { cx } from "@/components/ui/cx";
 import { INK_SET_IDS, INK_SETS, INK_STATES, type InkSetId, type InkState } from "@/lib/poster/inks";
 import { titleGlyph } from "@/lib/poster/glyph";
 import { POSTER_STYLE_INFO, POSTER_STYLES, type PosterStyle } from "@/lib/poster/spec";
-import { stageBackgrounds } from "@/lib/stage/media/background";
 import { MODELS } from "@/lib/stage/sculpture/library";
 import { formatTimeShort } from "@/lib/timeline";
 import type { Project } from "@/lib/types";
 import { saveThumb, useKeyStill } from "./key-still";
-import { glyphShows, lookOf, nextVary, oneGlyph, ownSubject, pictureNote, shownSubject, storedPoster, wallReview, type Look } from "./poster-model";
+import { glyphShows, lookOf, nextVary, oneGlyph, ownSubject, pictureNote, shownSubject, stillOnStage, storedPoster, wallReview, type Look } from "./poster-model";
 import type { PosterPicks } from "./poster-picks";
 import { reviewNote, type VisualReviewControl } from "./visual-review";
 
@@ -68,9 +67,9 @@ export function PosterPanel({
     else picks.suggest();
   };
 
-  const subject = poster ? shownSubject(plan, poster) : null;
   const own = ownSubject(plan);
-  const stills = stageBackgrounds(project).length > 0;
+  const stills = stillOnStage(project);
+  const subject = poster ? shownSubject(plan, poster, stills) : null;
   const reviewed = wallReview(plan);
   const reviewText = review ? reviewNote(review, plan) : null;
 
@@ -149,9 +148,9 @@ export function PosterPanel({
             >
               <ListRow
                 title="主角"
-                subtitle={subject.name || "不放"}
+                subtitle={subject.name || (poster.subject === "still" ? "AI 背景圖現在不在舞台上，先不放" : "不放")}
                 accessory={
-                  <Button variant="tinted" size="sm" disabled={disabled} onClick={() => setSheet(true)} data-testid="poster-subject-open">
+                  <Button variant="tinted" size="sm" className="max-lg:min-h-11" disabled={disabled} onClick={() => setSheet(true)} data-testid="poster-subject-open">
                     更換…
                   </Button>
                 }
@@ -161,7 +160,7 @@ export function PosterPanel({
                 title="排法"
                 subtitle="同樣的風格，換一種擺法"
                 accessory={
-                  <Button variant="tinted" size="sm" disabled={disabled} onClick={() => pick(nextVary(poster))} data-testid="poster-vary">
+                  <Button variant="tinted" size="sm" className="max-lg:min-h-11" disabled={disabled} onClick={() => pick(nextVary(poster))} data-testid="poster-vary">
                     換一個排法
                   </Button>
                 }
@@ -186,7 +185,7 @@ export function PosterPanel({
                         disabled={disabled}
                         onClick={() => {
                           setSheet(false);
-                          if (!picked) pick({ subject: m.id });
+                          if (poster.subject !== m.id) pick({ subject: m.id });
                         }}
                         data-testid={`poster-subject-${m.id}`}
                         title={m.note}

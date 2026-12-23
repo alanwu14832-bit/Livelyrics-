@@ -6,9 +6,12 @@ import { errorText } from "@/lib/console/ai-backgrounds";
 import { INK_SETS, type InkSet } from "@/lib/poster/inks";
 import { normalizePoster, POSTER_STYLE_INFO, type Poster, type PosterStyle } from "@/lib/poster/spec";
 import { activePoster } from "@/lib/poster/view";
+import { backgroundsCanShow, stageBackgrounds } from "@/lib/stage/media/background";
+import { projectSafety } from "@/lib/stage/safety";
 import { MODELS } from "@/lib/stage/sculpture/library";
 import { sculptureName } from "@/lib/stage/sculpture/compose";
 import { POSTER_FONTS } from "@/lib/type/poster";
+import { titleCardNote } from "@/lib/type/title-card";
 import type { DesignPlan, FontId, Project, SceneProgram } from "@/lib/types";
 
 export type Look = "poster" | "cinema";
@@ -66,10 +69,16 @@ export function pictureNote(style: PosterStyle, subject: string): string {
 /** The name of the song's own 3D model, "" when its design has none. */
 export const ownSubject = (plan: DesignPlan | null | undefined): string => sculptureName(plan?.sceneProgram);
 
-/** What is printed: a song whose design lost its model shows none, whatever the poster says. */
-export function shownSubject(plan: DesignPlan | null | undefined, poster: Poster): { id: string; name: string } {
+/** One of the song's AI 背景圖 is on the stage, for a poster to print: switched on, and let through by the LED settings. */
+export const stillOnStage = (project: Pick<Project, "assets" | "output">): boolean => stageBackgrounds(project).length > 0 && backgroundsCanShow(projectSafety(project));
+
+/**
+ * What is printed: none for a song whose design lost its model, or without an AI 背景圖 on stage
+ * (`still`: stillOnStage), whatever the poster says.
+ */
+export function shownSubject(plan: DesignPlan | null | undefined, poster: Poster, still: boolean): { id: string; name: string } {
   const own = ownSubject(plan);
-  if (poster.subject === "still") return { id: "still", name: "AI 背景圖" };
+  if (poster.subject === "still") return still ? { id: "still", name: "AI 背景圖" } : { id: "none", name: "" };
   if (poster.subject === "own") return own ? { id: "own", name: own } : { id: "none", name: "" };
   const model = MODELS.find((m) => m.id === poster.subject);
   return model ? { id: model.id, name: model.name } : { id: "none", name: "" };
@@ -85,13 +94,13 @@ export interface PosterFacts {
   fonts: { cjk: FontId; latin: FontId; weight: number };
 }
 
-/** The poster on the wall in the operator's words; null when the design itself is. */
-export function posterFacts(plan: DesignPlan | null | undefined): PosterFacts | null {
+/** The poster on the wall in the operator's words; null when the design itself is. `still`: stillOnStage(song), where the subject is named. */
+export function posterFacts(plan: DesignPlan | null | undefined, still = false): PosterFacts | null {
   const poster = activePoster(plan);
   if (!poster) return null;
   const info = POSTER_STYLE_INFO[poster.style];
   const set = INK_SETS[poster.inks];
-  return { poster, style: info.label, description: info.description, inks: set.label, set, subject: shownSubject(plan, poster).name, fonts: POSTER_FONTS[poster.style] };
+  return { poster, style: info.label, description: info.description, inks: set.label, set, subject: shownSubject(plan, poster, still).name, fonts: POSTER_FONTS[poster.style] };
 }
 
 /** The four grounds of a poster as a palette (音樂祭看板 prints nothing in the design's own colours), each once. */
@@ -120,6 +129,12 @@ export function wallUnchanged(log: readonly { message: string }[]): string | nul
     if (said) return said[0];
   }
   return null;
+}
+
+/** 歌名字卡's line under its switch: on a poster the card is set in the poster's faces. */
+export function cardNote(project: Project): string {
+  const note = titleCardNote(project);
+  return activePoster(project.plan) ? note.replace("用這首歌自己的字型", "用看板的字型") : note;
 }
 
 /** The sentence over 「電影感的設定」: what is in there is not on the wall, but for what this poster takes from it. */

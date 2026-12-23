@@ -18,6 +18,7 @@ vi.mock("@/components/home/ProjectHeading", () => ({ ProjectHeading: () => null 
 // the stage: every frame is there after a moment and looks the same
 vi.mock("./SectionPreview", () => ({ SectionPreview: () => null }));
 const stage = vi.hoisted(() => ({ frameMs: 2 }));
+vi.mock("./title-glyphs", () => ({ renderTitleGlyphs: async () => ({ canvas: {}, layout: "card-1", fontsReady: true }), previewMaterial: () => {}, glyphsBase64: () => "" }));
 vi.mock("@/components/stage/export/OfflineStage", () => ({
   OfflineStage: class {
     webgl = true;
@@ -66,7 +67,7 @@ function serve(over: { plan?: Partial<DesignPlan>; assets?: Asset[]; output?: Pa
     s.song = { ...s.song, ...change, updatedAt: `save-${++saves}` };
   };
   const stamp = () => JSON.stringify([plan().sceneProgram?.source, picksOf(plan().poster as Poster)]);
-  const backgrounds = () => ({ enabled: true, provider: "gemini", kept: s.song.assets.length, maxKept: MAX_AI_BACKGROUNDS, calls: s.calls, maxCalls: MAX_AI_BACKGROUND_CALLS, running: false, assets: s.song.assets });
+  const backgrounds = () => ({ enabled: true, provider: "gemini", material: { supported: true }, kept: s.song.assets.length, maxKept: MAX_AI_BACKGROUNDS, calls: s.calls, maxCalls: MAX_AI_BACKGROUND_CALLS, running: false, assets: s.song.assets });
   const motion = () => ({ enabled: true, provider: "gemini", supported: true, seconds: 8, resolution: "720p", calls: s.motion.calls, maxCalls: 4, ...(s.motion.pending ? { pending: s.motion.pending } : {}), assets: s.song.assets });
   const refused = (error: string): [number, unknown] => [409, { error }];
   const answers: Record<string, (body: Record<string, unknown>) => [number, unknown]> = {
@@ -229,6 +230,67 @@ describe("「電影感的設定」 leaves the wall alone", () => {
     const saved = s.sent.find((r) => r.method === "PATCH" && r.body.plan);
     expect((saved?.body.plan as DesignPlan).sceneProgram!.enabled).toBe(false);
     expect(saved!.body.plan).not.toHaveProperty("poster");
+  });
+});
+
+describe("「電影感的設定」 says what of it is on the wall", () => {
+  const typeSystem = { voice: "ink", params: {}, color: "solid", fonts: { cjk: "noto-sans-tc", latin: "space-grotesk" }, weight: 700, ornaments: [], seal: "", rationale: "", lines: [] } as unknown as DesignPlan["typeSystem"];
+  const found = (host: FakeElement, attribute: string) => elements(host).find((e) => e.hasAttribute(attribute)) ?? null;
+
+  it("the song's own model is what the poster prints: the sentence says so, and an open console hears of another one", async () => {
+    const heard: StageMessage[] = [];
+    const channel = new BroadcastChannel(channelName("p1"));
+    channel.onmessage = (e: MessageEvent<StageMessage>) => heard.push(e.data);
+    try {
+      serve({ plan: { poster: poster({ subject: "own" }), sceneProgram: { ...written, engine: "offline", sculpture: { library: "tram" } } as unknown as DesignPlan["sceneProgram"] } });
+      const host = await open();
+      expect(byTestId(host, "cinema-note")?.textContent).toContain("看板印的主角就是「立體主角」");
+      await openCinema(host);
+      await press(byTestId(host, "sculpture-open"));
+      await press(byTestId(host, "sculpture-umbrella"));
+      await settle(30);
+      expect(byTestId(host, "kv-concept")?.textContent).toContain("主角是「雨傘」");
+      const program = heard.flatMap((m) => (m.type === "plan" ? [m.plan.sceneProgram?.sculpture as { library?: string }] : [])).at(-1);
+      expect(program?.library).toBe("umbrella");
+    } finally {
+      channel.close();
+    }
+  });
+
+  it("字卡質感 is not sold while a poster prints the title flat, and a stored one is not called in use", async () => {
+    const material = still("m1", { titleCard: "card-1", name: "鏽鐵" });
+    const song = (on: boolean) => serve({ plan: { poster: poster({ on }), typeSystem }, assets: [material], output: { titleCard: true } });
+    song(true);
+    let host = await open();
+    expect(byTestId(host, "cinema-note")?.textContent).toContain("「歌名字卡」");
+    await openCinema(host);
+    expect(propsOf(found(host, "data-title-material-start")!).disabled).toBe(true);
+    expect(found(host, "data-title-material-poster")?.textContent).toContain("看板的歌名只用墨色印");
+    expect(found(host, "data-title-material-card")?.textContent).toContain("現在牆上的看板不會用到它");
+    await leave();
+    song(false);
+    host = await open();
+    expect(propsOf(found(host, "data-title-material-start")!).disabled).toBe(false);
+    expect(found(host, "data-title-material-poster")).toBeNull();
+    expect(found(host, "data-title-material-card")?.textContent).toContain("舞台和匯出的影片會用它顯示歌名");
+  });
+
+  it("a still is bought with the real reason why it will not show; one the poster prints needs no question", async () => {
+    serve({ plan: { poster: poster() } });
+    let host = await open();
+    await openCinema(host);
+    await press(button(host, "生成 1 張"));
+    expect(host.textContent).toContain("牆上是看板，這張不會自動出現，仍要生成？");
+    expect(host.textContent).not.toContain("LED 安全保護關閉中");
+    await leave();
+    const s = serve({ plan: { poster: poster({ subject: "still" }) }, assets: [still("kept")] });
+    host = await open();
+    expect(byTestId(host, "cinema-note")?.textContent).toContain("看板印的主角就是「AI 背景圖」");
+    expect(byTestId(host, "kv-concept")?.textContent).toContain("主角是「AI 背景圖」");
+    await openCinema(host);
+    await press(button(host, "生成 1 張"));
+    await settle(30);
+    expect(s.to("POST", `${SONG}/ai-backgrounds`)).toHaveLength(1);
   });
 });
 

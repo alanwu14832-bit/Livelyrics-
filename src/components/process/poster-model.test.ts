@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { defaultOutput } from "@/lib/output";
 import { INK_SET_IDS, INK_SETS } from "@/lib/poster/inks";
 import { POSTER_STYLE_INFO, type Poster } from "@/lib/poster/spec";
 import { posterProject, posterViewOf } from "@/lib/poster/view";
@@ -8,7 +9,7 @@ import { testLyrics, testPlan } from "@/lib/console/test-fixtures";
 import { titleGlyph } from "@/lib/poster/glyph";
 import { POSTER_STYLES } from "@/lib/poster/spec";
 import { posterFragment } from "@/lib/stage/poster/shader";
-import { cinemaNote, cinemaProject, glyphShows, lookOf, pictureNote, nextVary, oneGlyph, ownSubject, posterFacts, posterPalette, posterSuggestions, savePicks, shownSubject, storedPoster, wallReview, wallUnchanged, withPoster } from "./poster-model";
+import { cardNote, cinemaNote, cinemaProject, glyphShows, lookOf, pictureNote, nextVary, oneGlyph, ownSubject, posterFacts, posterPalette, posterSuggestions, savePicks, shownSubject, stillOnStage, storedPoster, wallReview, wallUnchanged, withPoster } from "./poster-model";
 
 const poster: Poster = { on: true, style: "print", inks: "ember", subject: "padlock", glyph: "", vary: 0 };
 const plan = (over: Partial<DesignPlan> = {}): DesignPlan => ({ ...testPlan(), ...over });
@@ -68,11 +69,22 @@ describe("音樂祭看板: the panel's picks", () => {
     const own = withModel("tram");
     const name = MODELS.find((m) => m.id === "tram")!.name;
     expect(ownSubject(own)).toBe(name);
-    expect(shownSubject(own, { ...poster, subject: "own" })).toEqual({ id: "own", name });
+    expect(shownSubject(own, { ...poster, subject: "own" }, false)).toEqual({ id: "own", name });
     expect(ownSubject(plan())).toBe("");
-    expect(shownSubject(plan(), { ...poster, subject: "own" })).toEqual({ id: "none", name: "" });
-    expect(shownSubject(plan(), { ...poster, subject: "none" }).id).toBe("none");
-    expect(shownSubject(plan(), poster).name).toBe(MODELS.find((m) => m.id === "padlock")!.name);
+    expect(shownSubject(plan(), { ...poster, subject: "own" }, false)).toEqual({ id: "none", name: "" });
+    expect(shownSubject(plan(), { ...poster, subject: "none" }, true).id).toBe("none");
+    expect(shownSubject(plan(), poster, false).name).toBe(MODELS.find((m) => m.id === "padlock")!.name);
+  });
+
+  it("names the AI 背景圖 only while one is on the stage to be printed", () => {
+    const still = { id: "ai1", kind: "image", name: "", mimeType: "image/jpeg", file: "ai1.jpg", width: 1536, height: 864, bytes: 1, createdAt: "", origin: "ai-background" };
+    const on = (asset: object, safety: object = {}) => stillOnStage({ assets: [{ ...still, ...asset }], output: { ...defaultOutput(), safety: { ...defaultOutput().safety!, ...safety } } } as unknown as Project);
+    expect([on({}), on({ stageOff: true }), on({}, { flashLimit: false }), on({}, { enabled: false })]).toEqual([true, false, false, false]);
+    const printed = plan({ poster: { ...poster, subject: "still" } });
+    expect(posterFacts(printed, true)?.subject).toBe("AI 背景圖");
+    expect(posterFacts(printed, false)?.subject).toBe("");
+    // the character that sets the wall then can be typed
+    expect(glyphShows("print", shownSubject(printed, storedPoster(printed)!, false).id)).toBe(true);
   });
 
   it("says the poster in words only while it is on the wall", () => {
@@ -100,6 +112,13 @@ describe("音樂祭看板: what the page says of a run and a look", () => {
     expect(wallUnchanged([{ message: "設計完成" }])).toBeNull();
     expect(wallUnchanged([{ message: said }])).toBe(said);
     expect(wallUnchanged([{ message: `設計完成：「雨窗」。${said}` }])).toBe(said);
+  });
+
+  it("歌名字卡 is set in the poster's faces, else in the song's own", () => {
+    const card = (p: Poster | null) => cardNote({ ...song(plan({ poster: p })), lyrics: { ...testLyrics(), lines: testLyrics().lines.map((l) => ({ ...l, start: (l.start ?? 0) + 20 })) }, output: { ...defaultOutput(), titleCard: true } });
+    expect(card(poster)).toContain("用看板的字型");
+    expect(card({ ...poster, on: false })).toContain("用這首歌自己的字型");
+    expect(card(null)).toContain("用這首歌自己的字型");
   });
 
   it("names what in 「電影感的設定」 is on the wall after all", () => {

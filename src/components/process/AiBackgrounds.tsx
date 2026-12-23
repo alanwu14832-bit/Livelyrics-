@@ -28,7 +28,7 @@ import { Alert, Button, ProgressBar, Select, Spinner, Switch, cx } from "@/compo
 import { FilmStripIcon, SparkleIcon, TrashIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { api } from "@/lib/api-client";
 import { AI_REFERENCE_KIND_LABEL, isAiMotion, isTitleMaterial, motionClipOf } from "@/lib/ai-background";
-import { aiStills, errorText } from "@/lib/console/ai-backgrounds";
+import { aiStills, errorText, type StillsGateNote } from "@/lib/console/ai-backgrounds";
 import type { Asset, DesignPlan, Project } from "@/lib/types";
 import { consentLine, countsLine, pickable, readReferencesPref, referenceNote, sentLine, writeReferencesPref, type ReferenceThumb } from "./ai-backgrounds-model";
 import { motionCardState, motionConsent, motionCountsLine, motionLoopWord, waitedLine, type MotionCardState } from "./ai-motion-model";
@@ -49,7 +49,7 @@ export interface AiBackgroundsProps {
   /** the stills' motion clips (useAiMotion) */
   motion: AiMotionController;
   /** why the stage cannot show stills now, and what brings them back (stillsGateNote(project)); null when it can */
-  gate: { note: string; until: string } | null;
+  gate: StillsGateNote | null;
   /** a new asset list from the server (a still generated, switched or deleted; `plan` after a delete) */
   onAssets: (assets: Asset[], plan?: DesignPlan | null) => void;
   /** round 32: the pictures a generation may send along (referenceCandidates(project), with their addresses) */
@@ -384,7 +384,7 @@ export function AiBackgrounds({ projectId, assets, job, motion, gate, onAssets, 
 
       <Alert
         open={askGate}
-        title="LED 安全保護關閉中，仍要生成？"
+        title={gate?.title ?? ""}
         message={`${gate?.note ?? ""}生成的圖片會先存進素材，每張照樣付費；${gate?.until ?? ""}`}
         confirmLabel="仍要生成"
         onCancel={() => setAskGate(false)}

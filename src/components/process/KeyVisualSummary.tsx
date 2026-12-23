@@ -23,7 +23,7 @@ import { sectionWall, type SectionWall } from "@/lib/stage/program/wall";
 import type { DesignPlan, Project, SectionDesign } from "@/lib/types";
 import { CUE_KIND_LABEL, LYRIC_STYLE_LABEL, PLACEMENT_LABEL, SCENE_LABEL, SECTION_KIND_LABEL } from "./labels";
 import { useKeyStill } from "./key-still";
-import { cinemaNote, lookOf, posterFacts, storedPoster } from "./poster-model";
+import { cinemaNote, lookOf, posterFacts, stillOnStage, storedPoster } from "./poster-model";
 import type { PosterPicks } from "./poster-picks";
 import { PosterPanel } from "./PosterPanel";
 import { SectionPreview } from "./SectionPreview";
@@ -154,7 +154,7 @@ export function KeyVisualSummary({
   const current = plan.sections[Math.min(selected, plan.sections.length - 1)];
   const cjk = FONTS[typo.cjkFont]?.label ?? typo.cjkFont;
   const latin = FONTS[typo.latinFont]?.label ?? typo.latinFont;
-  const facts = posterFacts(plan);
+  const facts = posterFacts(plan, stillOnStage(project));
   // the design's own colours, symbol and faces: with a 音樂祭看板 on they are not on the wall, and go under 「電影感的設定」
   const colours = (
     <div className="min-w-0">
@@ -251,7 +251,7 @@ export function KeyVisualSummary({
 
       <Reveal {...next()}>
         {facts ? (
-          <CinemaSettings note={cinemaNote(facts.poster, cinema != null)} job={cinemaJob}>
+          <CinemaSettings note={cinemaNote(facts.poster, cinema != null && !!plan.typeSystem)} job={cinemaJob}>
             <p className="max-w-[60em] px-4 text-[15px] leading-[22px] text-label-2">{kv.concept}</p>
             <SceneProgramPanel project={project} actions={actions} />
             {cinema}

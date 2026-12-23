@@ -7,7 +7,7 @@
 // the same window never count as another console: a take can briefly overlap two controllers of
 // the show console, a second show console tab (another id) is still reported.
 
-import { parseStageMessage, type LimiterReport, type RemoteKey, type StageMessage } from "@/lib/stage/protocol";
+import { channelName, parseStageMessage, type LimiterReport, type RemoteKey, type StageMessage } from "@/lib/stage/protocol";
 import type { DesignPlan } from "@/lib/types";
 
 export interface OutputStatus {
@@ -67,6 +67,20 @@ function sameLimiter(a: LimiterReport | undefined, b: LimiterReport | undefined)
 
 function sameStatus(a: OutputStatus, b: OutputStatus): boolean {
   return a.connected === b.connected && a.count === b.count && a.width === b.width && a.height === b.height && a.fullscreen === b.fullscreen && sameLimiter(a.limiter, b.limiter);
+}
+
+/** Hear the plans other windows post on a song's own channel, without driving it. Returns how to stop. */
+export function listenPlans(id: string, onPlan: (plan: DesignPlan) => void): () => void {
+  if (typeof BroadcastChannel === "undefined") return () => {};
+  const channel = new BroadcastChannel(channelName(id));
+  channel.onmessage = (ev: MessageEvent<unknown>) => {
+    const msg = parseStageMessage(ev.data);
+    if (msg?.type === "plan" && msg.projectId === id) onPlan(msg.plan);
+  };
+  return () => {
+    channel.onmessage = null;
+    channel.close();
+  };
 }
 
 export class ProjectionLink {
