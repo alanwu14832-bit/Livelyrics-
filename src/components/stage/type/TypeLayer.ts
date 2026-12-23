@@ -11,6 +11,7 @@
 // The type is pixels, so the current line's text is also kept in a visually hidden element of the
 // stage (screen readers, and a test reading the page): data-recipe / data-voice say how it is set.
 
+import { barAt, barsOf } from "@/lib/audio/bars";
 import { beatAt, beatStarts } from "@/lib/stage/media/model";
 import { parseHex, type RGB } from "@/lib/stage/color";
 import type { TypeDraw } from "@/lib/stage/gl/renderer";
@@ -25,7 +26,7 @@ import { ORNAMENT_CHARS } from "@/lib/type/compose";
 import { EMPTY_BOX, pieceBox, unionBox, type Box, type CanvasSpec, type Composition } from "@/lib/type/model";
 import { sheetEnd } from "@/lib/poster/state";
 import { posterViewOf } from "@/lib/poster/view";
-import { BOIL_FPS, boiled, boils, partAt, partsUp, posterEdges, type SheetClock } from "@/lib/type/poster";
+import { BOIL_FPS, boiled, boils, holdSheet, partAt, partsUp, posterEdges, type SheetClock, type SheetHeld } from "@/lib/type/poster";
 import { composeProjectLine } from "@/lib/type/prepare";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
 import { SEAL_COLOR } from "@/lib/type/vocab";
@@ -86,10 +87,12 @@ interface Active {
   exitAt: number | null;
   /** seconds the entrance waits for an outgoing line it would overlap (M6: no line drawn over another) */
   delay: number;
-  /** 音樂祭看板: the sheet that is up (a long line has two), and how many of its parts have come for good */
-  sheet?: string;
-  up?: number;
+  /** 音樂祭看板: the sheet that is up (a long line has two) */
+  sheet?: SheetHeld;
 }
+
+/** A player that seeks says for a moment that it stands still: a stop counts once it has lasted this long (ms). */
+const STOPPED = 250;
 
 /** Two compositions' drawn bounds overlap (more than a touch). */
 export function boundsOverlap(a: Composition, b: Composition): boolean {
@@ -187,6 +190,8 @@ export class TypeLayer {
   private cache = new Map<string, Composition>();
   private visibleAmt = 1;
   private lastNow = 0;
+  /** when the song was last running (this layer's clock, ms) */
+  private playedAt = -Infinity;
   private familiesKey = "";
   private families: TypeFamilies | null = null;
   private fontToken = 0;
@@ -542,6 +547,7 @@ export class TypeLayer {
     this.syncFonts(project);
     const elapsed = Math.max(0, (now - (this.lastNow || now)) / 1000);
     this.lastNow = now;
+    if (state.playing) this.playedAt = now;
     const target = f.visible ? 1 : 0;
     const step = elapsed / 0.3;
     this.visibleAmt = target > this.visibleAmt ? Math.min(target, this.visibleAmt + step) : Math.max(target, this.visibleAmt - step);
@@ -625,19 +631,17 @@ export class TypeLayer {
         const part = partAt(comp, clock.since);
         comp = part.comp;
         clock = { ...clock, since: part.since };
-        if (a.sheet !== comp.key) {
-          a.sheet = comp.key;
-          a.up = 0;
-        }
+        // its parts come with the voice where the song brings its lines by itself: a line cued by hand, and one of a
+        // song that stands still, is there at once
+        const held = (a.sheet = holdSheet(a.sheet, comp.key, part.since, a.enterAt != null && state.mode === "track" && now - this.playedAt < STOPPED));
         // (the song's own grid, and only while its clock runs with the line's: a live level or a cue has no bars)
         const mark = comp.poster ?? null;
         const starts = a.enterAt != null && (mark?.rows || mark?.arrive) ? beatStarts(project.analysis) : null;
-        // its parts come with the voice where the song brings its lines by itself: a line cued by hand, and one of a
-        // song that stands still, is there at once
-        const voice = a.enterAt != null && state.playing && state.mode === "track";
-        sheetClock = { since: part.since, left: Math.min(part.left, gone), t: f.t, grid: starts && beatInfo ? { index: beatInfo.index, start: starts } : null, voice, whole: !!f.whole, up: a.up };
+        const bars = starts ? barsOf(project.analysis, plan.sections) : null;
+        const one = bars ? beatAt(project.analysis, bars.starts[barAt(bars, f.t)] + 0.02)?.index : undefined;
+        sheetClock = { since: part.since, left: Math.min(part.left, gone), t: f.t, grid: starts && beatInfo ? { index: beatInfo.index, start: starts, one } : null, voice: held.voice, whole: !!f.whole, up: held.up };
         // (labels, boards, columns: a part is on the wall or it is not; rows are uncovered by the type pass)
-        if (mark && !mark.rows && mark.arrive) a.up = parts = partsUp(mark, sheetClock);
+        if (mark && !mark.rows && mark.arrive) held.up = parts = partsUp(mark, sheetClock);
         alpha = f.visible ? 1 : 0;
       }
       items.push({ comp, clock, alpha, parts });
@@ -685,10 +689,10 @@ export class TypeLayer {
     const sheet = shown.poster ?? null;
     const edges = sheet && sheetClock ? posterEdges(shown, sheetClock) : null;
     // (a row that is all uncovered stays: the operator may move the sheet's end while it is up)
-    if (edges && this.current) {
+    if (edges && this.current?.sheet) {
       let full = 0;
       while (full < edges.open.length && edges.open[full] >= 1) full++;
-      this.current.up = Math.max(this.current.up ?? 0, full);
+      this.current.sheet.up = Math.max(this.current.sheet.up, full);
     }
     const poster = sheet
       ? {

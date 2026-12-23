@@ -32,10 +32,10 @@ const line = (project: Project, system: TypeSystem, index = 0) => {
 
 /** The layout a composition was really set in, read off its pieces. */
 function laidAs(c: Composition): PosterRecipe {
+  // (a board has four lines drawn inside it; the head of its arrow lies turned, like the labels)
+  if (c.pieces.filter((p) => p.role === "chip" && p.rect!.w < 20).length >= 2) return "title-card";
   if (c.pieces.some((p) => p.role === "chip" && p.tilt)) return "scatter";
   if (c.pieces.some((p) => p.role === "giant")) return "giant-word";
-  // (a board has four lines drawn inside it)
-  if (c.pieces.filter((p) => p.role === "chip" && p.rect!.w < 20).length >= 2) return "title-card";
   if (c.recipe !== "poster" || c.poster!.look.style === "matrix") return c.recipe as PosterRecipe;
   // one size far above the others: a phrase of one row among small ones
   const sizes = c.pieces.filter((p) => p.role === "main").map((p) => p.glyphs[0].h);

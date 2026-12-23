@@ -102,7 +102,7 @@ VARY vec4 vPhoto;         // what it is like (posterVertex)…
 VARY vec3 vPlate;         // …and the plate it stands on
 uniform sampler2D uGlyph; // one character, white on nothing
 uniform float uGlyphOn;
-uniform float uCrop;
+uniform vec3 uCrop;
 uniform float uBoard;    // the lamps' pitch (px)
 uniform float uMaster;
 
@@ -251,18 +251,13 @@ vec3 printed(vec2 fc, vec3 col, vec3 paper) {
   return mix(col, mix(paper, uDark, k.x), k.y);
 }
 
-// ---- one character, taller than the wall; the crop changes every second bar
+// ---- one character, taller than the wall: where its middle lies and how high its square is (poster/plates.ts)
 float glyphAt(vec2 q, float s) {
   if (uGlyphOn < 0.5 || q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return 0.0;
   float w = clamp(0.45 * one() * 1024.0 / s, 0.06, 0.5);
   return smoothstep(0.5 - w, 0.5 + w, TEX(uGlyph, q).a);
 }
-float bigGlyph(vec2 p) {
-  float k = floor(uCrop + 0.5);
-  vec2 c = k < 0.5 ? vec2(0.12, 0.05) : k < 1.5 ? vec2(-0.3, -0.18) : k < 2.5 ? vec2(0.36, -0.1) : k < 3.5 ? vec2(-0.05, 0.22) : k < 4.5 ? vec2(0.25, 0.2) : vec2(-0.32, 0.12);
-  float s = (k < 2.5 ? 1.5 : 2.1) * (tallWall() ? 0.7 : 1.0);
-  return glyphAt((p - c * (tallWall() ? 0.6 : 1.0)) / s + 0.5, s);
-}
+float bigGlyph(vec2 p) { return glyphAt((p - uCrop.xy) / uCrop.z + 0.5, uCrop.z); }
 
 // ---- the plain shapes behind the picture
 float shapeOf(vec2 p) {
@@ -391,6 +386,18 @@ vec3 board(vec2 p, vec4 b, vec3 col, vec3 paper, vec3 line, inout float in_) {
   col = mix(col, paper, in_);
   return mix(col, line, inside(abs(d + 0.0175) - 0.003) * in_);
 }
+// an arrow as long as its board is wide, at the picture's: what a sign without words says (type/poster-layouts.ts sets the same)
+float arrow(vec2 p, vec4 b, float way) {
+  vec2 h = 0.5 * (b.zw - b.xy);
+  vec2 q = p - 0.5 * (b.xy + b.zw) * vec2(way, 1.0);
+  q = vec2(-way * q.x, abs(q.y));
+  float tip = h.x - 0.055;
+  float t = 0.13 * h.y;
+  vec2 s = vec2(tip - q.x - q.y, tip - q.x + q.y) * 0.70710678;
+  float head = max(abs(s.x - t) - t, s.y - 0.76 * h.y - t);
+  float shaft = max(abs(q.x + 0.7 * t) - tip + 0.7 * t, q.y - t);
+  return inside(min(head, shaft));
+}
 vec3 sheet(vec2 fc) {
   if (uAlone < 0.5 || uSide != 0.0 || tallWall()) return poster(fc);
   vec2 p = at(fc);
@@ -410,7 +417,9 @@ vec3 sheet(vec2 fc) {
   // the character fills its board
   float s = min(half_ - cut, 0.5 - low) * 0.86;
   col = mix(col, dark, glyphAt((p - vec2(way * 0.5 * (cut + half_), 0.5 * (low + 0.5))) / s + 0.5, s) * on);
-  return board(p, vec4(cut, -0.5, half_, low), col, uGround, uInk, on);
+  vec4 spare = vec4(cut, -0.5, half_, low);
+  col = board(p, spare, col, uGround, uInk, on);
+  return mix(col, uInk, arrow(p, spare, way) * on);
 }`,
   // a flat ground; alone, the wave itself
   wave: /* glsl */ `

@@ -1409,7 +1409,7 @@ export class StageRenderer {
     let tex: WebGLTexture | null = null;
     const aspect = this.width / Math.max(1, this.height);
     try {
-      tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: p.zone, aspect, fill: p.fill }, this.width, this.height);
+      tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: p.zone, aspect, fill: p.fill }, this.width, this.height, p.aside);
     } catch (e) {
       this.broken.add(s.parts);
       this.report("sculpture", `看板的主角無法繪製：${e instanceof Error ? e.message : String(e)}`);
@@ -1485,7 +1485,7 @@ export class StageRenderer {
     f1("uPitch", Math.max(2.5, p.pitch * this.height));
     // the lamps are counted on the output's canvas, so a small preview shows the same board as its words
     f1("uBoard", p.lamp * this.height);
-    f1("uCrop", p.crop);
+    f3("uCrop", p.crop as RGB);
     f1("uMaster", p.master);
     f1("uPicOn", pic || photo ? 1 : 0);
     f1("uPhotoOn", !photo ? 0 : this.posterPhoto?.logo ? 2 : 1);

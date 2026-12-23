@@ -5,17 +5,19 @@
 // is made of, so the stage may ask every frame.
 
 import { normalizeOutput } from "../output";
+import { beatStarts } from "../stage/media/model";
 import { storedSculpture } from "../stage/sculpture/stored";
 import type { Sculpture } from "../stage/sculpture/spec";
 import type { StageState } from "../stage/protocol";
 import { sectionIndexAt } from "../timeline";
 import { boardPitch, posterFaces } from "../type/poster";
+import { titleCardWindow } from "../type/title-card";
 import { resolveLine } from "../type/resolve";
 import { VOICES } from "../type/vocab";
-import type { DesignPlan, LyricLine, Project, SceneProgram, SectionDesign, TypeSystem } from "../types";
+import type { AudioAnalysis, DesignPlan, LyricLine, Project, SceneProgram, SectionDesign, TypeSystem } from "../types";
 import { splitOf } from "./frame";
 import { INK_SETS } from "./inks";
-import { titleGlyph, towerGlyphs } from "./glyph";
+import { speltTitle, titleGlyph } from "./glyph";
 import { normalizePoster, type Poster } from "./spec";
 import { posterTable, sheetLine, titleLook, type PosterLook, type PosterTable } from "./state";
 
@@ -24,13 +26,17 @@ export interface PosterView {
   table: PosterTable;
   lines: readonly LyricLine[];
   duration: number;
+  /** when the song's beats fall (s), where it has a grid: a long line turns its page on one */
+  beats: readonly number[];
   /** what is printed; null = the glyph, or shapes only */
   subject: Sculpture | null;
   glyph: string;
-  /** …and the characters that take its place in turn, plate by plate, while nothing is sung (the first is `glyph`) */
-  glyphs: string[];
+  /** …and the title in characters, where the wall may spell it while nothing is sung (else empty) */
+  spelt: string[];
   /** the sheet of the song's title card */
   title: PosterLook | null;
+  /** when that card is up (song time, s; null = this song shows none) */
+  card: [number, number] | null;
   /** where the words' half of the wall ends (frame.ts splitOf) */
   split: [number, number];
   /** the output's shape */
@@ -72,7 +78,19 @@ function subjectOf(plan: DesignPlan, poster: Poster): Sculpture | null {
   return storedSculpture(plan.sceneProgram?.sculpture ?? null);
 }
 
-function derive(plan: DesignPlan, lines: readonly LyricLine[], duration: number, title: string, poster: Poster, split: [number, number], aspect: number, lamp: number): PosterPlan {
+/** Every beat of a song, from its start to its end. */
+function beatsOf(analysis: AudioAnalysis | null | undefined, duration: number): number[] {
+  const at = beatStarts(analysis);
+  if (!at) return [];
+  let k = 0;
+  while (k > -64 && at(k) > 0) k--;
+  const out: number[] = [];
+  // (a grid of a tenth of a second is no song's)
+  for (let t = at(k); t <= duration && out.length < duration * 10; t = at(++k)) out.push(t);
+  return out;
+}
+
+function derive(plan: DesignPlan, lines: readonly LyricLine[], duration: number, title: string, poster: Poster, split: [number, number], aspect: number, lamp: number, card: [number, number] | null, beats: readonly number[]): PosterPlan {
   const subject = subjectOf(plan, poster);
   const pictured = !!subject || poster.subject === "still";
   // the giant character: the designer's, or the title's own
@@ -115,10 +133,10 @@ function derive(plan: DesignPlan, lines: readonly LyricLine[], duration: number,
     keyMoment: own?.keyMoment ?? null,
     enabled: true,
   };
-  return { ...plan, sections, typeSystem, sceneProgram, posterView: { poster, table, lines, duration, subject, glyph, glyphs: towerGlyphs(title, glyph), title: titleLook(table, poster.style, title, pictured), split, aspect, lamp } };
+  return { ...plan, sections, typeSystem, sceneProgram, posterView: { poster, table, lines, duration, beats, subject, glyph, spelt: glyph ? speltTitle(title) : [], title: titleLook(table, poster.style, title, pictured), card, split, aspect, lamp } };
 }
 
-const plans = new WeakMap<DesignPlan, { lines: readonly LyricLine[]; duration: number; title: string; split: string; out: PosterPlan }>();
+const plans = new WeakMap<DesignPlan, { lines: readonly LyricLine[]; analysis: AudioAnalysis | null | undefined; duration: number; title: string; split: string; out: PosterPlan }>();
 const projects = new WeakMap<Project, Project>();
 
 /**
@@ -151,10 +169,11 @@ export function posterProject<P extends Project | null>(project: P): P {
   const at = splitOf(output.lyricSafe);
   const aspect = output.width > 0 && output.height > 0 ? output.width / output.height : 16 / 9;
   const lamp = output.width > 0 && output.height > 0 ? boardPitch(output.width, output.height) / output.height : 1 / 54;
-  const split = `${at.join()}|${aspect.toFixed(4)}|${lamp.toFixed(5)}`;
+  const card = titleCardWindow(project);
+  const split = `${at.join()}|${aspect.toFixed(4)}|${lamp.toFixed(5)}|${card?.join() ?? ""}`;
   let made = plans.get(plan);
-  if (!made || made.lines !== lines || made.duration !== duration || made.title !== title || made.split !== split) {
-    made = { lines, duration, title, split, out: derive(plan, lines, duration, title, poster, at, aspect, lamp) };
+  if (!made || made.lines !== lines || made.analysis !== project.analysis || made.duration !== duration || made.title !== title || made.split !== split) {
+    made = { lines, analysis: project.analysis, duration, title, split, out: derive(plan, lines, duration, title, poster, at, aspect, lamp, card, beatsOf(project.analysis, duration)) };
     plans.set(plan, made);
   }
   const out = { ...project, plan: made.out } as Project;

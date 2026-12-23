@@ -8,8 +8,7 @@ import { hasDarkWord } from "../type/sensitive";
 import type { DesignPlan, LyricLine, SectionKind, TypeRecipeId } from "../types";
 import { INK_SET_IDS, inksFor, printsOn } from "./inks";
 import { POSTER_STYLES, type Poster, type PosterStyle } from "./spec";
-import { BREATH } from "./spec";
-import { lineLook, PICTURE_STYLES, plateAt, PLATE_SECONDS, posterLookAt, posterTable, roughEms, sheetEnd, sheetLine, titleLook, type AloneSpan, type BeatGrid, type LookAt, type PosterLook, type PosterTable } from "./state";
+import { lineLook, PICTURE_STYLES, posterLookAt, posterTable, roughEms, sheetEnd, sheetLine, titleLook, type LookAt, type PosterLook, type PosterTable } from "./state";
 
 const PLAN = createDemoPlan();
 const T = DEMO_DURATION;
@@ -394,100 +393,49 @@ describe("the picture's own stretch of the wall", () => {
   const lines = [line(0, "把燈調暗", 10, 12), line(1, "夜太長", 13, 15), line(2, "想念卻太短", 21, 23)];
   const table = posterTable(PLAN, lines, T, poster("print"));
   const at = (t: number, opts: LookAt = {}) => wallAt(table, lines, t, opts);
+  const hiding = (id: string) => posterTable({ ...PLAN, lines: [{ lineId: id, emphasis: [], styleOverride: "hidden" as const, note: "" }] } as DesignPlan, lines, T, poster("print"));
 
   it("runs from the section's start to its first line, from the going of one sheet to the coming of the next, and to the section's end", () => {
-    expect(at(4).alone).toEqual({ opens: 0, from: 0, to: 8 });
-    expect(at(9).alone).toEqual({ opens: 8, from: 8, to: 10 });
+    expect(at(4).alone).toEqual({ opens: 0, from: 0, to: 8, closes: 8 });
+    expect(at(9).alone).toEqual({ opens: 8, from: 8, to: 10, closes: 24 });
     // (「夜太長」 is on the wall until 15.6; the next line begins at 21)
     const gap = at(18).alone!;
-    expect(gap.opens).toBe(8);
+    expect([gap.opens, gap.closes]).toEqual([8, 24]);
     expect(gap.from).toBeCloseTo(15.6, 9);
     expect(gap.to).toBe(21);
     // (the chorus has no line of its own in this song)
-    expect(at(30).alone).toEqual({ opens: 24, from: 24, to: 40 });
+    expect(at(30).alone).toEqual({ opens: 24, from: 24, to: 40, closes: 40 });
   });
-  it("a line whose words are up has none, nor has a song that stands still", () => {
+  it("a line whose words are up has none, nor has a wall whose lines are cued by hand", () => {
     expect(at(11).alone).toBeUndefined();
     expect(at(13.5).alone).toBeUndefined();
     expect(at(18, { running: false }).alone).toBeUndefined();
   });
+  it("a song that is paused has the stretch it would have running: nothing on the wall jumps", () => {
+    for (const t of [4, 9, 18, 30]) expect(at(t, { running: false, timed: true }).alone, String(t)).toEqual(at(t).alone);
+    // …but not the empty sheet of a line that is about to come: that would stand there as long as the pause
+    const soon = [line(0, "把燈調暗", 8.6, 12)];
+    const tab = posterTable(PLAN, soon, T, poster("print"));
+    expect(wallAt(tab, soon, 8.2)).toEqual({ look: tab.lines[0], line: null });
+    expect(wallAt(tab, soon, 8.2, { running: false, timed: true })).toEqual({ look: tab.sections[1], line: null, alone: { opens: 8, from: 8, to: 8.6, closes: 24 } });
+  });
   it("words that are switched off give the picture the whole section; a held section does not end", () => {
-    expect(posterLookAt(table, lines, T, 1, null, 11, { muted: true }).alone).toEqual({ opens: 8, from: 8, to: 24 });
-    expect(wallAt(table, lines, 30, { on: 2, held: true }).alone).toEqual({ opens: 24, from: 24, to: Infinity });
+    expect(posterLookAt(table, lines, T, 1, null, 11, { muted: true }).alone).toEqual({ opens: 8, from: 8, to: 24, closes: 24 });
+    expect(wallAt(table, lines, 30, { on: 2, held: true }).alone).toEqual({ opens: 24, from: 24, to: Infinity, closes: Infinity });
   });
-  it("a line that is not shown does not end it", () => {
-    const hidden = { ...PLAN, lines: [{ lineId: "l2", emphasis: [], styleOverride: "hidden" as const, note: "" }] } as DesignPlan;
-    const tab = posterTable(hidden, lines, T, poster("print"));
-    expect(posterLookAt(tab, lines, T, 1, null, 18).alone!.to).toBe(24);
+  it("a line that is not shown neither ends it nor begins it", () => {
+    expect(posterLookAt(hiding("l2"), lines, T, 1, null, 18).alone!.to).toBe(24);
+    // (「夜太長」 is not shown: the picture has been up since the sheet before it went, and does not begin again at 15.6)
+    const past = hiding("l1");
+    const own = sheetEnd(past, lines, T, 0)!;
+    expect(own).toBeLessThanOrEqual(13);
+    for (const t of [13.5, 16, 20]) expect(posterLookAt(past, lines, T, 1, null, t).alone, String(t)).toEqual({ opens: 8, from: own, to: 21, closes: 24 });
   });
-});
-
-describe("plateAt: the plates of a picture that stands alone", () => {
-  /** a grid of `bpm` whose first beat falls at `first` */
-  const gridAt = (bpm: number, t: number, first = 0): BeatGrid => {
-    const period = 60 / bpm;
-    return { index: Math.floor((t - first) / period + 1e-9), start: (i) => first + i * period };
-  };
-  const span = (opens: number, from: number, to: number): AloneSpan => ({ opens, from, to });
-  const plates = (bpm: number, s: AloneSpan, loud: boolean, first = 0, step = 0.02) => {
-    const out: [number, number][] = [];
-    for (let t = s.from; t < Math.min(s.to, s.from + 40); t += step) {
-      const n = plateAt(gridAt(bpm, t, first), s, loud);
-      if (!out.length || out[out.length - 1][1] !== n) out.push([+t.toFixed(2), n]);
-    }
-    return out;
-  };
-
-  it("a loud section turns a plate with every bar, a quiet one with every second", () => {
-    expect(plates(120, span(24, 24, 40), true).slice(0, 4)).toEqual([[24, 0], [26, 1], [28, 2], [30, 3]]);
-    expect(plates(120, span(0, 0, 24), false).slice(0, 4)).toEqual([[0, 0], [4, 1], [8, 2], [12, 3]]);
-  });
-  it("where a bar is short a plate stays for two of them, or four", () => {
-    // 176 a minute: a bar is 1.36 s
-    const fast = plates(176, span(0, 0, 60), true);
-    expect(fast[1][0] - fast[0][0]).toBeCloseTo((8 * 60) / 176, 1);
-    for (const [bpm, loud] of [[60, true], [90, false], [128, true], [176, false], [220, true]] as const) {
-      const cuts = plates(bpm, span(0, 0, 80), loud).map(([t]) => t);
-      for (let i = 2; i < cuts.length; i++) expect(cuts[i] - cuts[i - 1], `${bpm}`).toBeGreaterThanOrEqual((loud ? PLATE_SECONDS.loud : PLATE_SECONDS.calm) - 0.03);
-    }
-  });
-  it("no plate is cut within a breath of the picture's own coming or going", () => {
-    // the picture comes back at 25.5: the bar at 26 is too near, the one at 28 is the next plate
-    expect(plates(120, span(24, 25.5, 40), true).slice(0, 3)).toEqual([[25.5, 0], [28, 2], [30, 3]]);
-    // …and a line comes at 30.5: the bar at 30 is left out
-    const before = plates(120, span(24, 24, 30.5), true);
-    expect(before[before.length - 1]).toEqual([28, 2]);
-    // a stretch that is too short for any
-    expect(plates(120, span(24, 24, 24 + 2 * BREATH - 0.1), true)).toEqual([[24, 0]]);
-    for (const s of [span(24, 24.7, 33.3), span(8, 15.6, 21), span(0, 0, 6)])
-      for (const [t] of plates(120, s, true).slice(1)) {
-        expect(t - s.from, JSON.stringify(s)).toBeGreaterThanOrEqual(BREATH - 0.03);
-        expect(s.to - t, JSON.stringify(s)).toBeGreaterThanOrEqual(BREATH - 0.03);
-      }
-  });
-  it("the plates go on counting while a line is sung: the picture that comes back is another one", () => {
-    // (a line from 26 to 33: the picture left on plate 0 and comes back in the fifth bar of the section)
-    expect(plateAt(gridAt(120, 33.2), span(24, 33.2, 40), true)).toBe(4);
-    expect(plates(120, span(24, 33.2, 40), true).slice(0, 2)).toEqual([[33.2, 4], [36, 6]]);
-  });
-  it("bars are counted from the section's first beat, wherever the grid began", () => {
-    // beats at 0.3, 0.8, 1.3 …: the section at 24 has its first beat at 24.3
-    expect(plates(120, span(24, 24, 40), true, 0.3).slice(0, 3)).toEqual([[24, 0], [26.3, 1], [28.3, 2]]);
-    // a section marked a hair after its beat still begins on it
-    expect(plates(120, span(24.04, 24.04, 40), true).slice(0, 2)).toEqual([[24.04, 0], [26, 1]]);
-  });
-  it("never goes back", () => {
-    const s = span(8, 9, 60);
-    let last = 0;
-    for (let t = 9; t < 60; t += 0.05) {
-      const n = plateAt(gridAt(100, t, 0.2), s, false);
-      expect(n).toBeGreaterThanOrEqual(last);
-      last = n;
-    }
-    expect(last).toBeGreaterThan(8);
-  });
-  it("a grid that is no grid gives the first plate", () => {
-    expect(plateAt({ index: 3, start: () => 5 }, span(0, 0, 40), true)).toBe(0);
-    expect(plateAt(gridAt(120, 10), span(-Infinity, -Infinity, 40), true)).toBe(0);
+  it("the song's title card takes the wall as a line does: the picture goes when it comes and comes when it goes", () => {
+    const card = [2, 6] as const;
+    expect(at(1, { card }).alone).toEqual({ opens: 0, from: 0, to: 2, closes: 8 });
+    expect(at(6.5, { card }).alone).toEqual({ opens: 0, from: 6, to: 8, closes: 8 });
+    // (it has no say in a section that begins after it)
+    expect(at(9, { card }).alone).toEqual(at(9).alone);
   });
 });

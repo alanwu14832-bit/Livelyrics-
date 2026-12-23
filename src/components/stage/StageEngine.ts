@@ -174,7 +174,7 @@ export class StageEngine {
   private given: Project | null = null;
   private forced = false;
   /** 音樂祭看板: where the song was in the last frame, whether it played into the section it is in, and the beat of its own grid */
-  private posterRun: SectionRun & { beat: number | null } = { section: null, t: 0, crossed: false, beat: null };
+  private posterRun: SectionRun & { at: number | null } = { section: null, t: 0, crossed: false, at: null };
   private lastBeat = 0;
   private media = new MediaSources();
   private assetMap = new Map<string, Asset>();
@@ -780,7 +780,7 @@ export class StageEngine {
   }
 
   /** 專屬畫面: this frame's program values (null = the built-in scene). */
-  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, words: { line: number | null; title: boolean; held: boolean; muted?: boolean; crossed?: boolean; read?: number; running?: boolean; gridBeat?: number | null } = { line: null, title: false, held: false }): ProgramDraw | null {
+  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, words: { line: number | null; title: boolean; held: boolean; muted?: boolean; crossed?: boolean; read?: number; running?: boolean; songAt?: number | null } = { line: null, title: false, held: false }): ProgramDraw | null {
     if (!activeProgram(project.plan)) return null;
     const draw = programFrame({
       project,
@@ -800,7 +800,7 @@ export class StageEngine {
       crossed: words.crossed,
       read: words.read,
       running: words.running,
-      gridBeat: words.gridBeat,
+      songAt: words.songAt,
       clock: this.printClock,
     });
     if (draw?.poster) {
@@ -985,7 +985,8 @@ export class StageEngine {
     const line = this.seenLine(project, state, lyricLook, typeModeActive(project.plan, ov));
     const run = this.posterRun;
     stepRun(run, look.sectionIndex ?? null, t, state.playing);
-    if (!frozen) run.beat = state.mode === "track" ? (beatAt(project.analysis, t)?.index ?? null) : null;
+    // (…and its plates are cut on the song's bars wherever the song's clock is what runs, playing or paused)
+    if (!frozen) run.at = state.mode === "track" ? t : null;
     const words = {
       line,
       title: line == null && ov?.lyricsVisible !== false && titleCardShowing(project, read, state.lineIndex),
@@ -994,7 +995,7 @@ export class StageEngine {
       crossed: run.crossed,
       read,
       running: state.playing && state.mode === "track",
-      gridBeat: run.beat,
+      songAt: run.at,
     };
 
     // 專屬畫面: the song's program for this frame (null = the section's built-in scene)

@@ -22,6 +22,8 @@ export interface PosterInput {
   ctx: LineContext;
   measure: Measure;
   look: PosterLook;
+  /** the song's beats while the line is on the wall (s from its start): a long line turns its page on one */
+  beats?: readonly number[];
 }
 
 /** Rows whose edges the type pass may move: where they are painted, and how far a row may grow or shrink with its letters still in shape. */
@@ -60,6 +62,8 @@ const clamp = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi 
 
 /** How narrow and how wide a letter may be set (1 = as drawn). Past this a line reads as stretched type. */
 export const SHAPE = { cjk: [0.82, 1.2], latin: [0.87, 1.14] } as const;
+/** Rows that trade sizes are set this much wider than the narrowest their letters may be: so much a row can grow in its turn. */
+const TRADE_ROOM = 1.15;
 const shapeOf = (items: readonly Item[]) => (items.some((it) => it.font === "latin") ? SHAPE.latin : SHAPE.cjk);
 
 // ---------------------------------------------------------------- colour
@@ -190,7 +194,8 @@ export function layFill(inp: PosterInput, f: Frame, items: Item[], field: Box): 
   const gap = f.ref * (band ? 0.06 : look.style === "wave" ? 0.022 : 0.03);
   const [least, most] = shapeOf(items);
   // rows that will trade sizes, or run along a wave, are set nearer to their own shape: the movement takes the rest
-  const [lo, hi] = look.beat > 0.02 || look.style === "wave" ? [least + (1 - least) * 0.45, most - (most - 1) * 0.35] : [least, most];
+  // (a row that may not grow by a good tenth in its turn has nothing to show for it: poster.ts `turnsOf`)
+  const [lo, hi] = look.beat > 0.02 || look.style === "wave" ? [least * TRADE_ROOM, most - (most - 1) * 0.35] : [least, most];
   const again = sungAgain(items);
   let best: { rows: Item[][]; s: number; k: number; cost: number } | null = null;
   for (let n = 1; n <= 5; n++) {
@@ -286,6 +291,8 @@ export function layRagged(inp: PosterInput, f: Frame, items: Item[], field: Box,
   if (!(h > 0)) return NOTHING;
   const pieces: Piece[] = [];
   const edges: number[] = [field.y - (h * (lead - 1)) / 2];
+  // (a row's band holds all of its letters, the tails under their line too: what lies in the next band waits for the next row)
+  const under = lead > 1.3 ? 0.8 : 0.5;
   const featured = oneRun(items);
   let y = field.y;
   let order = 0;
@@ -296,7 +303,7 @@ export function layRagged(inp: PosterInput, f: Frame, items: Item[], field: Box,
     right = Math.max(right, field.x + rowW(row) * h);
     pieces.push(...rowPieces(glyphs, { x: field.x, y, w: rowW(row) * h, h }, featured, look, h * 0.05));
     y += h * lead;
-    edges.push(y - (h * (lead - 1)) / 2);
+    edges.push(y - h * (lead - 1) * (1 - under));
   }
   return { pieces, rows: { edges, x0: field.x - h * 0.1, x1: right + h * 0.1, up: 1, down: 1 }, recipe: "whisper", sung: rows.map(firstSung) };
 }
@@ -395,8 +402,7 @@ export function layHero(inp: PosterInput, f: Frame, items: Item[], field: Box): 
   y += h + gap;
   edges.push(y - gap / 2);
   if (rest[1]) minor(rest[1]);
-  // (the type pass moves at most five rows)
-  return { pieces, rows: edges.length <= 6 ? { edges, x0: Math.min(field.x, f.safe.x) - gap, x1: right + gap, up: 1, down: 1 } : null, recipe: "split", sung };
+  return { pieces, rows: { edges, x0: Math.min(field.x, f.safe.x) - gap, x1: right + gap, up: 1, down: 1 }, recipe: "split", sung };
 }
 /** The large phrase in the sheet's second ink, on some sheets, where it reads. */
 function accentHero(look: PosterLook): PlateId | null {
@@ -563,6 +569,23 @@ function inset(b: Box, by: number, thick: number, paper: Paper | null): Piece[] 
   return [rect({ x, y, w, h: thick }, plate, extra), rect({ x, y: y + h - thick, w, h: thick }, plate, extra), rect({ x, y, w: thick, h }, plate, extra), rect({ x: x + w - thick, y, w: thick, h }, plate, extra)];
 }
 
+/** An arrow along a board, as long as the board is wide: what a sign without words says. */
+function arrow(b: Box, seen: { x0: number; x1: number; low: number }, dir: 1 | -1, paper: Paper | null): Piece[] {
+  const [x0, x1] = [Math.max(b.x, seen.x0), Math.min(b.x + b.w, seen.x1)];
+  const h = Math.min(b.y + b.h, seen.low) - b.y;
+  const head = h * 0.27;
+  const t = h * 0.13;
+  const y = b.y + h / 2;
+  if (!(x1 - x0 > head * 3) || !(t > 1)) return [];
+  const extra: Partial<Piece> = paper?.cut ? { knockout: true } : {};
+  const tip = dir > 0 ? x1 : x0;
+  // (two strokes that meet in the tip, each half a stroke longer there: a sharp corner; and the shaft between them)
+  const L = head * Math.SQRT2 + t / 2;
+  const on = t / 4 / Math.SQRT2;
+  const stroke = (side: 1 | -1) => rect({ x: tip - dir * (head / 2 - on) - L / 2, y: y + side * (head / 2 - on) - t / 2, w: L, h: t }, "ink", { ...extra, tilt: -dir * side * (Math.PI / 4) });
+  return [rect({ x: dir > 0 ? x0 : x0 + t * 0.7, y: y - t / 2, w: x1 - x0 - t * 0.7, h: t }, "ink", { ...extra, tilt: 0 }), stroke(1), stroke(-1)];
+}
+
 /** Street signs: flat boards that touch each other and fill the wall, a phrase on each, one of them upright. */
 export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box): Laid {
   const { look, system } = inp;
@@ -641,13 +664,17 @@ export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box)
     // (the second language is printed on the ground itself: its board is the last, and plain)
     const plain = second && !b.row;
     const paper = plain ? null : second && i === boards.length - 2 && !colours[(i + start) % colours.length] ? papers[0] : colours[(i + start) % colours.length];
-    // a board is hung with its phrase (the boards are in the order they are sung: the upright one is the line's end)
-    const part: Partial<Piece> = b.row ? { group: sung.length } : {};
-    if (b.row) sung.push(firstSung(b.row));
-    if (paper) pieces.push(rect(b.box, paper.plate, part));
-    pieces.push(...inset(b.box, H * 0.015, line, paper).map((q) => ({ ...q, ...part })));
-    if (!b.row) return;
-    const extra: Partial<Piece> = { ...(paper?.cut ? { knockout: true } : {}), ...part };
+    // all the boards hang there from the cut; each gets its words as they are sung (they are in the order they are
+    // sung: the upright one is the line's end)
+    if (paper) pieces.push(rect(b.box, paper.plate));
+    pieces.push(...inset(b.box, H * 0.015, line, paper));
+    if (!b.row) {
+      // (a board that never gets any points along the street)
+      if (!plain) pieces.push(...arrow(b.box, { x0: inner[0] + pad * 0.6, x1: inner[1] - pad * 0.6, low: Math.min(H, f.safe.y + f.safe.h + pad) }, start % 2 ? 1 : -1, paper));
+      return;
+    }
+    const extra: Partial<Piece> = { ...(paper?.cut ? { knockout: true } : {}), group: sung.length };
+    sung.push(firstSung(b.row));
     // the letters keep to the safe area as well as to their board
     const x0 = Math.max(b.box.x + pad, f.safe.x);
     const x1 = Math.min(b.box.x + b.box.w - pad, f.safe.x + f.safe.w);

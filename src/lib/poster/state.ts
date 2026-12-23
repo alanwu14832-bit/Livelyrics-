@@ -408,6 +408,10 @@ export interface LookAt {
   muted?: boolean;
   /** the song is running and brings its lines by itself; false while it stands still and while lines are cued by hand */
   running?: boolean;
+  /** the wall follows the song's own clock, running or paused (default: as `running`): what stands on it is what would be there at this moment */
+  timed?: boolean;
+  /** when the song's title card is up (歌名字卡; song time, s): the picture has the wall before it and after it */
+  card?: readonly [number, number] | null;
 }
 
 /**
@@ -422,79 +426,47 @@ export function posterLookAt(
   sectionIndex: number | null,
   lineIndex: number | null,
   t: number,
-  { held = false, muted = false, running = true }: LookAt = {},
+  { held = false, muted = false, running = true, timed = running, card = null }: LookAt = {},
 ): { look: PosterLook | null; line: number | null; alone?: AloneSpan } {
   const now = lineIndex != null ? lineLook(table, lineIndex, { section: sectionIndex, held }) : null;
   if (now) return { look: now, line: lineIndex };
   const own = (sectionIndex != null ? table.sections[sectionIndex] : null) ?? table.sections[0] ?? null;
-  if (!running) return { look: own, line: null };
+  if (!timed) return { look: own, line: null };
   const span = sectionIndex != null ? table.spans[sectionIndex] : undefined;
   const opens = span?.[0] ?? -Infinity;
   const closes = held ? Infinity : (span?.[1] ?? Infinity);
-  if (muted) return { look: own, line: null, alone: { opens, from: opens, to: closes } };
+  if (muted) return { look: own, line: null, alone: { opens, from: opens, to: closes, closes } };
   const stage = { section: sectionIndex, held };
   const [before, after] = around(table, lines, t);
-  if (after >= 0 && table.sectionOf[after] === sectionIndex && (before < 0 || table.sectionOf[before] !== sectionIndex) && lineShown(table, after, stage)) {
+  // (a song that stands still there has no words to come: the empty sheet would stand as long as the pause)
+  if (running && after >= 0 && table.sectionOf[after] === sectionIndex && (before < 0 || table.sectionOf[before] !== sectionIndex) && lineShown(table, after, stage)) {
     if (t >= opens && (lines[after].start as number) - opens < BREATH) return { look: table.lines[after], line: null };
   }
-  // the picture has the wall from the section's start, or from the going of the sheet before it, to the coming of
-  // the next sheet, or the section's end
+  // the picture has the wall from the section's start, or from the going of the last sheet that was up, to the coming
+  // of the next one, or the section's end (a line that is not shown takes nothing from it)
   let from = opens;
-  if (before >= 0 && lineShown(table, before, stage)) from = Math.max(from, Math.min(t, sheetEnd(table, lines, duration, before, held) ?? -Infinity));
+  let up = before;
+  while (up >= 0 && (lines[up]?.start == null || !table.lines[up] || !lineShown(table, up, stage))) up--;
+  if (up >= 0) from = Math.max(from, Math.min(t, sheetEnd(table, lines, duration, up, held) ?? -Infinity));
   let to = closes;
+  if (card && t < card[0]) to = Math.min(to, card[0]);
+  else if (card && t >= card[1]) from = Math.max(from, card[1]);
   for (let i = after; i >= 0 && i < lines.length; i++) {
     if (lines[i]?.start == null || !table.lines[i] || !lineShown(table, i, stage)) continue;
     to = Math.min(to, lines[i].start as number);
     break;
   }
-  return { look: own, line: null, alone: { opens, from, to } };
+  return { look: own, line: null, alone: { opens, from, to, closes } };
 }
 
-/** The stretch of the song in which a section's own picture has the wall (song time, s): when the section began, and from when to when nothing else is up. */
+/**
+ * The stretch of the song in which a section's own picture has the wall (song time, s): when the section begins and
+ * ends (Infinity while the operator holds it), and from when to when nothing else is up. What it goes through in
+ * that time: plates.ts.
+ */
 export interface AloneSpan {
   opens: number;
   from: number;
   to: number;
-}
-
-/** A song's beat grid at a moment: the beat now, and when any beat falls (s). */
-export interface BeatGrid {
-  index: number;
-  start(index: number): number;
-}
-
-/** A plate of a section's picture is on the wall for a bar; for two or four where a bar is shorter than this (s). A quiet section turns its plates more slowly. */
-export const PLATE_SECONDS = { loud: 1.5, calm: 3 } as const;
-
-/**
- * Which plate of a section's own picture is on the wall (0 = its first): while nothing is sung the wall is not one
- * picture that stands but a run of prints, cut on the bar (four beats, counted from the section's first beat) — the
- * same thing from another side, nearer, in the sheet's other inks. Never within BREATH of the picture's own coming
- * or going: two whole changes of the wall that near each other are a flicker. Pure: the live stage and the export
- * get the same plate at the same moment.
- */
-export function plateAt(grid: BeatGrid, span: AloneSpan, loud: boolean): number {
-  const period = grid.start(grid.index + 1) - grid.start(grid.index);
-  if (!(period > 0.1) || !Number.isFinite(span.opens) || !Number.isFinite(span.from)) return 0;
-  let per = 4;
-  while (per < 64 && per * period < (loud ? PLATE_SECONDS.loud : PLATE_SECONDS.calm)) per *= 2;
-  /** the beat that is running at `time` */
-  const beatOf = (time: number): number => {
-    let k = grid.index + Math.floor((time - grid.start(grid.index)) / period);
-    for (let guard = 0; guard < 256 && grid.start(k + 1) <= time; guard++) k++;
-    for (let guard = 0; guard < 256 && grid.start(k) > time; guard++) k--;
-    return k;
-  };
-  // the section's first beat (a section may be marked a moment before or after it)
-  let b0 = beatOf(span.opens);
-  if (grid.start(b0) < span.opens - 0.06) b0++;
-  const plateOf = (beat: number) => Math.max(0, Math.floor((beat - b0) / per));
-  // the plate the picture came up with, then one more with every bar it may be cut on
-  const first = plateOf(beatOf(span.from));
-  for (let j = plateOf(grid.index); j > first; j--) {
-    const cut = grid.start(b0 + j * per);
-    if (cut > span.to - BREATH) continue;
-    return cut >= span.from + BREATH ? j : first;
-  }
-  return first;
+  closes: number;
 }

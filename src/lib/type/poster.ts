@@ -32,10 +32,11 @@ export interface PosterMark {
   /**
    * The sheet's parts (its rows, or its labels, boards, columns: the pieces of one `group`) that come up one after
    * the other, with the voice: when the first word of each is sung (s since the sheet came up). `timed`: the words
-   * have times of their own, else they are reckoned from the line's length. `mixed`: some parts are lighter than the
-   * sheet's ground and some darker (`sheetTimes`). null = all of the sheet at once.
+   * have times of their own, else they are reckoned from the line's length. `mixed`: some parts are lighter than what
+   * they come up on and some darker (`sheetTimes`). `lead`: how many of them come with the sheet itself (`leadOf`).
+   * null = all of the sheet at once.
    */
-  arrive: { sung: number[]; timed: boolean; mixed: boolean } | null;
+  arrive: { sung: number[]; timed: boolean; mixed: boolean; lead: number } | null;
   /** how the rows' edges move */
   move: "beat" | "wave" | "still";
   /** the board's pitch (px): the words are shown by its lamps; 0 = printed */
@@ -152,24 +153,39 @@ const boxOf = (pieces: readonly Piece[], pick: (p: Piece) => boolean): Box => {
 
 /** A sheet of a line is on the wall at least this long (s). */
 const PART_SECONDS = 1.25;
-/** The second sheet comes up this much before its first word is sung. */
-const PART_EARLY = 0.2;
+
+/** Something new comes up on the beat before its first word where that beat is this near (s), else this long before the word. */
+const ARRIVE_BEAT = 0.35;
+const ARRIVE_EARLY = 0.2;
+
+/** When what is sung at `s` comes up, given the last beat at or before it. */
+const comesAt = (s: number, beat: number | null): number => (beat != null && s - beat <= ARRIVE_BEAT ? beat : s - ARRIVE_EARLY);
+
+/** The last of a line's beats at or before `s` (s from the line's start). */
+function lastBeat(beats: readonly number[] | undefined, s: number): number | null {
+  let out: number | null = null;
+  for (const b of beats ?? []) if (b <= s + 1e-6 && (out == null || b > out)) out = b;
+  return out;
+}
+
+/** Whether a line on this sheet may turn its page: only the loudest ones, whose letters would otherwise be small. */
+const turnsPage = (look: PosterLook): boolean => look.tall >= 0.95 && look.side === 0 && ["fill", "hero", "lamps"].includes(look.layout);
 
 /**
  * Where a long line becomes two sheets: at the end of a phrase, near the middle, when each half has time
- * to be read. Only on the loudest sheets, whose letters would otherwise be small.
+ * to be read. The page turns on the beat, like everything that comes with the voice.
  */
 function partCut(inp: PosterInput, items: readonly Item[]): { k: number; at: number } | null {
   const { look, lt } = inp;
   const all = rowW(items);
-  if (look.tall < 0.95 || look.side !== 0 || !["fill", "hero", "lamps"].includes(look.layout) || all < (look.layout === "lamps" ? 8.5 : 10.4)) return null;
+  if (!turnsPage(look) || all < (look.layout === "lamps" ? 8.5 : 10.4)) return null;
   const end = lt.units.reduce((t, u) => Math.max(t, u.t1), 0);
   let best: { k: number; at: number } | null = null;
   let least = 3.4;
   for (let k = 1; k < items.length; k++) {
     const [a, b] = [rowW(items.slice(0, k)), rowW(items.slice(k))];
     if (Math.min(a, b) < 2.8) continue;
-    const at = items[k].t0 - PART_EARLY;
+    const at = comesAt(items[k].t0, lastBeat(inp.beats, items[k].t0));
     if (at < PART_SECONDS || end - at < PART_SECONDS) continue;
     const cost = breakCost(lt, items, k - 1) + 3 * Math.log(a / b) ** 2;
     if (cost < least) {
@@ -239,25 +255,72 @@ function moved(pieces: readonly Piece[], f: Frame, c: { x: number; y: number }, 
   });
 }
 
-/** Whether what a sheet prints changes its wall both ways: some of it lighter than the ground, some of it darker. */
+/**
+ * Whether the parts of a sheet change its wall both ways: some of it lighter than what is there before them, some of
+ * it darker. (In a sheet whose parts are groups of pieces, a sheet of paper of no group is there from the cut.)
+ */
 function bothWays(pieces: readonly Piece[], colors: PosterMark["colors"]): boolean {
+  const of = (plate: PlateId) => luminance(plate === "ink" ? colors.ink : plate === "accent" ? colors.accent : colors.spot);
   const ground = luminance(colors.ground);
-  const of = (plate: PlateId) => (plate === "ink" ? colors.ink : plate === "accent" ? colors.accent : colors.spot);
+  const grouped = pieces.some((p) => p.group != null);
+  const stands = grouped ? pieces.filter((p) => p.group == null && p.rect && p.role !== "translation") : [];
+  /** the light of the wall at a point before any part is up */
+  const before = (x: number, y: number): number => {
+    for (let i = stands.length - 1; i >= 0; i--) {
+      const r = stands[i].rect!;
+      if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return stands[i].knockout ? ground : of(stands[i].plate);
+    }
+    return ground;
+  };
   let up = false;
   let down = false;
-  const see = (plate: PlateId) => {
+  const see = (to: number, x: number, y: number) => {
     // (a tenth of the wall's whole range is the least the flash rules count; a little under it, to be sure)
-    const d = luminance(of(plate)) - ground;
+    const d = to - before(x, y);
     if (d >= 0.08) up = true;
     else if (d <= -0.08) down = true;
   };
   for (const p of pieces) {
-    // (what is cut out shows the ground: no change at all)
-    if (p.role === "translation" || p.knockout) continue;
-    if (p.rect) see(p.plate);
-    for (const plate of new Set(p.glyphs.map((g) => g.plate))) see(plate);
+    if (p.role === "translation" || (grouped && p.group == null)) continue;
+    // (what is cut out shows the ground)
+    if (p.rect) see(p.knockout ? ground : of(p.plate), p.rect.x + p.rect.w / 2, p.rect.y + p.rect.h / 2);
+    for (const g of p.glyphs) see(p.knockout ? ground : of(g.plate), g.x, g.y);
   }
   return up && down;
+}
+
+/**
+ * How many of a sheet's parts come with the sheet itself. The cut is the strongest moment a line has, and what is on
+ * the wall then has to carry it: a small lead-in alone in a corner is a wall with nothing on it at the first beat of
+ * a chorus. So all up to the first part that is at least half as large as the largest one come with the cut, and
+ * where the words are the whole picture, a third of everything the sheet will print.
+ */
+function leadOf(ink: readonly number[], alone: boolean): number {
+  const most = Math.max(...ink);
+  const all = ink.reduce((a, b) => a + b, 0);
+  if (!(most > 0)) return 1;
+  // (a hair under: one of exactly half its size counts, however the sums were rounded)
+  let lead = ink.findIndex((x) => x >= most * 0.4999) + 1;
+  let has = ink.slice(0, lead).reduce((a, b) => a + b, 0);
+  while (alone && lead < ink.length && has < all * 0.3199) has += ink[lead++];
+  return lead;
+}
+
+/** How much of the wall each part of a sheet prints: its rows between the edges, else its groups of pieces. */
+function inkOf(pieces: readonly Piece[], rows: PosterRows | null, n: number): number[] {
+  const out = new Array<number>(n).fill(0);
+  for (const p of pieces) {
+    if (p.role === "translation") continue;
+    const add = (y: number, area: number) => {
+      let i = p.group ?? -1;
+      if (rows) for (i = 0; i < n - 1 && y > rows.edges[i + 1]; i++);
+      if (i >= 0 && i < n) out[i] += area;
+    };
+    // (a paper with its letters counts as the paper; a row across the wall as its letters)
+    if (p.rect && !rows) add(0, p.rect.w * p.rect.h);
+    else if (rows || !pieces.some((q) => q.rect && q.group === p.group)) for (const g of p.glyphs) add(g.y, g.w * g.h);
+  }
+  return out;
 }
 
 function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string, from = 0): Composition {
@@ -268,6 +331,7 @@ function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string, f
   const body: Box = second ? { ...field, h: field.h - second.h } : field;
   const laid: Laid = items.length ? lay(inp, f, items, body) : { pieces: [], rows: null, recipe: "poster" };
   let { pieces } = laid;
+  let rows = laid.rows;
   if (second && pieces.length) {
     const b = boxOf(pieces, (p) => p.readable && p.role === "main");
     // it keeps to the words' part of the wall: never through the character or the picture on the other side
@@ -278,11 +342,16 @@ function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string, f
     // (a leaning paper reaches lower than its letters)
     const papers = pieces.map((p) => (p.rect && p.tilt != null ? p.rect.y + p.rect.h / 2 + (p.rect.h / 2) * Math.cos(p.tilt) + Math.abs((p.rect.w / 2) * Math.sin(p.tilt)) : 0));
     const y = laid.floor ?? Math.max(b.y + b.h, ...papers);
-    if (own) pieces.push(secondPiece(inp, own, Math.max(room.x, b.x), Math.min(y + own.size * 0.6, f.safe.y + f.safe.h - (own.h - own.size * 0.6)), room.x, room.x + room.w, laid.right));
+    if (own) {
+      const top = Math.min(y + own.size * 0.6, f.safe.y + f.safe.h - (own.h - own.size * 0.6));
+      pieces.push(secondPiece(inp, own, Math.max(room.x, b.x), top, room.x, room.x + room.w, laid.right));
+      // it is there from the cut: the last row's band, which the type pass hides until that row is sung, ends above it
+      const n = rows ? rows.edges.length - 1 : 0;
+      if (rows && n > 0 && rows.edges[n] > top) rows = { ...rows, edges: [...rows.edges.slice(0, n), Math.max(rows.edges[n - 1] + 1, top)] };
+    }
   }
   // the editor's size, nudge and turn, about the words' middle; whatever they ask, the words stay on the wall
   const c0 = boxOf(pieces, (p) => p.readable);
-  let rows = laid.rows;
   const k = clamp(hint.scale, 0.5, 2);
   const rot = (clamp(hint.rotate, -30, 30) * Math.PI) / 180;
   if (c0.w > 0 && (k !== 1 || hint.dx || hint.dy || rot)) {
@@ -301,9 +370,11 @@ function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string, f
     };
     rows = rows && !rot ? { ...rows, edges: rows.edges.map((e) => to(e, "y")), x0: to(rows.x0, "x"), x1: to(rows.x1, "x") } : null;
   }
-  // the parts that come with the voice: the rows the type pass uncovers (it moves five at most), else groups of pieces
+  // (the type pass moves five rows at most: more of them stand there at once)
+  if (rows && rows.edges.length > 6) rows = null;
+  // the parts that come with the voice: the rows the type pass uncovers, else groups of pieces
   const sung = laid.sung && laid.sung.length >= 2 && laid.sung.every(Number.isFinite) && inp.lineId !== TITLE_CARD_LINE_ID ? laid.sung : null;
-  const parted = !!sung && (laid.rows ? !!rows && rows.edges.length - 1 === sung.length && sung.length <= 5 : true);
+  const parted = !!sung && (laid.rows ? !!rows && rows.edges.length - 1 === sung.length : pieces.some((p) => p.group != null));
   // the marker has one thin weight: on a wall it needs a broader pen
   if (style === "collage") for (const p of pieces) for (const g of p.glyphs) if (g.font === "cjk") g.bold = 0.045;
   const readBounds = boxOf(pieces, (p) => p.readable);
@@ -314,8 +385,10 @@ function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string, f
     look,
     colors: colorsOf(look.pair),
     rows,
-    arrive: parted ? { sung: sung!.map((t) => Math.max(0, t - from)), timed: inp.lt.wordStarts.size > 0, mixed: bothWays(pieces, colorsOf(look.pair)) } : null,
-    move: !rows ? "still" : style === "wave" ? "wave" : look.beat > 0.02 && (rows.up > 1.02 || rows.down < 0.98) ? "beat" : "still",
+    arrive: parted
+      ? { sung: sung!.map((t) => Math.max(0, t - from)), timed: inp.lt.wordStarts.size > 0, mixed: bothWays(pieces, colorsOf(look.pair)), lead: leadOf(inkOf(pieces, rows, sung!.length), look.side === 0) }
+      : null,
+    move: !rows ? "still" : style === "wave" ? "wave" : look.beat > 0.02 && turnsOf(rows).length ? "beat" : "still",
     dots: style === "matrix" && !laid.printed ? boardPitch(f.W, f.H) : 0,
     small: pieces.some((q) => q.role === "translation") ? boxOf(pieces, (q) => q.role === "translation") : null,
     then: null,
@@ -362,6 +435,8 @@ export function posterKey(inp: Omit<PosterInput, "measure">): string {
     // (a line re-timed word by word in an open show: its rows break elsewhere, its letters land at other moments)
     "poster", inp.lineId, inp.lt.text, inp.lt.translation ?? "", [...inp.lt.wordStarts].join(), inp.lt.units.map((u) => u.t0.toFixed(2)).join(), inp.lt.units[inp.lt.units.length - 1]?.t1.toFixed(2) ?? "",
     look.style, look.state, look.pair.ground, look.pair.ink, look.pair.accent, look.pair.light, look.layout, look.side, look.tall, look.block ? 1 : 0, look.field ? 1 : 0, look.beat.toFixed(3), look.seed,
+    // (only where a page may turn: the other sheets take the beats as they come)
+    turnsPage(look) ? (inp.beats ?? []).map((b) => b.toFixed(2)).join() : "",
     h.emphasis.join("\u0001"), h.motionWord, h.energy.toFixed(3), h.scale.toFixed(3), h.dx.toFixed(4), h.dy.toFixed(4), h.rotate.toFixed(2), s.fonts.cjk, s.fonts.latin, s.weight, c.width, c.height, `${c.safe.top},${c.safe.right},${c.safe.bottom},${c.safe.left}`,
   ].join("|");
 }
@@ -429,10 +504,7 @@ export interface PosterWarp {
 const UNCOVER = 0.12;
 const UNCOVER_STEP = 0.04;
 
-/** A part of a sheet comes up on the beat before its first word where that beat is this near (s), else this long before the word… */
-const ARRIVE_BEAT = 0.35;
-const ARRIVE_EARLY = 0.2;
-/** …and where the words' times are only reckoned from the line's length, at this share of the reckoned time, on the beat before it: early rather than late. */
+/** Where the words' times are only reckoned from the line's length, a part comes at this share of the reckoned time, on the beat before it: early rather than late. */
 const ARRIVE_RECKONED = 0.6;
 /**
  * How near two changes of a sheet may be (s). The LED flash rules count how often a part of the wall goes from dark
@@ -453,8 +525,8 @@ export interface SheetClock {
   t: number;
   /** seconds until the sheet leaves the wall */
   left?: number;
-  /** the song's beat grid at this moment: the beat now, and when any beat falls (s); null without one */
-  grid?: { index: number; start(index: number): number } | null;
+  /** the song's beat grid at this moment: the beat now, when any beat falls (s), and the beat the bar began on (without it every fourth); null without one */
+  grid?: { index: number; start(index: number): number; one?: number } | null;
   /** the song brings this sheet's line by itself: its parts come with the voice (a line cued by hand, and one of a song that stands still, comes at once) */
   voice?: boolean;
   /** a still picture of the sheet: all of it is up */
@@ -465,8 +537,8 @@ export interface SheetClock {
 
 /**
  * When each part of a sheet is up, in seconds since the sheet came up: with the voice, so a line is read as it is
- * sung and the wall has something happening on it between two cuts. The first part comes with the sheet. Each later
- * one comes on the beat before its first word; one that would come too near the change before it comes with that
+ * sung and the wall has something happening on it between two cuts. The first part comes with the sheet, and with it
+ * what the cut needs to carry (`leadOf`). Each later one comes on the beat before its first word; one that would come too near the change before it comes with that
  * one (early, never late), and all of them in time to be read before the sheet goes. null = all at once.
  */
 export function sheetTimes(m: PosterMark, c: SheetClock): number[] | null {
@@ -496,15 +568,13 @@ export function sheetTimes(m: PosterMark, c: SheetClock): number[] | null {
     for (let guard = 0; guard < 4096 && grid!.start(k - 1) > at; guard++) k--;
     return grid!.start(k) - t0;
   };
-  const out: number[] = [0];
+  const out: number[] = a.sung.slice(0, Math.max(1, a.lead)).map(() => 0);
   let event = 0;
-  for (let i = 1; i < a.sung.length; i++) {
+  for (let i = out.length; i < a.sung.length; i++) {
     const s = a.sung[i];
     let own: number;
-    if (a.timed) {
-      const b = beatBefore(s);
-      own = b != null && s - b <= ARRIVE_BEAT ? b : s - ARRIVE_EARLY;
-    } else {
+    if (a.timed) own = comesAt(s, beatBefore(s));
+    else {
       const e = s * ARRIVE_RECKONED;
       own = beatBefore(e) ?? e;
     }
@@ -524,6 +594,27 @@ export function sheetTimes(m: PosterMark, c: SheetClock): number[] | null {
   return event > 0 ? out : null;
 }
 
+/** What a stage remembers of the sheet on its wall. */
+export interface SheetHeld {
+  key: string;
+  since: number;
+  /** its parts come with the voice */
+  voice: boolean;
+  /** …and this many of them have come for good */
+  up: number;
+}
+
+/**
+ * The sheet that is on the wall now, `since` seconds after it came up; `playing`: the song is running. Whether its
+ * parts come with the voice is decided once, when it comes up: a song that is stopped in the middle of a line holds the
+ * frame it was stopped on and goes on from there, and a line that is gone to while the song stands still is there
+ * whole. A jump back inside the sheet brings it up anew.
+ */
+export function holdSheet(was: SheetHeld | null | undefined, key: string, since: number, playing: boolean): SheetHeld {
+  if (was && was.key === key && since >= was.since - 0.1) return since === was.since ? was : { ...was, since };
+  return { key, since, voice: playing, up: 0 };
+}
+
 /** How many of a sheet's parts are up at this moment (all of them where they come at once). */
 export function partsUp(m: PosterMark, c: SheetClock): number {
   const n = m.arrive?.sung.length ?? 0;
@@ -532,6 +623,18 @@ export function partsUp(m: PosterMark, c: SheetClock): number {
   let up = 0;
   while (up < n && times[up] <= c.since) up++;
   return Math.max(up, Math.min(n, c.up ?? 0));
+}
+
+const heightsOf = (r: PosterRows): number[] => r.edges.slice(1).map((e, i) => e - r.edges[i]);
+/** How much larger row `i` may be for a bar: a quarter, as far as its letters keep their shape and the others can give it. */
+function loudest(r: PosterRows, height: readonly number[], i: number): number {
+  const rest = height.reduce((x, y) => x + y, 0) - height[i];
+  return Math.min(r.up, 1.25, 1 + ((1 - r.down) * rest) / height[i]);
+}
+/** The rows that take their turn at being the loud one: those that can grow by a tenth. A few hundredths of a row is a twitch. */
+function turnsOf(r: PosterRows): number[] {
+  const height = heightsOf(r);
+  return height.length < 2 ? [] : height.flatMap((_, i) => (loudest(r, height, i) >= 1.1 ? [i] : []));
 }
 
 /**
@@ -548,7 +651,7 @@ export function posterEdges(comp: Composition, c: SheetClock): PosterWarp | null
   const base = m.rows.edges;
   const n = base.length - 1;
   const top = base[0];
-  const height = base.map((e, i) => (i ? e - base[i - 1] : 0)).slice(1);
+  const height = heightsOf(m.rows);
   let shown = height;
   const times = sheetTimes(m, c);
   const rowTimes = times && times.length === n ? times : null;
@@ -562,19 +665,23 @@ export function posterEdges(comp: Composition, c: SheetClock): PosterWarp | null
     const index = c.grid ? c.grid.index : Math.floor(c.since / 0.55);
     const beat = Math.max(0.15, start(index + 1) - start(index));
     const every = Math.max(4, 4 * Math.ceil(1.05 / (4 * beat)));
+    // (the bar's own first beat, where the song's bars are known)
+    const one = (((c.grid?.one ?? 0) % every) + every) % every;
     const share = (): number[] => {
-      for (let b = Math.floor(index / every) * every; ; b -= every) {
+      for (let b = Math.floor((index - one) / every) * every + one; ; b -= every) {
         const ago = -start(b);
         // (…nor within one of the last row's coming)
         if (ago > c.since - settled - 1.05) return height;
         if ((c.left ?? Infinity) + ago < 1.05) continue;
-        // one row after the other is the loud one; letters keep within the shape they may have
-        const loud = (Math.round(b / every) + (hash32(`row|${m.look.seed}`) % n) + 4096 * n) % n;
+        // one row after the other is the loud one; letters keep within the shape they may have (where only one can
+        // grow it is loud in every other bar)
+        const turns = turnsOf(m.rows!);
+        const of = Math.max(2, turns.length);
+        const loud = turns[(Math.round((b - one) / every) + (hash32(`row|${m.look.seed}`) % of) + 4096 * of) % of];
+        if (loud == null) return height;
         const all = height.reduce((x, y) => x + y, 0);
         const rest = all - height[loud];
-        let up = Math.min(m.rows!.up, 1 + 0.5 * m.look.beat);
-        // the others give what the loud one takes, evenly
-        up = Math.min(up, 1 + ((1 - m.rows!.down) * rest) / height[loud]);
+        const up = loudest(m.rows!, height, loud);
         const down = (all - height[loud] * up) / rest;
         return height.map((h, i) => h * (i === loud ? up : down));
       }

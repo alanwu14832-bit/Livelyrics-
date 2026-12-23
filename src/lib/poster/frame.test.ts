@@ -5,15 +5,15 @@ import { AUDIT_SONGS, auditLyrics } from "../server/designer/testing/audit-songs
 import { createDemoAnalysis, createDemoPlan, createDemoProject, DEMO_DURATION } from "../stage/demo";
 import type { RGB } from "../stage/color";
 import { LIBRARY_IDS } from "../stage/sculpture/library";
-import { beatAt, beatStarts } from "../stage/media/model";
+import { barsOf } from "../audio/bars";
 import { beatPhaseAt, lineIndexAt, sectionIndexAt } from "../timeline";
 import { mixUnit } from "../type/rng";
 import { DEFAULT_OUTPUT } from "../output";
 import { poseSculpture, stageRoom } from "../stage/sculpture/pose";
 import type { LyricLine, LyricSafeArea, Project } from "../types";
 import { DOT_PITCH, fieldColor, markColor, photoFit, posterFrame, PRINT_FPS, printedModel, slender, WIPE_SECONDS, type PosterDraw, posterRoom, splitOf } from "./frame";
-import { apart, INK_SET_IDS, INK_SETS, INK_STATES, inksFor, printsOn } from "./inks";
-import { plateAt } from "./state";
+import { apart, INK_SET_IDS, INK_SETS, INK_STATES } from "./inks";
+import { giantDress, NEAR, plateAt, WHOLE, WIDE } from "./plates";
 import { POSTER_STYLES, type Poster } from "./spec";
 import { posterProject, posterViewOf } from "./view";
 
@@ -21,18 +21,19 @@ const PLAN = createDemoPlan();
 const BEATS = createDemoAnalysis();
 const T = DEMO_DURATION;
 
-function shown(lines: LyricLine[], poster: Partial<Poster>, lyricSafe?: LyricSafeArea): Project {
+function shown(lines: LyricLine[], poster: Partial<Poster>, lyricSafe?: LyricSafeArea, title?: string): Project {
   const p = createDemoProject();
-  return posterProject({ ...p, ...(lyricSafe ? { output: { ...DEFAULT_OUTPUT, lyricSafe } } : {}), lyrics: { source: "user", synced: true, lines }, plan: { ...PLAN, poster: { on: true, style: "print", inks: "ember", subject: LIBRARY_IDS[0], glyph: "", vary: 0, ...poster } } });
+  const meta = title == null ? p.meta : { ...p.meta, title };
+  return posterProject({ ...p, meta, ...(lyricSafe ? { output: { ...DEFAULT_OUTPUT, lyricSafe } } : {}), lyrics: { source: "user", synced: true, lines }, plan: { ...PLAN, poster: { on: true, style: "print", inks: "ember", subject: LIBRARY_IDS[0], glyph: "", vary: 0, ...poster } } });
 }
 /** One frame as the stage asks for it (the words are there while their line is). */
-function frameAt(p: Project, t: number, over: { off?: boolean; master?: number; title?: boolean; clock?: number; held?: boolean; section?: number; crossed?: boolean; muted?: boolean; grid?: boolean } = {}): PosterDraw | null {
+function frameAt(p: Project, t: number, over: { off?: boolean; master?: number; title?: boolean; clock?: number; held?: boolean; section?: number; crossed?: boolean; muted?: boolean; bars?: boolean; still?: boolean; running?: boolean; card?: boolean } = {}): PosterDraw | null {
   const plan = p.plan!;
   const line = over.off ? null : lineIndexAt(p.lyrics, t, T);
   const beatIndex = Math.max(0, BEATS.beats.findLastIndex((b) => b <= t));
-  // (`grid`: on the song's own beat grid, as a stage that plays the track is)
-  const grid = over.grid ? { index: beatAt(BEATS, t)!.index, start: beatStarts(BEATS)! } : null;
-  return posterFrame({ grid, view: posterViewOf(plan)!, plan, sectionIndex: over.section ?? sectionIndexAt(plan, t), lineIndex: line, t, clock: over.clock, held: over.held, crossed: over.crossed, muted: over.muted, title: over.title, beat: beatPhaseAt(BEATS, t), beatIndex, master: over.master ?? 1 });
+  // (`bars`: on the song's own clock, as a stage that plays the track is)
+  const bars = over.bars ? barsOf(BEATS, plan.sections) : null;
+  return posterFrame({ bars, still: over.still, running: over.running, view: posterViewOf(plan)!, plan, sectionIndex: over.section ?? sectionIndexAt(plan, t), lineIndex: line, t, clock: over.clock, held: over.held, crossed: over.crossed, muted: over.muted, title: over.title, beat: beatPhaseAt(BEATS, t), beatIndex, master: over.master ?? 1 });
 }
 const lum = (c: RGB) => {
   const [r, g, b] = c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -56,7 +57,7 @@ describe("posterFrame", () => {
           if (!numbers.every((x) => x >= 0 && x <= 1)) throw new Error(`out of range: ${at} ${JSON.stringify(f)}`);
           const ticks = f.time * PRINT_FPS;
           if (Math.abs(ticks - Math.round(ticks)) > 1e-6 || f.time > t + 1e-9 || t - f.time > 1 / PRINT_FPS + 1e-9) throw new Error(`the clock: ${at} ${f.time}`);
-          if (f.pitch !== DOT_PITCH || !Number.isInteger(f.crop) || f.crop < 0 || f.crop > 5) throw new Error(`pitch or crop: ${at}`);
+          if (f.pitch !== DOT_PITCH || Math.abs(f.crop[0]) > 0.4 || Math.abs(f.crop[1]) > 0.3 || !(f.crop[2] >= 0.7 && f.crop[2] <= 2.2)) throw new Error(`pitch or crop: ${at}`);
           if (f.alone && f.words) throw new Error(`alone with words: ${at}`);
           if (f.words !== (lineIndexAt(p.lyrics, t, T) != null)) throw new Error(`words: ${at}`);
         }
@@ -84,6 +85,33 @@ describe("posterFrame", () => {
     // words that enter with the section: a plain cut
     const sung = shown([{ id: "l0", text: "讓光進來", start, end: start + 3 }], { style: "print" });
     for (const dt of [0, 0.1, 0.2]) expect(frameAt(sung, start + dt)!.wipe).toBe(1);
+    // …and so do words that come before the last strip has: the wall would be covered twice in a moment
+    const soon = shown([{ id: "l0", text: "讓光進來", start: start + 0.2, end: start + 3 }], { style: "print" });
+    for (const dt of [0, 0.1, 0.19, 0.25]) expect(frameAt(soon, start + dt)!.wipe, String(dt)).toBe(1);
+    const later = shown([{ id: "l0", text: "讓光進來", start: start + 2, end: start + 5 }], { style: "print" });
+    expect(frameAt(later, start + 0.1)!.wipe).toBeLessThan(1);
+  });
+
+  it("what the strips cover is the plate the section before went out with, in the inks that one had", () => {
+    let turned = 0;
+    for (const inks of INK_SET_IDS)
+      for (const [style, subject] of [["print", "tram"], ["monolith", "none"]] as const) {
+        const p = shown([], { style, inks, subject });
+        for (let i = 1; i < PLAN.sections.length; i++) {
+          const start = PLAN.sections[i].start;
+          const last = frameAt(p, start - 0.05, { bars: true })!;
+          const now = frameAt(p, start + 0.08, { bars: true })!;
+          const at = `${style} ${inks} ${i}`;
+          if (same(last.ground, now.ground)) {
+            expect(now.wipe, at).toBe(1);
+            continue;
+          }
+          expect(same(now.from, last.ground), at).toBe(true);
+          if (last.plate > 0 && !same(last.ground, frameAt(p, start - 0.05)!.ground)) turned++;
+        }
+      }
+    // (plates in other inks than the section's own were among them)
+    expect(turned).toBeGreaterThan(10);
   });
 
   it("a section that follows a sheet whose words were still up comes at once: no strips over a wall the words have just left", () => {
@@ -361,76 +389,120 @@ describe("posterFrame", () => {
 });
 
 describe("posterFrame: the plates of a wall nobody sings on", () => {
-  /** every plate of a section, at the moment it comes up: a song without words, on its own grid */
-  const run = (poster: Partial<Poster>, from = 0, to = T) => {
-    const p = shown([], poster);
+  const BARS = barsOf(BEATS, PLAN.sections)!;
+  /** every plate of a stretch, at the moment it comes up: a song without words, on its own bars */
+  const run = (poster: Partial<Poster>, from = 0, to = T, title?: string) => {
+    const p = shown([], poster, undefined, title);
     const out: PosterDraw[] = [];
     for (let t = from; t < to; t += 0.05) {
-      const f = frameAt(p, t, { grid: true })!;
+      const f = frameAt(p, t, { bars: true })!;
       if (!out.length || out[out.length - 1].plate !== f.plate || !same(out[out.length - 1].ground, f.ground)) out.push(f);
     }
     return out;
   };
   const chorus = PLAN.sections[2];
+  const bare = (f: PosterDraw) => ({ ...f, time: 0, beat: 0, beatIndex: 0, songProgress: 0 });
 
-  it("the wall is a run of plates, cut on the bar: a new one when the timeline says so, and the first is the sheet as it always was", () => {
-    const p = shown([], { style: "billboard", subject: "none" });
-    const view = posterViewOf(p.plan)!;
-    const still = frameAt(p, chorus.start + 0.5)!;
+  it("the wall is a run of plates, cut on the song's bars: a new one when the schedule says so, and the first is the sheet as it always was", () => {
+    const p = shown([], { style: "print", subject: "tram" });
+    const still = frameAt(p, chorus.start + 0.5, { still: true })!;
     for (let t = chorus.start + 0.5; t < chorus.end - 0.1; t += 0.25) {
-      const f = frameAt(p, t, { grid: true })!;
-      const want = plateAt({ index: beatAt(BEATS, t)!.index, start: beatStarts(BEATS)! }, { opens: chorus.start, from: chorus.start, to: chorus.end }, true);
-      expect(f.plate, String(t)).toBe(want);
-      // (the first plate is what a stage without the song's grid shows all through, and what every still picture is)
-      if (f.plate === 0) expect({ ...f, time: 0, beat: 0, beatIndex: 0, songProgress: 0 }).toEqual({ ...still, time: 0, beat: 0, beatIndex: 0, songProgress: 0 });
+      const f = frameAt(p, t, { bars: true })!;
+      const want = plateAt(BARS, { opens: chorus.start, from: chorus.start, to: chorus.end, closes: chorus.end }, "loud", t);
+      expect(f.plate, String(t)).toBe(want.n);
+      if (f.plate === 0) expect(bare(f)).toEqual(bare(still));
+      // …and the first is what every still picture shows, whenever it is taken
+      expect(bare(frameAt(p, t, { bars: true, still: true })!), String(t)).toEqual(bare(still));
     }
-    expect(frameAt(p, chorus.end - 0.5, { grid: true })!.plate).toBeGreaterThan(4);
-    expect(view.glyphs[0]).toBe(view.glyph);
+    // eight bars of a chorus: two, two, and one with every bar
+    const cuts = run({ style: "print", subject: "tram" }, chorus.start, chorus.end);
+    expect(cuts).toHaveLength(6);
   });
 
-  it("the giant character is cropped anew with every plate, wide and near in turn, and the title's other characters take its place two plates each", () => {
-    const plates = run({ style: "monolith", subject: "none" }, chorus.start, chorus.end);
-    const view = posterViewOf(shown([], { style: "monolith", subject: "none" }).plan)!;
-    expect(view.glyphs.length).toBeGreaterThan(1);
-    expect(plates.length).toBeGreaterThan(5);
-    plates.forEach((f, i) => {
-      expect(f.plate).toBe(i);
-      expect(f.glyph, String(i)).toBe(view.glyphs[(i >> 1) % view.glyphs.length]);
-      if (i) expect(f.crop, String(i)).not.toBe(plates[i - 1].crop);
-      // (the crops 0–2 show the character whole, 3–5 from nearer)
-      if (i) expect(f.crop < 3, String(i)).toBe(!(plates[i - 1].crop < 3));
-    });
+  it("the giant character: wide and near in turn, home first, ground and character turned over in the song's own inks, the other inks for a phrase's last plate alone", () => {
+    let turned = 0;
+    let other = 0;
+    for (const inks of INK_SET_IDS) {
+      const plates = run({ style: "monolith", inks, subject: "none" }, chorus.start, chorus.end, "我們曾經在這裡");
+      expect(plates).toHaveLength(6);
+      const own = plates[0];
+      plates.forEach((f, i) => {
+        const at = `${inks} ${i}`;
+        expect(f.plate, at).toBe(i);
+        expect((i % 2 === 0 ? WIDE : NEAR).includes(f.crop as never), at).toBe(true);
+        if (i) expect(f.crop, at).not.toEqual(plates[i - 1].crop);
+        // (whatever it is printed in, it is read)
+        expect(ratio(f.ink, f.ground), at).toBeGreaterThanOrEqual(3);
+        if (f.shapeKind) expect(ratio(f.ink, f.shape), at).toBeGreaterThanOrEqual(1.7);
+        if (i === 0 || i === 1 || i === 3) expect(same(f.ground, own.ground), at).toBe(true);
+        else if (i < 5) {
+          // turned over, or — where the wall would be one white light — parted
+          if (same(f.ground, own.ink)) {
+            expect(same(f.ink, own.ground), at).toBe(true);
+            turned++;
+          } else expect(same(f.ground, own.ground), at).toBe(true);
+        } else if (!same(f.ground, own.ground)) other++;
+      });
+    }
+    expect(turned).toBeGreaterThan(INK_SET_IDS.length / 2);
+    expect(other).toBeGreaterThan(INK_SET_IDS.length / 2);
   });
 
-  it("two plates in the sheet's own inks, two in its other ones — where the picture's dark ink is seen on those", () => {
+  it("no plate is a wall of white light: ground and character change places only where the character is not nearly white", () => {
+    for (const inks of INK_SET_IDS)
+      for (const style of ["monolith", "billboard", "concrete"] as const)
+        for (const s of PLAN.sections) {
+          const [first, ...rest] = run({ style, inks, subject: "none" }, s.start, s.end, "我們曾經在這裡");
+          for (const f of rest) if (!same(f.ground, first.ground) && same(f.ground, first.ink)) expect(lum(f.ground), `${style} ${inks} ${s.kind} ${f.plate}`).toBeLessThanOrEqual(0.63);
+        }
+  });
+
+  it("a short title is spelt at the end of a section, in its own order, each character whole; a long one keeps to the song's own", () => {
+    const plates = run({ style: "monolith", subject: "none" }, chorus.start, chorus.end, "無人海岸");
+    expect(plates.map((f) => f.glyph).slice(-4)).toEqual(["無", "人", "海", "岸"]);
+    for (const f of plates.slice(-4)) expect(f.crop).toEqual(WHOLE);
+    expect(plates[0].glyph).toBe(plates[1].glyph);
+    const long = run({ style: "monolith", subject: "none" }, chorus.start, chorus.end, "我們曾經在這裡");
+    expect(new Set(long.map((f) => f.glyph)).size).toBe(1);
+    // (a quiet section says it nowhere)
+    const verse = PLAN.sections[1];
+    expect(new Set(run({ style: "monolith", subject: "none" }, verse.start, verse.end, "無人海岸").map((f) => f.glyph)).size).toBe(1);
+  });
+
+  it("a picture keeps the song's own inks, and is printed in others only on a phrase's last plate — where its dark side is seen on those", () => {
     let other = 0;
     for (const inks of INK_SET_IDS)
       for (const style of ["print", "billboard", "matrix"] as const) {
-        const plates = run({ style, inks, subject: style === "billboard" ? "none" : LIBRARY_IDS[0] }, chorus.start, chorus.end);
-        const set = inksFor(style, inks);
+        const plates = run({ style, inks, subject: "tram" }, chorus.start, chorus.end, "我們曾經在這裡");
         plates.forEach((f, i) => {
           const at = `${style} ${inks} ${i}`;
-          const pair = Object.values(set).find((q) => typeof q === "object" && same(f.ground, [1, 3, 5].map((k) => parseInt(q.ground.slice(k, k + 2), 16) / 255) as RGB)) as { ground: string; dark: string } | undefined;
-          expect(pair, at).toBeDefined();
-          if (style !== "matrix") expect(printsOn(pair as never), at).toBe(true);
-          if ((i >> 1) % 2 === 0) expect(same(f.ground, plates[0].ground), at).toBe(true);
+          if (style === "matrix" && !f.subject) return;
+          if (i < plates.length - 1) expect(same(f.ground, plates[0].ground), at).toBe(true);
           else if (!same(f.ground, plates[0].ground)) other++;
+          if (style !== "matrix") expect(ratio(f.dark, f.shapeKind >= 2 ? f.shape : f.ground) >= 2.3 || f.rim > 0, at).toBe(true);
         });
       }
     expect(other).toBeGreaterThan(20);
   });
 
-  it("a model takes a new angle with every plate, and every second one is printed from nearer", () => {
+  it("a model takes a new angle with every plate; on every second one all of it is seen, and it is never nearer than its first", () => {
     const plates = run({ style: "print", subject: "tram" }, chorus.start, chorus.end);
-    expect(plates.length).toBeGreaterThan(5);
+    expect(plates).toHaveLength(6);
     plates.forEach((f, i) => {
-      expect(f.fill![0] > 1.3, String(i)).toBe(i % 2 === 1);
+      if (i % 2) expect(Math.max(...f.fill!), String(i)).toBeLessThan(0.9);
+      else expect(f.fill, String(i)).toEqual(plates[0].fill);
       if (i) expect(f.subject!.camera.yaw, String(i)).not.toBe(plates[i - 1].subject!.camera.yaw);
-      // (never past knowing what it is)
-      expect(f.fill![0]).toBeLessThan(1.6);
+      // (all of it seen, on nothing, is a small thing on a large wall)
+      if (i % 2) expect(f.shapeKind, String(i)).toBeGreaterThan(0);
     });
     // a board of lamps has few of them: the whole outline, always
     for (const f of run({ style: "matrix", subject: "tram" }, chorus.start, chorus.end)) if (f.fill) expect(f.fill[0]).toBeLessThan(1);
+  });
+
+  it("a slender thing stands there three times and once, in turn; the one has a half of the wall in the other colour", () => {
+    const plates = run({ style: "print", subject: "guitar" }, chorus.start, chorus.end);
+    expect(plates.map((f) => f.copies)).toEqual([3, 1, 3, 1, 3, 1]);
+    for (const f of plates) if (f.copies === 1) expect(f.shapeKind).toBeGreaterThanOrEqual(2);
   });
 
   it("the street signs hang the other way round on every second plate, and the picture stays on its own board", () => {
@@ -457,44 +529,84 @@ describe("posterFrame: the plates of a wall nobody sings on", () => {
     for (let i = 1; i < plates.length; i++) expect(plates[i].vary, String(i)).not.toEqual(plates[i - 1].vary);
   });
 
-  it("without the song's own grid the wall keeps to its first plate, and the picture turns with the stage's count as it did", () => {
+  it("without the song's bars the wall keeps to its first plate, and the picture turns with the stage's count as it did", () => {
     const p = shown([], { style: "monolith", subject: "none" });
-    const crops = new Set<number>();
+    const crops = new Set<string>();
     for (let t = chorus.start + 0.5; t < chorus.end; t += 0.5) {
       const f = frameAt(p, t)!;
       expect(f.plate).toBe(0);
       expect(f.glyph).toBe(posterViewOf(p.plan)!.glyph);
-      crops.add(f.crop);
+      crops.add(f.crop.join());
     }
     expect(crops.size).toBeGreaterThan(1);
-    // …and a song that stands still, or whose lines are cued by hand, has none either
-    const view = posterViewOf(p.plan)!;
-    const f = posterFrame({ view, plan: p.plan!, sectionIndex: 2, lineIndex: null, t: chorus.start + 9, running: false, beat: 0, beatIndex: 40, grid: { index: beatAt(BEATS, chorus.start + 9)!.index, start: beatStarts(BEATS)! }, master: 1 })!;
-    expect(f.plate).toBe(0);
+  });
+
+  it("a song that is paused keeps the plate that is up; one whose lines are cued by hand has none", () => {
+    for (const poster of [{ style: "monolith", subject: "none" }, { style: "print", subject: "tram" }] as const) {
+      const p = shown([{ id: "l0", text: "拆掉這面牆", start: 26, end: 30 }], poster);
+      for (const t of [3, 24.4, 33, 35.5, 39.5]) expect(bare(frameAt(p, t, { bars: true, running: false })!), String(t)).toEqual(bare(frameAt(p, t, { bars: true })!));
+      expect(frameAt(p, 39.5, { bars: true })!.plate).toBeGreaterThan(2);
+      expect(frameAt(p, 39.5, { running: false })!.plate).toBe(0);
+    }
+  });
+
+  it("on a tall wall the character lies nearer the middle, and smaller", () => {
+    const dress = giantDress({ n: 1, phrase: 0, step: 1, of: 6, turn: false, letter: -1 }, 0, "loud");
+    expect(NEAR).toContain(dress.crop);
+    const q = createDemoProject();
+    const p = posterProject({ ...q, meta: { ...q.meta, title: "我們曾經在這裡" }, output: { ...DEFAULT_OUTPUT, preset: "custom", width: 1080, height: 1920 }, lyrics: { source: "user", synced: true, lines: [] }, plan: { ...PLAN, poster: { on: true, style: "monolith", inks: "ember", subject: "none", glyph: "", vary: 0 } } } as Project);
+    for (let t = chorus.start + 0.2; t < chorus.end; t += 1) {
+      const f = frameAt(p, t, { bars: true })!;
+      expect(f.crop[2]).toBeLessThanOrEqual(2.1 * 0.7 + 1e-9);
+      expect(Math.abs(f.crop[0])).toBeLessThanOrEqual(0.2);
+    }
   });
 
   it("while a line is sung there are no plates: its sheet is one print", () => {
     const p = shown([{ id: "l0", text: "拆掉這面牆", start: 26, end: 36 }], { style: "print", subject: "tram" });
-    for (let t = 26.1; t < 36; t += 0.5) expect(frameAt(p, t, { grid: true })!.plate, String(t)).toBe(0);
+    for (let t = 26.1; t < 36; t += 0.5) expect(frameAt(p, t, { bars: true })!.plate, String(t)).toBe(0);
     // (…and the picture that comes back afterwards is not the one that left)
-    expect(frameAt(p, 39.5, { grid: true })!.plate).toBeGreaterThan(0);
+    expect(frameAt(p, 39.5, { bars: true })!.plate).toBeGreaterThan(0);
   });
 
-  it("beside words a model's accompaniment is left out: a tram's rails and its wire ran on across the words' half", () => {
+  it("beside words a model's accompaniment ends where the words' half begins: a tram keeps the rails it stands on", () => {
     const own = posterViewOf(shown([], { subject: "tram" }).plan)!.subject!;
     expect(own.parts.some((q) => q.aside)).toBe(true);
-    const beside = printedModel(own, 1, 1.24, false);
-    expect(beside.parts.some((q) => q.aside)).toBe(false);
-    expect(beside.parts.some((q) => q.mat === "person")).toBe(false);
-    expect(beside.parts.length).toBeGreaterThan(3);
-    // alone it has the wall: the rails lead out of it
-    expect(printedModel(own, 1, 1.3).parts.some((q) => q.aside)).toBe(true);
-    // (one mesh for every angle of each)
-    expect(printedModel(own, 2, 1.24, false).parts).toBe(beside.parts);
-    const p = shown([{ id: "l0", text: "把燈調暗", start: 10, end: 14 }], { style: "print", subject: "tram" });
-    const f = frameAt(p, 11)!;
-    expect(f.side).not.toBe(0);
-    expect(f.subject!.parts.some((q) => q.aside)).toBe(false);
-    expect(frameAt(p, 4)!.subject!.parts.some((q) => q.aside)).toBe(true);
+    const q = createDemoProject();
+    const lines = [{ id: "l0", text: "把燈調暗", start: 10, end: 14 }];
+    for (const [width, height] of [[1920, 1080], [3840, 1080], [1080, 1920]]) {
+      const p = posterProject({ ...q, output: { ...DEFAULT_OUTPUT, preset: "custom", width, height }, lyrics: { source: "user", synced: true, lines }, plan: { ...PLAN, poster: { on: true, style: "print", inks: "ember", subject: "tram", glyph: "", vary: 0 } } });
+      const f = frameAt(p, 11)!;
+      expect(f.side).not.toBe(0);
+      expect(f.subject!.parts.some((q) => q.aside)).toBe(true);
+      const { words, free } = posterRoom(f.side, width / height, f.split);
+      expect(f.aside).toEqual(free);
+      // (the two do not meet)
+      const between = width < height ? Math.max(free[1] - words[3], words[1] - free[3]) : Math.max(free[0] - words[2], words[0] - free[2]);
+      expect(between, `${width}x${height}`).toBeGreaterThan(0.01);
+      // alone it has the wall: the rails lead out of it
+      expect(frameAt(p, 4)!.aside).toBeNull();
+    }
+  });
+
+  it("a plate larger than the wall keeps to the side its model is best seen from; one that shows all of it may turn further", () => {
+    const own = posterViewOf(shown([], { subject: "tram" }).plan)!.subject!;
+    const p = shown([], { style: "print", subject: "tram" });
+    const turned = { near: 0, whole: 0 };
+    let met = 0;
+    for (let t = 0.1; t < 70; t += 0.4) {
+      const f = frameAt(p, t, { bars: true })!;
+      if (!f.subject || !f.fill || f.copies > 1) continue;
+      const by = Math.abs(f.subject.camera.yaw - own.camera.yaw);
+      const kind = f.fill[0] > 1 ? "near" : "whole";
+      turned[kind] = Math.max(turned[kind], by);
+      if (kind === "near") met++;
+      // (from the side it is one flat colour with a few lines in it)
+      if (kind === "near") expect(Math.abs(f.subject.camera.yaw), String(t)).toBeGreaterThan(18);
+    }
+    expect(met).toBeGreaterThan(5);
+    expect(turned.near).toBeLessThanOrEqual(13);
+    expect(turned.whole).toBeGreaterThan(13);
+    expect(turned.whole).toBeLessThanOrEqual(32);
   });
 });

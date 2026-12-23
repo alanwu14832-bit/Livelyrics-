@@ -348,8 +348,9 @@ export class OfflineStage {
       color: (hex) => this.color(hex),
       lineIndex: words?.line ?? null,
       title: words?.title ?? false,
-      // (the export runs on the song's own grid throughout, as a stage that plays the track does)
-      gridBeat: beatAt(this.project.analysis, t)?.index ?? null,
+      // (the export runs on the song's clock throughout, as a stage that plays the track does; a still stands for its section)
+      songAt: t,
+      still: this.whole,
     });
     // 音樂祭看板: the song's character, alone on the wall or on a board of its own
     if (draw?.poster) draw.poster.glyphImage = this.type.glyphImage(this.project, draw.poster.glyph);
