@@ -8,13 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/projects/[id]/poster/route";
 import { POST as PROCESS } from "@/app/api/projects/[id]/process/route";
 import { PATCH } from "@/app/api/projects/[id]/route";
+import { stampOf, thumbCandidates } from "@/components/home/thumb-backfill";
 import { planHash } from "@/lib/plan-hash";
 import { INK_SET_IDS } from "@/lib/poster/inks";
 import type { Poster } from "@/lib/poster/spec";
 import { activePoster } from "@/lib/poster/view";
 import { normalizeSceneProgram } from "@/lib/stage/program/model";
 import { composeSculptureProgram } from "@/lib/stage/sculpture/compose";
-import type { DesignPlan, Project, SceneProgram } from "@/lib/types";
+import type { DesignPlan, Project, ProjectSummary, SceneProgram } from "@/lib/types";
 import { reviseForProject, selectForProject, undoForProject } from "./directions";
 import * as designer from "./designer";
 import { offlineDesign } from "./designer/offline";
@@ -22,7 +23,7 @@ import { CINEMA_ONLY } from "./designer/poster-words";
 import { demoInput } from "./designer/testing/fixtures";
 import { fakeTransport, message, text } from "./designer/testing/fake-claude";
 import { runPipeline } from "./pipeline";
-import { createProject, getProject, listRecentLooks, updateProject } from "./storage";
+import { createProject, getProject, listProjects, listRecentLooks, summarize, updateProject } from "./storage";
 import { reviewStamp, runVisualReview, visualReviewStatus } from "./visual-review";
 
 // (real runs with a picture rendered on the CPU after each step)
@@ -119,6 +120,115 @@ describe("POST /api/projects/[id]/poster", () => {
     expect(r.status).toBe(409);
     expect(((await r.json()) as { error: string }).error).toContain("還沒有設計方案");
     expect((await getProject(song.id))!.plan!.poster).toBeUndefined();
+  });
+});
+
+describe("POST /api/projects/[id]/poster { look }: one song of 整批換風格", () => {
+  const STILL = "data:image/jpeg;base64,/9j/4AAQ";
+  const turn = async (id: string, look: string, still?: string) => {
+    const r = await post(id, { look, still });
+    expect(r.status).toBe(200);
+    return (await r.json()) as { summary: ProjectSummary; plan: DesignPlan };
+  };
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+
+  it("gives an old song its first poster and leaves the rest as it was: the design, the date, its place in the library", async () => {
+    const song = await makeSong();
+    await tick();
+    const newer = await makeSong();
+    await tick();
+    const { summary, plan } = await turn(song.id, "poster");
+    const saved = await stored(song.id);
+    expect(plan).toEqual(saved.plan);
+    expect(activePoster(plan)).toBeTruthy();
+    expect({ ...plan, poster: undefined }).toEqual({ ...song.plan, poster: undefined });
+    expect(saved.updatedAt).toBe(song.updatedAt);
+    expect((await listProjects()).map((p) => p.id)).toEqual([newer.id, song.id]);
+    // (the page names a still after the song it was made of: the list and the song itself give the same name)
+    for (const p of [saved, song, await stored(newer.id)]) expect(thumbCandidates([{ ...summarize(p), thumb: undefined }], new Set())).toEqual([stampOf(p)]);
+    // the card gets what the library says, with a picture in the poster's inks
+    expect(summary).toEqual((await listProjects())[1]);
+    expect(summary.look).toMatchObject({ poster: plan.poster!.style, inks: plan.poster!.inks });
+    expect(saved.thumb).toMatchObject({ kind: "frame", plan: planHash(saved.plan), url: summary.thumb });
+  });
+
+  it("brings a stored poster back, every pick of it; 電影感 takes it off the wall and keeps it", async () => {
+    const song = await makeSong({ ...bare, poster: { ...worn, on: false } });
+    expect((await turn(song.id, "poster")).plan.poster).toEqual(worn);
+    const back = await turn(song.id, "cinema");
+    expect(back.plan).toEqual({ ...bare, poster: { ...worn, on: false } });
+    expect(back.summary.look?.poster).toBeUndefined();
+    expect((await turn(song.id, "poster")).plan.poster).toEqual(worn);
+    expect((await stored(song.id)).updatedAt).toBe(song.updatedAt);
+  });
+
+  it("the card's own still comes back with the look; without one the server draws a rough frame", async () => {
+    const song = await makeSong({ ...bare, poster: worn });
+    const { summary, plan } = await turn(song.id, "cinema", STILL);
+    expect(summary.thumb).toBe(STILL);
+    expect((await stored(song.id)).thumb).toEqual({ url: STILL, plan: planHash(plan) });
+    expect((await turn(song.id, "poster")).summary.thumb).toMatch(/^data:image\/png/);
+  });
+
+  it("a song that has the look already is left alone, its picture too", async () => {
+    const song = await updateProject((await makeSong({ ...bare, poster: worn })).id, (p) => {
+      p.thumb = { url: STILL, plan: planHash(p.plan) };
+    });
+    const file = path.join(root, "projects", song.id, "project.json");
+    const before = await fs.stat(file);
+    await tick();
+    const { summary } = await turn(song.id, "poster", "data:image/jpeg;base64,AAAA");
+    expect(summary.thumb).toBe(STILL);
+    expect((await fs.stat(file)).mtimeMs).toBe(before.mtimeMs);
+    const old = await makeSong();
+    expect((await turn(old.id, "cinema")).plan).toEqual(bare);
+  });
+
+  it("the same words nine times over: no song gets the style or the inks of the ones beside it", async () => {
+    for (let i = 0; i < 9; i++) {
+      await makeSong();
+      await tick();
+    }
+    const songs = await listProjects();
+    for (const p of songs) await turn(p.id, "poster");
+    const looks = (await listProjects()).map((p) => p.look!);
+    expect((await listProjects()).map((p) => p.id)).toEqual(songs.map((p) => p.id));
+    for (const key of ["poster", "inks"] as const) {
+      const worn = looks.map((l) => l[key]!);
+      expect(worn.every(Boolean)).toBe(true);
+      worn.forEach((x, i) => expect(x, `${key} ${worn.join(" ")}`).not.toBe(worn[i + 1]));
+      expect(new Set(worn).size, worn.join(" ")).toBeGreaterThanOrEqual(5);
+    }
+  });
+
+  it("is a pick by hand: no paid look at the picture starts on its own afterwards", async () => {
+    const song = await claudeDesigns((await makeSong({ ...bare, poster: worn })).id, { ...bare, poster: worn });
+    expect(auto(song)).toBe(true);
+    await turn(song.id, "cinema");
+    expect(auto(await stored(song.id))).toBe(false);
+    await turn(song.id, "poster");
+    expect(auto(await stored(song.id))).toBe(false);
+  });
+
+  it("answers in Chinese when it cannot: a bad body, no song, no design, a run in progress", async () => {
+    const song = await makeSong();
+    const bad = [{ look: "film" }, { look: null }, { look: "poster", salt: 1 }, { look: "cinema", still: "data:image/png;base64,AAAA" }, { look: "cinema", still: `data:image/jpeg;base64,${"A".repeat(48_000)}` }, { look: "cinema", still: 7 }];
+    for (const body of bad) expect((await post(song.id, body)).status, JSON.stringify(body).slice(0, 80)).toBe(400);
+    expect((await post(song.id, { look: "cinema", still: `data:image/jpeg;base64,${"A".repeat(60_000)}` })).status).toBe(413);
+    expect((await post("p-does-not-exist", { look: "poster" })).status).toBe(404);
+    const refused = async (id: string) => {
+      const r = await post(id, { look: "poster" });
+      return `${r.status} ${((await r.json()) as { error: string }).error}`;
+    };
+    expect(await refused((await makeSong(null)).id)).toMatch(/^409 這首歌還沒有設計方案/);
+    const said: string[] = [];
+    vi.spyOn(designer, "designSong").mockImplementation(async () => {
+      said.push(await refused(song.id));
+      return bare;
+    });
+    await runPipeline(song.id, { steps: ["design"] }).run.finished;
+    expect(said).toEqual(["409 這首歌正在處理中，完成後再換畫面風格。"]);
+    expect((await stored(song.id)).plan!.poster).toBeUndefined();
   });
 });
 
@@ -485,6 +595,17 @@ describe("PATCH { thumb }", () => {
     await new Promise((r) => setTimeout(r, 5));
     const worked = await (await patchSong(old.id, { thumb: { url, plan: planHash(old.plan) }, output: { titleCard: true } })).json();
     expect(Date.parse(worked.updatedAt)).toBeGreaterThan(Date.parse(old.updatedAt));
+  });
+
+  it("of another design, or of the look the song wore a moment ago, does not take the place of the one it has", async () => {
+    const song = await makeSong({ ...bare, poster: worn });
+    const poster = planHash(song.plan);
+    const url = "data:image/jpeg;base64,/9j/4AAQ";
+    // the still of the poster was on its way when 復原 brought 電影感 back, with its own
+    const back = (await (await post(song.id, { look: "cinema", still: url })).json()) as { plan: DesignPlan };
+    const late = await projectOf(await patchSong(song.id, { thumb: { url: "data:image/jpeg;base64,AAAA", plan: poster } }));
+    expect(late.thumb).toEqual({ url, plan: planHash(back.plan) });
+    expect((await stored(song.id)).thumb).toEqual(late.thumb);
   });
 });
 

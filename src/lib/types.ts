@@ -728,7 +728,10 @@ export interface ProjectSummary {
   look?: RecentLook;
 }
 
-/** Round 18: a plan's look — program form and texture, type voice, font pair (cjk+latin), palette hue family. */
+/**
+ * Round 18: a plan's look — program form and texture, type voice, font pair (cjk+latin), palette hue family —
+ * and (round 43) the 音樂祭看板 on its wall. Without `poster` the wall shows the design itself (電影感).
+ */
 export interface RecentLook {
   form?: string;
   texture?: string;
@@ -737,6 +740,10 @@ export interface RecentLook {
   palette?: string;
   /** the built-in scene of the last chorus */
   climax?: string;
+  /** the poster's style, its ink set, and the library model printed on it */
+  poster?: string;
+  inks?: string;
+  printed?: string;
 }
 
 // ---------------------------------------------------------------------------

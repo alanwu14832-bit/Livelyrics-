@@ -3,12 +3,13 @@
 // 作品庫 (m7): a designed song without a saved key still (Project.thumb: songs designed before the
 // design overview saved one, or never opened there) gets one rendered here, quietly, after the page
 // settled — newest first, one at a time (the key still shares the style frames' WebGL queue), a few
-// per visit. The renderer is loaded on demand so the home page stays light; the card shows the drawn
-// palette artwork, or the server's quick frame, until the still is ready.
+// per visit, but every song whose look 整批換風格 just changed (round 44). The renderer is loaded on demand so
+// the home page stays light; the card shows the drawn palette artwork, or the server's quick frame, until
+// the still is ready.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api-client";
-import type { ProjectSummary } from "@/lib/types";
+import type { Project, ProjectSummary } from "@/lib/types";
 
 /** at most this many stills per page visit */
 export const BACKFILL_MAX = 8;
@@ -17,8 +18,17 @@ const START_DELAY_MS = 1200;
 /** No picture, or only the server's quick frame of a new plan: a small PNG without the words (a still is a JPEG). */
 const rough = (thumb: string | undefined): boolean => !thumb || thumb.startsWith("data:image/png");
 
-/** A song as the list has it: once somebody works on it, the still that was made here is another design's. */
-const stamp = (p: Pick<ProjectSummary, "id" | "updatedAt">): string => `${p.id}@${p.updatedAt}`;
+/**
+ * A song as the list has it: once somebody works on it, or its wall goes over to the other look (which leaves
+ * its date alone), the still that was made here is another picture's.
+ */
+const stamp = ({ id, updatedAt, look }: Pick<ProjectSummary, "id" | "updatedAt" | "look">): string => `${id}@${updatedAt}@${look?.poster ? `${look.poster}/${look.inks}` : "cinema"}`;
+
+/** The stamp the list gives a song that stands as `project` does. */
+export function stampOf({ id, updatedAt, plan }: Pick<Project, "id" | "updatedAt" | "plan">): string {
+  const poster = plan?.poster?.on ? plan.poster : null;
+  return stamp({ id, updatedAt, look: poster ? { poster: poster.style, inks: poster.inks } : undefined });
+}
 
 /** A song as its card shows it: with the still that was made on this page, where the stored picture is a rough one. */
 export function withStill(p: ProjectSummary, made: Readonly<Record<string, string>>): ProjectSummary {
@@ -26,50 +36,76 @@ export function withStill(p: ProjectSummary, made: Readonly<Record<string, strin
   return still ? { ...p, thumb: still } : p;
 }
 
-/** The cards that need a still, by `stamp`: designed, settled, no real one yet (newest first). */
-export function thumbCandidates(projects: readonly ProjectSummary[], done: ReadonlySet<string>, max = BACKFILL_MAX): string[] {
+/** The cards that need a still, by `stamp`: designed, settled, no real one yet (newest first); `max` of them, and all of `changed`. */
+export function thumbCandidates(projects: readonly ProjectSummary[], done: ReadonlySet<string>, changed: ReadonlySet<string> = new Set(), max = BACKFILL_MAX): string[] {
+  let room = max;
   return projects
     .filter((p) => p.hasPlan && rough(p.thumb) && p.status === "ready" && !done.has(stamp(p)))
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-    .slice(0, max)
+    .filter((p) => changed.has(p.id) || room-- > 0)
     .map(stamp);
 }
 
 /** tried this session (rendered, or failed: not retried until the next visit) */
 const tried = new Set<string>();
+const NONE: ReadonlySet<string> = new Set();
 
-/** React: the stills rendered on this page (data URLs), for `withStill`. */
-export function useThumbBackfill(projects: readonly ProjectSummary[] | null): Record<string, string> {
+/**
+ * React: the stills rendered on this page (data URLs), for `withStill`. The list may change while they are being
+ * made (整批換風格 changes one song after the other): the loop that is going takes the new one up.
+ */
+export function useThumbBackfill(projects: readonly ProjectSummary[] | null, changed: ReadonlySet<string> = NONE, max = BACKFILL_MAX): Record<string, string> {
   const [made, setMade] = useState<Record<string, string>>({});
-  // (of the list as it was loaded: were it asked again after every still, the next song would be dropped half-way)
-  const wanted = useMemo(() => (projects ? thumbCandidates(projects, tried).join(",") : ""), [projects]);
+  /** the list as it is by now: the stills to make, and every song as it stands */
+  const list = useRef<{ wanted: string[]; songs: ReadonlySet<string> }>({ wanted: [], songs: NONE });
+  const work = useRef<{ stopped: boolean } | null>(null);
+
   useEffect(() => {
-    if (!wanted) return;
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
+    list.current = { wanted: thumbCandidates(projects ?? [], tried, changed, max), songs: new Set(projects?.map(stamp)) };
+    if (!list.current.wanted.length || work.current) return;
+    const me = { stopped: false };
+    work.current = me;
+    const rest = () => {
+      if (work.current === me) work.current = null;
+    };
+    const next = () => (me.stopped || document.visibilityState !== "visible" ? undefined : list.current.wanted.find((song) => !tried.has(song)));
+    const make = async () => {
+      await new Promise((r) => window.setTimeout(r, START_DELAY_MS));
       const { keyStill, saveThumb } = await import("@/components/process/key-still");
-      for (const song of wanted.split(",")) {
-        if (cancelled || document.visibilityState !== "visible") return;
-        if (tried.has(song)) continue;
-        tried.add(song);
+      for (let song = next(); song; song = next()) {
+        const it = song;
+        // the page was left, or the song wears another look by now: this picture can wait
+        const waits = () => me.stopped || !list.current.songs.has(it);
+        tried.add(it);
         try {
-          const project = await api.getProject(song.slice(0, song.indexOf("@")));
+          const project = await api.getProject(it.slice(0, it.indexOf("@")));
+          // (it changed a moment ago, here or in another window: the list will say how it stands now)
+          if (stampOf(project) !== it) throw new Error("這首歌剛剛改過");
           if (!project.plan) continue;
-          const still = await keyStill(project, () => !cancelled);
+          const still = await keyStill(project, () => !waits());
           if (still.program.state === "failed") continue;
           const url = await saveThumb(project, still);
-          if (url && !cancelled) setMade((m) => ({ ...m, [song]: url }));
+          if (url && !me.stopped) setMade((m) => ({ ...m, [it]: url }));
         } catch (err) {
-          // left the page before this one's turn came: the next visit makes it
-          if (cancelled) tried.delete(song);
+          if (waits()) tried.delete(it);
           else console.info("[Livelyrics] 作品庫縮圖沒有產生：", err);
         }
       }
-    }, START_DELAY_MS);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
+      rest();
     };
-  }, [wanted]);
+    void make().catch((err: unknown) => {
+      rest();
+      console.info("[Livelyrics] 作品庫縮圖沒有產生：", err);
+    });
+  }, [projects, changed, max]);
+
+  // the page is left
+  useEffect(
+    () => () => {
+      if (work.current) work.current.stopped = true;
+      work.current = null;
+    },
+    [],
+  );
   return made;
 }

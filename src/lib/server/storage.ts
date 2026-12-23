@@ -284,7 +284,8 @@ function fromDoc(doc: StoredDoc): Project {
 // summaries
 // ---------------------------------------------------------------------------
 
-function summarize(project: Project): ProjectSummary {
+/** What the library says about a project (its card, and what the next designs must not repeat). */
+export function summarize(project: Project): ProjectSummary {
   const palette = songColors(project.plan);
   const accent = [palette[1], palette[0]].find((c) => HEX_COLOR_RE.test(c ?? ""));
   const summary: ProjectSummary = {

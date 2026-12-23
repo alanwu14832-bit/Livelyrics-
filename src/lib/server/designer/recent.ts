@@ -4,15 +4,10 @@
 // designer weighs each choice down by how often the last songs used it (a nudge for one use, nearly
 // a ban for two), never below what the song itself calls for when nothing else fits.
 
-import type { DesignPlan, RecentLook as DesignLook } from "@/lib/types";
+import type { DesignPlan, RecentLook } from "@/lib/types";
 import { hexToHsl } from "./color";
 
-/** A design's look, and (round 43) the 音樂祭看板 it shows: style, ink set, and the library model printed on it. */
-export interface RecentLook extends DesignLook {
-  poster?: string;
-  inks?: string;
-  printed?: string;
-}
+export type { RecentLook };
 
 /** How many of the library's most recent other songs count. */
 export const RECENT_WINDOW = 7;
@@ -77,4 +72,17 @@ export function recentUses(looks: readonly RecentLook[] | undefined, key: keyof 
 /** The recency weight of a choice (1 when unused). */
 export function recentFactor(looks: readonly RecentLook[] | undefined, key: keyof RecentLook, value: string): number {
   return RECENT_USE_FACTORS[Math.min(2, recentUses(looks, key, value))];
+}
+
+/**
+ * What the songs beside one in the library wear, the nearest first (round 44): when a whole library goes over
+ * to 音樂祭看板 one song after the other, no card should repeat the ones around it. A song without a poster on
+ * its wall says nothing.
+ */
+export function looksBeside(library: readonly { id: string; look?: RecentLook }[], id: string): RecentLook[] {
+  const at = library.findIndex((s) => s.id === id);
+  return library
+    .flatMap((s, i) => (i !== at && s.look?.poster ? [{ look: s.look, far: Math.abs(i - at) }] : []))
+    .sort((a, b) => a.far - b.far)
+    .map((s) => s.look);
 }

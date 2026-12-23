@@ -3064,6 +3064,20 @@ a photograph or a thing printed in two inks with coarse dots, torn paper and sti
 - **Not done.** No hand-drawn illustration and no live camera on the wall (many festival screens are mostly IMAG); the styles are nine recipes, not a designer's own artwork. The frame rate on a real GPU, a real LED wall or projector and
   what real Claude answers have not been seen.
 
+### Round 44: 整批換風格 (a whole library goes over to 音樂祭看板, and back)
+
+Round 43 left every existing song as it was: a poster went up one design overview at a time. The library and a band's page now have one button for all of their songs.
+
+- **One song a request.** `POST /api/projects/[id]/poster { look, still? }` (`switchLook` in `server/poster.ts`) changes one song and answers `{ summary, plan }`; the browser goes through the list. No request gets near a function's time limit, the operator sees each card change, can stop, and a refused song does not hold up the others.
+  看板 brings back the poster the song had, every pick of it, or chooses its first one (`withPoster`, no Claude); 電影感 only switches it off. The design underneath is not touched. A song that has the look already is not written.
+- **Neighbours.** The first poster is weighed against the looks of the songs *beside* the song in the library (`looksBeside`: the nearest first, only those with a poster), not against the most recently updated ones as a new design is. The songs before it in the run have theirs by then, so the run is one at a time, in the library's order.
+- **Nothing moves.** The change keeps the song's date (`keepDate`, as a saved thumbnail does), so the library keeps its order. It counts as a pick by hand (`settleHandPick`): no paid 看成品 starts afterwards. A song in the middle of a run answers 409 and is listed with that reason.
+- **The page** (`home/LookSwitch.tsx`; the pure part is `home/look-switch.ts`). The sheet says how many songs wear what, names what will change, then shows the progress, 停止, the songs that were refused, 繼續 for the rest, and 復原, which takes back exactly the songs that changed (over several goes). Three refusals in a row end a run. While one goes on the page does not
+  read its list again (`useLookRuns`: an answer that was asked for before or during a run is dropped) and makes no stills. Every change is told to the windows that have the song open (`announcePlan` in `console/link.ts`, the message of a pick on the overview), so an open console and its projection follow at once; the sheet says so.
+- **Pictures.** The server's rough frame stands in until the page has made the real still; the songs that changed do not count toward the eight stills a visit makes. A still belongs to a look now (`thumb-backfill.ts`: the stamp names it, since the date does not change). On the way back the page sends the still the card had in that look (`StillMemory`, `still`), so 復原 shows
+  the former pictures at once.
+- **Checks.** `look-switch.test.ts`, `thumb-backfill.test.ts`, `server/poster.test.ts`, `scripts/e2e-look-switch.cjs`.
+
 ## Modules
 
 ### SERVER — `src/lib/server/**` (except `designer/`), `src/lib/lyrics/**`, `src/app/api/**`

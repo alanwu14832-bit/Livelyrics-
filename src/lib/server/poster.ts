@@ -1,26 +1,57 @@
 // 「換成音樂祭看板」 (round 43), the server side of POST /api/projects/[id]/poster: the site's own choice for
 // an existing song (no Claude, free). It is laid over the design; the design itself is not changed, so
-// 電影感 brings the first look back.
+// 電影感 brings the first look back. 「全部換成看板」 (round 44) is the same for a whole library, a song a
+// request: the browser goes through them, shows how far it is, and can stop or take everything back.
 
+import { normalizePoster, type Look } from "@/lib/poster/spec";
+import { activePoster } from "@/lib/poster/view";
 import { withPoster } from "@/lib/server/designer/poster-choice";
-import type { Project } from "@/lib/types";
+import { looksBeside } from "@/lib/server/designer/recent";
+import type { DesignPlan, Project } from "@/lib/types";
 import { planHash } from "@/lib/plan-hash";
 import { designRequestFor } from "./directions";
 import { HttpError } from "./http";
 import { withLiveStatus } from "./pipeline";
-import { getProject, updateProject } from "./storage";
+import { getProject, listProjects, updateProject } from "./storage";
 import { frameThumb } from "./thumb";
+import { parseStill } from "./validate";
 import { settleHandPick } from "./visual-review-state";
 
 const MAX_SALT = 9999;
 
-/** The body's `salt` (another suggestion), 0 without one. */
-export function parsePosterRequest(raw: unknown): { salt: number } {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HttpError(400, "請求內容必須是物件 { salt? }");
-  const { salt } = raw as { salt?: unknown };
+export type PosterRequest =
+  /** choose a poster for this song and show it; `salt`: another one */
+  | { salt: number }
+  /** one song of a library that changes its look as a whole; `still`: the card's picture from when it last had that look */
+  | { look: Look; still?: string };
+
+export function parsePosterRequest(raw: unknown): PosterRequest {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HttpError(400, "請求內容必須是物件 { salt? } 或 { look, still? }");
+  const { salt, look, still } = raw as { salt?: unknown; look?: unknown; still?: unknown };
+  if (look !== undefined) {
+    if (look !== "poster" && look !== "cinema") throw new HttpError(400, "look 必須是 poster 或 cinema");
+    if (salt !== undefined) throw new HttpError(400, "look 和 salt 不能一起用");
+    return { look, ...(still === undefined ? {} : { still: parseStill(still, "still") }) };
+  }
   if (salt === undefined) return { salt: 0 };
   if (typeof salt !== "number" || !Number.isInteger(salt) || salt < 0 || salt > MAX_SALT) throw new HttpError(400, `salt 必須是 0 到 ${MAX_SALT} 的整數`);
   return { salt };
+}
+
+/** The song's design, when its look may be changed now. */
+function settledPlan(p: Project): DesignPlan {
+  if (withLiveStatus(p).status === "processing") throw new HttpError(409, "這首歌正在處理中，完成後再換畫面風格。");
+  if (!p.plan) throw new HttpError(409, "這首歌還沒有設計方案，先完成設計再換成看板。");
+  return p.plan;
+}
+
+/** Put another look on the song's wall: a pick by hand, and its card's picture follows. */
+function wear(p: Project, plan: DesignPlan, still?: string): void {
+  const before = p.plan;
+  p.plan = plan;
+  settleHandPick(p, before);
+  if (still) p.thumb = { url: still, plan: planHash(plan) };
+  else if (p.thumb?.plan !== planHash(plan)) p.thumb = frameThumb(p) ?? p.thumb;
 }
 
 export async function choosePosterForProject(id: string, opts: { salt: number }): Promise<Project> {
@@ -28,14 +59,33 @@ export async function choosePosterForProject(id: string, opts: { salt: number })
   if (!project) throw new HttpError(404, "找不到專案");
   const req = await designRequestFor(project, { vision: false });
   return updateProject(id, (p) => {
-    if (withLiveStatus(p).status === "processing") throw new HttpError(409, "這首歌正在處理中，完成後再換成看板。");
-    if (!p.plan) throw new HttpError(409, "這首歌還沒有設計方案，先完成設計再換成看板。");
-    const before = p.plan;
-    const plan = withPoster({ ...req, lyrics: p.lyrics, meta: p.meta }, p.plan, { salt: opts.salt });
+    const plan = withPoster({ ...req, lyrics: p.lyrics, meta: p.meta }, settledPlan(p), { salt: opts.salt });
     // asked for by hand: shown whatever the song's or the server's default is
-    p.plan = { ...plan, poster: { ...plan.poster!, on: true } };
-    settleHandPick(p, before);
-    const thumb = p.thumb?.plan === planHash(p.plan) ? null : frameThumb(p);
-    if (thumb) p.thumb = thumb;
+    wear(p, { ...plan, poster: { ...plan.poster!, on: true } });
   });
+}
+
+/**
+ * One song of 「全部換成看板」, or of the way back. 看板 brings back the poster the song had, every pick of it; its
+ * first one is chosen away from what the songs beside it in the library wear by then. 電影感 takes it off the
+ * wall, it stays stored. Nobody worked on the song: it keeps its date, and so its place in the library.
+ */
+export async function switchLook(id: string, look: Look, opts: { still?: string } = {}): Promise<Project> {
+  const project = await getProject(id);
+  if (!project) throw new HttpError(404, "找不到專案");
+  const shows = (plan: DesignPlan): Look => (activePoster(plan) ? "poster" : "cinema");
+  if (shows(settledPlan(project)) === look) return project;
+  const first = look === "poster" && !normalizePoster(project.plan?.poster);
+  const req = first ? await designRequestFor(project, { vision: false, looks: looksBeside(await listProjects(), id) }) : null;
+  return updateProject(
+    id,
+    (p) => {
+      const plan = settledPlan(p);
+      if (shows(plan) === look) return;
+      const poster = normalizePoster(plan.poster) ?? (req && withPoster({ ...req, lyrics: p.lyrics, meta: p.meta }, plan).poster);
+      if (!poster) throw new HttpError(409, "這首歌的設計剛剛在別的視窗改過，請再換一次。");
+      wear(p, { ...plan, poster: { ...poster, on: look === "poster" } }, opts.still);
+    },
+    { keepDate: true },
+  );
 }

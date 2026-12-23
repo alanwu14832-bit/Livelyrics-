@@ -4,7 +4,7 @@
 
 import { errorText } from "@/lib/console/ai-backgrounds";
 import { INK_SETS, INK_STATES, inksFor, swatch, type InkSet, type InkState } from "@/lib/poster/inks";
-import { normalizePoster, POSTER_STYLE_INFO, type Poster, type PosterStyle } from "@/lib/poster/spec";
+import { normalizePoster, POSTER_STYLE_INFO, type Look, type Poster, type PosterStyle } from "@/lib/poster/spec";
 import { activePoster } from "@/lib/poster/view";
 import { backgroundsCanShow, stageBackgrounds } from "@/lib/stage/media/background";
 import { projectSafety } from "@/lib/stage/safety";
@@ -14,7 +14,7 @@ import { posterFaces } from "@/lib/type/poster";
 import { titleCardNote } from "@/lib/type/title-card";
 import type { DesignPlan, FontId, Project, SceneProgram } from "@/lib/types";
 
-export type Look = "poster" | "cinema";
+export type { Look };
 
 /** Which look is on the wall; a song from before the posters shows its design (電影感). */
 export const lookOf = (plan: DesignPlan | null | undefined): Look => (activePoster(plan) ? "poster" : "cinema");

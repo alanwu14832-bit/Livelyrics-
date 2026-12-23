@@ -328,15 +328,20 @@ export function parseTimecodePatch(raw: unknown): SongTimecode | null {
   return parsed.data ? { start: coerceTcString(parsed.data.start)! } : null;
 }
 
+/** A small picture made in the browser (a key still of the wall) as a data URL. */
+export function parseStill(url: unknown, field: string): string {
+  if (typeof url !== "string" || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(url) || url.length > THUMB_MAX_CHARS) {
+    throw new HttpError(400, `${field} 必須是 JPEG 的 data URL，而且不能太大`);
+  }
+  return url;
+}
+
 /** A PATCH `thumb` value: `{ url: "data:image/jpeg;base64,…", plan }` (the library card's picture), or null to drop it. */
 export function parseThumbPatch(raw: unknown): ProjectThumb | null {
   if (raw === null) return null;
   const t = raw as Record<string, unknown> | undefined;
-  const url = t && typeof t === "object" ? t.url : undefined;
+  const url = parseStill(t && typeof t === "object" ? t.url : undefined, "thumb.url");
   const plan = t && typeof t === "object" ? t.plan : undefined;
-  if (typeof url !== "string" || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(url) || url.length > THUMB_MAX_CHARS) {
-    throw new HttpError(400, "thumb.url 必須是 JPEG 的 data URL，而且不能太大");
-  }
   if (typeof plan !== "string" || !/^[a-z0-9]{1,16}$/.test(plan)) throw new HttpError(400, "thumb.plan 格式錯誤");
   return { url, plan };
 }

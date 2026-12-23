@@ -10,6 +10,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { AssetLibrary } from "@/components/assets/AssetLibrary";
 import { MoodBoard } from "@/components/moodboard/MoodBoard";
 import { BandArt, bandHref } from "@/components/home/BandShelf";
+import { LookSwitch, useLookRuns } from "@/components/home/LookSwitch";
 import { ProjectArt } from "@/components/home/ProjectArt";
 import { useThumbBackfill, withStill } from "@/components/home/thumb-backfill";
 import { PUSH } from "@/components/home/transitions";
@@ -64,16 +65,20 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
   const [deleting, setDeleting] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const pickerRef = useRef<(() => void) | null>(null);
+  const { running: switching, changed: switched, mayLoad, turn, note } = useLookRuns();
 
   const load = useCallback(async () => {
+    const current = mayLoad();
+    if (!current) return;
     try {
       const [band, projects, shows] = await Promise.all([api.getBand(id), api.listProjects(), api.listShows(id)]);
+      if (!current()) return;
       setState({ kind: "ok", band, songs: projects.filter((p) => p.bandId === id), others: projects.filter((p) => !p.bandId), shows });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setState(/找不到/.test(message) ? { kind: "missing" } : { kind: "error", message });
     }
-  }, [id]);
+  }, [id, mayLoad]);
 
   useEffect(() => {
     // the first load runs after mount (no synchronous state update in the effect body)
@@ -88,7 +93,8 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
     };
   }, [load]);
 
-  const stills = useThumbBackfill(state.kind === "ok" ? state.songs : null);
+  const stills = useThumbBackfill(state.kind === "ok" ? state.songs : null, switched, switching ? 0 : undefined);
+  const songs = useMemo(() => (state.kind === "ok" ? state.songs.map((p) => withStill(p, stills)) : []), [state, stills]);
   const band = state.kind === "ok" ? state.band : null;
   const designed = state.kind === "ok" ? state.songs.filter((s) => s.hasPlan).length : 0;
   // cloud mode: a generation recorded on the band keeps running on the server (refresh, other tab)
@@ -249,6 +255,18 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
                 description="這些歌都在樂團的視覺聖經裡設計，也能使用樂團素材。"
                 actions={
                   <>
+                    <LookSwitch
+                      songs={songs}
+                      where="這個樂團"
+                      onSong={(song) => {
+                        note(song.id);
+                        setState((s) => (s.kind === "ok" ? { ...s, songs: s.songs.map((p) => (p.id === song.id ? song : p)) } : s));
+                      }}
+                      onRunning={(on) => {
+                        turn(on);
+                        if (!on) void load();
+                      }}
+                    />
                     {state.others.length > 0 && (
                       <Button variant="plain" icon={PlusIcon} onClick={() => setAdding(true)}>
                         從作品庫加入
@@ -258,8 +276,8 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
                 }
               />
               <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-x-5 gap-y-6">
-                {state.songs.map((p) => (
-                  <SongCard key={p.id} project={withStill(p, stills)} />
+                {songs.map((p) => (
+                  <SongCard key={p.id} project={p} />
                 ))}
                 <li className="min-w-0">
                   <Link
