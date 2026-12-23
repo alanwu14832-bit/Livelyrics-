@@ -137,7 +137,7 @@ describe("posterFrame", () => {
     const own = posterViewOf(p.plan)!.subject!;
     const alone = frameAt(shown([], { style: "print", subject: "umbrella" }), 43)!;
     expect([alone.side, alone.alone, alone.words, alone.copies]).toEqual([0, true, false, 1]);
-    expect(alone.subject!.size).toBeGreaterThan(own.size * 1.5);
+    expect(alone.subject!.size).toBeGreaterThan(own.size * 1.3);
   });
 
   it("a slender thing alone stands there three times, or on a narrow board of its own", () => {

@@ -197,8 +197,9 @@ export function layFill(inp: PosterInput, f: Frame, items: Item[], field: Box): 
     // too few letters even at their widest: the block narrows
     const k = Math.min(1, (room * s) / sum);
     const used = ((sum / s) * k) / room;
-    // (a wave needs a second row to run between)
-    const cost = sp.cost + 1.6 * Math.abs(Math.log(s)) + 2.6 * (1 - k) + (loud ? 2.4 : 0.9) * (1 - used) + (look.style === "wave" && n === 1 ? 1.3 : 0);
+    // what is left of the height counts by how much smaller the letters are for it (one thin row across half a
+    // wall was cheaper than a fair break); a wave needs a second row to run between
+    const cost = sp.cost + 1.6 * Math.abs(Math.log(s)) + 2.6 * (1 - k) + (loud ? 1.7 : 0.8) * Math.log(1 / used) + (look.style === "wave" && n === 1 ? 1.3 : 0);
     if (!best || cost < best.cost) best = { rows, s, k, cost };
   }
   if (!best) return NOTHING;

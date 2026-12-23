@@ -91,6 +91,8 @@ interface Line {
   n: number;
   /** the side the words are on now */
   lean: -1 | 1;
+  /** the side they begin the section on */
+  home: -1 | 1;
   /** in the song's last chorus */
   last: boolean;
   /** something can be printed beside the words */
@@ -113,9 +115,12 @@ function place(style: PosterStyle, l: Line): Place {
   // a quiet sheet hangs from the top edge, a flat colour under it
   const quiet = (layout: PosterLayout): Place => ({ layout, side: 0, tall: 0.8, field: true });
   const beside = (layout: PosterLayout, tall = 0.8): Place => ({ layout, side: l.lean, tall });
+  // a chorus of short lines puts the picture on one side of the wall, then on the other: no two sheets in a row are the same
+  const first = (layout: PosterLayout): Place => ({ layout, side: l.home, tall: 0.95 });
+  const again = (layout: PosterLayout): Place => ({ layout, side: few ? (l.home < 0 ? 1 : -1) : l.lean, tall: 0.95 });
   switch (style) {
     case "print":
-      if (chorus) return few && turn !== 1 ? beside("fill", 0.95) : turn === 0 ? loud("fill") : turn === 2 && half ? beside("fill", 0.95) : loud("hero");
+      if (chorus) return turn === 0 ? (few ? first("fill") : loud("fill")) : turn === 2 && half ? again("fill") : loud("hero");
       if (pre) return quiet("fill");
       return half ? beside(l.n <= 9 ? "fill" : "ragged") : quiet(turn === 2 ? "hero" : "ragged");
     case "billboard":
@@ -123,10 +128,10 @@ function place(style: PosterStyle, l: Line): Place {
       if (pre) return quiet("fill");
       return quiet(turn === 2 ? "hero" : "ragged");
     case "labels":
-      if (chorus) return (turn === 2 && half) || (few && turn === 0) ? beside("labels", 0.95) : loud("labels");
+      if (chorus) return turn === 0 && few ? first("labels") : turn === 2 && half ? again("labels") : loud("labels");
       return half ? beside("labels") : quiet("labels");
     case "collage":
-      if (chorus) return (turn === 1 && half) || (few && turn === 0) ? beside("fill", 0.95) : turn === 0 ? loud("fill") : loud("hero");
+      if (chorus) return turn === 0 ? (few ? first("fill") : loud("fill")) : turn === 1 && half ? again("fill") : loud("hero");
       return half ? beside("fill") : quiet(pre ? "fill" : "ragged");
     case "matrix":
       return chorus ? loud("lamps", { block: l.ordinal % 2 === 1 }) : { layout: "lamps", side: 0, tall: 0.8 };
@@ -229,9 +234,10 @@ export function posterTable(plan: Pick<DesignPlan, "sections">, lines: readonly 
     const heat = inks.heat;
     const hold = heat > 0.65 ? 2 : 4;
     const lean: -1 | 1 = ((si ?? 0) + Math.floor(ordinal / hold) + own) % 2 === 0 ? -1 : 1;
+    const home: -1 | 1 = ((si ?? 0) + own) % 2 === 0 ? -1 : 1;
     const photo = !!s?.media?.assetId;
     const n = roughEms(text);
-    let p = place(poster.style, { kind, ordinal, n, lean, last, pictured: pictured || photo, han: CJK.test(text) });
+    let p = place(poster.style, { kind, ordinal, n, lean, home, last, pictured: pictured || photo, han: CJK.test(text) });
     // a photograph the operator gave this section stands beside its words in every style (but on every third sheet of a chorus)
     if (photo && n <= 15 && p.side === 0 && !(kind === "chorus" && ordinal % 3 === 0)) p = { layout: p.layout === "lamps" || p.layout === "labels" || p.layout === "columns" ? p.layout : "fill", side: lean, tall: kind === "chorus" ? 0.95 : 0.8 };
     const energy = Math.min(1, Math.max(0, s?.energy ?? 0.5));
