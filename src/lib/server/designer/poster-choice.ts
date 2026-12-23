@@ -3,6 +3,7 @@
 // as the wall. The library's last songs are weighed down, so a set does not come out as one poster printed
 // ten times. Deterministic; the designers (offline and Claude's fallback) and 「換成音樂祭看板」 share it.
 
+import { colourNote } from "@/lib/moodboard";
 import { INK_SET_IDS, INK_SETS, type InkSetId } from "@/lib/poster/inks";
 import { mayTower } from "@/lib/poster/glyph";
 import { isPosterStyle, normalizePoster, POSTER_STYLES, type Poster, type PosterStyle } from "@/lib/poster/spec";
@@ -38,6 +39,8 @@ export interface PosterInput {
   taken?: { styles: readonly PosterStyle[]; inks: readonly InkSetId[] };
   /** colours the band itself gave (its visual bible, its mood board): the inks stay in them. [] = black, white and greys */
   given?: readonly string[];
+  /** …and the ones a note on the mood board likes best (「喜歡這個顏色」): one of a song's directions wears them, the first choice does */
+  favourite?: readonly string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -234,14 +237,16 @@ const nearHue = (hues: readonly number[], h: number) => Math.max(...hues.map((ow
 
 /**
  * What the band itself gave: its visual bible's colours, else its mood board's (a colour that fills a tenth of a
- * picture). Not the design's palette, which adds highlights of its own to them. Undefined = nothing was given.
+ * picture, unless a note turns it down). Not the design's palette, which adds highlights of its own to them. Nothing =
+ * nothing was given.
  */
-function bandColours(req: Pick<DesignerInput, "bible" | "moodboard">): string[] | undefined {
+function bandColours(req: Pick<DesignerInput, "bible" | "moodboard">): Pick<PosterInput, "given" | "favourite"> {
   const valid = (list: readonly unknown[]) => list.filter((hex): hex is string => typeof hex === "string" && /^#[0-9a-f]{6}$/i.test(hex));
+  const board = (liked: 0 | 1) => valid((req.moodboard ?? []).filter((m) => colourNote(m.note) >= liked).flatMap((m) => (m.stats?.palette ?? []).filter((_, i) => (m.stats?.weights?.[i] ?? 1) >= 0.1)));
   const bible = valid((req.bible?.palette ?? []).map((c) => c?.hex));
-  const board = valid((req.moodboard ?? []).flatMap((m) => (m.stats?.palette ?? []).filter((_, i) => (m.stats?.weights?.[i] ?? 1) >= 0.1)));
-  const own = bible.length ? bible : board;
-  return own.length ? own.filter(coloured) : undefined;
+  const own = bible.length ? bible : board(0);
+  const favourite = board(1).filter(coloured);
+  return { ...(own.length ? { given: own.filter(coloured) } : {}), ...(favourite.length ? { favourite } : {}) };
 }
 
 /** How close the band's colours are kept (degrees): red-orange may be an orange wall, not a pink one. */
@@ -251,16 +256,24 @@ const COLOURLESS: ReadonlySet<InkSetId> = new Set<InkSetId>(["mono", "night"]);
 
 /**
  * The sets that stand in the colours the band gave: their chorus does (黑白珊瑚 goes by its accent), or all their other
- * walls are that very colour (紫與檸檬 for a purple band, not for a blue one). At least the two nearest, so that a leaf
- * green or a violet red, which no set is, has some too and two songs of a band need not look the same. Null = nothing
- * was given.
+ * walls are that very colour (紫與檸檬 for a purple band, not for a blue one). Each colour has a set, the nearest where
+ * none is that colour (a leaf green, a violet red), and the band two at least: its songs need not look the same.
+ * Null = nothing was given.
  */
 export function givenInks(input: Pick<PosterInput, "given">): ReadonlySet<InkSetId> | null {
   if (!input.given) return null;
-  const hues = input.given.map((hex) => hexToHsl(hex).h);
-  if (!hues.length) return COLOURLESS;
-  const off = (hex: string) => Math.min(...hues.map((h) => hueDistance(h, hexToHsl(hex).h)));
-  const far = INK_SET_IDS.map((id) => {
+  if (!input.given.length) return COLOURLESS;
+  const far = input.given.map((hex) => fromHue(hexToHsl(hex).h));
+  const own = new Set(far.flatMap((list) => list.filter((f) => f.by <= Math.max(IN_COLOUR, list[0].by)).map((f) => f.id)));
+  // (as good as the second is good enough)
+  if (own.size < 2) for (const f of far[0]) if (f.by <= far[0][1].by + 5) own.add(f.id);
+  return own;
+}
+
+/** How far each ink set stands from a hue (degrees), the nearest first. */
+function fromHue(hue: number): Array<{ id: InkSetId; by: number }> {
+  const off = (hex: string) => hueDistance(hue, hexToHsl(hex).h);
+  return INK_SET_IDS.map((id) => {
     const { calm, rise, loud, flip } = INK_SETS[id];
     const others = [calm.ground, rise.ground, flip.ground].filter(coloured).map(off);
     const chorus = off(coloured(loud.ground) ? loud.ground : loud.accent);
@@ -270,9 +283,6 @@ export function givenInks(input: Pick<PosterInput, "given">): ReadonlySet<InkSet
     const next = Math.min(...others);
     return { id, by: Math.min(chorus <= (next > 90 ? 10 : IN_COLOUR) ? chorus : Math.max(chorus, next), Math.max(...others) + 15) };
   }).sort((a, b) => a.by - b.by);
-  // (as good as the second is as good as chosen)
-  const reach = far[1].by <= IN_COLOUR ? IN_COLOUR : far[1].by + 5;
-  return new Set(far.filter((f) => f.by <= reach).map((f) => f.id));
 }
 
 /** The ink sets that fit the song in this style, best first. */
@@ -285,8 +295,11 @@ function inksOf(input: PosterInput, song: Song, style: PosterStyle): InkSetId[] 
   const seed = songSeed(input);
   const taken = new Set(input.taken?.inks ?? []);
   const own = givenInks(input);
-  /** the band's own colours first, other directions' sets last */
-  const rank = (id: InkSetId) => (taken.has(id) ? 3 : !own || own.has(id) ? 0 : own === COLOURLESS && id === "concrete" ? 1 : 2);
+  // (a colour somebody likes leads one direction, not all of them)
+  const liked = input.favourite?.length ? givenInks({ given: input.favourite }) : null;
+  const leads = liked && ![...taken].some((id) => liked.has(id)) ? liked : null;
+  /** the band's own colours first, the liked one before the others; other directions' sets last */
+  const rank = (id: InkSetId) => (taken.has(id) ? 4 : !own || own.has(id) ? (leads?.has(id) ? 0 : 1) : own === COLOURLESS && id === "concrete" ? 2 : 3);
   const pool = INK_SET_IDS.filter((id) => !song.grave || SOBER.includes(id));
   const ranked = pool
     .map((id) => {
@@ -420,7 +433,7 @@ function keptSubject(poster: Poster, previous: DesignPlan | null | undefined, pl
 }
 
 export function posterInput(req: DesignerInput, plan: PosterPlan, over: Partial<Pick<PosterInput, "salt" | "energy" | "taken" | "looks" | "findings">> = {}): PosterInput {
-  return { findings: over.findings ?? analyzeFindings(req), meta: req.meta, lyrics: req.lyrics, songId: req.songId, plan, looks: req.recentLooks, given: bandColours(req), ...over };
+  return { findings: over.findings ?? analyzeFindings(req), meta: req.meta, lyrics: req.lyrics, songId: req.songId, plan, looks: req.recentLooks, ...bandColours(req), ...over };
 }
 
 /** An id as a designer writes one (claude.ai answers have no enforced schema: 「Print」, "library:umbrella"). */

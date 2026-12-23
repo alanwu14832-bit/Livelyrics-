@@ -228,7 +228,8 @@ function imageStats(page, selector) {
       return c.s > 0.2 && c.l > 0.12 && c.l < 0.92 && moodHues.some((h) => hueDist(c.h, h) < 25);
     }));
     check("every direction's palette reflects the mood board", reflects.every(Boolean), dirs.map((d) => d.swatches.join(",")).join(" | "));
-    check("the favourite colour (note 「喜歡這個顏色」) leads a direction", dirs.some((d) => d.swatches.some((h) => hueDist(hsl(h).h, hsl("#e8452c").h) < 12 && hsl(h).s > 0.4)));
+    // (a 音樂祭看板 is printed in the nearest of its ink sets: 橘火's orange is 12.1 degrees from this red)
+    check("the favourite colour (note 「喜歡這個顏色」) leads a direction", dirs.some((d) => d.swatches.some((h) => hueDist(hsl(h).h, hsl("#e8452c").h) < 15 && hsl(h).s > 0.4)), dirs.map((d) => d.swatches.join(",")).join(" | "));
     check("directions are saved on the project", ((await api("GET", `/api/projects/${song.id}`)).directions?.directions ?? []).length === dirs.length);
 
     // style frames
