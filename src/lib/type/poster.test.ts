@@ -1325,7 +1325,7 @@ describe("with the voice: the parts of a sheet come up one after the other", () 
 
   it("holdSheet: whether a sheet's parts come with the voice is settled when it comes up, and a stop holds the frame it was stopped on", () => {
     let h = holdSheet(null, "a", 0, true);
-    expect(h).toEqual({ key: "a", since: 0, voice: true, up: 0 });
+    expect(h).toEqual({ key: "a", since: 0, voice: true, up: 0, ran: 0 });
     // the song runs on: the same sheet, no matter whether the player says it plays
     h = holdSheet(h, "a", 1.2, true);
     h.up = 2;
@@ -1334,13 +1334,31 @@ describe("with the voice: the parts of a sheet come up one after the other", () 
     expect(holdSheet(h, "a", 1.25, false)).toMatchObject({ voice: true, up: 2 });
     // a hair of a step back is the clock's, a real one brings it up anew
     expect(holdSheet(h, "a", 1.15, true)).toMatchObject({ voice: true, up: 2 });
-    expect(holdSheet(h, "a", 0.4, true)).toEqual({ key: "a", since: 0.4, voice: true, up: 0 });
+    expect(holdSheet(h, "a", 0.4, true)).toEqual({ key: "a", since: 0.4, voice: true, up: 0, ran: 0.4 });
     // gone to while the song stands still: there whole, and it stays so when the song starts
     const still = holdSheet(h, "b", 0.6, false);
-    expect(still).toEqual({ key: "b", since: 0.6, voice: false, up: 0 });
+    expect(still).toEqual({ key: "b", since: 0.6, voice: false, up: 0, ran: null });
     expect(holdSheet(still, "b", 0.9, true).voice).toBe(false);
     // the next sheet is asked again
     expect(holdSheet(still, "c", 0, true).voice).toBe(true);
+  });
+
+  it("holdSheet: a stop and a jump in one message leave a whole sheet, once the stop has lasted — another line, further on in this one, or back in it", () => {
+    const song = holdSheet(holdSheet(null, "a", 0, true), "a", 0.8, true);
+    // the player says for a moment that it stands still, as it does when it seeks: nothing is decided yet
+    for (const [key, since] of [["b", 1.8], ["a", 1.8], ["a", 0.3]] as const) {
+      const first = holdSheet(song, key, since, false, false);
+      expect(first.voice, `${key} ${since}`).toBe(true);
+      // it stays stopped: what stands there is the whole line, and does not come apart when the song goes on
+      const later = holdSheet(first, key, since, false, true);
+      expect(later.voice, `${key} ${since}`).toBe(false);
+      expect(holdSheet(later, key, since, false, true)).toBe(later);
+      expect(holdSheet(later, key, since + 0.1, true, false).voice).toBe(false);
+      // it was a seek: the voice goes on bringing the words
+      expect(holdSheet(first, key, since + 0.1, true, false).voice, `${key} ${since}`).toBe(true);
+    }
+    // (stopped where it was, give or take what the sound is late: the frame is held)
+    for (const since of [0.8, 0.75, 1.05]) expect(holdSheet(holdSheet(song, "a", since, false, false), "a", since, false, true).voice, String(since)).toBe(true);
   });
 
   it("only where the song brings the line by itself: a cue, a song that stands still and a still picture show all of it", () => {

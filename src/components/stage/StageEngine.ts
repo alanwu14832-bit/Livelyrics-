@@ -138,6 +138,8 @@ export class StageEngine {
   private transitionScale = 1;
   /** an inspection stage (the lab): anchored transitions hold their moment while paused */
   private inspect = false;
+  /** the layout editor: a stopped song shows its sheet complete */
+  private settled = false;
   private quality = 1;
   /** 雕塑畫面: the share of the frame the piece is drawn at */
   private pieceScale = 1;
@@ -532,6 +534,11 @@ export class StageEngine {
   /** The stage lab: a paused song holds a section transition at its anchored moment (frame captures). */
   setInspect(on: boolean) {
     this.inspect = on;
+  }
+
+  /** The layout editor: while the song stands still, a sheet of the 音樂祭看板 is there whole, wherever it was stopped. */
+  setSettled(on: boolean) {
+    this.settled = on;
   }
 
   setTransitionScale(scale: number) {
@@ -1071,6 +1078,7 @@ export class StageEngine {
         width: bw,
         height: bh,
         output: this.output,
+        whole: this.settled && !state.playing,
         // the section transition reaches the words that enter with it
         transition: df.transition && sec ? { kind: TRANSITION_CODE[df.transition.kind], progress: df.transition.progress, sectionStart: sec.start, seconds: TRANSITION_SECONDS[df.transition.kind] * this.transitionScale } : null,
       });

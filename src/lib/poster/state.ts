@@ -22,6 +22,8 @@ export type PosterLayout = "fill" | "ragged" | "hero" | "strip" | "labels" | "bo
 export interface PosterLook {
   style: PosterStyle;
   state: InkState;
+  /** a section's own picture: the state its place in the song asks for, where its dark ink is only seen on another one's ground (`state`) */
+  mood?: InkState;
   pair: Pair;
   layout: PosterLayout;
   /** where the words stand: -1 the left half (the picture on the right), 1 the right half, 0 the whole width */
@@ -215,9 +217,10 @@ export function posterTable(plan: Pick<DesignPlan, "sections"> & Partial<Pick<De
   const own = hash32(`poster|${poster.vary}|${poster.style}`);
 
   const sectionLooks = sections.map((s, i): PosterLook => {
-    const state = aloneState(inks, poster.style, SECTION_INK[s.kind] ?? "calm");
+    const mood = SECTION_INK[s.kind] ?? "calm";
+    const state = aloneState(inks, poster.style, mood);
     // (a second colour stands behind the picture on every other sheet; where the ground hides its shadows, on all)
-    return { ...base(state, i * 7 + (own % 97)), shape: printsOn(inks[state]) && (own + i) % 2 === 0 ? 0 : 1 + ((own + i) % 3), beat: state === "loud" || state === "flip" ? 0.7 : 0.2, turn: i * 3 };
+    return { ...base(state, i * 7 + (own % 97)), mood, shape: printsOn(inks[state]) && (own + i) % 2 === 0 ? 0 : 1 + ((own + i) % 3), beat: state === "loud" || state === "flip" ? 0.7 : 0.2, turn: i * 3 };
   });
 
   /** the sheet of a line in section `si`, as the `ordinal`th line of it; `bare`: without the operator's pick */
@@ -362,10 +365,13 @@ export function sheetEnd(table: PosterTable, lines: readonly LyricLine[], durati
   for (let i = index + 1; i < lines.length && next === Infinity; i++) if (lines[i]?.start != null && table.lines[i]) next = lines[i].start as number;
   if (next <= end) return next;
   const closes = held ? Infinity : (table.spans[table.sectionOf[index] ?? -1]?.[1] ?? Infinity);
+  // (a sheet came with a change of the whole wall: only another line's sheet takes it off again within a breath, not
+  // the picture, nor a section that ends)
+  const least = span[0] + BREATH;
   // (sung on into the next section: that one's picture is due, unless a line is about to come)
-  if (closes <= end) return next - end < BREATH ? next : end;
-  const change = Math.min(next, closes);
-  const until = end + (change - end < LINGER * 2 ? LINGER : SHORT);
+  if (closes <= end) return next - Math.max(end, least) < BREATH ? next : Math.max(end, least);
+  const change = Math.min(next, Math.max(closes, least));
+  const until = Math.max(least, end + (change - end < LINGER * 2 ? LINGER : SHORT));
   return change - until < BREATH ? change : until;
 }
 
@@ -387,8 +393,8 @@ function lingeringLine(table: PosterTable, lines: readonly LyricLine[], duration
   if (i < 0 || !lineShown(table, i, stage)) return null;
   const own = table.sectionOf[i] ?? null;
   const end = lineSpan(lines as LyricLine[], i, duration)?.[1] ?? Infinity;
-  // (another section's line stays on in this one when it was sung into it, or while this one is held)
-  if (own !== stage.section && !stage.held && !((table.spans[own ?? -1]?.[1] ?? Infinity) <= end)) return null;
+  // (another section's line stays on in this one when it was sung into it, or just before it, or while this one is held)
+  if (own !== stage.section && !stage.held && t < (table.spans[own ?? -1]?.[1] ?? Infinity)) return null;
   return t >= end && t < (sheetEnd(table, lines, duration, i, stage.held) ?? end) ? i : null;
 }
 
@@ -433,9 +439,14 @@ export function posterLookAt(
   const own = (sectionIndex != null ? table.sections[sectionIndex] : null) ?? table.sections[0] ?? null;
   if (!timed) return { look: own, line: null };
   const span = sectionIndex != null ? table.spans[sectionIndex] : undefined;
-  const opens = span?.[0] ?? -Infinity;
-  const closes = held ? Infinity : (span?.[1] ?? Infinity);
-  if (muted) return { look: own, line: null, alone: { opens, from: opens, to: closes, closes } };
+  // (held, the picture stays past the section's end; what it goes through until then is what it would have been:
+  // the plates are counted from `closes`, and pressing 保持段落 must not turn the print over. Held while the song is
+  // still on its way there, it has the time from the song's start to the section's own)
+  const ahead = held && !!span && t < span[0];
+  const opens = ahead ? 0 : (span?.[0] ?? -Infinity);
+  const closes = ahead ? span[0] : (span?.[1] ?? Infinity);
+  const until = held && !ahead ? Infinity : closes;
+  if (muted) return { look: own, line: null, alone: { opens, from: opens, to: until, closes } };
   const stage = { section: sectionIndex, held };
   const [before, after] = around(table, lines, t);
   // (a song that stands still there has no words to come: the empty sheet would stand as long as the pause)
@@ -448,7 +459,7 @@ export function posterLookAt(
   let up = before;
   while (up >= 0 && (lines[up]?.start == null || !table.lines[up] || !lineShown(table, up, stage))) up--;
   if (up >= 0) from = Math.max(from, Math.min(t, sheetEnd(table, lines, duration, up, held) ?? -Infinity));
-  let to = closes;
+  let to = until;
   if (card && t < card[0]) to = Math.min(to, card[0]);
   else if (card && t >= card[1]) from = Math.max(from, card[1]);
   for (let i = after; i >= 0 && i < lines.length; i++) {
@@ -461,8 +472,8 @@ export function posterLookAt(
 
 /**
  * The stretch of the song in which a section's own picture has the wall (song time, s): when the section begins and
- * ends (Infinity while the operator holds it), and from when to when nothing else is up. What it goes through in
- * that time: plates.ts.
+ * ends as it is planned, and from when to when nothing else is up (`to`: Infinity while the operator holds the
+ * section). What it goes through in that time: plates.ts.
  */
 export interface AloneSpan {
   opens: number;

@@ -206,7 +206,7 @@ export function TypePreview({
         style={{ width: `min(100cqw, calc(100cqh * ${aspect}))`, aspectRatio: String(aspect) }}
         data-testid="type-preview"
       >
-        <StageView project={project} store={store} className="absolute inset-0" style={{ aspectRatio: "auto", width: "100%", height: "100%" }} renderScale={0.85} />
+        <StageView project={project} store={store} className="absolute inset-0" style={{ aspectRatio: "auto", width: "100%", height: "100%" }} renderScale={0.85} settled />
         <div
           className={cx("absolute inset-0", canDrag && "cursor-move touch-none")}
           onPointerDown={onDown}

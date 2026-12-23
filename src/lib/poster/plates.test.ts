@@ -2,10 +2,11 @@
 
 import { describe, expect, it } from "vitest";
 import { barsOf, type Bars } from "../audio/bars";
-import type { AudioAnalysis } from "../types";
+import type { AudioAnalysis, DesignPlan } from "../types";
 import { barsPerUnit, giantDress, HOME, NEAR, paceOf, phraseShape, plateAt, WHOLE, WIDE, type Pace, type Plate } from "./plates";
-import { BREATH } from "./spec";
-import type { AloneSpan } from "./state";
+import { INK_SET_IDS, SECTION_INK } from "./inks";
+import { BREATH, POSTER_STYLES } from "./spec";
+import { posterTable, type AloneSpan } from "./state";
 
 /** bars of `length` seconds, one of them at `first` */
 const barsAt = (length: number, first = 0, end = 200): Bars => ({ length, starts: Array.from({ length: Math.ceil(end / length) + 3 }, (_, i) => first + (i - 1) * length) });
@@ -50,6 +51,23 @@ describe("the shape of a phrase", () => {
   });
   it("a chorus and a solo are loud, what leads to one rises, a verse is quiet", () => {
     expect((["calm", "rise", "loud", "flip"] as const).map((state) => paceOf({ state }))).toEqual(["calm", "rise", "loud", "loud"]);
+    // (a verse whose picture had to take the inks of a pre-chorus to be seen is still a verse)
+    expect(paceOf({ state: "rise", mood: "calm" })).toBe("calm");
+  });
+  it("…in every set of inks and every style: what a section goes at is its place in the song, not the inks its picture could be seen in", () => {
+    const kinds = ["intro", "verse", "pre-chorus", "chorus", "bridge", "breakdown", "solo", "interlude", "outro"] as const;
+    const plan = { sections: kinds.map((kind, i) => ({ kind, start: i * 16, end: (i + 1) * 16 })) } as unknown as DesignPlan;
+    const want = kinds.map((kind) => paceOf({ state: SECTION_INK[kind] ?? "calm" }));
+    expect(new Set(want).size).toBe(3);
+    let moved = 0;
+    for (const inks of INK_SET_IDS)
+      for (const style of POSTER_STYLES) {
+        const looks = posterTable(plan, [], 160, { on: true, style, inks, subject: "none", glyph: "", vary: 0 }).sections;
+        expect(looks.map(paceOf), `${style} ${inks}`).toEqual(want);
+        moved += looks.filter((l) => l.mood !== l.state).length;
+      }
+    // (…and in most sets some of them are printed in another state's inks)
+    expect(moved).toBeGreaterThan(INK_SET_IDS.length);
   });
 });
 
@@ -138,9 +156,48 @@ describe("plateAt", () => {
       }
     }
   });
-  it("a section the operator holds goes on in phrases", () => {
-    const r = run(barsAt(2), span(24, Infinity), "loud");
+  it("a section the operator holds is the same until its planned end, the last moment too, and goes on in phrases", () => {
+    const bars = barsAt(2, 0.3);
+    for (const [opens, closes] of [[24, 40], [24, 48], [24, 47.2], [24.3, 41.9], [8, 14]])
+      for (const pace of ["loud", "rise", "calm"] as const)
+        for (const letters of [0, 2, 4])
+          for (let t = opens; t < closes - 1e-6; t += 0.05)
+            // (from the section's start, and for a picture that has just come back from under a line)
+            for (const from of [opens, Math.max(opens, t - 0.4)])
+              expect(plateAt(bars, span(opens, closes, from, Infinity), pace, t, letters), `${opens}-${closes} ${pace} ${letters} ${t.toFixed(2)}`).toEqual(plateAt(bars, span(opens, closes, from), pace, t, letters));
+    const r = run(barsAt(2), span(24, 40, 24, Infinity), "loud");
+    expect(times(r).slice(0, 8)).toEqual([24, 28, 32, 34, 36, 38, 40, 44]);
     expect(r[r.length - 1].plate.phrase).toBe(5);
+    // (nothing is planned to end it: phrases all the way)
+    expect(run(barsAt(2), span(24, Infinity), "loud").at(-1)!.plate.phrase).toBe(5);
+    // the picture comes back just before the planned end: it does not turn over a moment later
+    const back = run(barsAt(2), span(24, 40, 39.5, Infinity), "loud");
+    expect(back[1].t - back[0].t).toBeGreaterThanOrEqual(BREATH);
+  });
+  it("a section that is played a little slower or faster than the song still ends on its turn, and spells its title", () => {
+    for (const [bars, tempos] of [[16, [112, 114, 116, 118, 120, 123, 126]], [24, [117, 120, 122]], [12, [114, 120, 125]], [8, [112, 120, 126]]] as const)
+      for (const bpm of tempos) {
+        // the song's bars last two seconds; this section's own a little more, or less
+        const own = 240 / bpm;
+        const starts: number[] = [];
+        for (let i = -1; i < 12; i++) starts.push(i * 2);
+        for (let i = 0; i < bars; i++) starts.push(24 + i * own);
+        const end = 24 + bars * own;
+        for (let i = 0; i < 12; i++) starts.push(end + i * 2);
+        const r = run({ starts, length: 2 }, span(24, end), "loud", 4);
+        expect(r.at(-1)!.plate.turn, `${bars} ${bpm}`).toBe(true);
+        expect(r.slice(-4).map((x) => x.plate.letter), `${bars} ${bpm}`).toEqual([0, 1, 2, 3]);
+      }
+  });
+  it("wherever a section ends between two bar lines, its last plate is the turn, and is seen", () => {
+    for (const pace of ["loud", "rise"] as const)
+      for (const bar of [1.6, 2, 2.6, 3.4])
+        for (let end = 24 + 4 * bar; end < 24 + 18 * bar; end += 0.13 * bar) {
+          const r = run(barsAt(bar), span(24, end), pace, 0, 0.05);
+          const last = r.at(-1)!;
+          expect(last.plate.turn, `${pace} ${bar} ${end.toFixed(2)}`).toBe(true);
+          expect(end - last.t, `${pace} ${bar} ${end.toFixed(2)}`).toBeGreaterThanOrEqual(BREATH - 0.05);
+        }
   });
   it("without bars, or a place to count from, it is the first plate", () => {
     expect(plateAt(null, span(0, 40), "loud", 20)).toBe(HOME);

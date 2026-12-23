@@ -5,7 +5,7 @@ import type { AudioAnalysis } from "../types";
 import { barAt, barsOf } from "./bars";
 
 const RATE = 20;
-/** what is played on a beat: k = a kick, s = a snare, K = a kick with a crash, . = nothing */
+/** what is played on a beat: k = a kick, s = a snare, K = a kick with a crash, f = a kick alone, b = the same kick under a snare (a harder stroke), . = nothing */
 type Pattern = string;
 /** A song on these beats, its drums by the pattern (which starts on beat `one`, the song's first "one"). */
 function song(beats: number[], pattern: Pattern, one: number, over: Partial<AudioAnalysis> = {}): AudioAnalysis {
@@ -18,10 +18,10 @@ function song(beats: number[], pattern: Pattern, one: number, over: Partial<Audi
     const stroke = pattern[(((i - one) % pattern.length) + pattern.length) % pattern.length];
     const j = Math.round(t * RATE);
     if (stroke === ".") return;
-    onset[j] = 0.9;
+    onset[j] = stroke === "f" ? 0.3 : 0.9;
     for (let k = 0; k < 3; k++) {
       if (stroke !== "s") bass[j + k] = 0.8 - 0.2 * k;
-      if (stroke !== "k") brightness[j + k] = 0.85 - 0.15 * k;
+      if (stroke !== "k" && stroke !== "f") brightness[j + k] = 0.85 - 0.15 * k;
     }
   });
   return { duration, sampleRate: 44100, bpm: 120, bpmConfidence: 0.9, beats, envelopeRate: RATE, energy: onset.map(() => 0.5), onset, bass, brightness, peaks: [], sections: [], ...over };
@@ -46,6 +46,15 @@ describe("barsOf", () => {
         const starts = inside(song(grid(96), pattern, one));
         expect(starts.map((t) => Math.round(t / 0.5 - one + 400) % 4), `${pattern} ${one}`).toEqual(starts.map(() => 0));
       }
+  });
+  it("a kick on every beat and a snare on two and four is not counted from the backbeat, however much harder the two strike together", () => {
+    for (let one = 0; one < 4; one++) {
+      const a = song(grid(128), "fbfb", one);
+      // (one and three are alike here: which it is, the sections say; two and four it is never)
+      expect(inside(a).map((t) => Math.round(t / 0.5 - one + 400) % 2), String(one)).toEqual(inside(a).map(() => 0));
+      const marked = inside(a, [{ start: 0 }, { start: (one + 16) * 0.5 }, { start: (one + 48) * 0.5 }]);
+      expect(marked.map((t) => Math.round(t / 0.5 - one + 400) % 4), String(one)).toEqual(marked.map(() => 0));
+    }
   });
   it("a section that was marked between two beats still speaks for the nearer one, and the song's own start for none", () => {
     // no drums at all: only the marks can say it

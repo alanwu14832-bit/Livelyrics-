@@ -26,8 +26,8 @@ export interface Plate {
 
 export const HOME: Plate = { n: 0, phrase: 0, step: 0, of: 1, turn: false, letter: -1 };
 
-/** How a section goes through its plates. */
-export const paceOf = (look: Pick<PosterLook, "state">): Pace => (look.state === "loud" || look.state === "flip" ? "loud" : look.state);
+/** How a section goes through its plates: as its place in the song asks, whatever inks its picture had to take. */
+export const paceOf = ({ state, mood = state }: Pick<PosterLook, "state" | "mood">): Pace => (mood === "loud" || mood === "flip" ? "loud" : mood);
 
 /** What is counted lasts about this long (s): a bar, two or four of a fast song's, or half of a slow one's. */
 const UNIT = { least: 1.5, most: 3 } as const;
@@ -98,6 +98,7 @@ function barStart(bars: Bars, i: number): number {
  * section that is not quiet (0 = it is not), and only where every one of them is seen: a part of a title says
  * something else. No plate comes within BREATH of the picture's own coming or going — two whole changes of the wall
  * that near each other are a flicker —, so a picture that comes back just before a cut comes with the new plate.
+ * A section the operator holds goes on past its planned end in phrases of eight; until then it is the same section.
  */
 export function plateAt(bars: Bars | null | undefined, span: AloneSpan, pace: Pace, t: number, letters = 0): Plate {
   if (!bars || !(bars.length > 0.2) || !Number.isFinite(span.opens) || !Number.isFinite(span.from)) return HOME;
@@ -107,24 +108,31 @@ export function plateAt(bars: Bars | null | undefined, span: AloneSpan, pace: Pa
   let first = barAt(bars, span.opens);
   while (barStart(bars, first) < span.opens - slack) first++;
   const unit = (j: number) => barStart(bars, first + j * k);
-  const units = Number.isFinite(span.closes) ? Math.max(1, Math.round((span.closes - unit(0)) / (bars.length * k))) : Infinity;
+  // as many as there is room to see, on the bars that are really there: a band without a click plays its chorus a
+  // little faster than its verse, and a section seldom ends right on a bar line. The last one counted is the turn
+  let units = Number.isFinite(span.closes) ? 1 : Infinity;
+  while (units < 4096 && unit(units) <= span.closes - BREATH) units++;
   const due = span.from + BREATH;
   const last = span.to - BREATH;
+  const ends = Math.min(span.to, span.closes) - BREATH;
   let now = HOME;
   let n = 0;
-  for (let j = 0, phrase = 0; j < units && phrase < 4096; phrase++) {
-    const left = units - j;
+  for (let j = 0, phrase = 0; phrase < 4096; phrase++) {
+    const over = j >= units;
+    const left = over ? Infinity : units - j;
     const size = phraseOf(pace, left);
     const shape = phraseShape(pace, size);
     const cuts: number[] = [];
     for (let s = 0, at = j; s < shape.length; at += shape[s++]) cuts.push(unit(at));
     const spelt = size === left && pace !== "calm" ? speltOn(letters, shape.length, phrase === 0) : 0;
     const begins = shape.length - spelt;
-    const whole = spelt > 0 && cuts[shape.length - 1] <= last && cuts[begins + 1] >= due;
+    const whole = spelt > 0 && cuts[shape.length - 1] <= ends && cuts[begins + 1] >= due;
     for (let step = 0; step < shape.length; step++, n++) {
-      if (n > 0) {
-        if (cuts[step] >= due && (cuts[step] > t || cuts[step] > last)) return now;
-      }
+      const cut = cuts[step];
+      if (n > 0 && cut >= due && (cut > t || cut > last)) return now;
+      // (held: the last moment of the section as it was planned gets no plate either, and past that end a picture
+      // that has just come back keeps the one it came with)
+      if (n > 0 && (cut < due ? over : cut > ends && cut < span.closes)) continue;
       now = { n, phrase, step, of: shape.length, turn: pace !== "calm" && shape.length > 1 && step === shape.length - 1, letter: whole && step >= begins ? (step - begins) % letters : -1 };
     }
     j += size;

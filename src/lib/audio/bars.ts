@@ -57,7 +57,9 @@ function read(a: AudioAnalysis, sections: readonly { start: number }[]): Bars | 
   for (let i = 0; i < n; i++) {
     while (j < hits.length && hits[j].t < beats[i] - ON) j++;
     for (let k = j; k < hits.length && hits[k].t <= beats[i] + ON; k++) {
-      low[i] = Math.max(low[i], hits[k].force * hits[k].low);
+      // (how low it goes is measured on the bass itself. Weighed with the force of the whole stroke, a kick under a
+      // snare would beat the same kick alone, and a song with one on every beat would be counted from its backbeat)
+      low[i] = Math.max(low[i], hits[k].low);
       high[i] = Math.max(high[i], hits[k].force * hits[k].high);
     }
   }

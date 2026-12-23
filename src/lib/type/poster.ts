@@ -602,17 +602,25 @@ export interface SheetHeld {
   voice: boolean;
   /** …and this many of them have come for good */
   up: number;
+  /** its clock when the song last ran on it (null = it has not yet) */
+  ran: number | null;
 }
 
+/** Stopped, a player can say it is this far (s) from where it last ran: more is a jump. */
+const JUMP = 0.3;
+
 /**
- * The sheet that is on the wall now, `since` seconds after it came up; `playing`: the song is running. Whether its
- * parts come with the voice is decided once, when it comes up: a song that is stopped in the middle of a line holds the
- * frame it was stopped on and goes on from there, and a line that is gone to while the song stands still is there
- * whole. A jump back inside the sheet brings it up anew.
+ * The sheet that is on the wall now, `since` seconds after it came up. `runs`: the song is running in this very frame;
+ * `stands`: it stands still, and has for a while (a player that seeks says for a moment that it stands still, and such
+ * a moment decides nothing). Its parts come with the voice of a running song: one that is stopped in the middle of a
+ * line holds the frame it was stopped on and goes on from there, and a line that is gone to while the song stands still
+ * is there whole, also when the stop and the jump came in one message. A jump back inside the sheet brings it up anew.
  */
-export function holdSheet(was: SheetHeld | null | undefined, key: string, since: number, playing: boolean): SheetHeld {
-  if (was && was.key === key && since >= was.since - 0.1) return since === was.since ? was : { ...was, since };
-  return { key, since, voice: playing, up: 0 };
+export function holdSheet(was: SheetHeld | null | undefined, key: string, since: number, runs: boolean, stands = !runs): SheetHeld {
+  const on: SheetHeld = was && was.key === key && since >= was.since - 0.1 ? was : { key, since, voice: !stands, up: 0, ran: null };
+  const ran = runs ? since : on.ran;
+  const voice = on.voice && !(stands && (ran == null || Math.abs(since - ran) > JUMP));
+  return since === on.since && ran === on.ran && voice === on.voice ? on : { ...on, since, ran, voice };
 }
 
 /** How many of a sheet's parts are up at this moment (all of them where they come at once). */

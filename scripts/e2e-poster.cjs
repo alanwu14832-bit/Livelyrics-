@@ -368,6 +368,14 @@ const closeSheet = (page) => page.keyboard.press("Escape");
       const back = await look();
       const [turned, returned] = [await apart(set, one, two), await apart(set, one, back)];
       check("排版: a line of two sheets says so, and shows either", turned > 5 && returned < turned / 4, `second ${turned.toFixed(1)}, first again ${returned.toFixed(1)}`);
+      // its rows come with the voice while it plays; stopped in the middle of them, the preview is the whole sheet again
+      await set.getByRole("button", { name: "從這句播放" }).click();
+      await set.getByRole("button", { name: "停止" }).waitFor({ timeout: WAIT });
+      await set.waitForTimeout(2000);
+      await set.getByRole("button", { name: "停止" }).click();
+      const stopped = await apart(set, back, await look());
+      await shot(set, "poster-type-stopped");
+      check("…and played and stopped again, all of its words are there", stopped < turned / 4, `${stopped.toFixed(1)} from the settled one`);
       await set.close();
       await api("PATCH", `/api/projects/${id}`, { lyrics });
     }

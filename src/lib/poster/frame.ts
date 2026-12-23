@@ -13,8 +13,8 @@ import type { DesignPlan, LyricSafeArea } from "../types";
 import { sculptureMesh } from "../stage/sculpture/mesh";
 import type { Bars } from "../audio/bars";
 import { apart, contrast, inksFor, luminance, printsOn, type Pair } from "./inks";
-import { giantDress, HOME, NEAR, paceOf, plateAt, WIDE, type Crop, type Plate, type PlateInks } from "./plates";
-import type { PosterStyle } from "./spec";
+import { giantDress, HOME, NEAR, paceOf, plateAt, WHOLE, WIDE, type Crop, type Plate, type PlateInks } from "./plates";
+import { BREATH, type PosterStyle } from "./spec";
 import { lineShown, posterLookAt, sheetLine, type AloneSpan, type PosterLook } from "./state";
 import type { PosterView } from "./view";
 
@@ -97,6 +97,17 @@ export interface PosterDraw {
 }
 
 const lum = (c: RGB) => 0.2126 * c[0] ** 2.2 + 0.7152 * c[1] ** 2.2 + 0.0722 * c[2] ** 2.2;
+
+/**
+ * Whether a ground gives way in one direction: everything that comes over it is lighter than it is, or everything is
+ * darker (what differs by less than this is no change to the eye, nor to the flash limiter: safety.ts). Strips that
+ * bring both would send the wall back and forth with every one of them.
+ */
+const ONE_WAY = 0.06;
+const oneWay = (from: RGB, over: RGB[]): boolean => {
+  const by = over.map((c) => lum(c) - lum(from));
+  return Math.min(...by) > -ONE_WAY || Math.max(...by) < ONE_WAY;
+};
 
 const posed = new WeakMap<object, Map<string, Sculpture>>();
 const plain = new WeakMap<Sculpture["parts"], Sculpture["parts"]>();
@@ -233,8 +244,8 @@ function printOf(view: PosterView, look: PosterLook, span: AloneSpan | undefined
   return { plate, pair, giant, glyph: plate.letter >= 0 ? view.spelt[plate.letter] : view.glyph, crop: dress.crop, parted: wants !== "own" && pair === look.pair };
 }
 
-/** A tall wall is narrower than the character: it lies nearer the middle there, and smaller. */
-const laid = (c: Crop, aspect: number): Crop => (aspect < 0.8 ? [c[0] * 0.6, c[1] * 0.6, c[2] * 0.7] : c);
+/** A tall wall is narrower than the character: it lies nearer the middle there, and smaller; one that has to be seen whole is as wide as the wall. */
+const laid = (c: Crop, aspect: number): Crop => (c === WHOLE ? [c[0], c[1], Math.min(c[2], c[2] * aspect)] : aspect < 0.8 ? [c[0] * 0.6, c[1] * 0.6, c[2] * 0.7] : c);
 
 export interface PosterFrameInput {
   view: PosterView;
@@ -294,10 +305,13 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const since = section ? t - section.start : Infinity;
   let from = ground;
   let wipe = 1;
-  // (words that enter with the section get a plain cut, and so do words that would come before the last strip has:
-  // covered twice in a moment, the wall would flicker)
-  const soon = () => view.lines.some((l, i) => l?.start != null && !!view.table.lines[i] && l.start >= section!.start && l.start < section!.start + WIPE_SECONDS);
-  if (f.crossed !== false && !words && !f.held && section && f.sectionIndex! > 0 && since >= 0 && since < WIPE_SECONDS && (f.muted || !soon())) {
+  // (words that enter with the section get a plain cut, and so do words that come within a breath of it: covered
+  // twice in a moment, the wall would flicker)
+  const soon = () => view.lines.some((l, i) => l?.start != null && !!view.table.lines[i] && lineShown(view.table, i) && l.start >= section!.start && l.start < section!.start + BREATH);
+  // (nor where street signs fill the wall: its bare ground, which the strips leave, was never on it)
+  const aspect = view.aspect > 0 ? view.aspect : 16 / 9;
+  const signs = look.style === "showtime" && alone && aspect >= 0.8;
+  if (f.crossed !== false && !words && !signs && !f.held && section && f.sectionIndex! > 0 && since >= 0 && since < WIPE_SECONDS && (f.muted || !soon())) {
     const t0 = section.start - 0.05;
     const last = sectionIndexAt(f.plan, t0);
     const line = sheetLine(view.table, view.lines, view.duration, { section: last }, lineIndexAt({ lines: view.lines as never } as never, t0, view.duration), t0);
@@ -305,7 +319,9 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     const before = posterLookAt(view.table, view.lines, view.duration, last, seen, t0, { muted: f.muted, card: view.card });
     // (a sheet whose words were still up goes with them, at once: words that vanish and a ground that is then
     // covered strip by strip are four changes of the wall within a moment, which the flash limiter steps in on)
-    if (seen == null && before.look) {
+    // (where the title's card was up there are no strips either: the ground they would leave was never on the wall)
+    const carded0 = !f.muted && !!view.card && t0 >= view.card[0] && t0 < view.card[1];
+    if (seen == null && !carded0 && before.look) {
       // (what is covered is the plate that section went out with, in the inks that one had)
       const was = before.look.layout === "none" ? printOf(view, before.look, f.still ? undefined : before.alone, f.bars, t0, !!f.plan.sections[last ?? -1]?.media?.assetId).pair : before.look.pair;
       if (was.ground !== p.ground) {
@@ -324,8 +340,6 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   // (a board of lamps shows the song's character as well as its picture: in turn, section by section and plate by plate)
   const letter = look.style === "matrix" && alone && print.giant;
   const model = pictured && !letter ? view.subject : null;
-  const aspect = view.aspect > 0 ? view.aspect : 16 / 9;
-  const signs = look.style === "showtime" && alone && aspect >= 0.8;
   // (a lantern turned, or the title's one letter again, is the same street as before: the next plate hangs its signs the other way round)
   const flip = signs && n % 2 === 1;
   // alone it fills more than the wall; on every second plate all of it is seen, on the sheet's second colour. Three of
@@ -357,6 +371,16 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     if (apart(paper, back) < 0.15) {
       if (apart(p.accent, paper) >= 0.15 && apart(p.accent, p.ground) >= 0.15 && printsOn({ ...p, ground: p.accent })) back = p.accent;
       else paper = p.ground;
+    }
+  }
+  // (strips only where all of the new sheet is lighter than the ground it covers, or all of it darker: else a plain cut)
+  if (wipe < 1) {
+    const over = [p.ground, p.ink, p.dark, p.accent, markColor(p), paper, back, ...(look.field ? [fieldColor(p)] : [])].map((c) => color(c));
+    // (a photograph has light and dark of its own)
+    if (photo || view.poster.subject === "still") over.push([0, 0, 0], [1, 1, 1]);
+    if (!oneWay(from, over)) {
+      from = ground;
+      wipe = 1;
     }
   }
   const sign = thin ? SIGN_SPLIT.slender : SIGN_SPLIT.wide;

@@ -57,7 +57,7 @@ export interface TypeLayerFrame {
   output: ProjectOutput;
   /** compose without the editor's edits (A/B) */
   generated?: boolean;
-  /** a still picture is being made: a 音樂祭看板 sheet is shown complete, whichever of its parts the voice has reached */
+  /** a still picture is being made (a file, or the layout editor's stopped preview): a 音樂祭看板 sheet is shown complete, whichever of its parts the voice has reached */
   whole?: boolean;
   /**
    * Round 12: the section transition running this frame (the shaders' code, progress 0–1, the
@@ -633,7 +633,8 @@ export class TypeLayer {
         clock = { ...clock, since: part.since };
         // its parts come with the voice where the song brings its lines by itself: a line cued by hand, and one of a
         // song that stands still, is there at once
-        const held = (a.sheet = holdSheet(a.sheet, comp.key, part.since, a.enterAt != null && state.mode === "track" && now - this.playedAt < STOPPED));
+        const byItself = a.enterAt != null && state.mode === "track";
+        const held = (a.sheet = holdSheet(a.sheet, comp.key, part.since, byItself && state.playing, !byItself || now - this.playedAt >= STOPPED));
         // (the song's own grid, and only while its clock runs with the line's: a live level or a cue has no bars)
         const mark = comp.poster ?? null;
         const starts = a.enterAt != null && (mark?.rows || mark?.arrive) ? beatStarts(project.analysis) : null;
