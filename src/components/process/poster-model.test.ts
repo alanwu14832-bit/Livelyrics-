@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { INK_SETS } from "@/lib/poster/inks";
-import type { Poster } from "@/lib/poster/spec";
+import { INK_SET_IDS, INK_SETS } from "@/lib/poster/inks";
+import { POSTER_STYLE_INFO, type Poster } from "@/lib/poster/spec";
 import { posterProject, posterViewOf } from "@/lib/poster/view";
 import { MODELS } from "@/lib/stage/sculpture/library";
 import type { DesignPlan, Project } from "@/lib/types";
@@ -8,7 +8,7 @@ import { testLyrics, testPlan } from "@/lib/console/test-fixtures";
 import { titleGlyph } from "@/lib/poster/glyph";
 import { POSTER_STYLES } from "@/lib/poster/spec";
 import { posterFragment } from "@/lib/stage/poster/shader";
-import { cinemaProject, glyphShows, lookOf, pictureNote, nextVary, oneGlyph, ownSubject, posterFacts, posterPalette, savePicks, shownSubject, storedPoster, withPoster } from "./poster-model";
+import { cinemaNote, cinemaProject, glyphShows, lookOf, pictureNote, nextVary, oneGlyph, ownSubject, posterFacts, posterPalette, posterSuggestions, savePicks, shownSubject, storedPoster, wallReview, wallUnchanged, withPoster } from "./poster-model";
 
 const poster: Poster = { on: true, style: "print", inks: "ember", subject: "padlock", glyph: "", vary: 0 };
 const plan = (over: Partial<DesignPlan> = {}): DesignPlan => ({ ...testPlan(), ...over });
@@ -81,6 +81,43 @@ describe("音樂祭看板: the panel's picks", () => {
     expect(posterFacts(plan({ poster }))).toMatchObject({ style: "網點海報", inks: INK_SETS.ember.label, fonts: { cjk: "noto-sans-tc" } });
     // ember prints its verse and the chorus' other side on the same ground
     expect(posterPalette(posterFacts(plan({ poster }))!).map((c) => c.role)).toEqual(["主歌", "鋪陳", "副歌"]);
+  });
+});
+
+describe("音樂祭看板: what the page says of a run and a look", () => {
+  it("offers no style or inks the poster already has", () => {
+    for (const style of POSTER_STYLES) {
+      for (const inks of INK_SET_IDS) {
+        const all = posterSuggestions({ ...poster, style, inks }).join();
+        expect(all).not.toContain(`換成${POSTER_STYLE_INFO[style].label}`);
+        expect(all).not.toContain(`換成${INK_SETS[inks].label}`);
+      }
+    }
+  });
+
+  it("finds the sentence about the wall in a run's log", () => {
+    const said = "這個指示只改了電影感；牆上的看板沒有變，風格與墨色可以在「畫面風格」直接換。";
+    expect(wallUnchanged([{ message: "設計完成" }])).toBeNull();
+    expect(wallUnchanged([{ message: said }])).toBe(said);
+    expect(wallUnchanged([{ message: `設計完成：「雨窗」。${said}` }])).toBe(said);
+  });
+
+  it("names what in 「電影感的設定」 is on the wall after all", () => {
+    expect(cinemaNote(poster, false)).not.toContain("例外");
+    expect(cinemaNote(poster, true)).toContain("「歌名字卡」");
+    expect(cinemaNote({ ...poster, subject: "own" }, false)).toMatch(/例外：看板印的主角就是「立體主角」/);
+    expect(cinemaNote({ ...poster, subject: "still" }, true)).toMatch(/「歌名字卡」.*；看板印的主角就是「AI 背景圖」/);
+  });
+
+  it("a look at the frames speaks for the picks that were looked at, whichever way they are stored", () => {
+    const seen = { style: "print", inks: "ember", subject: "padlock", glyph: "", vary: 0 };
+    const said = (p: Poster | null, of?: unknown) => wallReview(plan({ poster: p, sceneProgram: { version: 1, engine: "claude", title: "", concept: "", source: "x", sections: [], enabled: true, review: { verdict: "keep", notes: "", frames: 3, at: "", ...(of === undefined ? {} : { of }) } } as unknown as DesignPlan["sceneProgram"] })) != null;
+    expect(said(poster, seen)).toBe(true);
+    for (const change of [{ style: "wave" }, { inks: "teal" }, { subject: "none" }, { glyph: "雨" }, { vary: 1 }] as Partial<Poster>[]) expect(said({ ...poster, ...change }, seen), JSON.stringify(change)).toBe(false);
+    // 電影感: its own frames, or a look from before there were posters
+    expect([said(null), said(null, null), said({ ...poster, on: false }, null)]).toEqual([true, true, true]);
+    expect([said({ ...poster, on: false }, seen), said(poster, null), said(poster)]).toEqual([false, false, false]);
+    expect(wallReview(plan())).toBeNull();
   });
 });
 

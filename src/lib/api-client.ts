@@ -220,11 +220,14 @@ export const api = {
       /** round 14: the 人聲 curve for a song analysed before it existed (on the analysis's envelope grid) */
       vocal: number[];
     }>,
+    /** `keepalive`: the request goes on when the page is closed (small bodies only) */
+    opts: { keepalive?: boolean } = {},
   ) =>
     fetch(`/api/projects/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(patch),
+      ...(opts.keepalive ? { keepalive: true } : {}),
     }).then((r) => json<Project>(r)),
 
   /** 音樂祭看板 (round 43): the server picks a poster for this song and lays it on the plan (no Claude, no charge); `salt` asks for another one */
@@ -633,6 +636,10 @@ export interface ProcessRequest {
   arc?: SongArcDirective;
   /** do not call the Claude API in this run, even with a key: 免費研究 and the offline designer */
   free?: boolean;
+  /** a song with a 音樂祭看板 keeps it, whatever the designer proposes (the 「歌詞時間改了」 banners) */
+  keepLook?: boolean;
+  /** with steps ["scene"]: draw the design's own picture (電影感); a 音樂祭看板 on the wall is left alone */
+  scene?: "cinema";
   /**
    * Cloud mode: this request is one step of a run the page drives (`steps` holds that step). The
    * server records the run on the project so a refreshed page can continue it.

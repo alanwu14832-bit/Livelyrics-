@@ -33,12 +33,11 @@ export function usePlanLink(id: string, setProject: (update: (p: Project | null)
   }, [id, setProject]);
   return useCallback(
     (plan) => {
-      if (!plan) return;
-      try {
-        channel.current?.postMessage({ type: "plan", projectId: id, plan });
-      } catch {
-        /* channel closed */
-      }
+      if (!plan || typeof BroadcastChannel === "undefined") return;
+      const ch = channel.current ?? new BroadcastChannel(channelName(id));
+      ch.postMessage({ type: "plan", projectId: id, plan });
+      // the page was left while its last pick was being saved: a console opened meanwhile still hears of it
+      if (ch !== channel.current) ch.close();
     },
     [id],
   );

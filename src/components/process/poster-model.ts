@@ -9,7 +9,7 @@ import { activePoster } from "@/lib/poster/view";
 import { MODELS } from "@/lib/stage/sculpture/library";
 import { sculptureName } from "@/lib/stage/sculpture/compose";
 import { POSTER_FONTS } from "@/lib/type/poster";
-import type { DesignPlan, FontId, Project } from "@/lib/types";
+import type { DesignPlan, FontId, Project, SceneProgram } from "@/lib/types";
 
 export type Look = "poster" | "cinema";
 
@@ -104,6 +104,49 @@ export function posterPalette(facts: PosterFacts): { hex: string; role: string }
     { hex: s.flip.ground, role: "反面" },
   ];
   return all.filter((c, i) => all.findIndex((x) => x.hex === c.hex) === i);
+}
+
+/** Instructions that do something to this poster, with Claude or without (no style or inks it already has). */
+export function posterSuggestions(poster: Poster): string[] {
+  const style = POSTER_STYLE_INFO[poster.style === "collage" ? "print" : "collage"].label;
+  const inks = INK_SETS[poster.inks === "acid" ? "ember" : "acid"].label;
+  return ["副歌更熱血一點", "整體更安靜、留白多一點", `換成${style}`, `換成${inks}`, "減少歌詞，讓畫面當主角", "換一個新方向"];
+}
+
+/** What a run says when its instruction changed nothing on the wall, cut out of its log; null when it did. */
+export function wallUnchanged(log: readonly { message: string }[]): string | null {
+  for (const l of log) {
+    const said = /[^。]*牆上的看板沒有變[^。]*。?/.exec(l.message);
+    if (said) return said[0];
+  }
+  return null;
+}
+
+/** The sentence over 「電影感的設定」: what is in there is not on the wall, but for what this poster takes from it. */
+export function cinemaNote(poster: Poster, titleCard: boolean): string {
+  const also = [
+    ...(titleCard ? ["「歌名字卡」開著的話，看板也會顯示"] : []),
+    ...(poster.subject === "own" ? ["看板印的主角就是「立體主角」，換掉它、改用雕塑畫面或重新產生畫面，牆上也會跟著變"] : []),
+    ...(poster.subject === "still" ? ["看板印的主角就是「AI 背景圖」，在這裡換圖、關掉或刪除，牆上也會跟著變"] : []),
+  ];
+  return `這些都屬於電影感，現在不在牆上。改了會留著，畫面風格切回電影感就看得到。${also.length ? `例外：${also.join("；")}。` : ""}`;
+}
+
+type Review = NonNullable<SceneProgram["review"]>;
+/** What a look at the frames was about: these picks of the poster, or null = the 電影感 picture (absent before round 43). */
+type SeenPoster = Pick<Poster, "style" | "inks" | "subject" | "glyph" | "vary">;
+
+/**
+ * 看成品's word on the picture that is on the wall now, or null: on a poster only while its picks are the
+ * ones that were looked at, on 電影感 only when its own frames were.
+ */
+export function wallReview(plan: DesignPlan | null | undefined): Review | null {
+  const review = (plan?.sceneProgram?.review ?? null) as (Review & { of?: SeenPoster | null }) | null;
+  if (!review) return null;
+  const now = activePoster(plan);
+  const seen = normalizePoster(review.of);
+  if (!now || !seen) return now || seen ? null : review;
+  return now.style === seen.style && now.inks === seen.inks && now.subject === seen.subject && now.glyph === seen.glyph && now.vary === seen.vary ? review : null;
 }
 
 /**

@@ -31,6 +31,8 @@ vi.mock("@/components/stage/export/OfflineStage", () => ({
 
 const poster = (over: Partial<Poster> = {}): Poster => ({ on: true, style: "print", inks: "ember", subject: "umbrella", glyph: "", vary: 0, ...over });
 const written = { version: 1, engine: "claude", model: "claude-opus-5-6", title: "雨窗", concept: "一扇窗", source: "vec3 scene(vec2 fc) { return uBg; }", sections: [], enabled: true, createdAt: "2026-12-22T10:00:00.000Z" } as unknown as NonNullable<DesignPlan["sceneProgram"]>;
+/** (the page looks at a program once per visit, and the tests share one visit: each song has its own) */
+let songs = 0;
 const still = (id: string, extra: Partial<Asset> = {}): Asset => ({ id, kind: "image", name: id, mimeType: "image/jpeg", file: `${id}.jpg`, width: 1536, height: 864, bytes: 1000, createdAt: "2026-01-01T00:00:00.000Z", origin: AI_BACKGROUND_ORIGIN, ...extra });
 
 const SONG = "/api/projects/p1";
@@ -42,20 +44,27 @@ function serve(over: { plan?: Partial<DesignPlan>; assets?: Asset[]; output?: Pa
   const s = {
     song: {
       id: `p1`, createdAt: "", updatedAt: "", status: "ready", meta: { title: "夜雨", artist: "浮島", duration: 40, fileName: "a.wav", mimeType: "audio/wav" }, audioFile: "a.wav",
-      analysis: null, lyrics: testLyrics(), research: null, plan: { ...testPlan(), sceneProgram: written, ...over.plan }, assets: over.assets ?? [], output: { ...defaultOutput(), ...over.output },
+      analysis: null, lyrics: testLyrics(), research: null, plan: { ...testPlan(), sceneProgram: { ...written, createdAt: `${written.createdAt}/${++songs}` }, ...over.plan }, assets: over.assets ?? [], output: { ...defaultOutput(), ...over.output },
     } as unknown as Project,
     sent,
-    /** how long an answer takes, per "METHOD path"; a request reads and writes the song when it is done */
-    slow: {} as Record<string, number>,
+    /** how long an answer takes (ms, or until something happens), per "METHOD path"; a request reads and writes the song when it is done */
+    slow: {} as Record<string, number | Promise<unknown>>,
     motion: { pending: null as { still: string; startedAt: string } | null, calls: 0 },
     calls: 0,
     review: { auto: false, verdict: "keep", change: {} as Partial<Poster> },
     refuse: "",
+    /** what a run says on its way, and why it fails */
+    log: [] as string[],
+    fail: "",
     to: (method: string, path: string) => sent.filter((r) => r.method === method && r.path === path),
     /** the posters that were saved, alone or inside a plan */
     posters: () => sent.filter((r) => r.method === "PATCH" && r.body.poster).map((r) => r.body.poster as Poster),
   };
   const plan = () => s.song.plan!;
+  let saves = 0;
+  const store = (change: Partial<Project>) => {
+    s.song = { ...s.song, ...change, updatedAt: `save-${++saves}` };
+  };
   const stamp = () => JSON.stringify([plan().sceneProgram?.source, picksOf(plan().poster as Poster)]);
   const backgrounds = () => ({ enabled: true, provider: "gemini", kept: s.song.assets.length, maxKept: MAX_AI_BACKGROUNDS, calls: s.calls, maxCalls: MAX_AI_BACKGROUND_CALLS, running: false, assets: s.song.assets });
   const motion = () => ({ enabled: true, provider: "gemini", supported: true, seconds: 8, resolution: "720p", calls: s.motion.calls, maxCalls: 4, ...(s.motion.pending ? { pending: s.motion.pending } : {}), assets: s.song.assets });
@@ -66,8 +75,8 @@ function serve(over: { plan?: Partial<DesignPlan>; assets?: Asset[]; output?: Pa
     [`PATCH ${SONG}`]: (body) => {
       if (body.poster && s.refuse) return refused(s.refuse);
       // (a plan without a poster keeps the stored one)
-      if (body.plan) s.song = { ...s.song, plan: { poster: plan().poster, ...(body.plan as DesignPlan) } };
-      if (body.poster) s.song = { ...s.song, plan: { ...plan(), poster: body.poster as Poster } };
+      if (body.plan) store({ plan: { ...(plan().poster ? { poster: plan().poster } : {}), ...(body.plan as DesignPlan) } });
+      if (body.poster) store({ plan: { ...plan(), poster: body.poster as Poster } });
       return [200, s.song];
     },
     [`GET ${REVIEW}`]: () => [200, { enabled: true, eligible: !!picksOf(plan().poster as Poster) || plan().sceneProgram?.engine === "claude", auto: s.review.auto, running: false, stamp: stamp(), frames: [{ state: "chorus", sectionId: "s1", t: 12 }] }],
@@ -75,36 +84,40 @@ function serve(over: { plan?: Partial<DesignPlan>; assets?: Asset[]; output?: Pa
     [`GET ${SONG}/ai-backgrounds`]: () => [200, backgrounds()],
     [`POST ${SONG}/ai-backgrounds`]: () => {
       const id = `ai${++s.calls}`;
-      s.song = { ...s.song, assets: [...s.song.assets, still(id)] };
+      store({ assets: [...s.song.assets, still(id)] });
       return [200, { ...backgrounds(), created: id }];
     },
     [`GET ${SONG}/ai-motion`]: () => [200, motion()],
     [`POST ${SONG}/ai-motion/check`]: () => {
       const of = s.motion.pending!.still;
       s.motion.pending = null;
-      s.song = { ...s.song, assets: [...s.song.assets, still("clip", { kind: "video", mimeType: "video/mp4", motionOf: of })] };
+      store({ assets: [...s.song.assets, still("clip", { kind: "video", mimeType: "video/mp4", motionOf: of })] });
       return [200, { ...motion(), created: "clip" }];
     },
   };
   /** Claude looks at what was stored when it was asked; its word is kept whichever look is on by then. */
-  const look = async (body: Record<string, unknown>, wait: number): Promise<[number, unknown]> => {
+  const look = async (body: Record<string, unknown>, wait: Promise<unknown>): Promise<[number, unknown]> => {
     if (body.stamp !== stamp()) return refused("專屬畫面已經更新，請重新整理頁面後再看成品。");
     const seen = plan().poster as Poster | undefined;
     s.review.auto = false;
-    if (wait) await new Promise((r) => setTimeout(r, wait));
+    await wait;
     const now = seen?.on ? { ...(plan().poster as Poster), ...s.review.change } : plan().poster;
     const review = { verdict: s.review.verdict, notes: "很好讀。", frames: 1, at: `t${sent.length}`, of: seen?.on ? picksOf({ ...(now as Poster), on: true }) : null };
-    s.song = { ...s.song, plan: { ...plan(), poster: now, sceneProgram: { ...plan().sceneProgram!, review: review as never } } };
+    store({ plan: { ...plan(), poster: now, sceneProgram: { ...plan().sceneProgram!, review: review as never } } });
     return [200, { project: s.song }];
   };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const key = `${init.method ?? "GET"} ${url}`;
     const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     sent.push({ method: init.method ?? "GET", path: url, body, keepalive: init.keepalive === true });
-    const wait = s.slow[key] ?? 0;
-    if (key !== `POST ${REVIEW}` && wait) await new Promise((r) => setTimeout(r, wait));
+    const slow = s.slow[key] ?? 0;
+    const wait = typeof slow === "number" ? new Promise((r) => setTimeout(r, slow)) : slow;
+    if (key !== `POST ${REVIEW}` && slow) await wait;
     const [status, data] = key === `POST ${REVIEW}` ? await look(body, wait) : (answers[key]?.(body) ?? [404, { error: `找不到 ${key}` }]);
-    if (key.endsWith("/process")) return new Response(`data: ${JSON.stringify({ type: "done", project: data })}\n\n`, { status });
+    if (key.endsWith("/process")) {
+      const events = [...s.log.map((message) => ({ type: "log", step: "design", message })), s.fail ? { type: "error", message: s.fail } : { type: "done", project: data }];
+      return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""), { status });
+    }
     return new Response(JSON.stringify(data), { status });
   });
   return s;
@@ -132,6 +145,16 @@ async function settleAfter(fn: () => void) {
   const { act } = await import("react");
   await act(async () => fn());
   await settle(30);
+}
+/** Let the page work until something is true (or a second has passed: the expectation that follows says what is missing). */
+async function until(ok: () => boolean) {
+  for (let i = 0; i < 100 && !ok(); i++) await settle(10);
+}
+/** An answer that comes when the test says so. */
+function held() {
+  let release = () => {};
+  const wait = new Promise<void>((r) => (release = r));
+  return { wait, release };
 }
 const alertText = (host: FakeElement) => elements(host).filter((e) => e.getAttribute("role") === "alert").map((e) => e.textContent).join("");
 
@@ -183,5 +206,289 @@ describe("paid pictures (AI 背景圖, 動態背景) go on whichever look is on 
     await leave();
     await settle(120);
     expect(s.to("POST", `${SONG}/ai-backgrounds`)).toHaveLength(1);
+  });
+});
+
+describe("「電影感的設定」 leaves the wall alone", () => {
+  it("「重新產生畫面」 asks for 電影感 only", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    const host = await open();
+    await openCinema(host);
+    await press(byTestId(host, "scene-regenerate"));
+    await press(byTestId(host, "scene-regenerate-go"));
+    await settle(30);
+    expect(s.to("POST", `${SONG}/process`).map((r) => r.body)).toEqual([{ steps: ["scene"], scene: "cinema" }]);
+  });
+
+  it("a switch in it is saved without the poster", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    const host = await open();
+    await openCinema(host);
+    const toggle = byTestId(host, "scene-toggle")!;
+    await settleAfter(() => (propsOf(toggle).onClick as ((e: unknown) => void) | undefined)?.({ preventDefault: () => {} }));
+    const saved = s.sent.find((r) => r.method === "PATCH" && r.body.plan);
+    expect((saved?.body.plan as DesignPlan).sceneProgram!.enabled).toBe(false);
+    expect(saved!.body.plan).not.toHaveProperty("poster");
+  });
+});
+
+describe("「重新設計」 with a 音樂祭看板 on the wall", () => {
+  const chips = (host: FakeElement) => elements(elements(host).find((e) => e.getAttribute("aria-label") === "常用指示")!).filter((e) => e.tagName === "BUTTON").map((e) => e.textContent);
+
+  it("offers instructions that change the poster; 電影感 keeps its own", async () => {
+    serve({ plan: { poster: poster({ inks: "acid" }) } });
+    let host = await open();
+    expect(chips(host)).toEqual(["副歌更熱血一點", "整體更安靜、留白多一點", "換成撕紙拼貼", "換成橘火", "減少歌詞，讓畫面當主角", "換一個新方向"]);
+    await leave();
+    serve({ plan: { poster: poster({ on: false }) } });
+    host = await open();
+    expect(chips(host)).toContain("主歌用直排歌詞");
+  });
+
+  it("says so when an instruction changed nothing on the wall", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    s.log = ["字體改成明體", "已依指示調整。這個指示只改了電影感；牆上的看板沒有變，風格與墨色可以在「畫面風格」直接換。"];
+    const host = await open();
+    await press(button(host, "重新設計"));
+    await settle(30);
+    const done = elements(host).map((e) => e.textContent).find((t) => t.startsWith("設計完成"));
+    expect(done).toContain("這個指示只改了電影感；牆上的看板沒有變，風格與墨色可以在「畫面風格」直接換。");
+    expect(done).not.toContain("已依指示調整。");
+  });
+
+  it("a redrawn 電影感 picture is not announced as a new design of the wall", async () => {
+    serve({ plan: { poster: poster() } });
+    const host = await open();
+    await openCinema(host);
+    await press(byTestId(host, "scene-regenerate"));
+    await press(byTestId(host, "scene-regenerate-go"));
+    await settle(30);
+    const said = elements(host).map((e) => e.textContent);
+    expect(said.some((t) => t.startsWith("電影感的畫面換好了") && t.includes("牆上還是同一張看板"))).toBe(true);
+    expect(said.some((t) => t.startsWith("設計完成"))).toBe(false);
+  });
+
+  it("a run started by a timing banner says that the look stays, also when it is retried", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    s.fail = "雲端逾時";
+    page = await mount(createElement(ProcessClient, { id: "p1", run: true, steps: ["design", "scene"], keepLook: true }));
+    await settle(60);
+    const asked = () => s.to("POST", `${SONG}/process`).map((r) => r.body);
+    expect(asked()).toEqual([{ steps: ["design", "scene"], keepLook: true }]);
+    await press(button(page.host, "重試"));
+    await settle(30);
+    expect(asked()[1]).toMatchObject({ keepLook: true });
+  });
+});
+
+describe("看成品 on the overview", () => {
+  it("a pick made a moment ago is what the designer is shown", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    const host = await open();
+    s.slow[`PATCH ${SONG}`] = 30;
+    await choose(byTestId(host, "poster-inks-teal"));
+    await choose(byTestId(host, "poster-style-wave"));
+    await settle(150);
+    await press(byTestId(host, "poster-review-ask"));
+    await settle(80);
+    expect(s.to("POST", REVIEW)).toHaveLength(1);
+    expect(byTestId(host, "poster-review")?.textContent).toContain("設計師看過 1 張實際畫面，沒有修改");
+    expect(s.song.plan!.poster).toMatchObject({ inks: "teal", style: "wave" });
+  });
+
+  it("…also when the button is pressed before the pick is saved", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    const host = await open();
+    const saving = held();
+    s.slow[`PATCH ${SONG}`] = saving.wait;
+    await choose(byTestId(host, "poster-inks-teal"));
+    await press(byTestId(host, "poster-review-ask"));
+    await settle(40);
+    expect(s.to("POST", REVIEW)).toEqual([]);
+    saving.release();
+    await until(() => !!byTestId(host, "poster-review")?.textContent.includes("沒有修改"));
+    expect((s.song.plan!.sceneProgram!.review as unknown as { of: Poster }).of.inks).toBe("teal");
+  });
+
+  it("the button appears once a poster has been switched on over a picture Claude did not write", async () => {
+    const s = serve({ plan: { poster: poster({ on: false }), sceneProgram: { ...written, engine: "offline" } } });
+    const host = await open();
+    s.slow[`PATCH ${SONG}`] = 40;
+    await looks(host, "音樂祭看板");
+    await settle(150);
+    expect(byTestId(host, "poster-review-ask")).not.toBeNull();
+  });
+
+  it("a poster the designer changed goes to an open console and its projection", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    s.review = { auto: true, verdict: "revised", change: { inks: "moss" } };
+    const heard: StageMessage[] = [];
+    const channel = new BroadcastChannel(channelName("p1"));
+    channel.onmessage = (e: MessageEvent<StageMessage>) => heard.push(e.data);
+    try {
+      const host = await open(200);
+      expect(byTestId(host, "poster-panel")?.getAttribute("data-poster")).toBe("print/moss/umbrella/0");
+      expect(heard.some((m) => m.type === "plan" && (m.plan.poster as Poster).inks === "moss")).toBe(true);
+    } finally {
+      channel.close();
+    }
+  });
+
+  it("the look can be switched while Claude looks at the 電影感 picture: its answer is kept and shown there", async () => {
+    const s = serve({ plan: { poster: poster({ on: false }) } });
+    s.review.auto = true;
+    const claude = held();
+    s.slow[`POST ${REVIEW}`] = claude.wait;
+    const host = await open();
+    await until(() => s.to("POST", REVIEW).length === 1);
+    await looks(host, "音樂祭看板");
+    await until(() => byTestId(host, "poster-review-ask") != null);
+    expect(s.song.plan!.poster?.on).toBe(true);
+    // the other look's button waits, and says for what; the picks do not
+    expect(propsOf(byTestId(host, "poster-review-ask")!).disabled).toBe(true);
+    expect(byTestId(host, "poster-review")?.textContent).toBe("正在請設計師看電影感的畫面，看完才能看這張看板。");
+    await choose(byTestId(host, "poster-inks-teal"));
+    claude.release();
+    await settle(60);
+    expect(alertText(host)).toBe("");
+    // nobody looked at this poster
+    expect(byTestId(host, "poster-review")).toBeNull();
+    expect(byTestId(host, "poster-panel")?.getAttribute("data-poster")).toBe("print/teal/umbrella/0");
+    await looks(host, "電影感");
+    await until(() => byTestId(host, "scene-review") != null);
+    expect(byTestId(host, "scene-review")?.textContent).toContain("沒有修改");
+  });
+
+  it("while Claude looks at the poster its picks wait, and the look can still be switched", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    s.review.auto = true;
+    const claude = held();
+    s.slow[`POST ${REVIEW}`] = claude.wait;
+    const host = await open();
+    await until(() => byTestId(host, "poster-review")?.getAttribute("data-review-phase") === "sending");
+    await choose(byTestId(host, "poster-inks-teal"));
+    expect(s.posters()).toEqual([]);
+    await looks(host, "電影感");
+    await until(() => byTestId(host, "scene-review") != null);
+    expect(byTestId(host, "scene-review")?.textContent).toBe("正在請設計師看音樂祭看板，看完才能看這個畫面。");
+    claude.release();
+    await settle(60);
+    expect(s.song.plan!.poster).toMatchObject({ on: false, inks: "ember" });
+    expect(s.song.plan!.sceneProgram!.review?.verdict).toBe("keep");
+    // (that was the poster, not this picture)
+    expect(byTestId(host, "scene-review")).toBeNull();
+  });
+
+  it("once something was picked by hand no look starts by itself", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    s.review.auto = true;
+    stage.frameMs = 60;
+    const host = await open(20);
+    await choose(byTestId(host, "poster-inks-lavender"));
+    await settle(400);
+    expect(s.to("POST", REVIEW)).toEqual([]);
+    expect(s.song.plan!.poster?.inks).toBe("lavender");
+    // the button is still there for the operator
+    expect(propsOf(byTestId(host, "poster-review-ask")!).disabled).toBeFalsy();
+  });
+
+  it("the line under the picture is only about that picture", async () => {
+    const review = (of: unknown) => ({ ...written, review: { verdict: "keep", notes: "", frames: 3, at: "t", ...(of === undefined ? {} : { of }) } }) as unknown as DesignPlan["sceneProgram"];
+    const at = async (p: Poster, of: unknown) => {
+      serve({ plan: { poster: p, sceneProgram: review(of) } });
+      const host = await open();
+      const said = { poster: byTestId(host, "poster-review")?.textContent ?? null, cinema: byTestId(host, "scene-review")?.textContent ?? null };
+      await leave();
+      return said;
+    };
+    const line = "看成品：設計師看過 3 張實際畫面，沒有修改。";
+    expect(await at(poster(), picksOf(poster()))).toEqual({ poster: line, cinema: null });
+    // another style was picked since
+    expect(await at(poster({ style: "monolith" }), picksOf(poster()))).toEqual({ poster: null, cinema: null });
+    // a look at the 電影感 picture, or one from before there were posters
+    expect(await at(poster(), null)).toEqual({ poster: null, cinema: null });
+    expect(await at(poster(), undefined)).toEqual({ poster: null, cinema: null });
+    expect(await at(poster({ on: false }), null)).toEqual({ poster: null, cinema: line });
+    expect(await at(poster({ on: false }), undefined)).toEqual({ poster: null, cinema: line });
+    expect(await at(poster({ on: false }), picksOf(poster()))).toEqual({ poster: null, cinema: null });
+  });
+});
+
+describe("saving picks", () => {
+  it("says so while a pick is on its way, and when it is there", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    const host = await open();
+    expect(byTestId(host, "poster-save")?.textContent).toBe("");
+    const saving = held();
+    s.slow[`PATCH ${SONG}`] = saving.wait;
+    await choose(byTestId(host, "poster-inks-teal"));
+    expect(byTestId(host, "poster-save")?.textContent).toBe("儲存中…");
+    saving.release();
+    await settle(20);
+    expect(byTestId(host, "poster-save")?.textContent).toBe("已儲存");
+  });
+
+  it("the newest pick is sent at once when the page is closed in the middle of a save, and only once", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    const host = await open();
+    const saving = held();
+    s.slow[`PATCH ${SONG}`] = saving.wait;
+    await choose(byTestId(host, "poster-inks-teal"));
+    await choose(byTestId(host, "poster-inks-moss"));
+    const sent = () => s.to("PATCH", SONG).filter((r) => r.body.poster).map((r) => [(r.body.poster as Poster).inks, r.keepalive]);
+    expect(sent()).toEqual([["teal", true]]);
+    browser.emit("pagehide");
+    expect(sent()).toEqual([["teal", true], ["moss", true]]);
+    // (the browser may bring the page back)
+    saving.release();
+    await settle(40);
+    expect(sent()).toHaveLength(2);
+    expect(byTestId(host, "poster-save")?.textContent).toBe("已儲存");
+  });
+
+  it("…and when the page is left it follows the save before it; a console opened meanwhile hears of it", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    const host = await open();
+    const saving = held();
+    s.slow[`PATCH ${SONG}`] = saving.wait;
+    await choose(byTestId(host, "poster-inks-teal"));
+    await choose(byTestId(host, "poster-inks-moss"));
+    await leave();
+    const heard: StageMessage[] = [];
+    const channel = new BroadcastChannel(channelName("p1"));
+    channel.onmessage = (e: MessageEvent<StageMessage>) => heard.push(e.data);
+    try {
+      saving.release();
+      await settle(60);
+      expect(s.posters().map((p) => p.inks)).toEqual(["teal", "moss"]);
+      expect(s.song.plan!.poster?.inks).toBe("moss");
+      expect(heard.flatMap((m) => (m.type === "plan" ? [(m.plan.poster as Poster).inks] : []))).toEqual(["moss"]);
+    } finally {
+      channel.close();
+    }
+  });
+
+  it("a run of the song waits for the last pick", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    const host = await open();
+    const saving = held();
+    s.slow[`PATCH ${SONG}`] = saving.wait;
+    await choose(byTestId(host, "poster-inks-teal"));
+    await choose(byTestId(host, "poster-inks-moss"));
+    await press(elements(host).find((e) => e.tagName === "BUTTON" && e.textContent.trim() === "重新設計") ?? null);
+    expect(s.to("POST", `${SONG}/process`)).toEqual([]);
+    saving.release();
+    await until(() => s.to("POST", `${SONG}/process`).length === 1);
+    expect(s.sent.flatMap((r) => (r.body.poster ? [(r.body.poster as Poster).inks] : r.path.endsWith("/process") ? ["run"] : []))).toEqual(["teal", "moss", "run"]);
+  });
+
+  it("a pick refused while the song is being processed is put back, with the server's reason", async () => {
+    const s = serve({ plan: { poster: poster() } });
+    const host = await open();
+    s.refuse = "這首歌正在處理中，完成後再換看板。";
+    await choose(byTestId(host, "poster-inks-teal"));
+    await settle(30);
+    expect(alertText(byTestId(host, "poster-panel")!)).toContain("這首歌正在處理中，完成後再換看板。");
+    expect(byTestId(host, "poster-panel")?.getAttribute("data-poster")).toBe("print/ember/umbrella/0");
   });
 });

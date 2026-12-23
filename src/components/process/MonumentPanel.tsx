@@ -9,6 +9,7 @@ import { useId, useState } from "react";
 import { Button, InsetGroup, ListRow, SegmentedControl, Sheet } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { api } from "@/lib/api-client";
+import { withoutPoster } from "@/lib/console/plan-edit";
 import { formatTimeShort } from "@/lib/timeline";
 import { FORMS, FORM_IDS } from "@/lib/stage/monument/forms";
 import { MATERIAL_IDS, MATERIAL_LABEL } from "@/lib/stage/monument/light";
@@ -50,7 +51,7 @@ export function MonumentPanel({ project, still, disabled, offline, onProject, on
     setBusy(what);
     setError(null);
     try {
-      onProject?.(await api.updateProject(project.id, { plan: { ...plan, sceneProgram: next } }));
+      onProject?.(await api.updateProject(project.id, { plan: { ...withoutPoster(plan), sceneProgram: next } }));
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

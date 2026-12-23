@@ -24,6 +24,7 @@ import { PhoneConsole } from "./PhoneConsole";
 import { hotkeyAction, type ConsoleAction, type HotkeyAction, type HotkeyHelpGroup } from "@/lib/console/hotkeys";
 import { commandAction } from "@/lib/midi/actions";
 import type { MidiCommand } from "@/lib/midi/mapping";
+import { activePoster } from "@/lib/poster/view";
 import { CuePanel } from "./CuePanel";
 import { applyControl, heldHud, hudForAction, manualHud } from "./feedback";
 import { HelpOverlay } from "./HelpOverlay";
@@ -383,6 +384,7 @@ export function SongConsole({ controller, intro, show }: { controller: ConsoleCo
         redesign={snap.redesign}
         hasPlan={!!project.plan}
         hasResearch={!!project.research}
+        poster={activePoster(project.plan)}
         onBlackout={blackoutFromSheet}
         onClose={() => setRedesignOpen(false)}
       />

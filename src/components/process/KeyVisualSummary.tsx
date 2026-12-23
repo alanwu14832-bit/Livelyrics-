@@ -23,7 +23,8 @@ import { sectionWall, type SectionWall } from "@/lib/stage/program/wall";
 import type { DesignPlan, Project, SectionDesign } from "@/lib/types";
 import { CUE_KIND_LABEL, LYRIC_STYLE_LABEL, PLACEMENT_LABEL, SCENE_LABEL, SECTION_KIND_LABEL } from "./labels";
 import { useKeyStill } from "./key-still";
-import { lookOf, posterFacts } from "./poster-model";
+import { cinemaNote, lookOf, posterFacts, storedPoster } from "./poster-model";
+import type { PosterPicks } from "./poster-picks";
 import { PosterPanel } from "./PosterPanel";
 import { SectionPreview } from "./SectionPreview";
 import { SceneProgramPanel, type SceneProgramActions } from "./SceneProgramPanel";
@@ -83,15 +84,15 @@ export function KeyVisualSummary({
   project,
   reveal = false,
   scene,
-  onPoster,
+  picks,
   cinema,
   cinemaJob,
 }: {
   project: Project;
   reveal?: boolean;
   scene?: SceneProgramActions;
-  /** a poster pick, shown before it is saved and again once it is (音樂祭看板) */
-  onPoster?: (project: Project) => void;
+  /** 音樂祭看板's picks, held by the page */
+  picks?: PosterPicks;
   /** with the poster on: the page's other panels that only matter to 電影感, shown under 「電影感的設定」 */
   cinema?: ReactNode;
   /** what is being made in there (foldedJobLine), said while it is closed */
@@ -105,10 +106,36 @@ export function KeyVisualSummary({
   const program = plan?.sceneProgram ?? null;
   const written = !!program && (posterOn || (program.enabled !== false && (program.engine === "claude" || program.engine === "manual")));
   const wall = useKeyStill(written ? project : null);
+  // once something was picked by hand, no look starts by itself: it would pay to question the operator's own pick
+  const [touched, setTouched] = useState(false);
+  const hand = picks && {
+    ...picks,
+    pick: (change: Parameters<PosterPicks["pick"]>[0]) => {
+      setTouched(true);
+      picks.pick(change);
+    },
+    suggest: () => {
+      setTouched(true);
+      picks.suggest();
+    },
+  };
+  // (what changes a song with a poster is shown on an open console and its projection too)
+  const hasPoster = storedPoster(plan) != null;
+  const show = hasPoster && picks ? picks.adopt : scene?.onProject;
+  const actions = scene && {
+    ...scene,
+    // a switch, a model or a piece picked in the panels of 電影感
+    onProject: (p: Project) => {
+      if (hasPoster) setTouched(true);
+      show?.(p);
+    },
+  };
   const review = useVisualReview(project, {
     active: !!scene && !scene.offline && !scene.disabled && written,
     ready: wall.status === "ready" && wall.still.program.state === "ready",
-    onProject: scene?.onProject,
+    touched,
+    settled: picks?.settled,
+    onProject: show,
   });
   const duration = useMemo(() => {
     if (!plan) return 0;
@@ -216,24 +243,24 @@ export function KeyVisualSummary({
         )}
       </div>
 
-      {onPoster && (
+      {hand && (
         <Reveal {...next()}>
-          <PosterPanel project={project} disabled={scene?.disabled} review={posterOn ? review : undefined} onProject={onPoster} />
+          <PosterPanel project={project} disabled={scene?.disabled} review={posterOn ? review : undefined} picks={hand} />
         </Reveal>
       )}
 
       <Reveal {...next()}>
-        {posterOn ? (
-          <CinemaSettings titleCard={cinema != null} job={cinemaJob}>
+        {facts ? (
+          <CinemaSettings note={cinemaNote(facts.poster, cinema != null)} job={cinemaJob}>
             <p className="max-w-[60em] px-4 text-[15px] leading-[22px] text-label-2">{kv.concept}</p>
-            <SceneProgramPanel project={project} actions={scene} />
+            <SceneProgramPanel project={project} actions={actions} />
             {cinema}
             {palette.length > 0 && colours}
             {marks}
             {notes}
           </CinemaSettings>
         ) : (
-          <SceneProgramPanel project={project} actions={scene} review={review} />
+          <SceneProgramPanel project={project} actions={actions} review={review} />
         )}
       </Reveal>
 
@@ -280,7 +307,7 @@ export function KeyVisualSummary({
  * With a poster on the wall: the panels of the design underneath, behind one disclosure. They are built
  * when it is first opened (their previews render) and stay from then on (a picture may be in the making).
  */
-function CinemaSettings({ titleCard, job, children }: { /** 歌名字卡 is switched in here too, and a poster shows it */ titleCard: boolean; job?: string | null; children: ReactNode }) {
+function CinemaSettings({ note, job, children }: { note: string; job?: string | null; children: ReactNode }) {
   const [seen, setSeen] = useState(false);
   return (
     <div data-testid="cinema-settings">
@@ -296,7 +323,9 @@ function CinemaSettings({ titleCard, job, children }: { /** 歌名字卡 is swit
           </span>
         }
       >
-        <p className="px-4 pt-3 text-[13px] leading-5 text-label-2">這些都屬於電影感，現在不在牆上。改了會留著，畫面風格切回電影感就看得到。{titleCard && "只有「歌名字卡」例外：開著的話，看板也會顯示。"}</p>
+        <p className="px-4 pt-3 text-[13px] leading-5 text-label-2" data-testid="cinema-note">
+          {note}
+        </p>
         {seen && <div className="space-y-8 pt-6">{children}</div>}
       </Disclosure>
     </div>

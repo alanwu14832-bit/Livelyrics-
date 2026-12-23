@@ -14,14 +14,14 @@ import { useEffect, useId, useState } from "react";
 import { Banner, Button, InsetGroup, ListRow, Sheet, Switch, Tag, TextArea } from "@/components/ui";
 import { SparkleIcon } from "@/components/ui/Icon";
 import { api } from "@/lib/api-client";
+import { withoutPoster } from "@/lib/console/plan-edit";
 import { formatTimeShort } from "@/lib/timeline";
 import type { Project, SceneProgram, TypeRelation } from "@/lib/types";
-import { reviewLine } from "@/lib/visual-review";
 import { saveThumb, useKeyStill } from "./key-still";
 import { MonumentPanel } from "./MonumentPanel";
-import { cinemaProject, lookOf } from "./poster-model";
+import { cinemaProject, lookOf, wallReview } from "./poster-model";
 import { SculpturePanel } from "./SculpturePanel";
-import { reviewPhaseLine, type VisualReviewControl } from "./visual-review";
+import { reviewNote, type VisualReviewControl } from "./visual-review";
 
 const ENGINE_LABEL: Record<SceneProgram["engine"], string> = { claude: "Claude 撰寫", offline: "離線作曲器", example: "範例程式", manual: "手動貼上" };
 
@@ -66,7 +66,8 @@ export function SceneProgramPanel({
     // (the library shows the wall: with a poster on, PosterPanel saves its own)
     if (readyStill && !poster) void saveThumb(project, readyStill);
   }, [project, readyStill, poster]);
-  const reviewText = review ? (reviewPhaseLine(review.phase) ?? reviewLine(program?.review)) : null;
+  const reviewed = wallReview(plan);
+  const reviewText = review && plan ? reviewNote(review, plan) : null;
   const [sheet, setSheet] = useState(false);
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -79,7 +80,7 @@ export function SceneProgramPanel({
     setSaving(true);
     setError(null);
     try {
-      const saved = await api.updateProject(project.id, { plan: { ...plan, sceneProgram: { ...program, enabled } } });
+      const saved = await api.updateProject(project.id, { plan: { ...withoutPoster(plan), sceneProgram: { ...program, enabled } } });
       actions?.onProject?.(saved);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -131,7 +132,7 @@ export function SceneProgramPanel({
               </p>
             )}
             {reviewText && (
-              <p className="mt-1 px-1 text-[13px] leading-5 text-label-2" data-testid="scene-review" data-review-phase={review?.phase.phase} data-review-verdict={program.review?.verdict ?? ""} aria-live="polite">
+              <p className="mt-1 px-1 text-[13px] leading-5 text-label-2" data-testid="scene-review" data-review-phase={review?.phase.phase} data-review-verdict={reviewed?.verdict ?? ""} aria-live="polite">
                 {reviewText}
               </p>
             )}
@@ -196,7 +197,7 @@ export function SceneProgramPanel({
               data-testid="scene-review-ask"
               title="把這首歌的幾格實際畫面交給 Claude 看，需要時修正一次（會用一次 Claude API）"
             >
-              {program?.review ? "請設計師再看一次成品" : "請設計師看成品"}
+              {reviewed ? "請設計師再看一次成品" : "請設計師看成品"}
             </Button>
           )}
         </div>

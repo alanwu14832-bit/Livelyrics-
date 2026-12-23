@@ -96,6 +96,16 @@ export function adoptShared(plan: DesignPlan, from: Pick<DesignPlan, "typeSystem
   return next;
 }
 
+/**
+ * The plan as every window saves it that does not pick the poster: without one, so that the stored poster
+ * stays. A copy that was read before the last pick would otherwise write the old one back.
+ */
+export function withoutPoster(plan: DesignPlan): DesignPlan {
+  const next: DesignPlan = { ...plan };
+  delete next.poster;
+  return next;
+}
+
 /** Scenes that fill the bank after the song's own scenes, most useful first. */
 const BANK_FILL: SceneId[] = ["motif", "gradient", "nebula", "particles", "waves", "bokeh", "rain", "ink", "shards", "grid", "tunnel"];
 

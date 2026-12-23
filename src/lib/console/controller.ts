@@ -2230,7 +2230,7 @@ export class ConsoleController {
   // Re-design (streamed pipeline run: steps ["design"])
   // -------------------------------------------------------------------------
 
-  async redesign(instruction: string): Promise<boolean> {
+  async redesign(instruction: string, opts: { keepLook?: boolean } = {}): Promise<boolean> {
     if (this.snapshot.redesign.running || !this.snapshot.project) return false;
     const text = instruction.trim();
     this.set({ redesign: { running: true, instruction: text, log: [], text: "", error: null, finishedAt: this.snapshot.redesign.finishedAt } });
@@ -2241,7 +2241,7 @@ export class ConsoleController {
     try {
       // a re-design keeps the research; a project that never had one researches first
       const steps: Array<"research" | "design"> = this.snapshot.project?.research ? ["design"] : ["research", "design"];
-      const project = await api.process(this.id, { steps, ...(text ? { instruction: text } : {}) }, (e) => this.onPipelineEvent(e), abort.signal);
+      const project = await api.process(this.id, { steps, ...(text ? { instruction: text } : {}), ...(opts.keepLook ? { keepLook: true } : {}) }, (e) => this.onPipelineEvent(e), abort.signal);
       if (!this.attached) return false;
       this.flushDelta();
       this.pendingPlan = null;
