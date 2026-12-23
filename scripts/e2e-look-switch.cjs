@@ -364,7 +364,7 @@ const settled = async (page, n) => {
     await phase(page, "done");
     const own = { ...(await project(stored)).plan.poster, vary: 77 };
     await api("PATCH", `/api/projects/${stored}`, { poster: own });
-    await sheet(page).getByRole("button", { name: "復原" }).click();
+    await page.getByRole("button", { name: "復原" }).click();
     await page.waitForFunction(() => document.querySelector("[data-testid=look-switch-report]")?.textContent?.includes("換回原本"), null, { timeout: WAIT });
     const spared = await project(stored);
     check("a poster picked by hand meanwhile stays, and the sheet names it", (await report(page)) === "5 首歌都換回原本的畫面了。" && (await sheet(page).textContent()).includes("〈鐵皮屋頂〉：之後又挑過看板，留著沒有動。") && JSON.stringify(spared.plan.poster) === JSON.stringify(own), `${await report(page)} ${JSON.stringify(spared.plan.poster)}`);

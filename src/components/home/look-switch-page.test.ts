@@ -91,6 +91,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await leave();
+  // (a list that is still on its way arrives while there is a window)
+  await settle(30);
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
