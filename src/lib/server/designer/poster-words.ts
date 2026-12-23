@@ -59,7 +59,7 @@ export const withoutNames = (words: string): string => readNames(words).rest;
 
 const END = "，,。；;！!？?\\n";
 /** What is turned down, to the end of the clause or to what is wanted instead: 「不要黑白」「先別換成拼貼」「把看板關掉」. */
-const TURNED_DOWN = new RegExp(`(?:不要|不用|不想|不是|(?<![特分告離區個級])別(?![人的處緻])|拿掉|取消|去掉|關掉|移除)(?:再|太|更|那麼|這麼|要|用|換成?|改成?|變成?|做成?)*[^${END}]*?(?=[改換變]|而是|$|[${END}])|[^把${END}]*(?:拿掉|取消|去掉|關掉|移除|不要)了?(?=$|[${END}])`, "g");
+const TURNED_DOWN = new RegExp(`(?:(?<!要)不要|不用|不想|(?<!是)不是|(?<![特分告離區個級永訣送臨惜])別(?![人的處緻])|拿掉|取消|去掉|關掉|移除)(?:再|太|更|那麼|這麼|要|用|換成?|改成?|變成?|做成?)*[^${END}]*?(?=[改換變]|而是|$|[${END}])|[^把${END}]*(?:拿掉|取消|去掉|關掉|移除|不要)了?(?=$|[${END}])`, "g");
 /** 「別太炸」「不要那麼安靜」 ask for less of it; 「不要更熱血」 only for no more. */
 const TOO = /^(?:不要|不想要?|別)再?(?:太|那麼|這麼)/;
 
@@ -204,6 +204,7 @@ function calmer(poster: Poster, song: PosterInput, empty: boolean): PosterStyle 
 /** 「更大聲」 and 「留白」 say something about a poster and nothing about the design's scenes (instruction.ts). */
 const LOUD_WORDS = /大聲|吵一點|更吵/;
 const EMPTY_WORDS = /留白(?!太多|少)/;
+
 /** The poster as the words ask for it (nothing understood, or already so: the same picks), and whether they were about it. */
 export function readWords(poster: Poster, words: string, song: PosterInput): { poster: Poster; understood: boolean } {
   if (leavesPoster(words)) return { poster, understood: true };

@@ -88,6 +88,10 @@ describe("words about a poster", () => {
   it("what is turned down is not asked for: 「不要黑白」 is not black and white, 「別太炸」 is calmer", () => {
     for (const words of ["不要黑白", "先別換成拼貼", "不要撕紙拼貼", "把拼貼拿掉", "取消螢光綠", "不要更熱血", "不要太多留白", "把看板關掉", "不要看板", "像螢光棒的海", "加一台計程車"]) expect(read(words), words).toEqual(poster());
     expect(read("不要黑白，改成藍色")).toEqual(poster({ inks: "cobalt" }));
+    // a question asks for it, and 特別 and 永別 turn nothing down
+    expect(read("要不要換成拼貼")).toEqual(poster({ style: "collage" }));
+    for (const words of ["副歌是不是可以更炸", "特別熱血"]) expect(heat(read(words).inks), words).toBeGreaterThan(heat("ember"));
+    expect(heat(read("永別之後更安靜").inks)).toBeLessThan(heat("ember"));
     expect(read("不要黑白改成藍色")).toEqual(poster({ inks: "cobalt" }));
     expect(read("不要網點，換成拼貼")).toEqual(poster({ style: "collage" }));
     for (const words of ["別太炸", "不要太吵", "不要那麼熱血", "不要太花"]) expect(heat(read(words).inks), words).toBeLessThan(heat("ember"));
