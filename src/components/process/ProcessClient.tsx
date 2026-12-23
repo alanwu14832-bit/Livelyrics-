@@ -28,7 +28,9 @@ import { DirectionsSection } from "@/components/directions/DirectionsPanel";
 import { ManualClaudeSheet } from "@/components/manual/ManualClaudeSheet";
 import { AiBackgrounds } from "./AiBackgrounds";
 import { BackdropRole } from "./BackdropRole";
-import type { ReferenceThumb } from "./ai-backgrounds-model";
+import { foldedJobLine, type ReferenceThumb } from "./ai-backgrounds-model";
+import { useAiMotion } from "./useAiMotion";
+import { useAiStills } from "./useAiStills";
 import { KeyVisualSummary } from "./KeyVisualSummary";
 import {
   applyEvents,
@@ -58,6 +60,8 @@ export interface ProcessHeaderInfo {
 }
 
 type LoadState = { kind: "loading" } | { kind: "ok" } | { kind: "error"; message: string; notFound: boolean };
+
+const NO_ASSETS: Asset[] = [];
 
 /** below this the analysis is unreliable (the offline designer's SHORT_SONG_SECONDS, src/lib/server/designer/concept.ts) */
 const SHORT_CLIP_SECONDS = 20;
@@ -278,6 +282,13 @@ export function ProcessClient({
   );
 
   const running = runState.phase === "running";
+  // AI 背景圖: offered with a key once there is a design; without a key only to manage stills already kept
+  const assets = project?.assets ?? NO_ASSETS;
+  const backgroundsOffered = !running && ((aiBackgroundsEnabled && project?.plan != null) || aiStills(assets).length > 0 || titleMaterialOf(assets) != null);
+  // what was paid for is held here, above the look switch: it goes on whichever look is on the wall, and
+  // whether or not the panel that shows it is open
+  const stillsJob = useAiStills({ projectId: id, assets, active: backgroundsOffered, onAssets: applyAssets });
+  const motion = useAiMotion({ projectId: id, assets, active: backgroundsOffered, onAssets: applyAssets });
   useEffect(() => {
     if (!running) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -406,21 +417,20 @@ export function ProcessClient({
   const silentFile = isNearlySilent(project.analysis);
   // 設計方向 (phase 4): the comparison spans the page once directions exist; before that a compact block in the main column
   const hasDirections = !!project.directions?.directions.length;
-  const hasAiStills = aiStills(project.assets).length > 0;
   const cinemaIsUnder = showSummary && lookOf(plan) === "poster";
-  // AI 背景圖: offered with a key once there is a design; without a key only to manage stills already kept
-  const backgroundsPanel =
-    !running && ((aiBackgroundsEnabled && plan) || hasAiStills || titleMaterialOf(project.assets) != null) ? (
-      <AiBackgrounds
-        projectId={project.id}
-        assets={project.assets}
-        gate={stillsGateNote(project)}
-        onAssets={applyAssets}
-        references={referenceThumbs(project)}
-        role={<BackdropRole project={project} onProject={setProject} stills={project.assets.filter(isAiStill).length} />}
-        material={{ project, onProject: setProject }}
-      />
-    ) : null;
+  const backgroundsPanel = backgroundsOffered ? (
+    <AiBackgrounds
+      projectId={project.id}
+      assets={project.assets}
+      job={stillsJob}
+      motion={motion}
+      gate={stillsGateNote(project)}
+      onAssets={applyAssets}
+      references={referenceThumbs(project)}
+      role={<BackdropRole project={project} onProject={setProject} stills={project.assets.filter(isAiStill).length} />}
+      material={{ project, onProject: setProject }}
+    />
+  ) : null;
   const directions = !running ? (
     <DirectionsSection project={project} onProject={setProject} disabled={running} offline={offline} wide={hasDirections} />
   ) : null;
@@ -631,6 +641,7 @@ export function ProcessClient({
               reveal={showDone}
               onPoster={applyPoster}
               cinema={cinemaIsUnder ? backgroundsPanel : undefined}
+              cinemaJob={foldedJobLine({ run: stillsJob.run, material: stillsJob.materialRun, clip: motion.starting != null || motion.status?.pending != null, failed: !!(stillsJob.error || motion.error) })}
               scene={{ disabled: running, offline, onRegenerate: (instruction) => execute({ steps: ["scene"], instruction: instruction || undefined }), onProject: setProject }}
             />
           )}

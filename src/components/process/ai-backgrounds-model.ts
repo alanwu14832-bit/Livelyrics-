@@ -122,6 +122,14 @@ export function progressLine(index: number, total: number): string {
   return total > 1 ? `正在生成第 ${index}／${total} 張…` : "正在生成背景圖…";
 }
 
+/** What the folded 「電影感的設定」 says of a paid job inside it: what is being made, or that it failed; null = nothing to say. */
+export function foldedJobLine(job: { run: { index: number; total: number } | null; material: boolean; clip: boolean; failed: boolean }): string | null {
+  if (job.run) return progressLine(job.run.index, job.run.total);
+  if (job.material) return "正在替字卡上質感…";
+  if (job.clip) return "正在製作動態背景…";
+  return job.failed ? "剛才的生成沒有完成，展開看原因" : null;
+}
+
 /** What a dropped request turned out to have done, from the status before it and the status after it. */
 export function verifiedLine(before: { calls: number; kept: number }, after: Pick<AiBackgroundStatus, "calls" | "kept">): string {
   if (after.kept > before.kept) return "已確認：剛才那張已經生成，存在下方。";

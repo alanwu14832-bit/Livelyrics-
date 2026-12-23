@@ -85,6 +85,7 @@ export function KeyVisualSummary({
   scene,
   onPoster,
   cinema,
+  cinemaJob,
 }: {
   project: Project;
   reveal?: boolean;
@@ -93,6 +94,8 @@ export function KeyVisualSummary({
   onPoster?: (project: Project) => void;
   /** with the poster on: the page's other panels that only matter to 電影感, shown under 「電影感的設定」 */
   cinema?: ReactNode;
+  /** what is being made in there (foldedJobLine), said while it is closed */
+  cinemaJob?: string | null;
 }) {
   const plan = project.plan;
   const [selected, setSelected] = useState(() => (plan ? featuredSection(plan) : 0));
@@ -221,7 +224,7 @@ export function KeyVisualSummary({
 
       <Reveal {...next()}>
         {posterOn ? (
-          <CinemaSettings titleCard={cinema != null}>
+          <CinemaSettings titleCard={cinema != null} job={cinemaJob}>
             <p className="max-w-[60em] px-4 text-[15px] leading-[22px] text-label-2">{kv.concept}</p>
             <SceneProgramPanel project={project} actions={scene} />
             {cinema}
@@ -277,7 +280,7 @@ export function KeyVisualSummary({
  * With a poster on the wall: the panels of the design underneath, behind one disclosure. They are built
  * when it is first opened (their previews render) and stay from then on (a picture may be in the making).
  */
-function CinemaSettings({ titleCard, children }: { /** 歌名字卡 is switched in here too, and a poster shows it */ titleCard: boolean; children: ReactNode }) {
+function CinemaSettings({ titleCard, job, children }: { /** 歌名字卡 is switched in here too, and a poster shows it */ titleCard: boolean; job?: string | null; children: ReactNode }) {
   const [seen, setSeen] = useState(false);
   return (
     <div data-testid="cinema-settings">
@@ -287,7 +290,9 @@ function CinemaSettings({ titleCard, children }: { /** 歌名字卡 is switched 
         summary={
           <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 py-2">
             電影感的設定
-            <span className="text-[13px] leading-5 font-normal text-label-2">專屬畫面、立體主角、雕塑畫面、AI 背景圖</span>
+            <span className={cx("text-[13px] leading-5 font-normal", job ? "text-label" : "text-label-2")} data-testid="cinema-job">
+              {job ?? "專屬畫面、立體主角、雕塑畫面、AI 背景圖"}
+            </span>
           </span>
         }
       >
