@@ -1479,6 +1479,7 @@ export class StageRenderer {
     const sign = photo ? SIGN_SPLIT.wide : p.sign;
     f1("uCopies", photo ? 1 : p.copies);
     f1("uSign", sign);
+    f1("uFlip", p.flip ? 1 : 0);
     const v = L.get("uVary");
     if (v) gl.uniform4f(v, p.vary[0], p.vary[1], p.vary[2], p.vary[3]);
     f1("uPitch", Math.max(2.5, p.pitch * this.height));
@@ -1491,7 +1492,7 @@ export class StageRenderer {
     f3("uMark", p.mark);
     if (photo && this.posterPhoto) {
       // the wall, or the half the words leave free (torn paper takes a little more of it: its edge is not straight)
-      const box = boards ? [0, 0, sign, 1] : posterRoom(p.side, this.width / Math.max(1, this.height), p.split).free;
+      const box = boards ? (p.flip ? [1 - sign, 0, 1, 1] : [0, 0, sign, 1]) : posterRoom(p.side, this.width / Math.max(1, this.height), p.split).free;
       const more = p.style === "collage" && !this.posterPhoto.logo ? 0.07 : 0;
       const [x0, y0, x1, y1] = [Math.max(0, box[0] - more), Math.max(0, box[1] - more), Math.min(1, box[2] + more), Math.min(1, box[3] + more)];
       const room = ((x1 - x0) * this.width) / Math.max(1, (y1 - y0) * this.height);

@@ -9,7 +9,7 @@ import type { PosterStyle } from "../../poster/spec";
 
 export const POSTER_UNIFORMS = [
   "uRes", "uT", "uBeat", "uBeatN", "uGround", "uFrom", "uWipe", "uInk", "uLight", "uDark", "uAcc", "uShapeC", "uShape", "uLean", "uField", "uFieldOn", "uRim", "uSide", "uSplit", "uWords", "uAlone",
-  "uCopies", "uSign", "uVary", "uPitch", "uPic", "uPicOn", "uPhoto", "uPhotoOn", "uPhotoFit", "uPhotoBox", "uMark", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
+  "uCopies", "uSign", "uFlip", "uVary", "uPitch", "uPic", "uPicOn", "uPhoto", "uPhotoOn", "uPhotoFit", "uPhotoBox", "uMark", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
 ] as const;
 
 /**
@@ -87,7 +87,8 @@ uniform float uSplit;    // where their half ends (uv; up a tall wall)
 uniform float uWords;    // words on the wall
 uniform float uAlone;    // nothing sung: the picture has the wall
 uniform float uCopies;   // how many of it stand side by side
-uniform float uSign;     // street signs: where the picture's board ends (uv)
+uniform float uSign;     // street signs: where the picture's board ends (uv)…
+uniform float uFlip;     // …and whether they hang the other way round (the picture's on the right)
 uniform vec4 uVary;
 uniform float uPitch;    // the screen's pitch (px)
 uniform sampler2D uPic;  // the model: r light on it, g how light its paint is, b how far back, a cover (premultiplied)
@@ -382,7 +383,7 @@ vec3 sheet(vec2 fc) {
   // alone, the picture has the largest, the song's character the next
   showtime: /* glsl */ `
 vec3 board(vec2 p, vec4 b, vec3 col, vec3 paper, vec3 line, inout float in_) {
-  vec2 c = 0.5 * (b.xy + b.zw);
+  vec2 c = 0.5 * (b.xy + b.zw) * vec2(uFlip > 0.5 ? -1.0 : 1.0, 1.0);
   vec2 h = 0.5 * (b.zw - b.xy);
   vec2 q = abs(p - c) - h;
   float d = max(q.x, q.y);
@@ -394,6 +395,7 @@ vec3 sheet(vec2 fc) {
   if (uAlone < 0.5 || uSide != 0.0 || tallWall()) return poster(fc);
   vec2 p = at(fc);
   float half_ = 0.5 * uRes.x / uRes.y;
+  float way = uFlip > 0.5 ? -1.0 : 1.0;
   float cut = mix(-half_, half_, uSign);
   float low = mix(-0.5, 0.5, 0.3 + 0.08 * uVary.y);
   float on;
@@ -403,11 +405,11 @@ vec3 sheet(vec2 fc) {
   light = distance(light, uShapeC) > 0.15 ? light : uGround;
   if (uPhotoOn > 1.5) col = mix(col, logo(fc, col, dark, light), on);
   else if (uPicOn > 0.5) col = mix(col, printed(fc, col, light), on);
-  else col = mix(col, dark, bigGlyph(p + vec2(half_ - 0.5 * (cut + half_), 0.0)) * on);
+  else col = mix(col, dark, bigGlyph(p - vec2(way * 0.5 * (cut - half_), 0.0)) * on);
   col = board(p, vec4(cut, low, half_, 0.5), col, uAcc, dark, on);
   // the character fills its board
   float s = min(half_ - cut, 0.5 - low) * 0.86;
-  col = mix(col, dark, glyphAt((p - vec2(0.5 * (cut + half_), 0.5 * (low + 0.5))) / s + 0.5, s) * on);
+  col = mix(col, dark, glyphAt((p - vec2(way * 0.5 * (cut + half_), 0.5 * (low + 0.5))) / s + 0.5, s) * on);
   return board(p, vec4(cut, -0.5, half_, low), col, uGround, uInk, on);
 }`,
   // a flat ground; alone, the wave itself

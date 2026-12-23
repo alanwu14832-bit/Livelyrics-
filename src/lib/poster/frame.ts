@@ -68,6 +68,8 @@ export interface PosterDraw {
   copies: number;
   /** 街頭招牌, alone: how much of the wall's width the picture's board takes */
   sign: number;
+  /** …and the boards hang the other way round, the picture's on the right: every second plate */
+  flip: boolean;
   vary: [number, number, number, number];
   /** the screen's pitch as a fraction of the height */
   pitch: number;
@@ -273,8 +275,10 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   // (a board of lamps shows the song's character as well as its picture: in turn, section by section)
   const letter = look.style === "matrix" && alone && !!view.glyph && (look.seed + n) % 2 === 1;
   const model = pictured && !letter ? view.subject : null;
-  const signs = look.style === "showtime" && alone;
   const aspect = view.aspect > 0 ? view.aspect : 16 / 9;
+  const signs = look.style === "showtime" && alone && aspect >= 0.8;
+  // (a lantern turned, or the title's one letter again, is the same street as before: the next plate hangs its signs the other way round)
+  const flip = signs && n % 2 === 1;
   const copies = alone && model && !signs && aspect >= 0.8 && look.style !== "matrix" && look.style !== "wave" && look.style !== "collage" && slender(model) ? 3 : 1;
   // behind the picture a shape takes its colour, and the picture the paper of whichever of the sheet's inks is
   // lighter (torn paper is always behind it, and one of three copies). Where a set writes in that very colour the
@@ -293,8 +297,8 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const scale = !alone ? 1.24 : copies > 1 ? 1.16 : 1.3;
   // cropped by the wall, but never past knowing what it is. (A board of lamps has few of them: there the whole
   // outline is what is recognized)
-  const fill: PosterDraw["fill"] = !alone || copies > 1 || (signs && aspect >= 0.8) ? null : look.style === "matrix" ? [...FILL.lamps] : n % 2 === 1 ? [...FILL.near] : [...FILL.whole];
-  const zone = signs && aspect >= 0.8 ? ([sign, 0.1, sign + 0.55, 0.9] as Room) : copies > 1 ? ([-0.05, 0.4, -0.01, 0.6] as Room) : posterRoom(look.side, aspect, view.split).words;
+  const fill: PosterDraw["fill"] = !alone || copies > 1 || signs ? null : look.style === "matrix" ? [...FILL.lamps] : n % 2 === 1 ? [...FILL.near] : [...FILL.whole];
+  const zone = signs ? ((flip ? [1 - sign - 0.55, 0.1, 1 - sign, 0.9] : [sign, 0.1, sign + 0.55, 0.9]) as Room) : copies > 1 ? ([-0.05, 0.4, -0.01, 0.6] as Room) : posterRoom(look.side, aspect, view.split).words;
   return {
     style: look.style,
     ground,
@@ -321,6 +325,7 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     pictured,
     copies,
     sign,
+    flip,
     vary: [0, 1, 2, 3].map((i) => mixUnit(`v|${view.poster.vary}|${seed}|${i}`)) as PosterDraw["vary"],
     pitch: DOT_PITCH,
     lamp: view.lamp,

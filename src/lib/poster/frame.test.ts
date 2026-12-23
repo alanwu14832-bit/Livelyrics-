@@ -433,6 +433,22 @@ describe("posterFrame: the plates of a wall nobody sings on", () => {
     for (const f of run({ style: "matrix", subject: "tram" }, chorus.start, chorus.end)) if (f.fill) expect(f.fill[0]).toBeLessThan(1);
   });
 
+  it("the street signs hang the other way round on every second plate, and the picture stays on its own board", () => {
+    for (const subject of ["guitar", "tram"]) {
+      const plates = run({ style: "showtime", subject }, chorus.start, chorus.end);
+      expect(plates.length).toBeGreaterThan(5);
+      plates.forEach((f, i) => {
+        const at = `${subject} ${i}`;
+        expect(f.flip, at).toBe(i % 2 === 1);
+        const room = stageRoom(f.zone, 16 / 9);
+        if (f.flip) expect(room.x0, at).toBeGreaterThanOrEqual(1 - f.sign);
+        else expect(room.x1, at).toBeLessThanOrEqual(f.sign);
+      });
+    }
+    // (every other style has one picture: nothing to turn round)
+    expect(run({ style: "print", subject: "tram" }, chorus.start, chorus.end).some((f) => f.flip)).toBe(false);
+  });
+
   it("every plate is another print: torn edges, boards and grounds are laid anew", () => {
     const p = shown([], { style: "collage", vary: 3 });
     const plates = run({ style: "collage", vary: 3 }, chorus.start, chorus.end);
