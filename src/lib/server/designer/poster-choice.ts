@@ -7,7 +7,7 @@ import { INK_SET_IDS, INK_SETS, type InkSetId } from "@/lib/poster/inks";
 import { mayTower } from "@/lib/poster/glyph";
 import { isPosterStyle, normalizePoster, POSTER_STYLES, type Poster, type PosterStyle } from "@/lib/poster/spec";
 import { LIBRARY_IDS } from "@/lib/stage/sculpture/library";
-import { storedSculpture } from "@/lib/stage/sculpture/stored";
+import { sculptureKey, storedSculpture } from "@/lib/stage/sculpture/stored";
 import { hash32, hashUnit } from "@/lib/type/rng";
 import { hasDarkWord, hasIdeation, touchesDark } from "@/lib/type/sensitive";
 import type { DesignPlan } from "@/lib/types";
@@ -93,11 +93,22 @@ export function printsPicture(poster: Pick<Poster, "style" | "subject">): boolea
   return PICTURE.has(poster.style) || (poster.style === "concrete" && poster.subject !== "none");
 }
 
+/** Words that hold a model's name, or 「一個…」, and ask for no thing: an instrument that plays, a likeness, a manner. */
+const NOT_A_THING = /(?:電?吉他|鋼琴|琴鍵|唱盤|麥克風|guitar|piano)的?\s?(?:獨奏|前奏|間奏|尾奏|伴奏|solo|段落|那段|聲|音)|像[^，。；,.;]{1,8}(?:一樣|那樣|似的)|一?個[^，。；,.;]{0,8}(?:版本|感覺|風格|樣子|方向|氣氛|效果|排法)/giu;
+
+/** 「不要立體主角」「把主角拿掉」: nothing is to be printed. (「別讓主角擋到字」 is about where it stands.) */
+export function asksForNothing(instruction: string | null | undefined): boolean {
+  const t = instruction ?? "";
+  if (/(?:主角|模型)[^，。；,.;]{0,2}(?:拿掉|移除|去掉|不(?:要|用|放)(?=了|$|[，。；,.;]))/u.test(t)) return true;
+  return sculptureWish(t).kind === "none" && !/(?:讓|使)[^，。；,.;]{0,3}(?:主角|模型)/u.test(t);
+}
+
 /** The operator asks for something to be printed: a model by name or in general, or 「做一座燈塔」. */
 export function asksForThing(instruction: string | null | undefined): boolean {
-  const kind = sculptureWish(instruction).kind;
-  if (kind === "none") return false;
-  return kind === "any" || kind === "named" || /(?:做|建|畫|印|放|加|擺|換成|改成|變成|想要|來)一?[個隻把顆朵盞艘扇封棵座台支輛件條張尊匹頭]/u.test(instruction ?? "");
+  if (asksForNothing(instruction)) return false;
+  const t = (instruction ?? "").replace(NOT_A_THING, "　");
+  const kind = sculptureWish(t).kind;
+  return kind === "any" || kind === "named" || /(?:做|建|畫|印|放|加|擺|換成|改成|變成|想要|來)一?[個隻把顆朵盞艘扇封棵座台支輛件條張尊匹頭]/u.test(t);
 }
 
 const NIGHT_IMAGES = new Set(["night", "neon", "road", "city", "train", "signal"]);
@@ -211,7 +222,7 @@ function stylesOf(input: PosterInput, song: Song): PosterStyle[] {
 }
 
 /** Sets a song about death may wear: no pinks, no yellow, no show. */
-const SOBER: readonly InkSetId[] = ["concrete", "mono", "cobalt", "teal", "lavender", "moss", "night"];
+export const SOBER: readonly InkSetId[] = ["concrete", "mono", "cobalt", "teal", "lavender", "moss", "night"];
 /** …and styles it is not put up in. */
 const FESTIVE: ReadonlySet<PosterStyle> = new Set<PosterStyle>(["showtime", "labels"]);
 const CALM_INKS: ReadonlySet<InkSetId> = new Set<InkSetId>(["concrete", "mono", "cobalt", "teal", "lavender"]);
@@ -344,9 +355,25 @@ export function postersOn(env: Record<string, string | undefined> = process.env)
   return !/^(?:off|0|false|no)$/i.test(env.LIVELYRICS_POSTER?.trim() ?? "");
 }
 
-/** The poster a new design starts with: off when the operator switched the song's last one off. */
+/** Whether a new poster shows: as the song's last one did (a run never turns it on or off), else as the server starts them. */
 function startsOn(req: DesignedInput): boolean {
-  return postersOn() && req.previous?.poster?.on !== false;
+  return normalizePoster(req.previous?.poster)?.on ?? postersOn();
+}
+
+/** The same model, whatever its size. */
+const sameModel = (a: object, b: object): boolean => sculptureKey({ ...a, size: undefined }) === sculptureKey({ ...b, size: undefined });
+
+/**
+ * What a kept poster prints. "own" is the song's own model: when the design made under it does not have that one any
+ * more, a library model is printed by its id (the wall stays what it was), and without one the song's other choice —
+ * never nothing.
+ */
+function keptSubject(poster: Poster, previous: DesignPlan | null | undefined, plan: DesignPlan, chosen: Poster): string {
+  if (poster.subject !== "own") return poster.subject;
+  const was = previous?.sceneProgram?.sculpture;
+  const has = storedSculpture(plan.sceneProgram?.sculpture) ? plan.sceneProgram!.sculpture! : null;
+  if (has && (!was || sameModel(was, has))) return "own";
+  return was?.library && LIBRARY_IDS.includes(was.library) ? was.library : has ? "own" : chosen.subject;
 }
 
 export function posterInput(req: DesignerInput, plan: PosterPlan, over: Partial<Pick<PosterInput, "salt" | "energy" | "taken" | "looks" | "findings">> = {}): PosterInput {
@@ -383,17 +410,29 @@ export function posterFromDraft(raw: unknown, fallback: Poster, plan: Pick<Desig
   };
 }
 
+/** A proposal that names a poster (a style that exists); anything else says nothing about one. */
+export const proposesPoster = (raw: unknown): boolean => !!raw && typeof raw === "object" && isPosterStyle(draftId((raw as { style?: unknown }).style));
+
 /**
  * The plan with its poster: a new one (what the designer proposed, else the song's own choice), or with
- * `keep` the previous design's (an edit, a re-research that keeps the world). A design from before there
- * were posters keeps its own look through an edit: 「副歌再亮一點」 must not put another picture on the wall.
+ * `keep` the previous design's, every pick of it (an edit, a re-research that keeps the world). A design from before
+ * there were posters keeps its own look through an edit: 「副歌再亮一點」 must not put another picture on the wall.
+ * `asked` is what the operator's words or an arc make of it; a proposal is read over that.
  */
-export function withPoster(req: DesignedInput, plan: DesignPlan, opts: { proposed?: unknown; keep?: boolean; awaiting?: boolean } & Partial<Pick<PosterInput, "salt" | "energy" | "taken" | "looks" | "findings">> = {}): DesignPlan {
-  const { proposed, keep, awaiting, ...over } = opts;
+export function withPoster(
+  req: DesignedInput,
+  plan: DesignPlan,
+  opts: { proposed?: unknown; keep?: boolean; awaiting?: boolean; asked?: (poster: Poster, song: PosterInput) => Poster } & Partial<Pick<PosterInput, "salt" | "energy" | "taken" | "looks" | "findings">> = {},
+): DesignPlan {
+  const { proposed, keep, awaiting, asked, ...over } = opts;
   const before = keep ? normalizePoster(req.previous?.poster) : null;
   if (keep && !before) return { ...plan, poster: undefined };
   const input = posterInput(req, plan, over);
   const chosen = choosePoster(input);
-  const base = before ? { ...before, subject: before.subject === "own" && chosen.subject !== "own" && !storedSculpture(plan.sceneProgram?.sculpture) ? chosen.subject : before.subject } : chosen;
-  return { ...plan, poster: { ...posterFromDraft(proposed, base, plan, req.meta?.title, { awaiting, grave: isGrave(input), ...(before ? {} : { subjectFor: (style) => subjectOf(input, readSong(input), style) }) }), on: before ? before.on : startsOn(req) } };
+  const start = before ? { ...before, subject: keptSubject(before, req.previous, plan, chosen) } : chosen;
+  const subjectFor = (style: PosterStyle) => subjectOf(input, readSong(input), style);
+  let base = asked ? asked(start, input) : start;
+  // (a new poster in the style that was asked for prints what the song would print in it)
+  if (!before && base.style !== start.style && base.subject === start.subject) base = { ...base, subject: subjectFor(base.style) };
+  return { ...plan, poster: { ...posterFromDraft(proposed, base, plan, req.meta?.title, { awaiting, grave: isGrave(input), ...(before ? {} : { subjectFor }) }), on: before ? before.on : startsOn(req) } };
 }

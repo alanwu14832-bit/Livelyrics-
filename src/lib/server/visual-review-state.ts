@@ -95,8 +95,8 @@ export function setReviewDue(project: Project, at: number | null): void {
 
 /** What the operator picks by hand: the look and its poster, the 立體主角 (its size is no pick), the 雕塑畫面. */
 function picksOf(plan: DesignPlan | null | undefined): string {
-  const program = plan?.sceneProgram;
-  return JSON.stringify([normalizePoster(plan?.poster), sculptureKey(program?.sculpture).replace(/@[^@]*$/, ""), monumentKey(program?.monument)]);
+  const { sculpture, monument } = plan?.sceneProgram ?? {};
+  return JSON.stringify([normalizePoster(plan?.poster), sculpture ? sculptureKey({ ...sculpture, size: undefined }) : "", monumentKey(monument)]);
 }
 
 /**

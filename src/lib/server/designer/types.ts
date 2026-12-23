@@ -73,6 +73,8 @@ export interface DesignRequest extends DesignerInput {
   research: Research | null;
   /** operator's art-direction instruction for a re-design */
   instruction?: string;
+  /** round 43: only what the operator wrote, when `instruction` says more (a revised direction is introduced by name and pitch) */
+  words?: string;
   /** the current plan (re-design keeps what the instruction does not ask to change) */
   previous?: DesignPlan | null;
   /** the song's place in a show's arc (energy, palette emphasis, role) */
