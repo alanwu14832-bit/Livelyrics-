@@ -194,8 +194,9 @@ export class MediaSources {
     // HAVE_CURRENT_DATA: there is a frame to upload
     const ready = el.readyState >= 2 && e.width > 0 && e.height > 0;
     if (ready) e.hadData = true;
-    // mid-seek (every beat for beat-cut) the last uploaded frame stays on screen
-    if (!ready && e.hadData) return { source: el, width: e.width, height: e.height, version: e.version, hold: true };
+    // mid-seek (every beat for beat-cut) the last uploaded frame stays on screen. (Until the seek is done the
+    // element may still offer the picture it left: a print, which takes one a twelfth of a second, would keep it)
+    if ((!ready || e.seekPending) && e.hadData) return { source: el, width: e.width, height: e.height, version: e.version, hold: true };
     return { source: ready ? el : null, width: e.width, height: e.height, version: e.version };
   }
 

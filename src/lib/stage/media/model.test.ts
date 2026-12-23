@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createDemoProject } from "../demo";
 import type { Asset, DesignPlan } from "../../types";
-import { mediaVideoTime } from "./draw";
+import { mediaVideoTime, printedTime } from "./draw";
 import { beatAt, fitScale, framing, needsSeek, resolveMediaFrame, videoTimeAt, type MediaLayerState } from "./model";
 
 const IMG: Asset = { id: "aaaaaaaaaaaa", kind: "image", name: "封面", mimeType: "image/png", file: "aaaaaaaaaaaa.png", width: 1000, height: 1000, bytes: 1, createdAt: "" };
@@ -82,9 +82,11 @@ describe("videos", () => {
       const seen: number[] = [];
       for (let k = 0; k < 90; k++) {
         const t = 24 + k / 30;
-        const v = mediaVideoTime(layer, t, beatAt(analysis, t)!, true);
-        expect(v).toBeLessThanOrEqual(t - 24 + 1e-9);
-        expect(t - 24 - v).toBeLessThan(1 / 12 + 1e-9);
+        // (live, the clip runs with the song: it must never be asked to stand still, or it would seek without end)
+        expect(mediaVideoTime(layer, t, beatAt(analysis, t)!, true)).toBeCloseTo(t - 24, 9);
+        const v = mediaVideoTime(layer, printedTime(t), beatAt(analysis, t)!, true);
+        expect(v).toBeLessThanOrEqual(t - 24 + 1e-6);
+        expect(t - 24 - v).toBeLessThan(1 / 12 + 1e-6);
         seen.push(Math.round(v * 1e6));
       }
       expect(new Set(seen).size).toBe(36);

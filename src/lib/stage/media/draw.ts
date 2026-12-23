@@ -31,13 +31,19 @@ export function mediaSeed(layer: MediaLayerState): number {
 /**
  * Where the layer's video should be at song time t (0 for stills). `printed`: a 音樂祭看板 shows it in two hard
  * inks, where another shot on every beat would swap half the wall four times a second: there it plays on from
- * the section's start, in the print's own steps.
+ * the section's start.
  */
 export function mediaVideoTime(layer: MediaLayerState, t: number, beat: BeatInfo, printed = false): number {
   if (!isVideoAsset(layer)) return 0;
-  const at = printed ? Math.floor(t * PRINT_FPS) / PRINT_FPS : t;
-  return videoTimeAt({ treatment: printed ? "full" : layer.media.treatment, t: at, sectionStart: layer.sectionStart, duration: layer.asset.duration ?? 0, beat, seed: mediaSeed(layer) });
+  return videoTimeAt({ treatment: printed ? "full" : layer.media.treatment, t, sectionStart: layer.sectionStart, duration: layer.asset.duration ?? 0, beat, seed: mediaSeed(layer) });
 }
+
+/**
+ * The song time whose picture of a clip a print shows at t: printed things change twelve times a second. For the
+ * export, which asks for exact frames; the live stage lets the clip run and takes its picture in the same steps
+ * (renderer.ts photoTexture) — asked to stand still for a twelfth of a second it would seek without end.
+ */
+export const printedTime = (t: number): number => Math.floor(t * PRINT_FPS + 1e-6) / PRINT_FPS;
 
 export function mediaLayerDraw(layer: MediaLayerState, t: number, beat: BeatInfo, src: MediaPixels, canvasAspect: number, color: (hex: string) => RGB): MediaLayerDraw | null {
   const { asset, media } = layer;

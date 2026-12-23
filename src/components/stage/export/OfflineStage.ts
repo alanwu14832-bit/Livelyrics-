@@ -28,7 +28,7 @@ import type { SceneSlot } from "@/lib/stage/director";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
 import { StageRenderer, type MediaDraw, type MediaLayerDraw, type ProgramDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
-import { mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
+import { mediaLayerDraw, mediaLyricBox, mediaVideoTime, printedTime } from "@/lib/stage/media/draw";
 import { NO_CLEARANCE, backgroundDraw, backgroundsCanShow, initialBackground, motionDuration, motionSeam, motionTime, shouldMeasure, shownBackground, stageBackgrounds, stepBackground, type BackgroundState, type Box } from "@/lib/stage/media/background";
 import { titleMaterialOf } from "@/lib/title-material";
 import { stageMotionOf } from "@/lib/ai-background";
@@ -741,7 +741,7 @@ export class OfflineStage {
     const layers: MediaLayerDraw[] = [];
     for (const l of [m.current, m.previous]) {
       if (!l) continue;
-      const src = await this.media.frame(l.asset, mediaVideoTime(l, t, beat, printed));
+      const src = await this.media.frame(l.asset, mediaVideoTime(l, printed ? printedTime(t) : t, beat, printed));
       const d = mediaLayerDraw(l, t, beat, src, outputAspect(this.output), (hex) => this.color(hex));
       if (d) layers.push(d);
     }
