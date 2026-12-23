@@ -9,6 +9,8 @@ import { RELATION_CODE, SECTION_KIND_CODE } from "./contract";
 import { storedMonument } from "../monument/spec";
 import { monumentPose, monumentSeed, type MonumentPose } from "../monument/state";
 import { storedSculpture } from "../sculpture/stored";
+import { posterFrame } from "../../poster/frame";
+import { posterViewOf } from "../../poster/view";
 import { activeProgram, canvasZone, planSection, programCode } from "./model";
 
 export interface ProgramFrameInput {
@@ -24,6 +26,21 @@ export interface ProgramFrameInput {
   /** the lyric's bounds (fractions of the canvas, x0, y0, x1, y1; y down) or null */
   typeBox: [number, number, number, number] | null;
   typeAmt: number;
+  /** 音樂祭看板: the line that is seen (null between lines, and while the words are off), and the title card in its place */
+  lineIndex?: number | null;
+  title?: boolean;
+  /** …the operator holds the section on stage, or switched the words off */
+  held?: boolean;
+  muted?: boolean;
+  /** …the song played into this section (false after a jump, on a loop's pass and while it stands still) */
+  crossed?: boolean;
+  /** …when the line and the section were read (a live stage draws a little later), and whether the song brings its lines by itself now */
+  read?: number;
+  running?: boolean;
+  /** …the beat of the song's own grid, where its clock runs: the picture's angle and crop follow it, so every window shows the same */
+  gridBeat?: number | null;
+  /** …the picture's own clock (s) where it is not the song's */
+  clock?: number;
   /** program keys this stage switched off (compile failure, over budget) */
   disabled?: ReadonlySet<string>;
   color?: (hex: string) => RGB;
@@ -82,7 +99,15 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
     turn: s.mode === 3 ? 1 : 0,
     sculpture: storedSculpture(program.sculpture),
     monument: monumentOf(f, program, plan),
+    poster: posterOf(f, plan),
   };
+}
+
+/** 音樂祭看板 (round 43): the sheet under the words (null = the song has no poster). */
+function posterOf(f: ProgramFrameInput, plan: NonNullable<Project["plan"]>): ProgramDraw["poster"] {
+  const view = posterViewOf(plan);
+  if (!view) return null;
+  return posterFrame({ view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, muted: f.muted, crossed: f.crossed, t: f.t, read: f.read, running: f.running, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.gridBeat ?? f.beatIndex, master: f.master, title: f.title, color: f.color });
 }
 
 /** 雕塑畫面 (round 42): the piece and where the song has it now (null = the program's own picture). */

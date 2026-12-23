@@ -15,6 +15,7 @@ import { useReducedMotion } from "@/components/ui/use-reduced-motion";
 import type { ConsoleController } from "@/lib/console/controller";
 import { selectLineIndex, useStageValue } from "@/lib/console/hooks";
 import { LYRIC_STYLE_LABELS } from "@/lib/console/labels";
+import { posterShown, sectionColors } from "@/lib/poster/colors";
 import { sectionWall } from "@/lib/stage/program/wall";
 import { sectionOfLine, untimedCount } from "@/lib/console/navigation";
 import type { PlaybackMode } from "@/lib/stage/protocol";
@@ -91,8 +92,8 @@ function CurrentProgress({ controller, project, index, duration }: { controller:
   );
 }
 
-function SectionHeader({ section, wall, onJump }: { section: SectionDesign; wall: string; onJump: () => void }) {
-  const [, primary, accent] = section.colorway;
+function SectionHeader({ section, colors, wall, poster, onJump }: { section: SectionDesign; colors: readonly string[]; wall: string; poster: boolean; onJump: () => void }) {
+  const [, primary, accent] = colors;
   const name = sectionName(section);
   const hidden = section.lyricStyle === "hidden";
   return (
@@ -105,8 +106,9 @@ function SectionHeader({ section, wall, onJump }: { section: SectionDesign; wall
         {name.kind && <span className="shrink-0 text-c-footnote text-label-2-on-material">{name.kind}</span>}
         <span className="ml-auto flex shrink-0 items-center gap-2 text-c-footnote text-label-2-on-material">
           <span>
-            <span className="hidden min-[1500px]:inline">{wall}・</span>
-            <span className={cx(hidden && "text-orange-text")}>{LYRIC_STYLE_LABELS[section.lyricStyle] ?? section.lyricStyle}</span>
+            {/* (a 音樂祭看板 sets the words itself: only 「不顯示」 is still the section's) */}
+            <span className={cx(!poster && "hidden min-[1500px]:inline")}>{poster ? !hidden && wall : `${wall}・`}</span>
+            {(!poster || hidden) && <span className={cx(hidden && "text-orange-text")}>{LYRIC_STYLE_LABELS[section.lyricStyle] ?? section.lyricStyle}</span>}
           </span>
           <span className="tabular">{formatLineTime(section.start)}</span>
         </span>
@@ -261,6 +263,7 @@ function LyricsListImpl({
   };
 
   const live = mode === "live";
+  const poster = posterShown(plan);
   const editHref = `/p/${encodeURIComponent(project.id)}/lyrics`;
   const leave = (e: { preventDefault: () => void }) => {
     if (!controller.confirmLeave()) e.preventDefault();
@@ -318,9 +321,10 @@ function LyricsListImpl({
                 icon={SparkleIcon}
                 disabled={redesigning}
                 onClick={() => {
-                  // round 19 (M6): the console's own re-design (no instruction): new sections from the new timing
+                  // round 19 (M6): the console's own re-design (no instruction): new sections from the new timing;
+                  // a song with a 音樂祭看板 keeps the one it has
                   setRedesigning(true);
-                  void controller.redesign("").finally(() => setRedesigning(false));
+                  void controller.redesign("", { keepLook: true }).finally(() => setRedesigning(false));
                 }}
               >
                 {redesigning ? "重新設計中…" : "重新設計"}
@@ -369,7 +373,7 @@ function LyricsListImpl({
           />
           {groups.map((g) => (
             <div key={g.key} role={g.section ? "group" : undefined} aria-label={g.section ? sectionName(g.section).label : undefined}>
-              {g.section && g.sectionIndex != null && <SectionHeader section={g.section} wall={sectionWall(project.plan, g.sectionIndex).name} onJump={() => controller.jumpToSection(g.sectionIndex!)} />}
+              {g.section && g.sectionIndex != null && <SectionHeader section={g.section} poster={poster} colors={sectionColors(project.plan, g.section)} wall={sectionWall(project.plan, g.sectionIndex).name} onJump={() => controller.jumpToSection(g.sectionIndex!)} />}
               {g.lines.map((i) => {
                 const line = lines[i];
                 const isCurrent = i === current;
@@ -380,7 +384,7 @@ function LyricsListImpl({
                 const untimedLine = line.start == null;
                 const blank = !line.text.trim();
                 const emphasis = emphasisShown[i] ?? [];
-                const hasMeta = !!ld?.styleOverride || emphasis.length > 0 || !!ld?.note;
+                const hasMeta = !poster && (!!ld?.styleOverride || emphasis.length > 0 || !!ld?.note);
                 return (
                   <div
                     key={line.id || `l-${i}`}

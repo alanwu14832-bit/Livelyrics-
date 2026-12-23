@@ -3,7 +3,9 @@
 // AI 背景圖's motion clips (round 33): the panel's state for them. A clip takes minutes, so a press
 // only starts it (POST /ai-motion); while the song has a clip pending, this hook asks the server
 // every few seconds whether it has arrived (POST /ai-motion/check, which also stores it), also after
-// a reload or from another tab. Server contract: src/lib/ai-background.ts.
+// a reload or from another tab. Held by the page, not by the panel: with a 音樂祭看板 on the wall the
+// panel is folded away, and a clip nobody asks for is given up after half an hour, paid as it is.
+// Server contract: src/lib/ai-background.ts.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isAiMotion, motionClipOf, type AiMotionResponse, type AiMotionStatus } from "@/lib/ai-background";
@@ -33,19 +35,25 @@ export interface AiMotionController {
   starting: string | null;
   notice: string;
   error: string;
-  /** a clock that ticks while a clip is pending (for 「已等 …」) */
-  now: number;
   start: (stillId: string) => Promise<void>;
   clearMessages: () => void;
 }
 
-export function useAiMotion({ projectId, assets, onAssets }: { projectId: string; assets: Asset[]; onAssets: (assets: Asset[]) => void }): AiMotionController {
+/** `active`: the song has the feature on the page now (not while it loads, nor during a pipeline run). */
+export function useAiMotion({ projectId, assets, active: offered, onAssets }: { projectId: string; assets: Asset[]; active: boolean; onAssets: (assets: Asset[]) => void }): AiMotionController {
   const url = `/api/projects/${encodeURIComponent(projectId)}/ai-motion`;
   const [status, setStatus] = useState<AiMotionStatus | null>(null);
   const [starting, setStarting] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [now, setNow] = useState(() => Date.now());
+  const [was, setWas] = useState(offered);
+  if (offered !== was) {
+    setWas(offered);
+    if (offered) {
+      setNotice("");
+      setError("");
+    }
+  }
 
   const mounted = useRef(true);
   const assetsRef = useRef(assets);
@@ -85,6 +93,7 @@ export function useAiMotion({ projectId, assets, onAssets }: { projectId: string
   // the first read, and again when the stills change (a deleted still takes its pending clip with it)
   const stillKey = aiStills(assets).map((a) => a.id).join(",");
   useEffect(() => {
+    if (!offered) return;
     let active = true;
     request(url)
       .then((answer) => {
@@ -99,12 +108,12 @@ export function useAiMotion({ projectId, assets, onAssets }: { projectId: string
     return () => {
       active = false;
     };
-  }, [url, stillKey, apply]);
+  }, [url, offered, stillKey, apply]);
 
-  // while a clip is pending: ask whether it has arrived, and keep the waiting clock running
+  // while a clip is pending: ask whether it has arrived
   const pendingStill = status?.pending?.still ?? null;
   useEffect(() => {
-    if (!pendingStill) return;
+    if (!offered || !pendingStill) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     let failed = 0;
@@ -121,13 +130,11 @@ export function useAiMotion({ projectId, assets, onAssets }: { projectId: string
       if (active) timer = setTimeout(tick, failed ? Math.min(60_000, CHECK_MS * 2 ** failed) : CHECK_MS);
     };
     timer = setTimeout(tick, CHECK_MS);
-    const clock = setInterval(() => setNow(Date.now()), 1000);
     return () => {
       active = false;
       clearTimeout(timer);
-      clearInterval(clock);
     };
-  }, [pendingStill, url, apply]);
+  }, [offered, pendingStill, url, apply]);
 
   const start = useCallback(
     async (stillId: string) => {
@@ -136,7 +143,6 @@ export function useAiMotion({ projectId, assets, onAssets }: { projectId: string
       setStarting(stillId);
       setError("");
       setNotice("正在把這張背景圖送去製作動態背景…");
-      setNow(Date.now());
       try {
         const answer = await request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ still: stillId, expectCalls: before }) });
         if (!mounted.current) return;
@@ -179,5 +185,5 @@ export function useAiMotion({ projectId, assets, onAssets }: { projectId: string
     setError("");
   }, []);
 
-  return { status, starting, notice, error, now, start, clearMessages };
+  return { status, starting, notice, error, start, clearMessages };
 }

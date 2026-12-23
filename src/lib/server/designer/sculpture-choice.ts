@@ -4,7 +4,7 @@
 
 import { LIBRARY_IDS, MODELS } from "@/lib/stage/sculpture/library";
 import { hashString } from "@/lib/stage/motif";
-import type { RecentLook } from "@/lib/types";
+import type { RecentLook } from "./recent";
 import type { Findings } from "./findings";
 
 /** On in production; the unit tests switch it off in their setup (they check the drawn forms) and ask for it where they test it. */

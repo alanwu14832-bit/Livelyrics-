@@ -20,13 +20,22 @@ export interface PreviewHandle {
   stop: () => void;
 }
 
-/** Where a paused preview shows a line: after its entrance has settled, before it leaves. */
-export function settleTime(project: Project, index: number): number | null {
+/** 音樂祭看板: a line that is two sheets — when the second one comes (s after the line's start), and which of them is asked for. */
+export interface SheetChoice {
+  at: number;
+  second: boolean;
+}
+
+/** Where a paused preview shows a line: after its entrance has settled, before it leaves (or before its other sheet comes). */
+export function settleTime(project: Project, index: number, sheet: SheetChoice | null = null): number | null {
   const lines = project.lyrics.lines;
   const span = lineSpan(lines, index, project.meta.duration);
   if (!span) return null;
   const [start, end] = span;
-  return start + Math.min(1.8, Math.max(0.45, (end - start) * 0.62));
+  const settled = start + Math.min(1.8, Math.max(0.45, (end - start) * 0.62));
+  if (!sheet) return settled;
+  const cut = start + sheet.at;
+  return sheet.second ? cut + Math.min(1.2, Math.max(0.05, (end - cut) * 0.6)) : Math.min(settled, cut - 0.1);
 }
 
 export function TypePreview({
@@ -35,6 +44,7 @@ export function TypePreview({
   playing,
   onPlayingChange,
   onLineChange,
+  sheet = null,
   nudge,
   onNudge,
   className,
@@ -46,6 +56,8 @@ export function TypePreview({
   onPlayingChange: (playing: boolean) => void;
   /** while playing: the line the song has reached */
   onLineChange?: (index: number | null) => void;
+  /** which of the selected line's two sheets the paused preview shows (null = it is one) */
+  sheet?: SheetChoice | null;
   /** the selected line's current nudge (fractions of the canvas) */
   nudge: { dx: number; dy: number };
   /** drag on the preview (fine pointers): the new nudge; `done` on release */
@@ -64,12 +76,14 @@ export function TypePreview({
   }, [project, lineIndex, onLineChange]);
 
   // paused: the selected line, settled
+  const cutAt = sheet?.at ?? null;
+  const second = !!sheet?.second;
   const showLine = useCallback(
     (index: number | null) => {
       const p = projectRef.current;
       const now = Date.now();
       const prev = store.get();
-      const t = index != null ? (settleTime(p, index) ?? prev.t) : prev.t;
+      const t = index != null ? (settleTime(p, index, cutAt == null ? null : { at: cutAt, second }) ?? prev.t) : prev.t;
       const next: StageState = {
         ...prev,
         projectId: p.id,
@@ -84,7 +98,7 @@ export function TypePreview({
       };
       store.set(next);
     },
-    [store],
+    [store, cutAt, second],
   );
 
   useEffect(() => {

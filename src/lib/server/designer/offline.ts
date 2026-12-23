@@ -35,6 +35,7 @@ import { analyzeFindings, type DesignHints, type Findings } from "./findings";
 import { findImagery, type ImageryHit } from "./imagery";
 import { sensitiveWords } from "./lyric-analysis";
 import { normalizePlan } from "./normalize";
+import { withPoster } from "./poster-choice";
 import { type PaletteEntry } from "./palette";
 import { buildTargetPalette, type TargetPalette } from "./palette-targets";
 import { analyzeStructure, clamp, meanEnvelope, readingUnits, type SongStructure, type StructSection } from "./structure";
@@ -1141,7 +1142,7 @@ export function offlineDesign(input: DesignerInput, options: OfflineOptions = {}
   }
   plan.transitionCharacter = transitionCharacterOf(findings);
   honestTimingCues(plan, input, st);
-  return normalizePlan(plan, input);
+  return withPoster(input, normalizePlan(plan, input), { findings });
 }
 
 /**

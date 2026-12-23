@@ -271,9 +271,15 @@ export interface MoodSummary {
   imageIds: string[];
 }
 
+/** What a note says of its picture's colours: 1 = they are the point (「喜歡這個顏色」), -1 = they are not wanted (「不要這個顏色」), 0 = nothing. */
+export function colourNote(note: string | null | undefined): -1 | 0 | 1 {
+  if (!note || !/顏色|色調|配色|色彩|colou?r/i.test(note)) return 0;
+  return /不(?:要|用|想|愛|喜歡)|別[用要]|避免|討厭|avoid|hate|\b(?:not|don'?t|no)\b/i.test(note) ? -1 : 1;
+}
+
 /**
  * One reading of the whole mood board: every image's palette weighted by its share (images whose
- * note says the colour is the point, 「顏色」「色」, count double). Null without measured images.
+ * note says the colour is the point count double, one whose colour is turned down hardly). Null without measured images.
  */
 export function moodSummary(images: readonly MoodImage[] | null | undefined, weight?: (image: MoodImage) => number | null): MoodSummary | null {
   const measured = (images ?? []).filter((m) => m.stats && m.stats.palette.length);
@@ -287,7 +293,7 @@ export function moodSummary(images: readonly MoodImage[] | null | undefined, wei
   for (const m of measured) {
     const s = m.stats!;
     // a caller's weight (phase 8: the research's cover counts most), else a note about colour counts double
-    const boost = weight?.(m) ?? (m.note && /顏色|色調|配色|色彩|colou?r/i.test(m.note) ? 2 : 1);
+    const boost = weight?.(m) ?? { "1": 2, "0": 1, "-1": 0.1 }[`${colourNote(m.note)}`];
     s.palette.forEach((hex, i) => {
       const rgb = hexRgb(hex);
       if (!rgb) return;

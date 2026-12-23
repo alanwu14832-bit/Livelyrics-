@@ -15,6 +15,7 @@ import { coerceDirectionSet, coercePlanSnapshot, coercePlanSource } from "@/lib/
 import { coerceMoodboard } from "@/lib/moodboard";
 import { coerceAuthorization, coerceCollected, coerceDismissed } from "@/lib/visuals";
 import { coerceTcString } from "@/lib/sync/timecode";
+import { songColors } from "@/lib/poster/colors";
 import { normalizeOutput } from "@/lib/output";
 import { coerceJob } from "@/lib/band";
 import type {
@@ -44,7 +45,7 @@ import { restorePickState } from "./ai-background-pick-state";
 import { restoreBackgroundState } from "./ai-background-state";
 import { readMotionState, restoreMotionState, writeMotionState } from "./ai-motion-state";
 import { restoreReviewState } from "./visual-review-state";
-import { planHash } from "@/lib/plan-hash";
+import { currentThumb } from "@/lib/plan-hash";
 
 export { StorageError, type StorageErrorCode } from "./store/errors";
 export { dataDir, isNodeError, moveFile, withLock, writeJsonAtomic } from "./store/local-fs";
@@ -181,7 +182,7 @@ function coercePipeline(raw: unknown): PipelineRecord | undefined {
   if (typeof raw.instruction === "string" && raw.instruction) record.instruction = raw.instruction;
   if (isRecord(raw.arc)) record.arc = raw.arc as unknown as PipelineRecord["arc"];
   if (raw.free === true) record.free = true;
-  return record;
+  return { ...record, ...(raw.keepLook === true ? { keepLook: true } : {}), ...(raw.scene === "cinema" ? { scene: "cinema" as const } : {}) };
 }
 
 
@@ -284,8 +285,8 @@ function fromDoc(doc: StoredDoc): Project {
 // ---------------------------------------------------------------------------
 
 function summarize(project: Project): ProjectSummary {
-  const palette = project.plan?.keyVisual?.palette;
-  const accent = [palette?.[1]?.hex, palette?.[0]?.hex].find((c): c is string => typeof c === "string" && HEX_COLOR_RE.test(c));
+  const palette = songColors(project.plan);
+  const accent = [palette[1], palette[0]].find((c) => HEX_COLOR_RE.test(c ?? ""));
   const summary: ProjectSummary = {
     id: project.id,
     title: project.meta.title || project.meta.fileName || "未命名歌曲",
@@ -299,10 +300,7 @@ function summarize(project: Project): ProjectSummary {
   summary.lyricLines = project.lyrics.lines.length;
   summary.lyricsSynced = project.lyrics.synced;
   summary.hasPlan = !!project.plan;
-  const colors = (palette ?? [])
-    .map((c) => c?.hex)
-    .filter((c): c is string => typeof c === "string" && HEX_COLOR_RE.test(c))
-    .slice(0, 4);
+  const colors = palette.filter((c) => HEX_COLOR_RE.test(c)).slice(0, 4);
   if (colors.length) summary.palette = colors;
   if (project.status === "error" && project.error) summary.error = project.error;
   const kvTitle = project.plan?.keyVisual?.title;
@@ -318,7 +316,8 @@ function summarize(project: Project): ProjectSummary {
     if (Object.keys(look).length) summary.look = look;
   }
   // only a still of the current plan: after a re-design the card falls back to the drawn artwork
-  if (project.thumb && project.plan && project.thumb.plan === planHash(project.plan)) summary.thumb = project.thumb.url;
+  const thumb = currentThumb(project);
+  if (thumb) summary.thumb = thumb;
   return summary;
 }
 
@@ -404,9 +403,9 @@ export async function getProject(id: string): Promise<Project | null> {
   return doc ? fromDoc(doc) : null;
 }
 
-/** The stored form: updatedAt bumped, error only with status error, no attached band library. */
-function forWrite(project: Project): Project {
-  const saved: Project = { ...project, updatedAt: new Date().toISOString() };
+/** The stored form: updatedAt bumped (or `at`), error only with status error, no attached band library. */
+function forWrite(project: Project, at?: string): Project {
+  const saved: Project = { ...project, updatedAt: at || new Date().toISOString() };
   if (saved.status !== "error") delete saved.error;
   // the band library and mood board are attached on read, never stored with the project
   delete saved.bandAssets;
@@ -431,7 +430,7 @@ export async function saveProject(project: Project): Promise<Project> {
  * returns the next one (not yet prepared for writing), or null to leave it unchanged. In cloud
  * mode it can run again after a concurrent change.
  */
-async function modifyProject(id: string, mutate: (current: Project) => Project | null | Promise<Project | null>): Promise<Project> {
+async function modifyProject(id: string, mutate: (current: Project) => Project | null | Promise<Project | null>, keepDate = false): Promise<Project> {
   // the last run of `mutate` decides (the cloud store may run it again after a concurrent change)
   let result: Project | null = null;
   await docs().update("project", id, async (stored) => {
@@ -441,7 +440,7 @@ async function modifyProject(id: string, mutate: (current: Project) => Project |
       result = current;
       return null;
     }
-    const saved = forWrite({ ...next, id });
+    const saved = forWrite({ ...next, id }, keepDate ? current.updatedAt : undefined);
     result = saved;
     return projectWrite(saved);
   });
@@ -451,14 +450,19 @@ async function modifyProject(id: string, mutate: (current: Project) => Project |
 /**
  * Read-modify-write under the project's lock (local) or version check (cloud). The mutator may
  * modify the draft in place or return a replacement. Throws StorageError("not_found") when the
- * project is gone.
+ * project is gone. `keepDate`: nobody worked on the song (its small picture was made), so it keeps its place
+ * in the library.
  */
-export async function updateProject(id: string, mutate: (draft: Project) => Project | void): Promise<Project> {
+export async function updateProject(id: string, mutate: (draft: Project) => Project | void, opts: { keepDate?: boolean } = {}): Promise<Project> {
   assertId(id);
-  return modifyProject(id, (current) => {
-    const draft = structuredClone(current);
-    return mutate(draft) ?? draft;
-  });
+  return modifyProject(
+    id,
+    (current) => {
+      const draft = structuredClone(current);
+      return mutate(draft) ?? draft;
+    },
+    opts.keepDate,
+  );
 }
 
 /** All projects, newest first. Folders without project.json are skipped; corrupt ones are listed as errors so they can be deleted. */

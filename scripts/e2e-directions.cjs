@@ -221,13 +221,15 @@ function imageStats(page, selector) {
     );
     check("2–3 directions proposed", dirs.length >= 2 && dirs.length <= 3, dirs.map((d) => `${d.letter}「${d.name}」`).join(" "));
     check("the directions are distinct (names and palettes)", new Set(dirs.map((d) => d.name)).size === dirs.length && new Set(dirs.map((d) => d.swatches.join())).size === dirs.length);
-    const moodHues = MOOD.map((m) => hsl(m.parts[0][0]).h);
+    // every colour on the board (the gold is two fifths of the third picture), not its near-blacks and creams
+    const moodHues = MOOD.flatMap((m) => m.parts.map(([hex]) => hsl(hex))).filter((c) => c.s > 0.2 && c.l > 0.12 && c.l < 0.92).map((c) => c.h);
     const reflects = dirs.map((d) => d.swatches.some((hex) => {
       const c = hsl(hex);
       return c.s > 0.2 && c.l > 0.12 && c.l < 0.92 && moodHues.some((h) => hueDist(c.h, h) < 25);
     }));
     check("every direction's palette reflects the mood board", reflects.every(Boolean), dirs.map((d) => d.swatches.join(",")).join(" | "));
-    check("the favourite colour (note 「喜歡這個顏色」) leads a direction", dirs.some((d) => d.swatches.some((h) => hueDist(hsl(h).h, hsl("#e8452c").h) < 12 && hsl(h).s > 0.4)));
+    // (a 音樂祭看板 is printed in the nearest of its ink sets: 橘火's orange is 12.1 degrees from this red)
+    check("the favourite colour (note 「喜歡這個顏色」) leads a direction", dirs.some((d) => d.swatches.some((h) => hueDist(hsl(h).h, hsl("#e8452c").h) < 15 && hsl(h).s > 0.4)), dirs.map((d) => d.swatches.join(",")).join(" | "));
     check("directions are saved on the project", ((await api("GET", `/api/projects/${song.id}`)).directions?.directions ?? []).length === dirs.length);
 
     // style frames
@@ -266,7 +268,10 @@ function imageStats(page, selector) {
     await consolePage.goto(`${BASE}/p/${song.id}`, { waitUntil: "networkidle" });
     await consolePage.waitForTimeout(1500);
     const consoleText = await consolePage.evaluate(() => document.body.innerText);
-    check("the console shows the new plan", consoleText.includes(b.name), b.name);
+    // (round 43: with its 音樂祭看板 on the wall the console names that one's style)
+    const STYLE = { print: "網點海報", billboard: "滿版大字", labels: "標籤貼紙", collage: "撕紙拼貼", matrix: "點陣燈牌", showtime: "街頭招牌", wave: "波浪字", concrete: "水泥直排", monolith: "一字頂天" };
+    const wall = selected.plan.poster?.on ? STYLE[selected.plan.poster.style] : b.name;
+    check("the console shows the new plan", consoleText.includes(wall), wall);
     await consolePage.close();
 
     // undo
@@ -336,7 +341,7 @@ function imageStats(page, selector) {
   } finally {
     await browser.close();
   }
-  const relevant = problems.filter((p) => !/favicon|Download the React DevTools/.test(p));
+  const relevant = problems.filter((p) => !/favicon|Download the React DevTools|GL Driver Message|READ-usage buffer|too many errors, no more errors/.test(p));
   if (relevant.length) {
     console.log("\nBrowser problems:");
     for (const p of relevant.slice(0, 30)) console.log(`  ${p}`);

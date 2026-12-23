@@ -182,6 +182,47 @@ describe("flash detection", () => {
     expect(reds).toBeGreaterThanOrEqual(6);
   });
 
+  // the wall in two halves that swap at the given moments (a mixed cut: one half lightens, the other darkens)
+  const swaps = (at: number[], fps: number, seconds: number) => {
+    const det = new FlashDetector(COLS, ROWS);
+    const red = new FlashDetector(COLS, ROWS);
+    let most = 0;
+    let mostRed = 0;
+    for (let k = 0; k <= seconds * fps; k++) {
+      const t = k / fps;
+      const turned = at.filter((x) => x <= t + 1e-9).length % 2 === 1;
+      const lit = Array.from({ length: N }, (_, i) => (i % COLS < COLS / 2) === turned);
+      det.push(t, Float32Array.from(lit, (on) => (on ? 0.7 : 0.02)));
+      red.push(t, new Float32Array(N), { q: Float32Array.from(lit, (on) => (on ? 300 : 0)), ratio: Float32Array.from(lit, (on) => (on ? 1 : 0)) });
+      most = Math.max(most, det.transitions(t));
+      mostRed = Math.max(mostRed, red.redTransitions(t));
+    }
+    return { most, mostRed };
+  };
+  it("counts one cut once in each direction, whatever the frame rate (round 43: it was counted again on every frame for a tenth of a second)", () => {
+    for (const fps of [24, 30, 60, 120]) expect(swaps([0.5], fps, 1), `${fps} fps`).toEqual({ most: 2, mostRed: 2 });
+  });
+  it("still counts every swap of a pattern that keeps reversing", () => {
+    for (const fps of [30, 60]) {
+      const { most, mostRed } = swaps([0.5, 0.7, 0.9, 1.1, 1.3], fps, 2);
+      expect(most, `${fps} fps`).toBe(10);
+      expect(mostRed, `${fps} fps`).toBe(10);
+    }
+  });
+  it("a wipe is one change, not one a frame", () => {
+    for (const fps of [30, 60]) {
+      const det = new FlashDetector(COLS, ROWS);
+      let most = 0;
+      for (let k = 0; k <= fps * 1.5; k++) {
+        const t = k / fps;
+        const edge = Math.min(1, Math.max(0, (t - 0.5) / 0.25)) * COLS;
+        det.push(t, Float32Array.from({ length: N }, (_, i) => (i % COLS < edge ? 0.7 : 0.02)));
+        most = Math.max(most, det.transitions(t));
+      }
+      expect(most).toBe(1);
+    }
+  });
+
   it("maxFlashesPerSecond counts pairs of opposing transitions", () => {
     const s = Array.from({ length: 120 }, (_, k) => ({ t: k / 60, l: Math.floor((k / 60) * 20) % 2 }));
     expect(maxFlashesPerSecond(s)).toBeGreaterThanOrEqual(9);

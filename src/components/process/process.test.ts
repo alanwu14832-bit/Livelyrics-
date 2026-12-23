@@ -25,6 +25,8 @@ describe("steps params", () => {
     expect(processHref("abc")).toBe("/p/abc/process");
     expect(processHref("abc", { run: true })).toBe("/p/abc/process?run=1");
     expect(processHref("abc", { run: true, steps: ["design"] })).toBe("/p/abc/process?run=1&steps=design");
+    expect(processHref("abc", { run: true, steps: ["design"], keepLook: true })).toBe("/p/abc/process?run=1&steps=design&keepLook=1");
+    expect(processHref("abc", { run: true, keepLook: false })).toBe("/p/abc/process?run=1");
     expect(processHref("abc", { run: true, steps: ["design", "research"] })).toBe("/p/abc/process?run=1&steps=research%2Cdesign");
     // the full pipeline needs no steps param
     expect(processHref("abc", { run: true, steps: ["lyrics", "research", "design", "scene"] })).toBe("/p/abc/process?run=1");

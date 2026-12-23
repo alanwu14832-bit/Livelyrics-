@@ -21,6 +21,7 @@ import {
   updateProject,
 } from "./storage";
 import { planHash } from "@/lib/plan-hash";
+import { songHeader } from "./song-header";
 
 let root: string;
 const previousEnv = process.env.LIVELYRICS_DATA_DIR;
@@ -138,11 +139,15 @@ describe("projects", () => {
     });
     expect((await getProject(p.id))!.thumb).toEqual({ url, plan: planHash(plan) });
     expect((await listProjects()).find((s) => s.id === p.id)!.thumb).toBe(url);
+    // every page of the song starts with the same picture beside its title
+    expect(await songHeader(p.id)).toEqual({ title: "示範之歌", artist: "Livelyrics Band", palette: ["#101010", "#ff3366"], thumb: url });
     // a re-design: the stored still shows the old plan, the card falls back to the drawn artwork
     await updateProject(p.id, (d) => {
       d.plan = planWithPalette(["#202020", "#33ff66"]);
     });
     expect((await listProjects()).find((s) => s.id === p.id)!.thumb).toBeUndefined();
+    expect(await songHeader(p.id)).toEqual({ title: "示範之歌", artist: "Livelyrics Band", palette: ["#202020", "#33ff66"] });
+    expect(await songHeader("../nope")).toBeNull();
     // anything else than a small JPEG data URL is dropped on read
     await updateProject(p.id, (d) => {
       (d as unknown as { thumb: unknown }).thumb = { url: "javascript:alert(1)", plan: "x" };

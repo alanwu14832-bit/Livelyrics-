@@ -4,6 +4,7 @@
 // keyboard HUD over its lower third, and the readout of what is on stage now and next.
 
 import { isReadableLabel } from "@/lib/section-names";
+import { posterShown, sectionColors } from "@/lib/poster/colors";
 import { sectionWall } from "@/lib/stage/program/wall";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { StageView, type StageStats } from "@/components/stage/StageView";
@@ -218,6 +219,8 @@ function StageReadoutImpl({ controller, project, mode }: { controller: ConsoleCo
   const lineDesign = line ? plan?.lines?.find((l) => l.lineId === line.id) : undefined;
   const style: LyricStyleId | undefined = ov.lyricStyle ?? lineDesign?.styleOverride ?? section?.lyricStyle;
   const scene = ov.scene ?? section?.scene;
+  // a 音樂祭看板 sets the words and cuts from sheet to sheet (until a scene or a lyric style is forced over it)
+  const poster = posterShown(plan) && !ov.scene && !ov.lyricStyle;
   // round 24 (N4): the program's form when it draws the wall, the built-in scene only when forced
   const wall = ov.scene ? null : sectionWall(plan, sectionIndex);
   const lyricHidden = !ov.lyricsVisible || style === "hidden" || ov.blackout;
@@ -233,7 +236,7 @@ function StageReadoutImpl({ controller, project, mode }: { controller: ConsoleCo
             <span className="shrink-0 font-semibold">現在</span>
             {section && name && (
               <span className="inline-flex min-w-0 items-center gap-1.5">
-                <Dot style={{ background: section.colorway[1] ?? "var(--label-3)" }} />
+                <Dot style={{ background: sectionColors(plan, section)[1] ?? "var(--label-3)" }} />
                 <span className="truncate">{name.label}</span>
                 {name.kind && <span className="shrink-0">{name.kind}</span>}
               </span>
@@ -265,10 +268,10 @@ function StageReadoutImpl({ controller, project, mode }: { controller: ConsoleCo
             className="mt-2"
             items={[
               wall?.program ? { key: "畫面", value: wall.name, title: wall.note } : scene && { key: "場景", value: `${ov.scene ? "內建・" : ""}${SCENE_LABELS[scene] ?? scene}` },
-              style && { key: "歌詞", value: LYRIC_STYLE_LABELS[style] ?? style, tone: style === "hidden" ? "orange" : "default" },
-              section && { key: "位置", value: PLACEMENT_LABELS[section.lyricPlacement] ?? section.lyricPlacement },
-              section && { key: "字級", value: `×${(section.lyricScale * ov.lyricScale).toFixed(2)}` },
-              section && {
+              style && { key: "歌詞", value: poster && style !== "hidden" ? "由看板排版" : (LYRIC_STYLE_LABELS[style] ?? style), tone: style === "hidden" ? "orange" : "default" },
+              !poster && section && { key: "位置", value: PLACEMENT_LABELS[section.lyricPlacement] ?? section.lyricPlacement },
+              !poster && section && { key: "字級", value: `×${(section.lyricScale * ov.lyricScale).toFixed(2)}` },
+              !poster && section && {
                 key: "轉場",
                 // LED 安全模式 softens flash / bloom into a fade
                 value:

@@ -1,7 +1,8 @@
 // Designer module input/callback types (re-exported from ./index).
 
-import type { Asset, AudioAnalysis, RecentLook, BandBible, CollectedVisual, DesignPlan, Lyrics, MoodImage, PublicInfo, Research, SceneId, SongArcDirective, SongMeta } from "@/lib/types";
+import type { Asset, AudioAnalysis, BandBible, CollectedVisual, DesignPlan, Lyrics, MoodImage, PublicInfo, Research, SceneId, SongArcDirective, SongMeta } from "@/lib/types";
 import type { VisionImage } from "./moodboard";
+import type { RecentLook } from "./recent";
 
 export interface DesignerInput {
   meta: SongMeta;
@@ -72,6 +73,8 @@ export interface DesignRequest extends DesignerInput {
   research: Research | null;
   /** operator's art-direction instruction for a re-design */
   instruction?: string;
+  /** round 43: only what the operator wrote, when `instruction` says more (a revised direction is introduced by name and pitch) */
+  words?: string;
   /** the current plan (re-design keeps what the instruction does not ask to change) */
   previous?: DesignPlan | null;
   /** the song's place in a show's arc (energy, palette emphasis, role) */
@@ -81,6 +84,10 @@ export interface DesignRequest extends DesignerInput {
    * (key visual, 字體語言, 專屬畫面); only the sections, lines, cues and notes follow the new research
    */
   keepWorld?: boolean;
+  /** round 43: the song's 音樂祭看板 stays as it is (ProcessRequest.keepLook); an arc run keeps its style and subject anyway */
+  keepLook?: boolean;
+  /** round 43: a scene step follows in this run, so a poster may wait for the model Claude wants to build for it */
+  sceneStep?: boolean;
 }
 
 /** Callbacks that never throw into the designer. */

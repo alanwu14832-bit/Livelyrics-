@@ -10,8 +10,11 @@ import { stageAssets } from "@/lib/asset-scope";
 import { backgroundsCanShow, stageBackgrounds } from "@/lib/stage/media/background";
 import { projectSafety } from "@/lib/stage/safety";
 import { resolveTypography } from "@/lib/stage/typography";
-import type { Project } from "@/lib/types";
+import { posterProject, posterViewOf } from "@/lib/poster/view";
+import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
+import type { FontId, Project } from "@/lib/types";
 import { MediaSources } from "./MediaSources";
+import { loadFaces, resolveFamilies } from "./type/fonts";
 
 /** Every distinct character the project can show (lyrics, translations, a look's text), capped. */
 export function projectText(project: Project, max = 3000): string {
@@ -37,10 +40,27 @@ export function resolveFontFamily(family: string, el: Element): string {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/**
+ * The faces the type layer will ask for, and the characters it sets in them: those of the plan as the wall shows
+ * it (a 音樂祭看板 has its own), its large character among them. Null for a plan without 字體藝術.
+ */
+export function typeFaces(given: Project): { fonts: { cjk: FontId; latin: FontId }; weights: number[]; text: string } | null {
+  const plan = posterProject(given).plan;
+  if (!hasTypeSystem(plan)) return null;
+  const sys = resolveSystem(plan.typeSystem);
+  const text = [...new Set([...`${posterViewOf(plan)?.glyph ?? ""}${given.meta?.title ?? ""}${projectText(given)}`])].filter((ch) => ch.trim()).join("");
+  return { fonts: sys.fonts, weights: [...new Set([sys.weight, 700])], text };
+}
+
 /** Load the project's lyric fonts; resolves when they are in, or after `timeoutMs` at the latest. */
 export async function warmFonts(project: Project, timeoutMs = 1500): Promise<void> {
   if (typeof document === "undefined" || !document.fonts?.load) return;
   try {
+    const faces = typeFaces(project);
+    if (faces) {
+      await loadFaces(resolveFamilies(document.body, faces.fonts), faces.weights, faces.text, timeoutMs);
+      return;
+    }
     const typography = resolveTypography(project.plan);
     const family = resolveFontFamily(typography.family, document.documentElement);
     const text = projectText(project) || project.meta?.title || "Livelyrics";

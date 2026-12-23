@@ -28,7 +28,7 @@ import type { SceneSlot } from "@/lib/stage/director";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
 import { StageRenderer, type MediaDraw, type MediaLayerDraw, type ProgramDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
-import { mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
+import { mediaLayerDraw, mediaLyricBox, mediaVideoTime, printedTime } from "@/lib/stage/media/draw";
 import { NO_CLEARANCE, backgroundDraw, backgroundsCanShow, initialBackground, motionDuration, motionSeam, motionTime, shouldMeasure, shownBackground, stageBackgrounds, stepBackground, type BackgroundState, type Box } from "@/lib/stage/media/background";
 import { titleMaterialOf } from "@/lib/title-material";
 import { stageMotionOf } from "@/lib/ai-background";
@@ -49,6 +49,7 @@ import { storedMonument } from "@/lib/stage/monument/spec";
 import { loopState, type LoopKind } from "@/lib/stage/monument/state";
 import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import { programFrame } from "@/lib/stage/program/runtime";
+import { posterProject, posterViewOf } from "@/lib/poster/view";
 import type { StageLook } from "@/lib/stage/resolve";
 import { backdropIsPlate, DEFAULT_OUTPUT, outputAspect } from "@/lib/output";
 import { titleCardShowing } from "@/lib/type/title-card";
@@ -218,7 +219,13 @@ export class OfflineStage {
   /** damping episodes during the export (for the operator note) */
   limiterEngaged = 0;
 
-  constructor(private readonly project: Project) {
+  /** what is drawn: the song with its poster laid over the design (音樂祭看板) */
+  private readonly project: Project;
+
+  /** `design`: the design itself, without its poster (循環檔: the song's 雕塑 alone) */
+  constructor(given: Project, opts: { design?: boolean } = {}) {
+    const project = opts.design ? given : posterProject(given);
+    this.project = project;
     const out = project.output && project.output.width > 0 && project.output.height > 0 ? project.output : DEFAULT_OUTPUT;
     this.output = out;
     this.width = out.width;
@@ -311,10 +318,18 @@ export class OfflineStage {
     return { state: "failed", ...(st?.log ? { log: st.log } : {}) };
   }
 
+  /** 音樂祭看板: the words that are on the wall — the line unless its section hides it, or the title card. */
+  private wordsOf(frame: Pick<OfflineSceneFrame, "state" | "lyricLook">, t: number): { line: number | null; title: boolean } {
+    const idx = frame.state.lineIndex ?? null;
+    const line = idx != null ? this.project.lyrics?.lines?.[idx] : undefined;
+    const seen = !!line?.text?.trim() && resolveLineDesign(this.project.plan, line.id, frame.lyricLook.lyricStyle, null).style !== "hidden";
+    return { line: seen ? idx : null, title: !seen && titleCardShowing(this.project, t, idx) };
+  }
+
   /** The program's draw for a look at song time t (null = the built-in scene). */
-  private programDraw(look: StageLook | null | undefined, t: number, audio: StageAudioFrame, beatIndex: number): ProgramDraw | null {
+  private programDraw(look: StageLook | null | undefined, t: number, audio: StageAudioFrame, beatIndex: number, words: { line: number | null; title: boolean } | null): ProgramDraw | null {
     if (!look) return null;
-    return programFrame({
+    const draw = programFrame({
       project: this.project,
       look,
       t,
@@ -322,9 +337,14 @@ export class OfflineStage {
       beatIndex,
       master: 1,
       typeBox: this.typeMode ? this.type.textBounds(this.output) : null,
-      typeAmt: this.typeMode ? this.lyricAmt : 0,
+      typeAmt: this.typeMode && words ? this.lyricAmt : 0,
       color: (hex) => this.color(hex),
+      lineIndex: words?.line ?? null,
+      title: words?.title ?? false,
     });
+    // 音樂祭看板: the song's character, alone on the wall or on a board of its own
+    if (draw?.poster) draw.poster.glyphImage = this.type.glyphImage(this.project, draw.poster.glyph);
+    return draw;
   }
 
   /** Fonts, motif texture, every shader the plan uses and the band media. */
@@ -391,9 +411,10 @@ export class OfflineStage {
       for (const s of project.plan?.sections ?? []) if ((SCENE_IDS as readonly string[]).includes(s.scene)) scenes.add(s.scene);
       const program = activeProgram(project.plan);
       const code = program ? programCode(program) : null;
+      const sheets = posterViewOf(project.plan);
       // 雕塑畫面: a file is drawn whole, whatever its size
       this.renderer.setMonumentQuality(1, "exact");
-      const bad = await this.renderer.ensureReady([...scenes], used.size > 0, 20000, this.safety.on, this.typeMode, code ? { ...code, sculpture: storedSculpture(program?.sculpture), monument: storedMonument(program?.monument) } : null);
+      const bad = await this.renderer.ensureReady([...scenes], used.size > 0, 20000, this.safety.on, this.typeMode, code ? { ...code, sculpture: storedSculpture(program?.sculpture), monument: storedMonument(program?.monument), poster: sheets ? { style: sheets.poster.style, subject: sheets.subject } : null } : null);
       if (program && this.program.state === "failed") warnings.push(`專屬畫面「${program.title}」無法在這台電腦編譯，影片會改用每段的內建場景。`);
       const piece = storedMonument(program?.monument);
       if (piece && !this.renderer.canDrawMonument(piece)) warnings.push("這台電腦算不出雕塑畫面，影片會改用平面的替代畫面。請換一台有獨立顯示卡的電腦匯出。");
@@ -559,9 +580,11 @@ export class OfflineStage {
     const beatIndex = beatIndexAt(this.project, t);
     const s = this.safety;
     const limiter = chain === 1 ? this.bgLimiter : this.limiter;
-    // 專屬畫面: the program for the section (and the outgoing one during a transition)
-    const pd = this.programDraw(frame.look, t, audio, beatIndex);
-    const prevPd = frame.previous ? this.programDraw(frame.previousLook, t, audio, beatIndex) : null;
+    // 專屬畫面: the program for the section (and the outgoing one during a transition). 音樂祭看板: the background
+    // file is the sheet the line stands on, without its words, so that 背景 + 歌詞 give the full picture
+    const words = this.wordsOf(frame, t);
+    const pd = this.programDraw(frame.look, t, audio, beatIndex, words);
+    const prevPd = frame.previous ? this.programDraw(frame.previousLook, t, audio, beatIndex, words) : null;
     let typeDraw: TypeDraw | null = this.typeMode && chain === 0 && this.typeDraw ? { ...this.typeDraw, relation: pd ? pd.relation : 0 } : null;
     // 字卡質感: the same rule as the live stage (the material's layout key is the card's on screen)
     if (typeDraw) typeDraw = await this.withMaterial(typeDraw);
@@ -637,7 +660,7 @@ export class OfflineStage {
     const t = (at.start + at.end) / 2;
     const frame = offlineSceneFrame(this.project, t, this.clock);
     const still: StageAudioFrame = { level: 0, bass: 0, onset: 0, brightness: 0, beat: 0, energy: 0, pulse: 0 };
-    const pd = this.programDraw(frame.look, t, still, 0);
+    const pd = this.programDraw(frame.look, t, still, 0, null);
     if (!pd?.monument) return false;
     const s = this.safety;
     const ok = r.render({
@@ -711,13 +734,14 @@ export class OfflineStage {
   private async mediaDraw(frame: OfflineSceneFrame, audio: StageAudioFrame, t: number): Promise<MediaDraw | null> {
     const project = this.project;
     const { look, lyricLook, state } = frame;
-    const m = resolveMediaFrame(project.plan, this.assetMap, look.sectionIndex, t, look.colorway, true);
+    const printed = !!posterViewOf(project.plan);
+    const m = resolveMediaFrame(project.plan, this.assetMap, look.sectionIndex, t, look.colorway, !printed);
     if (!m.current && !m.previous) return null;
     const beat: BeatInfo = beatAt(project.analysis, t) ?? { index: 0, phase: audio.beat, start: t - audio.beat * 0.5 };
     const layers: MediaLayerDraw[] = [];
     for (const l of [m.current, m.previous]) {
       if (!l) continue;
-      const src = await this.media.frame(l.asset, mediaVideoTime(l, t, beat));
+      const src = await this.media.frame(l.asset, mediaVideoTime(l, printed ? printedTime(t) : t, beat, printed));
       const d = mediaLayerDraw(l, t, beat, src, outputAspect(this.output), (hex) => this.color(hex));
       if (d) layers.push(d);
     }

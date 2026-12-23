@@ -10,7 +10,7 @@ import { AnimatePresence, MotionConfig, Reorder, motion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { BandArt, bandHref } from "@/components/home/BandShelf";
-import { ProjectArt, validPalette } from "@/components/home/ProjectArt";
+import { ProjectArt } from "@/components/home/ProjectArt";
 import { Alert, AppHeader, Banner, Button, EmptyState, FormRow, InsetGroup, ListRow, Menu, MenuItem, ProgressBar, Select, Sheet, Skeleton, SkeletonGroup, Spinner, Switch, TextArea, cx, rowInputClass } from "@/components/ui";
 import { Markdown } from "@/components/ui/Markdown";
 import { BroadcastIcon, ChartLineUpIcon, CheckCircleIcon, MusicNotesPlusIcon, PlusIcon, SparkleIcon, TicketIcon, TrashIcon } from "@/components/ui/Icon";
@@ -803,7 +803,7 @@ function AddSongSheet({ open, songs, inSet, onClose, onAdd }: { open: boolean; s
             return (
               <ListRow
                 key={p.id}
-                leading={<ProjectArt id={p.id} palette={validPalette(p.palette)} placeholderIconSize={14} className="size-8 rounded-[7px]" />}
+                leading={<ProjectArt id={p.id} palette={p.palette} thumb={p.thumb} placeholderIconSize={14} className="size-8 rounded-[7px]" />}
                 title={p.title}
                 subtitle={[p.duration > 0 ? formatTimeShort(p.duration) : null, inSet.has(p.id) ? "已在歌單中" : null, status !== "ready" ? SONG_STATUS_INFO[status].label : null].filter(Boolean).join("，") || undefined}
                 accessory={

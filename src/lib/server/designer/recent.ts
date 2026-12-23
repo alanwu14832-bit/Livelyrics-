@@ -4,10 +4,15 @@
 // designer weighs each choice down by how often the last songs used it (a nudge for one use, nearly
 // a ban for two), never below what the song itself calls for when nothing else fits.
 
-import type { DesignPlan, RecentLook } from "@/lib/types";
+import type { DesignPlan, RecentLook as DesignLook } from "@/lib/types";
 import { hexToHsl } from "./color";
 
-export type { RecentLook };
+/** A design's look, and (round 43) the 音樂祭看板 it shows: style, ink set, and the library model printed on it. */
+export interface RecentLook extends DesignLook {
+  poster?: string;
+  inks?: string;
+  printed?: string;
+}
 
 /** How many of the library's most recent other songs count. */
 export const RECENT_WINDOW = 7;
@@ -39,7 +44,7 @@ export function paletteFamily(hex: string | undefined | null): PaletteFamily {
 }
 
 /** The look a plan wears (what the next song should not repeat). */
-export function lookOfPlan(plan: Pick<DesignPlan, "sceneProgram" | "typeSystem" | "keyVisual" | "sections"> | null | undefined): RecentLook {
+export function lookOfPlan(plan: Pick<DesignPlan, "sceneProgram" | "typeSystem" | "keyVisual" | "sections" | "poster"> | null | undefined): RecentLook {
   const out: RecentLook = {};
   const recipe = plan?.sceneProgram?.recipe;
   if (typeof recipe === "string") {
@@ -54,6 +59,13 @@ export function lookOfPlan(plan: Pick<DesignPlan, "sceneProgram" | "typeSystem" 
   if (primary) out.palette = paletteFamily(primary);
   const climax = [...(plan?.sections ?? [])].reverse().find((s) => s?.kind === "chorus")?.scene;
   if (climax) out.climax = climax;
+  // (one that is switched off is not what the audience saw)
+  const poster = plan?.poster;
+  if (poster?.on) {
+    out.poster = poster.style;
+    out.inks = poster.inks;
+    if (poster.subject && poster.subject !== "own" && poster.subject !== "none") out.printed = poster.subject;
+  }
   return out;
 }
 

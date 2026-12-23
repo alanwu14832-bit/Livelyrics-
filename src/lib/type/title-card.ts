@@ -14,6 +14,8 @@
 
 import type { DesignPlan, TypeLine, TypeSystem } from "@/lib/schema";
 import type { LyricLine, Project, ProjectOutput } from "@/lib/types";
+import { posterShown } from "../poster/colors";
+import { BREATH } from "../poster/spec";
 
 /** The synthetic line's id: never a real line's (real ids are "l0", "l1", …). */
 export const TITLE_CARD_LINE_ID = "__title-card";
@@ -57,37 +59,44 @@ function firstSungAt(lines: readonly LyricLine[] | null | undefined): number | n
   return first;
 }
 
+type Carded = Pick<Project, "meta" | "lyrics" | "output" | "analysis"> & Partial<Pick<Project, "plan">>;
+
+/** The breath between the card and the first line. A 音樂祭看板 needs none: its card gives way to the first sheet. */
+const gapOf = (project: Carded): number => (posterShown(project.plan) ? 0 : TITLE_CARD_GAP);
+
 /**
  * When the card is on screen, in song time: [in, out], or null when this song shows none (switched
  * off, no title, an intro too short).
  */
-export function titleCardWindow(project: Pick<Project, "meta" | "lyrics" | "output" | "analysis"> | null | undefined): [number, number] | null {
+export function titleCardWindow(project: Carded | null | undefined): [number, number] | null {
   if (!project || !titleCardEnabled(project.output) || !titleCardText(project)) return null;
   const first = firstSungAt(project.lyrics?.lines);
   const duration = project.meta?.duration || project.analysis?.duration || 0;
-  const limit = first != null ? first - TITLE_CARD_GAP : duration > 0 ? duration : Number.POSITIVE_INFINITY;
-  const out = Math.min(limit, TITLE_CARD_IN + TITLE_CARD_HOLD);
+  const limit = first != null ? first - gapOf(project) : duration > 0 ? duration : Number.POSITIVE_INFINITY;
+  let out = Math.min(limit, TITLE_CARD_IN + TITLE_CARD_HOLD);
+  // (no picture of a poster comes up for less than a breath)
+  if (first != null && posterShown(project.plan) && first - out < BREATH) out = first;
   return out - TITLE_CARD_IN >= TITLE_CARD_MIN ? [TITLE_CARD_IN, out] : null;
 }
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
 /** One line for the console's switch: when the card shows for this song, or why it cannot (繁中). */
-export function titleCardNote(project: Pick<Project, "meta" | "lyrics" | "output" | "analysis"> | null | undefined): string {
+export function titleCardNote(project: Carded | null | undefined): string {
   const about = "前奏時顯示歌名與團名，第一句歌詞之前會退場。";
   if (!project) return about;
   const title = oneLine(project.meta?.title);
   if (!title) return "這首歌沒有歌名，沒有東西可以顯示。";
   if (Array.from(title).length > TITLE_CARD_MAX_CHARS) return `歌名超過 ${TITLE_CARD_MAX_CHARS} 個字，不適合做成字卡。`;
   const w = titleCardWindow({ ...project, output: { ...project.output, titleCard: true } as ProjectOutput });
-  if (!w) return `第一句歌詞太早開始（前奏不到 ${Math.ceil(TITLE_CARD_IN + TITLE_CARD_MIN + TITLE_CARD_GAP)} 秒），這首歌不會顯示字卡。`;
+  if (!w) return `第一句歌詞太早開始（前奏不到 ${Math.ceil(TITLE_CARD_IN + TITLE_CARD_MIN + gapOf(project))} 秒），這首歌不會顯示字卡。`;
   if (!titleCardEnabled(project.output)) return about;
   const text = titleCardText(project);
   return `${clock(w[0])} 到 ${clock(w[1])} 顯示「${title}」${text?.artist ? `與「${text.artist}」` : ""}，用這首歌自己的字型。`;
 }
 
 /** The card is what the words' layer shows at song time `t`: inside its window and no lyric line is current. */
-export function titleCardShowing(project: Pick<Project, "meta" | "lyrics" | "output" | "analysis"> | null | undefined, t: number, lineIndex: number | null | undefined): boolean {
+export function titleCardShowing(project: Carded | null | undefined, t: number, lineIndex: number | null | undefined): boolean {
   if (typeof lineIndex === "number") return false;
   const w = titleCardWindow(project);
   return !!w && Number.isFinite(t) && t >= w[0] && t < w[1];

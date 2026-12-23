@@ -8,6 +8,8 @@
 import { useId, useState } from "react";
 import { Button, Switch, TextArea } from "@/components/ui";
 import { SparkleIcon } from "@/components/ui/Icon";
+import type { Poster } from "@/lib/poster/spec";
+import { posterSuggestions } from "./poster-model";
 
 const SUGGESTIONS = ["副歌更熱血一點", "整體更安靜、留白多一點", "主歌用直排歌詞", "更貼近專輯封面的色調", "減少歌詞，讓畫面當主角", "最後一次副歌要最炸", "換一個新方向"];
 
@@ -16,11 +18,14 @@ export function RedesignBox({
   disabled,
   hasResearch,
   offline,
+  poster,
   onRedesign,
 }: {
   disabled?: boolean;
   hasResearch: boolean;
   offline: boolean;
+  /** the 音樂祭看板 on the wall: the instructions offered are ones that change it */
+  poster?: Poster | null;
   onRedesign: (instruction: string, withResearch: boolean, free?: boolean) => void;
 }) {
   const [text, setText] = useState("");
@@ -43,7 +48,7 @@ export function RedesignBox({
           disabled={disabled}
           aria-label="給設計師的指示"
           aria-describedby={hintId}
-          placeholder="例如：副歌的畫面要更有爆發力，主歌讓歌詞退到下方，不要蓋住主唱。"
+          placeholder={poster ? "例如：副歌更熱血一點，墨色換成螢光綠。" : "例如：副歌的畫面要更有爆發力，主歌讓歌詞退到下方，不要蓋住主唱。"}
           className="block"
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !disabled) {
@@ -53,7 +58,7 @@ export function RedesignBox({
           }}
         />
         <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="常用指示">
-          {SUGGESTIONS.map((s) => (
+          {(poster ? posterSuggestions(poster) : SUGGESTIONS).map((s) => (
             <li key={s}>
               <button
                 type="button"
@@ -84,8 +89,19 @@ export function RedesignBox({
         </div>
       </div>
       <p id={hintId} className="mt-1.5 px-4 text-[12px] leading-4 text-label-2">
-        像跟設計師開會一樣給指示；沒寫也可以直接重新設計。沒寫指示時，「重新研究並設計」會保留目前的主視覺、配色與字體，只依新的研究更新段落與提示；想換方向，請寫「換一個新方向」。
-        {noApi && "基本模式的內建設計師只聽得懂簡單的指示，例如「更熱血」「更安靜」「直排」。"}
+        {poster ? (
+          <>
+            像跟設計師開會一樣給指示，看板的風格、墨色和氣氛都可以說；只想換風格或墨色，到「畫面風格」直接挑比較快。
+            {noApi
+              ? "沒寫指示時，現在的看板會留著；想換一張，請寫「換一個新方向」。基本模式的內建設計師只聽得懂簡單的指示，例如「更熱血」「更安靜」「換成撕紙拼貼」「換成螢光綠」。"
+              : "沒寫指示時，「重新設計」會換一張新的看板；「重新研究並設計」會留著現在這張，只依新的研究更新段落與提示。"}
+          </>
+        ) : (
+          <>
+            像跟設計師開會一樣給指示；沒寫也可以直接重新設計。沒寫指示時，「重新研究並設計」會保留目前的主視覺、配色與字體，只依新的研究更新段落與提示；想換方向，請寫「換一個新方向」。
+            {noApi && "基本模式的內建設計師只聽得懂簡單的指示，例如「更熱血」「更安靜」「直排」。"}
+          </>
+        )}
       </p>
     </section>
   );

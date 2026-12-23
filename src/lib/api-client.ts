@@ -5,6 +5,7 @@
 // straight to Vercel Blob and are then registered with the same routes (JSON instead of
 // multipart), and `process` drives the pipeline one step per request (src/lib/process-runner.ts).
 
+import type { Poster } from "./poster/spec";
 import { bandAssetUrl, projectAssetUrl } from "./asset-scope";
 import type { BiblePatch } from "./band";
 import type { OutputPatch } from "./output";
@@ -207,6 +208,8 @@ export const api = {
       meta: Partial<SongMeta>;
       lyrics: Lyrics;
       plan: DesignPlan;
+      /** 音樂祭看板 alone: the rest of the stored plan stays as another window left it */
+      poster: Poster;
       output: OutputPatch;
       /** assign to a band (null = no band) */
       bandId: string | null;
@@ -217,12 +220,25 @@ export const api = {
       /** round 14: the 人聲 curve for a song analysed before it existed (on the analysis's envelope grid) */
       vocal: number[];
     }>,
+    /** `keepalive`: the request goes on when the page is closed (small bodies only) */
+    opts: { keepalive?: boolean } = {},
   ) =>
     fetch(`/api/projects/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(patch),
+      ...(opts.keepalive ? { keepalive: true } : {}),
     }).then((r) => json<Project>(r)),
+
+  /** 音樂祭看板 (round 43): the server picks a poster for this song and lays it on the plan (no Claude, no charge); `salt` asks for another one */
+  suggestPoster: (id: string, salt?: number) =>
+    fetch(`/api/projects/${id}/poster`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(salt === undefined ? {} : { salt }),
+    })
+      .then((r) => json<{ project: Project }>(r))
+      .then((x) => x.project),
 
   deleteProject: (id: string) => fetch(`/api/projects/${id}`, { method: "DELETE" }).then((r) => json<{ ok: true }>(r)),
 
@@ -620,6 +636,16 @@ export interface ProcessRequest {
   arc?: SongArcDirective;
   /** do not call the Claude API in this run, even with a key: 免費研究 and the offline designer */
   free?: boolean;
+  /**
+   * 音樂祭看板 (round 43): the song's poster stays as it is, picks included, whatever Claude proposes with its new
+   * design (「歌詞時間改了」: the same look on the new timing). An arc run keeps its style and its subject anyway.
+   */
+  keepLook?: boolean;
+  /**
+   * 「重新產生畫面」 under 電影感的設定 (steps ["scene"]): the design's own picture, as for a song without a
+   * poster. The poster over it is neither read nor written, and no model is built for its print.
+   */
+  scene?: "cinema";
   /**
    * Cloud mode: this request is one step of a run the page drives (`steps` holds that step). The
    * server records the run on the project so a refreshed page can continue it.

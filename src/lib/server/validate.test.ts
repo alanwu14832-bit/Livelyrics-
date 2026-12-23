@@ -122,6 +122,13 @@ describe("parseProcessRequest", () => {
     expect(parseProcessRequest({ free: false })).toEqual({});
     expect(() => parseProcessRequest({ free: "yes" })).toThrow(HttpError);
   });
+
+  it("keeps the look and the 電影感 redraw (round 43) only when set, and knows no other scene", () => {
+    expect(parseProcessRequest({ steps: ["design"], keepLook: true })).toEqual({ steps: ["design"], keepLook: true });
+    expect(parseProcessRequest({ steps: ["scene"], scene: "cinema" })).toEqual({ steps: ["scene"], scene: "cinema" });
+    expect(parseProcessRequest({ keepLook: false })).toEqual({});
+    for (const bad of [{ keepLook: "yes" }, { scene: "poster" }, { scene: true }]) expect(() => parseProcessRequest(bad), JSON.stringify(bad)).toThrow(HttpError);
+  });
 });
 
 describe("parseTimecodePatch (phase 5a)", () => {

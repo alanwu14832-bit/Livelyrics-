@@ -391,6 +391,8 @@ const TEMPLATE_PALETTE = [
   { hex: "#f4f1ea", role: "歌詞", name: "（顏色名稱）" },
 ];
 
+const POSTER_TEMPLATE = { style: "collage", inks: "moss", subject: "own", glyph: "", reason: "（為什麼是這個樣式配這組油墨，1 句）" };
+
 function templateSection(st: SongStructure, i: number, label: string): Json {
   const s = st.sections[i];
   const quiet = s.energy < 0.4;
@@ -438,6 +440,7 @@ export function planTemplate(req: DesignRequest, st: SongStructure, compact: boo
     cues: [{ time: r2(st.sections[Math.min(1, n - 1)]?.start ?? 0), title: "（提示標題）", detail: "（什麼時候、做什麼，例如：最後一拍後按 B 全黑）", kind: "transition" }],
     designerNotes: compact ? "（100–200 字的 Markdown：敘事弧線、現場注意事項）" : "（150–400 字的 Markdown：敘事弧線、歌詞與動畫怎麼搭配、現場注意事項）",
     typeSystem: typeTemplate(req, st, compact),
+    poster: POSTER_TEMPLATE,
   };
   return { json: compactJson(plan), shown: plan.sections.length };
 }
@@ -506,6 +509,7 @@ export function directionsTemplate(req: DesignRequest): string {
         treatments: ["grain-film"],
         energy: 0.5,
         motion: "soft",
+        poster: POSTER_TEMPLATE,
       },
     ],
   };
@@ -534,6 +538,7 @@ function checks(target: ManualTarget, st: SongStructure, lyrics: boolean): strin
       "- 只有一個 ```json 區塊，裡面是合法、完整的 JSON，最外層是 { \"directions\": [...] }。",
       "- 2 到 3 個方向，名字與配色彼此明顯不同；每個方向的 palette 4–6 色、第一色是最深的背景色。",
       "- scenes、lyrics 的 kind 與各個 id 都用上面清單裡的值；cjkFont 是中文字體、latinFont 是拉丁字體。",
+      "- 每個方向的 poster 都不同：style 與 inks 都換一個。",
       "- 每個方向的 typeVoice（字體語言）都不同；lyrics 的 style 不用 karaoke 或 subtitle。",
       SENSITIVE_CHECK,
       "- 所有給人看的文字都是繁體中文，把範本中（…）的內容全部換成你的設計。",

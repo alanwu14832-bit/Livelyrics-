@@ -316,8 +316,10 @@ const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, `${name}.p
   }
   await browser.close();
   console.log("\n--- browser problems ---");
-  for (const p of problems) console.log(p);
+  // (software GL reports every readback of the LED safety pass)
+  const real = problems.filter((p) => !/GL Driver Message|READ-usage buffer|too many errors, no more errors/.test(p));
+  for (const p of real) console.log(p);
   const failed = results.filter((r) => !r.ok);
-  console.log(`\n${results.length - failed.length}/${results.length} checks passed, ${problems.length} browser problems`);
-  process.exit(failed.length || problems.length ? 1 : 0);
+  console.log(`\n${results.length - failed.length}/${results.length} checks passed, ${real.length} browser problems`);
+  process.exit(failed.length || real.length ? 1 : 0);
 })();

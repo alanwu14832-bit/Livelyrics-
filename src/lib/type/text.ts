@@ -224,6 +224,13 @@ export function cutsMeasureFromHead(units: readonly TextUnit[], i: number): bool
   return !!c && c.kind === "cjk" && (NUMERAL.has(c.text) || /[0-9０-９]/.test(c.text));
 }
 
+/** Round 43: breaking between units i and i + 1 would part a numeral or a demonstrative from its measure word (這｜條路). */
+export function splitsNumeral(units: readonly TextUnit[], i: number): boolean {
+  const a = units[i];
+  const b = units[i + 1];
+  return !!a && !!b && a.kind === "cjk" && b.kind === "cjk" && NUMERAL.has(a.text) && MEASURE.has(b.text);
+}
+
 /** Latin words a row may well start with (a preposition or conjunction opens a phrase: 「river stones /in both my coat pockets」). */
 const LATIN_BREAK_BEFORE = new Set(["in", "on", "at", "with", "when", "where", "while", "and", "but", "or", "so", "to", "the", "a", "an", "my", "your", "our", "from", "into", "onto", "for", "until", "till", "like", "through", "over", "under", "across", "before", "after", "because", "if", "that", "who"]);
 /** Function words that do not hold a phrase together with the next word. */

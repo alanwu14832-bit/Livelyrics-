@@ -1,0 +1,471 @@
+// 音樂祭看板: how a lyric line is set when the words are the picture. The classic recipes place type in a
+// scene; these fill a wall with it. What a line gets is decided by its sheet (src/lib/poster/state.ts), how
+// it is set by the layouts (poster-layouts.ts), the colours are the sheet's inks. A long line of a chorus is
+// two sheets, cut where the singer reaches the second phrase (`partAt`), and the movement of the rows is a
+// warp the type pass applies (`posterEdges`): a line is painted once and still moves every frame. Pure and
+// deterministic.
+
+import { contrast, type Pair } from "../poster/inks";
+import type { Poster } from "../poster/spec";
+import type { PosterLook } from "../poster/state";
+import { tokenizeLyric } from "../stage/lyrics/tokenize";
+import type { FontId } from "../types";
+import { makeFrame, type Frame } from "./frame";
+import { EMPTY_BOX, glyphBox, unionBox, type Box, type Composition, type FontRole, type GlyphBox, type Piece } from "./model";
+import { breakCost, itemsOf, rowW, type Item } from "./poster-items";
+import { boardPitch, fieldOf, layBoards, layColumns, layFill, layGiant, layHero, layLabels, layLamps, layRagged, layStrip, turned, type Laid, type PosterInput, type PosterRows } from "./poster-layouts";
+import { hash32, mixUnit } from "./rng";
+import { TITLE_CARD_LINE_ID } from "./title-card";
+
+export { boardPitch, QUIET_FLOOR, QUIET_FLOOR_TALL } from "./poster-layouts";
+export { contrast };
+export type { PosterInput } from "./poster-layouts";
+
+const clamp = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi : x);
+
+/** What the painter and the type pass need to know about a poster line. */
+export interface PosterMark {
+  look: PosterLook;
+  colors: { ground: string; ink: string; accent: string; spot: string };
+  /** rows the type pass uncovers and moves; null = the words stand as they are painted */
+  rows: PosterRows | null;
+  /** how the rows' edges move */
+  move: "beat" | "wave" | "still";
+  /** the board's pitch (px): the words are shown by its lamps; 0 = printed */
+  dots: number;
+  /** the small second row, which is too small for the lamps: printed over the board (null = none) */
+  small: Box | null;
+  /** the line in two sheets: the second one, and when it takes the wall (s from the line's start) */
+  then: { at: number; comp: Composition } | null;
+}
+
+export interface Faces {
+  cjk: FontId;
+  latin: FontId;
+  weight: number;
+}
+
+/** The faces of each style. A calm song's 網點海報 is set in a heavy Ming. */
+const FACES: Record<PosterLook["style"], Faces> = {
+  print: { cjk: "noto-sans-tc", latin: "anton", weight: 900 },
+  billboard: { cjk: "noto-sans-tc", latin: "anton", weight: 900 },
+  labels: { cjk: "chiron-hei-hk", latin: "anton", weight: 900 },
+  collage: { cjk: "lxgw-marker-gothic", latin: "bebas-neue", weight: 700 },
+  matrix: { cjk: "noto-sans-tc", latin: "space-grotesk", weight: 700 },
+  showtime: { cjk: "chiron-goround-tc", latin: "anton", weight: 900 },
+  wave: { cjk: "wdxl-lubrifont-tc", latin: "bebas-neue", weight: 400 },
+  concrete: { cjk: "chiron-hei-hk", latin: "space-grotesk", weight: 900 },
+  monolith: { cjk: "noto-sans-tc", latin: "anton", weight: 900 },
+};
+const MING: Faces = { cjk: "noto-serif-tc", latin: "playfair-display", weight: 900 };
+/** `heat`: the ink set's (0 quiet – 1 loud). */
+export function posterFaces(style: Poster["style"], heat: number): Faces {
+  return style === "print" && heat < 0.5 ? MING : FACES[style];
+}
+
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+/** Row to row of the second language, in its size. */
+const SECOND_LEAD = 1.32;
+
+interface Second {
+  rows: string[];
+  font: FontRole;
+  size: number;
+  /** the height it takes under the words, the air above it included */
+  h: number;
+}
+
+/** What the second language may be broken between: its characters, its Latin words, never the mark that ends either. */
+function partsOf(text: string): string[] {
+  const out: string[] = [];
+  for (const u of tokenizeLyric(text)) {
+    if (out.length && (u.kind === "space" || (u.kind === "punct" && !/^[（(「『《【〈“‘"]$/.test(u.text)))) out[out.length - 1] += u.text;
+    else if (out.length && /[（(「『《【〈“‘]$/.test(out[out.length - 1])) out[out.length - 1] += u.text;
+    else out.push(u.text);
+  }
+  return out;
+}
+
+/** The second language as rows of one size: one when it fits the width, more when it would be too small to read. */
+function secondRows(inp: PosterInput, f: Frame, width: number, most = Infinity): Second | null {
+  const text = inp.lt.translation?.trim();
+  if (!text) return null;
+  const font: FontRole = CJK.test(text) ? "cjk" : "latin";
+  // (on the song's title card it is the band's name, which the wall is there to say)
+  const want = Math.min(Math.max(f.minRead * 0.85, f.ref * (inp.lineId === TITLE_CARD_LINE_ID ? 0.082 : 0.046)), Math.max(f.minRead * 0.6, most));
+  const em = (t: string) => Math.max(0.1, inp.measure(t, font, 700));
+  // (characters one by one, a Latin word in it whole; the space after it goes with it and is dropped at a row's end)
+  const parts = font === "cjk" ? partsOf(text) : text.split(/\s+/);
+  const glue = font === "cjk" ? "" : " ";
+  let best: { rows: string[]; size: number } | null = null;
+  for (let n = 1; n <= Math.min(6, parts.length); n++) {
+    // as even as the words allow: each row takes parts until it is as long as its share of what is left
+    const rows: string[] = [];
+    let at = 0;
+    for (let r = 0; r < n; r++) {
+      const share = em(parts.slice(at).join(glue)) / (n - r);
+      let end = at + 1;
+      while (end < parts.length - (n - r - 1) && (r === n - 1 || em(parts.slice(at, end + 1).join(glue)) <= share * 1.06 || /^[，。、；：！？）」』…,.;:!?)]/.test(parts[end]))) end++;
+      rows.push(parts.slice(at, end).join(glue).trim());
+      at = end;
+    }
+    const size = Math.min(want, width / Math.max(...rows.map(em)));
+    if (!best || size > best.size * 1.02) best = { rows, size };
+    if (size >= Math.max(want * 0.8, f.minRead * 0.6)) break;
+  }
+  if (!best || best.size < f.minRead * 0.6) return null;
+  return { ...best, font, h: best.size * (0.6 + 1 + (best.rows.length - 1) * SECOND_LEAD) };
+}
+
+/** …under the words, flush with them where they leave it the room, inside x0–x1 (`right`: set flush right, as the words are). */
+function secondPiece(inp: PosterInput, sec: Second, x: number, y: number, x0: number, x1: number, right = false): Piece {
+  const wide = Math.max(...sec.rows.map((t) => inp.measure(t, sec.font, 700))) * sec.size;
+  const left = clamp(x, x0, Math.max(x0, x1 - wide));
+  const glyphs = sec.rows.map((ch, i): GlyphBox => {
+    const w = inp.measure(ch, sec.font, 700) * sec.size;
+    return { ch, font: sec.font, weight: 700, size: sec.size, x: right ? x1 - w / 2 : left + w / 2, y: y + sec.size * (0.5 + i * SECOND_LEAD), w, h: sec.size, rotate: 0, plate: "ink", order: 800 + i, unit: -1, t0: 0, tracking: 0 };
+  });
+  return { role: "translation", glyphs, plate: "ink", alpha: 1, delay: 0, vertical: false, readable: true };
+}
+
+// ---------------------------------------------------------------- the line
+
+/** The colours the type pass prints a sheet's plates in. */
+const colorsOf = (p: Pair): PosterMark["colors"] => ({ ground: p.ground, ink: p.ink, accent: p.accent, spot: p.light });
+
+const boxOf = (pieces: readonly Piece[], pick: (p: Piece) => boolean): Box => {
+  let b: Box = { ...EMPTY_BOX };
+  for (const p of pieces) {
+    if (!pick(p)) continue;
+    if (p.rect) b = unionBox(b, p.rect);
+    for (const g of p.glyphs) b = unionBox(b, glyphBox(g));
+  }
+  return b;
+};
+
+/** A sheet of a line is on the wall at least this long (s). */
+const PART_SECONDS = 1.25;
+/** The second sheet comes up this much before its first word is sung. */
+const PART_EARLY = 0.2;
+
+/**
+ * Where a long line becomes two sheets: at the end of a phrase, near the middle, when each half has time
+ * to be read. Only on the loudest sheets, whose letters would otherwise be small.
+ */
+function partCut(inp: PosterInput, items: readonly Item[]): { k: number; at: number } | null {
+  const { look, lt } = inp;
+  const all = rowW(items);
+  if (look.tall < 0.95 || look.side !== 0 || !["fill", "hero", "lamps"].includes(look.layout) || all < (look.layout === "lamps" ? 8.5 : 10.4)) return null;
+  const end = lt.units.reduce((t, u) => Math.max(t, u.t1), 0);
+  let best: { k: number; at: number } | null = null;
+  let least = 3.4;
+  for (let k = 1; k < items.length; k++) {
+    const [a, b] = [rowW(items.slice(0, k)), rowW(items.slice(k))];
+    if (Math.min(a, b) < 2.8) continue;
+    const at = items[k].t0 - PART_EARLY;
+    if (at < PART_SECONDS || end - at < PART_SECONDS) continue;
+    const cost = breakCost(lt, items, k - 1) + 3 * Math.log(a / b) ** 2;
+    if (cost < least) {
+      least = cost;
+      best = { k, at };
+    }
+  }
+  return best;
+}
+
+/** One line on its sheet. */
+export function composePosterLine(inp: PosterInput): Composition {
+  const { look, system, canvas } = inp;
+  const f = makeFrame(canvas, system.params);
+  // (rows that touch are set in capitals: what hangs below a small letter would run into the next row)
+  const small = look.style === "concrete" && (look.layout === "ragged" || look.layout === "columns");
+  const items = itemsOf(inp.lt, system.fonts, system.weight, inp.measure, !small);
+  const cut = partCut(inp, items);
+  if (!cut) return composeSheet(inp, f, items, "");
+  // (the second sheet is another arrangement on the same ground)
+  const then = composeSheet({ ...inp, look: { ...look, seed: look.seed + 3 } }, f, items.slice(cut.k), "#2");
+  const first = composeSheet(inp, f, items.slice(0, cut.k), "#1");
+  return { ...first, poster: { ...first.poster!, then: { at: cut.at, comp: then } } };
+}
+
+function lay(inp: PosterInput, f: Frame, items: Item[], body: Box): Laid {
+  switch (inp.look.layout) {
+    case "strip":
+      return layStrip(inp, f, items, body);
+    case "labels":
+      return layLabels(inp, f, items, body);
+    case "boards":
+      return layBoards(inp, f, items, body);
+    case "lamps":
+      return layLamps(inp, f, items, body);
+    case "columns":
+      return layColumns(inp, f, items, body);
+    case "giant":
+      return layGiant(inp, f, items, body);
+    case "ragged":
+      return layRagged(inp, f, items, body);
+    case "hero":
+      return layHero(inp, f, items, body) ?? layFill(inp, f, items, body);
+    default:
+      return layFill(inp, f, items, body);
+  }
+}
+
+/** The pieces, larger or smaller about `c`, shifted and turned. A band from edge to edge of the wall keeps its ends; a character the wall cuts stays where it is. */
+function moved(pieces: readonly Piece[], f: Frame, c: { x: number; y: number }, k: number, dx: number, dy: number, rot: number): Piece[] {
+  const to = { x: c.x + dx, y: c.y + dy };
+  return pieces.map((p): Piece => {
+    if (p.bleed) return p;
+    const glyphs = p.glyphs.map((g) => turned({ ...g, x: c.x + (g.x - c.x) * k + dx, y: c.y + (g.y - c.y) * k + dy, size: g.size * k, w: g.w * k, h: g.h * k }, to, rot));
+    if (!p.rect) return { ...p, glyphs };
+    const r = p.rect;
+    const q = { x: c.x + (r.x - c.x) * k + dx, y: c.y + (r.y - c.y) * k + dy, w: r.w * k, h: r.h * k };
+    if (rot) {
+      const m = turned({ x: q.x + q.w / 2, y: q.y + q.h / 2, rotate: 0 } as GlyphBox, to, rot);
+      return { ...p, glyphs, rect: { ...q, x: m.x - q.w / 2, y: m.y - q.h / 2 }, tilt: (p.tilt ?? 0) + rot };
+    }
+    if (r.x <= 0 && r.x + r.w >= f.W && r.h < f.H) {
+      const [top, bottom] = [r.y <= 0 ? 0 : q.y, r.y + r.h >= f.H ? f.H : q.y + q.h];
+      return { ...p, glyphs, rect: { x: 0, y: top, w: f.W, h: Math.max(0, bottom - top) } };
+    }
+    return { ...p, glyphs, rect: q };
+  });
+}
+
+function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string): Composition {
+  const { look, hint, system } = inp;
+  const style = look.style;
+  const field = fieldOf(f, look);
+  const second = secondRows(inp, f, field.w);
+  const body: Box = second ? { ...field, h: field.h - second.h } : field;
+  const laid: Laid = items.length ? lay(inp, f, items, body) : { pieces: [], rows: null, recipe: "poster" };
+  let { pieces } = laid;
+  if (second && pieces.length) {
+    const b = boxOf(pieces, (p) => p.readable && p.role === "main");
+    // it keeps to the words' part of the wall: never through the character or the picture on the other side
+    const room = laid.room ?? { x: field.x, w: field.w };
+    // …nor larger than the words
+    const least = Math.min(...pieces.flatMap((p) => (p.readable && p.role === "main" ? p.glyphs.map((g) => g.h) : [])));
+    const own = room.w < field.w - 1 || second.size > least * 0.9 ? secondRows(inp, f, room.w, least * 0.9) : second;
+    // (a leaning paper reaches lower than its letters)
+    const papers = pieces.map((p) => (p.rect && p.tilt != null ? p.rect.y + p.rect.h / 2 + (p.rect.h / 2) * Math.cos(p.tilt) + Math.abs((p.rect.w / 2) * Math.sin(p.tilt)) : 0));
+    const y = laid.floor ?? Math.max(b.y + b.h, ...papers);
+    if (own) pieces.push(secondPiece(inp, own, Math.max(room.x, b.x), Math.min(y + own.size * 0.6, f.safe.y + f.safe.h - (own.h - own.size * 0.6)), room.x, room.x + room.w, laid.right));
+  }
+  // the editor's size, nudge and turn, about the words' middle; whatever they ask, the words stay on the wall
+  const c0 = boxOf(pieces, (p) => p.readable);
+  let rows = laid.rows;
+  const k = clamp(hint.scale, 0.5, 2);
+  const rot = (clamp(hint.rotate, -30, 30) * Math.PI) / 180;
+  if (c0.w > 0 && (k !== 1 || hint.dx || hint.dy || rot)) {
+    const at = { x: c0.x + c0.w / 2, y: c0.y + c0.h / 2 };
+    pieces = moved(pieces, f, at, k, clamp(hint.dx, -0.5, 0.5) * f.W, clamp(hint.dy, -0.5, 0.5) * f.H, rot);
+    const edge = f.ref * 0.012;
+    const b = boxOf(pieces, (p) => p.readable);
+    const fit = Math.min(1, (f.W - 2 * edge) / b.w, (f.H - 2 * edge) / b.h);
+    const [w, h] = [b.w * fit, b.h * fit];
+    const mid = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+    const back = { x: clamp(mid.x, edge + w / 2, f.W - edge - w / 2) - mid.x, y: clamp(mid.y, edge + h / 2, f.H - edge - h / 2) - mid.y };
+    if (fit < 1 || back.x || back.y) pieces = moved(pieces, f, mid, fit, back.x, back.y, 0);
+    const to = (v: number, axis: "x" | "y") => {
+      const nudge = (axis === "x" ? clamp(hint.dx, -0.5, 0.5) * f.W : clamp(hint.dy, -0.5, 0.5) * f.H);
+      return mid[axis] + (at[axis] + (v - at[axis]) * k + nudge - mid[axis]) * fit + back[axis];
+    };
+    rows = rows && !rot ? { ...rows, edges: rows.edges.map((e) => to(e, "y")), x0: to(rows.x0, "x"), x1: to(rows.x1, "x") } : null;
+  }
+  // the marker has one thin weight: on a wall it needs a broader pen
+  if (style === "collage") for (const p of pieces) for (const g of p.glyphs) if (g.font === "cjk") g.bold = 0.045;
+  const readBounds = boxOf(pieces, (p) => p.readable);
+  const bounds = boxOf(pieces, () => true);
+  let smallest = Infinity;
+  for (const p of pieces) if (p.readable && p.role === "main") for (const g of p.glyphs) smallest = Math.min(smallest, g.h);
+  const mark: PosterMark = {
+    look,
+    colors: colorsOf(look.pair),
+    rows,
+    move: !rows ? "still" : style === "wave" ? "wave" : look.beat > 0.02 && (rows.up > 1.02 || rows.down < 0.98) ? "beat" : "still",
+    dots: style === "matrix" && !laid.printed ? boardPitch(f.W, f.H) : 0,
+    small: pieces.some((q) => q.role === "translation") ? boxOf(pieces, (q) => q.role === "translation") : null,
+    then: null,
+  };
+  return {
+    lineIndex: inp.ctx.lineIndex,
+    lineId: inp.lineId,
+    recipe: laid.recipe,
+    voice: system.voice,
+    orientation: laid.recipe === "vertical-column" ? "v" : "h",
+    motion: "still",
+    motionAmount: 0,
+    energy: hint.energy,
+    enter: "cut",
+    exit: "cut",
+    enterDur: 0.3,
+    exitDur: 0.05,
+    // the sheet and its words change in the same frame (two changes a moment apart count as a flicker)
+    snap: false,
+    pieces,
+    readBounds,
+    bounds,
+    window: false,
+    windowFill: 0,
+    ...(inp.lt.dark?.some(Boolean) ? { dark: true } : {}),
+    seal: false,
+    minReadable: Number.isFinite(smallest) ? smallest : 0,
+    key: `${hash32(posterKey(inp))}${part}`,
+    poster: mark,
+  };
+}
+
+/** The sheet of a line that is on the wall `since` seconds after the line began, with that sheet's own clock and how long it stays. */
+export function partAt(comp: Composition, since: number): { comp: Composition; since: number; left: number } {
+  const then = comp.poster?.then;
+  if (!then) return { comp, since, left: Infinity };
+  return since < then.at ? { comp, since, left: then.at - since } : { comp: then.comp, since: since - then.at, left: Infinity };
+}
+
+/** The layout cache's key: everything composePosterLine reads. */
+export function posterKey(inp: Omit<PosterInput, "measure">): string {
+  const { look, hint: h, system: s, canvas: c } = inp;
+  return [
+    // (a line re-timed word by word in an open show: its rows break elsewhere, its letters land at other moments)
+    "poster", inp.lineId, inp.lt.text, inp.lt.translation ?? "", [...inp.lt.wordStarts].join(), inp.lt.units.map((u) => u.t0.toFixed(2)).join(), inp.lt.units[inp.lt.units.length - 1]?.t1.toFixed(2) ?? "",
+    look.style, look.state, look.pair.ground, look.pair.ink, look.pair.accent, look.pair.light, look.layout, look.side, look.tall, look.block ? 1 : 0, look.field ? 1 : 0, look.beat.toFixed(3), look.seed,
+    h.emphasis.join("\u0001"), h.motionWord, h.energy.toFixed(3), h.scale.toFixed(3), h.dx.toFixed(4), h.dy.toFixed(4), h.rotate.toFixed(2), s.fonts.cjk, s.fonts.latin, s.weight, c.width, c.height, `${c.safe.top},${c.safe.right},${c.safe.bottom},${c.safe.left}`,
+  ].join("|");
+}
+
+// ---------------------------------------------------------------- made by hand
+
+/** Hand-made sheets are photographed a few times a second, never twice quite the same. */
+export const BOIL_FPS = 4;
+const BOILS = 3;
+
+/** Stickers and cut-out letters move by a hair between frames, like stop motion; printed ones do not. */
+export const boils = (comp: Composition): boolean => !!comp.poster && (comp.poster.look.style === "collage" || comp.poster.look.layout === "labels");
+
+const boiledOf = new WeakMap<Composition, Composition[]>();
+
+/** The composition as it lies in frame `k` of the stop motion: each label, or each cut-out letter, a little turned and shifted. */
+export function boiled(comp: Composition, k: number): Composition {
+  const n = ((Math.floor(k) % BOILS) + BOILS) % BOILS;
+  if (!n || !boils(comp)) return comp;
+  let made = boiledOf.get(comp);
+  if (!made) boiledOf.set(comp, (made = []));
+  if (made[n]) return made[n];
+  const jog = (key: string) => mixUnit(`boil|${comp.poster!.look.seed}|${n}|${key}`) * 2 - 1;
+  const labels = comp.poster!.look.layout === "labels";
+  let c = { x: 0, y: 0 };
+  let turn = 0;
+  let dx = 0;
+  let dy = 0;
+  const pieces = comp.pieces.map((p, i): Piece => {
+    if (p.role === "translation") return p;
+    if (labels) {
+      // a label and its letters lie together
+      if (p.rect && p.tilt != null) {
+        c = { x: p.rect.x + p.rect.w / 2, y: p.rect.y + p.rect.h / 2 };
+        turn = jog(`${i}t`) * 0.007;
+        dx = jog(`${i}x`) * p.rect.h * 0.012;
+        dy = jog(`${i}y`) * p.rect.h * 0.012;
+        return { ...p, rect: { ...p.rect, x: p.rect.x + dx, y: p.rect.y + dy }, tilt: p.tilt + turn };
+      }
+      return { ...p, glyphs: p.glyphs.map((g) => ((q) => ({ ...q, x: q.x + dx, y: q.y + dy }))(turned(g, c, turn))) };
+    }
+    if (p.role !== "main") return p;
+    return { ...p, glyphs: p.glyphs.map((g, j) => ({ ...g, x: g.x + jog(`${i}|${j}x`) * g.h * 0.006, y: g.y + jog(`${i}|${j}y`) * g.h * 0.006, rotate: g.rotate + jog(`${i}|${j}t`) * 0.012 })) };
+  });
+  return (made[n] = { ...comp, pieces, key: `${comp.key}~${n}` });
+}
+
+// ---------------------------------------------------------------- the rows' movement
+
+const TAU = Math.PI * 2;
+
+export interface PosterWarp {
+  /** where the rows' edges are painted and where they are shown (px, top to bottom) */
+  base: number[];
+  shown: number[];
+  /** how much of each row is uncovered, from the left (0–1 of the wall) */
+  open: number[];
+  x0: number;
+  x1: number;
+  /** the inner edges' wave: height (px), waves across the block, phase (turns) */
+  wave: [number, number, number];
+}
+
+/** A row is uncovered in this long (s), and the next one starts this much later. */
+const UNCOVER = 0.12;
+const UNCOVER_STEP = 0.04;
+
+/**
+ * Where the rows' edges are at a moment. A line enters by being uncovered, row after row, behind a hard
+ * edge: every spot of the wall changes once (letters that grew into place passed over it several times,
+ * which the LED flash limiter rightly took for flicker). In a chorus every bar gives one row more of
+ * the wall and the others less (as far as letters keep their shape; the block never moves); the wave
+ * style lets its inner edges run. The clock is the line's and the song's: a frame is the same live and
+ * in the export.
+ */
+export interface SheetClock {
+  /** seconds since the sheet came up */
+  since: number;
+  /** song time (s) */
+  t: number;
+  /** seconds until the sheet leaves the wall */
+  left?: number;
+  /** the song's beat grid at this moment: the beat now, and when any beat falls (s); null without one */
+  grid?: { index: number; start(index: number): number } | null;
+}
+
+export function posterEdges(comp: Composition, c: SheetClock): PosterWarp | null {
+  const m = comp.poster;
+  if (!m?.rows || m.rows.edges.length < 2) return null;
+  const base = m.rows.edges;
+  const n = base.length - 1;
+  const top = base[0];
+  const height = base.map((e, i) => (i ? e - base[i - 1] : 0)).slice(1);
+  let shown = height;
+  if (m.move === "beat" && n >= 2) {
+    // the first beat of a bar gives the rows new shares, at once: letters that grew over a few frames passed
+    // over every spot several times, which is a flicker to the flash rules. Never within a second of the
+    // sheet's own coming or going, for the same reason
+    // (a song without a beat grid: a plain clock of its own, counted from the sheet's start)
+    const start = c.grid ? (k: number) => c.grid!.start(k) - c.t : (k: number) => k * 0.55 - c.since;
+    const index = c.grid ? c.grid.index : Math.floor(c.since / 0.55);
+    const beat = Math.max(0.15, start(index + 1) - start(index));
+    const every = Math.max(4, 4 * Math.ceil(1.05 / (4 * beat)));
+    const share = (): number[] => {
+      for (let b = Math.floor(index / every) * every; ; b -= every) {
+        const ago = -start(b);
+        if (ago > c.since - 1.05) return height;
+        if ((c.left ?? Infinity) + ago < 1.05) continue;
+        // one row after the other is the loud one; letters keep within the shape they may have
+        const loud = (Math.round(b / every) + (hash32(`row|${m.look.seed}`) % n) + 4096 * n) % n;
+        const all = height.reduce((x, y) => x + y, 0);
+        const rest = all - height[loud];
+        let up = Math.min(m.rows!.up, 1 + 0.5 * m.look.beat);
+        // the others give what the loud one takes, evenly
+        up = Math.min(up, 1 + ((1 - m.rows!.down) * rest) / height[loud]);
+        const down = (all - height[loud] * up) / rest;
+        return height.map((h, i) => h * (i === loud ? up : down));
+      }
+    };
+    shown = share();
+  }
+  const out = [top];
+  for (let i = 0; i < n; i++) out.push(out[i] + shown[i]);
+  const open = height.map((_, i) => clamp((c.since - i * UNCOVER_STEP) / UNCOVER, 0, 1));
+  // (at its full height from the first frame: letters that swell into place change the wall over and over)
+  const waveK = m.move === "wave" ? 1 : 0;
+  const least = Math.min(...height);
+  return { base: [...base], shown: out, open, x0: m.rows.x0, x1: m.rows.x1, wave: [waveK * least * WAVE, 1.05 + 0.25 * mixUnit(`wl|${m.look.seed}`), (c.t * 0.11 + mixUnit(`wp|${m.look.seed}`)) % 1] };
+}
+
+/** How far the wave style's inner edges swing, of the lowest row's height: the tallest letter of a row is then at most 1.8 times the lowest. */
+const WAVE = 0.155;
+
+/** The inner edge `i` of `n` rows at x (0–1 across the block): shared with the type pass (GLSL mirror in scenes/type.ts). */
+export function waveAt(w: PosterWarp, i: number, x: number): number {
+  const n = w.base.length - 1;
+  return i <= 0 || i >= n ? 0 : w.wave[0] * Math.sin(TAU * (w.wave[1] * x + w.wave[2] + i * 0.37));
+}
+

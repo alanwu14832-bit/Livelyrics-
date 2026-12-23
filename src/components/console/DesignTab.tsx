@@ -10,6 +10,7 @@ import { memo, useMemo } from "react";
 import { AssetLibrary } from "@/components/assets/AssetLibrary";
 import { stageAssets } from "@/lib/asset-scope";
 import { Button, Disclosure, Slider, Tag, Tooltip, cx } from "@/components/ui";
+import { posterFacts, stillOnStage, wallReview, type PosterFacts } from "@/components/process/poster-model";
 import { SparkleIcon, TextAaIcon } from "@/components/ui/Icon";
 import { Markdown } from "@/components/ui/Markdown";
 import type { ConsoleController } from "@/lib/console/controller";
@@ -18,6 +19,8 @@ import { selectSectionIndex, useStageValue } from "@/lib/console/hooks";
 import { LYRIC_STYLE_HINTS, LYRIC_STYLE_LABELS, MEDIA_TREATMENT_HINTS, MEDIA_TREATMENT_LABELS, PLACEMENT_LABELS, SCENE_HINTS, SCENE_LABELS, TRANSITION_LABELS } from "@/lib/console/labels";
 import { LYRIC_SCALE_MAX, LYRIC_SCALE_MIN, offeredLyricStyles } from "@/lib/console/plan-edit";
 import { FONTS, fontStack } from "@/lib/fonts";
+import { sectionColors } from "@/lib/poster/colors";
+import { INK_STATES, swatch } from "@/lib/poster/inks";
 import { LYRIC_PLACEMENTS, LYRIC_STYLE_IDS, MEDIA_TREATMENTS, SCENE_IDS } from "@/lib/schema";
 import { formatTimeShort } from "@/lib/timeline";
 import type { Asset, DesignPlan, LyricPlacement, LyricStyleId, MediaTreatment, Project, SceneId, SectionDesign, SectionMedia } from "@/lib/types";
@@ -35,6 +38,47 @@ const TYPE_LYRIC_OPTIONS: ReadonlyArray<{ value: "show" | "hidden"; label: strin
   { value: "show", label: "構圖（字體藝術）" },
   { value: "hidden", label: "不顯示" },
 ];
+/** …and on a 音樂祭看板 they are set by its style */
+const POSTER_LYRIC_OPTIONS: typeof TYPE_LYRIC_OPTIONS = [{ value: "show", label: "顯示" }, TYPE_LYRIC_OPTIONS[1]];
+
+/**
+ * The 歌詞呈現 of the sections hidden here on a 音樂祭看板. A design from before 字體藝術 uses it again in
+ * 電影感, so showing the section must bring it back, not a style nobody chose.
+ */
+const hiddenStyles = new Map<string, LyricStyleId>();
+
+/** 音樂祭看板 on the wall: its style and inks in place of the 字體語言, which only sets 電影感. */
+function PosterCard({ controller, facts, design }: { controller: ConsoleController; facts: PosterFacts; design: string }) {
+  return (
+    <section aria-labelledby="kv-poster">
+      <GroupTitle id="kv-poster">音樂祭看板</GroupTitle>
+      <Group className="mt-1">
+        <div className="flex flex-col gap-2 px-3 py-3" data-testid="design-poster">
+          <p className="text-c-body font-semibold text-label">{facts.style}</p>
+          <p className="text-c-footnote text-label-2">{facts.description}</p>
+          <span className="flex h-5 overflow-hidden rounded-sm ring-hairline" aria-hidden="true">
+            {INK_STATES.map((s) => (
+              <span key={s} className="flex-1" style={{ background: swatch(facts.poster.style, facts.set[s]) }} />
+            ))}
+          </span>
+          <KeyValues
+            items={[
+              // (which design this is: the poster is printed over it)
+              ...(design ? [{ key: "設計", value: design }] : []),
+              { key: "墨色", value: facts.inks },
+              { key: "主角", value: facts.subject || "不放" },
+              { key: "字體", value: `${FONTS[facts.fonts.cjk].label}＋${FONTS[facts.fonts.latin].label}` },
+            ]}
+          />
+          <p className="text-c-footnote text-label-2">風格與墨色在設計總覽更換。在這個瀏覽器換，這裡和投影會馬上跟著換；在別台電腦換，要重新整理這一頁才看得到。</p>
+          <Button variant="gray" icon={TextAaIcon} onClick={() => controller.openTypeEditor()} className="self-start" data-testid="design-open-type-editor">
+            開啟排版
+          </Button>
+        </div>
+      </Group>
+    </section>
+  );
+}
 
 /** The song's 字體語言 in the design tab, with the way into the 排版 editor. */
 function TypeCard({ controller, plan }: { controller: ConsoleController; plan: DesignPlan }) {
@@ -78,8 +122,8 @@ function defaultMediaFor(asset: Asset, section: SectionDesign): SectionMedia {
   return { assetId: asset.id, treatment: lyrics ? "mask-lyrics" : "duotone", fit: "cover", opacity: lyrics ? 0.65 : 0.85, blend: "normal" };
 }
 
-/** 素材 quick edit: which asset, how it is treated, how strongly. */
-function MediaPicker({ controller, section, index, assets, disabled }: { controller: ConsoleController; section: SectionDesign; index: number; assets: Asset[]; disabled: boolean }) {
+/** 素材 quick edit: which asset, how it is treated, how strongly (`printed`: a 音樂祭看板 prints it in its own inks). */
+function MediaPicker({ controller, section, index, assets, disabled, printed }: { controller: ConsoleController; section: SectionDesign; index: number; assets: Asset[]; disabled: boolean; printed: boolean }) {
   const media = section.media ?? null;
   const known = media ? assets.find((a) => a.id === media.assetId) : undefined;
   const options = [{ value: NO_MEDIA, label: "不使用" }, ...assets.map((a) => ({ value: a.id, label: a.scope === "band" ? `樂團：${a.name}` : a.name }))];
@@ -98,7 +142,9 @@ function MediaPicker({ controller, section, index, assets, disabled }: { control
           set(media ? { ...media, assetId: asset.id, fit: asset.kind === "logo" ? "contain" : media.fit } : defaultMediaFor(asset, section));
         }}
       />
-      {known && media ? (
+      {known && media && printed ? (
+        <p className="self-end pb-1 text-c-footnote text-label-2">會用看板的墨色印出來，代替主角</p>
+      ) : known && media ? (
         <>
           <Tooltip content={MEDIA_TREATMENT_HINTS[media.treatment]}>
             <div className="min-w-0">
@@ -273,6 +319,8 @@ function SectionGroup({
   assets,
   typeMode = false,
   wall,
+  colors,
+  poster = false,
   styles = LYRIC_STYLE_IDS,
 }: {
   controller: ConsoleController;
@@ -285,10 +333,14 @@ function SectionGroup({
   typeMode?: boolean;
   /** round 24 (N4): what the wall shows in this section */
   wall: SectionWall;
+  /** [ground, main colour, accent] on the wall */
+  colors: readonly string[];
+  /** a 音樂祭看板 is on: it sets the words and prints a 素材 its own way, and the design's reasons are not about it */
+  poster?: boolean;
   /** round 25 (m8): the lyric styles the engine renders for this section's lines */
   styles?: readonly LyricStyleId[];
 }) {
-  const [bg, primary, accent] = section.colorway;
+  const [bg, primary, accent] = colors;
   const name = sectionName(section);
   const range = `${formatTimeShort(section.start)}-${formatTimeShort(section.end)}`;
   return (
@@ -319,12 +371,12 @@ function SectionGroup({
             {wall.note && <span className="text-label-2">　{wall.note}</span>}
           </p>
         )}
-        {section.rationale && <p className="text-c-footnote text-label-2">{section.rationale}</p>}
+        {section.rationale && !poster && <p className="text-c-footnote text-label-2">{section.rationale}</p>}
         <KeyValues
           className="mt-1.5"
           items={[
             { key: "能量", value: `${Math.round(section.energy * 100)}%` },
-            { key: "轉場", value: TRANSITION_LABELS[section.transitionIn] ?? section.transitionIn },
+            { key: "轉場", value: poster ? "直接切換" : (TRANSITION_LABELS[section.transitionIn] ?? section.transitionIn) },
           ]}
         />
         <div className="mt-2.5 grid grid-cols-2 gap-x-2 gap-y-2.5">
@@ -333,14 +385,18 @@ function SectionGroup({
               <PopupSelect<SceneId> label={wall.program ? "備用內建場景" : "場景"} value={section.scene} options={SCENE_OPTIONS} onChange={(scene) => controller.updateSection(index, { scene })} disabled={disabled} />
             </div>
           </Tooltip>
-          {typeMode ? (
-            <Tooltip content="每一句都依字體藝術排版；構圖在「排版」頁調整">
+          {typeMode || poster ? (
+            <Tooltip content={poster ? "每一句都依看板的風格排；要逐句調整，到「排版」頁" : "每一句都依字體藝術排版；構圖在「排版」頁調整"}>
               <div className="min-w-0">
                 <PopupSelect<"show" | "hidden">
                   label="歌詞"
                   value={section.lyricStyle === "hidden" ? "hidden" : "show"}
-                  options={TYPE_LYRIC_OPTIONS}
-                  onChange={(v) => controller.updateSection(index, { lyricStyle: v === "hidden" ? "hidden" : "line-fade" })}
+                  options={poster ? POSTER_LYRIC_OPTIONS : TYPE_LYRIC_OPTIONS}
+                  onChange={(v) => {
+                    const key = `${controller.id}/${section.id}`;
+                    if (v === "hidden") hiddenStyles.set(key, section.lyricStyle);
+                    controller.updateSection(index, { lyricStyle: v === "hidden" ? "hidden" : ((!typeMode && hiddenStyles.get(key)) || "line-fade") });
+                  }}
                   disabled={disabled}
                 />
               </div>
@@ -358,7 +414,7 @@ function SectionGroup({
               </div>
             </Tooltip>
           )}
-          {!typeMode && (
+          {!typeMode && !poster && (
           <PopupSelect<LyricPlacement>
             label="歌詞位置"
             value={section.lyricPlacement}
@@ -367,7 +423,7 @@ function SectionGroup({
             disabled={disabled}
           />
           )}
-          {!typeMode && (
+          {!typeMode && !poster && (
           <Slider
             label="字級"
             value={section.lyricScale}
@@ -381,7 +437,7 @@ function SectionGroup({
           />
           )}
         </div>
-        <MediaPicker controller={controller} section={section} index={index} assets={assets} disabled={disabled} />
+        <MediaPicker controller={controller} section={section} index={index} assets={assets} disabled={disabled} printed={poster} />
       </div>
     </Group>
   );
@@ -389,6 +445,8 @@ function SectionGroup({
 
 function DesignTabImpl({ controller, project, redesigning, onRedesign }: { controller: ConsoleController; project: Project; redesigning: boolean; onRedesign: () => void }) {
   const plan = project.plan;
+  const poster = posterFacts(plan, stillOnStage(project));
+  const reviewed = wallReview(plan);
   const sectionIndex = useStageValue(controller.store, selectSectionIndex);
   const sampleText = useMemo(() => {
     const lines = project.lyrics?.lines ?? [];
@@ -429,20 +487,20 @@ function DesignTabImpl({ controller, project, redesigning, onRedesign }: { contr
 
   return (
     <div className="flex flex-col gap-5 px-3 pt-1 pb-4">
-      <KeyVisualCard controller={controller} plan={plan} sampleText={sampleText} />
+      {poster ? <PosterCard controller={controller} facts={poster} design={plan.keyVisual.title} /> : <KeyVisualCard controller={controller} plan={plan} sampleText={sampleText} />}
       {/* round 25: Claude's program was rendered and checked (and maybe corrected once) */}
-      {plan.sceneProgram?.check?.summary && (
+      {!poster && plan.sceneProgram?.check?.summary && (
         <div className="-mt-3 px-1" data-testid="design-scene-check">
           <Footnote className="mt-0">{plan.sceneProgram.check.summary}</Footnote>
         </div>
       )}
       {/* round 31: the designer looked at the real frames (the design overview sends them) */}
-      {plan.sceneProgram?.review && (
+      {reviewed && (
         <div className="-mt-3 px-1" data-testid="design-scene-review">
-          <Footnote className="mt-0">{reviewLine(plan.sceneProgram.review)}</Footnote>
+          <Footnote className="mt-0">{reviewLine(reviewed)}</Footnote>
         </div>
       )}
-      <TypeCard controller={controller} plan={plan} />
+      {!poster && <TypeCard controller={controller} plan={plan} />}
       {/* LED 安全模式 pre-show check: what safe mode changes in this song */}
       <SafetyCheck project={project} />
       {library}
@@ -453,7 +511,7 @@ function DesignTabImpl({ controller, project, redesigning, onRedesign }: { contr
         {plan.sections.some((s) => s.rationale.includes("IMAG")) && <Footnote className="mt-0 mb-1.5">IMAG＝大螢幕上主唱的即時特寫畫面；歌詞會避開它所在的位置（畫面中央偏下）。</Footnote>}
         <div className="flex flex-col gap-2">
           {plan.sections.map((s, i) => (
-            <SectionGroup key={s.id || i} controller={controller} section={s} index={i} wall={sectionWall(plan, i)} active={i === sectionIndex} disabled={redesigning} assets={pickable} typeMode={hasTypeSystem(plan)} styles={offeredLyricStyles(project, { sectionIndex: i, current: s.lyricStyle })} />
+            <SectionGroup key={s.id || i} controller={controller} section={s} index={i} wall={sectionWall(plan, i)} colors={sectionColors(plan, s)} poster={poster != null} active={i === sectionIndex} disabled={redesigning} assets={pickable} typeMode={hasTypeSystem(plan)} styles={offeredLyricStyles(project, { sectionIndex: i, current: s.lyricStyle })} />
           ))}
         </div>
       </section>

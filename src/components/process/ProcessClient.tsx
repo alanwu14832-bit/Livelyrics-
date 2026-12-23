@@ -10,10 +10,12 @@ import { AppHeader, Banner, Button, Disclosure, EmptyState, Skeleton, SkeletonGr
 import { ExportIcon, FileTextIcon, MonitorPlayIcon, PencilSimpleIcon, ProjectorScreenIcon, SparkleIcon, SwatchesIcon, TextAaIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { api, type ProcessRequest } from "@/lib/api-client";
 import { retryFrom } from "@/lib/process-runner";
+import type { SongHeader } from "@/lib/server/song-header";
 import type { Asset, DesignPlan, PipelineEvent, Project } from "@/lib/types";
 import { isAiStill, referenceCandidates } from "@/lib/ai-background";
 import { titleMaterialOf } from "@/lib/title-material";
 import { aiStills, stillsGateNote } from "@/lib/console/ai-backgrounds";
+import { songColors } from "@/lib/poster/colors";
 import { validPalette } from "@/components/home/ProjectArt";
 import { ProjectHeading } from "@/components/home/ProjectHeading";
 import { NOT_FOUND_HEADER_TITLE, ProjectNotFound } from "@/components/home/ProjectNotFound";
@@ -27,7 +29,9 @@ import { DirectionsSection } from "@/components/directions/DirectionsPanel";
 import { ManualClaudeSheet } from "@/components/manual/ManualClaudeSheet";
 import { AiBackgrounds } from "./AiBackgrounds";
 import { BackdropRole } from "./BackdropRole";
-import type { ReferenceThumb } from "./ai-backgrounds-model";
+import { foldedJobLine, type ReferenceThumb } from "./ai-backgrounds-model";
+import { useAiMotion } from "./useAiMotion";
+import { useAiStills } from "./useAiStills";
 import { KeyVisualSummary } from "./KeyVisualSummary";
 import {
   applyEvents,
@@ -41,20 +45,19 @@ import {
   type RunState,
 } from "./pipeline-state";
 import { RedesignBox } from "./RedesignBox";
+import { usePlanLink } from "./plan-link";
+import { usePosterPicks } from "./poster-picks";
+import { activePoster } from "@/lib/poster/view";
+import { wallUnchanged } from "./poster-model";
 import { ResearchPanel } from "./ResearchPanel";
 import { CollectedVisuals } from "./CollectedVisuals";
 import { StepTimeline } from "./StepTimeline";
 import { PROCESS_STEPS, processHref, stepsFrom, type ProcessStep } from "./steps";
 import { StreamPanel } from "./StreamPanel";
 
-/** What the server page already knows, so the header (and its shared-element morph) renders at once. */
-export interface ProcessHeaderInfo {
-  title: string;
-  artist: string;
-  palette: string[];
-}
-
 type LoadState = { kind: "loading" } | { kind: "ok" } | { kind: "error"; message: string; notFound: boolean };
+
+const NO_ASSETS: Asset[] = [];
 
 /** below this the analysis is unreliable (the offline designer's SHORT_SONG_SECONDS, src/lib/server/designer/concept.ts) */
 const SHORT_CLIP_SECONDS = 20;
@@ -75,6 +78,8 @@ function cleanRequest(req: ProcessRequest): ProcessRequest {
   if (req.lyricsText?.trim() && (!out.steps || out.steps.includes("lyrics"))) out.lyricsText = req.lyricsText;
   if (req.instruction?.trim()) out.instruction = req.instruction.trim();
   if (req.free) out.free = true;
+  if (req.keepLook) out.keepLook = true;
+  if (req.scene && steps.join() === "scene") out.scene = req.scene;
   return out;
 }
 
@@ -94,6 +99,7 @@ export function ProcessClient({
   run,
   steps,
   instruction,
+  keepLook,
   initial,
   aiBackgroundsEnabled = false,
 }: {
@@ -101,7 +107,8 @@ export function ProcessClient({
   run: boolean;
   steps?: ProcessStep[];
   instruction?: string;
-  initial?: ProcessHeaderInfo | null;
+  keepLook?: boolean;
+  initial?: SongHeader | null;
   aiBackgroundsEnabled?: boolean;
 }) {
   const [project, setProject] = useState<Project | null>(null);
@@ -114,6 +121,16 @@ export function ProcessClient({
       return { ...p, ...(sameAssets ? {} : { assets }), ...(nextPlan !== undefined ? { plan: nextPlan } : {}) };
     });
   }, []);
+  // 音樂祭看板: a pick goes to an open console and its projection as it is made
+  const sendPlan = usePlanLink(id, setProject);
+  const applyPoster = useCallback(
+    (p: Project) => {
+      setProject(p);
+      sendPlan(p.plan);
+    },
+    [sendPlan],
+  );
+  const picks = usePosterPicks(project, applyPoster);
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [runState, setRunState] = useState<RunState>(initialRunState);
   const [lastRequest, setLastRequest] = useState<ProcessRequest | null>(null);
@@ -177,7 +194,7 @@ export function ProcessClient({
             if (event.type === "attached") {
               sawAttached = true;
               // retry / re-run should repeat what the attached run does, not what this page asked for
-              setLastRequest((r) => ({ steps: event.steps, lyricsText: r?.attachOnly ? undefined : r?.lyricsText, instruction: r?.instruction, free: r?.free }));
+              setLastRequest((r) => ({ steps: event.steps, lyricsText: r?.attachOnly ? undefined : r?.lyricsText, instruction: r?.instruction, free: r?.free, ...(event.sameRequest ? { keepLook: r?.keepLook, scene: r?.scene } : {}) }));
             }
             if (event.type === "step" && event.step === "lyrics" && (event.status === "done" || event.status === "skipped")) {
               // the lyrics now live on the project: never re-send the pasted text (it could overwrite later edits)
@@ -241,7 +258,7 @@ export function ProcessClient({
           if (run) window.history.replaceState(null, "", processHref(id));
           if (run || p.status === "new") {
             const handoff = readLyricsHandoff(id);
-            execute({ steps, lyricsText: handoff ?? undefined, instruction });
+            execute({ steps, lyricsText: handoff ?? undefined, instruction, keepLook });
           } else if (p.status === "processing") {
             // another tab (or an earlier visit) started it: only watch, never start a second run
             execute({ attachOnly: true });
@@ -256,7 +273,7 @@ export function ProcessClient({
       // deferred so a StrictMode re-mount keeps the stream; a real unmount closes it (the run continues on the server)
       pendingAbort.current = setTimeout(() => controllerRef.current?.abort(), 0);
     };
-  }, [id, run, steps, instruction, execute]);
+  }, [id, run, steps, instruction, keepLook, execute]);
 
   useEffect(
     () => () => {
@@ -266,32 +283,41 @@ export function ProcessClient({
   );
 
   const running = runState.phase === "running";
+  // AI 背景圖: offered with a key once there is a design; without a key only to manage stills already kept
+  const assets = project?.assets ?? NO_ASSETS;
+  const backgroundsOffered = !running && ((aiBackgroundsEnabled && project?.plan != null) || aiStills(assets).length > 0 || titleMaterialOf(assets) != null);
+  // what was paid for is held here, above the look switch: it goes on whichever look is on the wall, and
+  // whether or not the panel that shows it is open
+  const stillsJob = useAiStills({ projectId: id, assets, active: backgroundsOffered, onAssets: applyAssets });
+  const motion = useAiMotion({ projectId: id, assets, active: backgroundsOffered, onAssets: applyAssets });
   useEffect(() => {
     if (!running) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [running]);
 
+  // a pick that is still being saved goes first: the run keeps the poster it finds, and refuses picks from then on
+  const start = (request: ProcessRequest) => void picks.settled().then(() => execute(request));
   const retry = () => {
     // cloud mode records the run on the project, with what it was asked to do
     const recorded = project?.pipeline && project.pipeline.status !== "done" ? project.pipeline : null;
     if (runState.phase === "error" && lastRequest && !lastRequest.attachOnly) {
       const requested = lastRequest.steps ?? [...PROCESS_STEPS];
       const from = failedStep(runState) ?? runningStep(runState) ?? requested[0] ?? "lyrics";
-      execute({ steps: stepsFrom(requested, from), lyricsText: lastRequest.lyricsText, instruction: lastRequest.instruction ?? recorded?.instruction, free: lastRequest.free ?? recorded?.free });
+      start({ steps: stepsFrom(requested, from), lyricsText: lastRequest.lyricsText, instruction: lastRequest.instruction ?? recorded?.instruction, free: lastRequest.free ?? recorded?.free, keepLook: lastRequest.keepLook ?? recorded?.keepLook, scene: lastRequest.scene ?? recorded?.scene });
       return;
     }
     if (!project) return;
     if (recorded) {
       // a run that stopped (its request ran out of time, the page was closed): pick up where it stopped
-      execute({ steps: retryFrom(recorded), lyricsText: readLyricsHandoff(id) ?? undefined, instruction: recorded.instruction, free: recorded.free });
+      start({ steps: retryFrom(recorded), lyricsText: readLyricsHandoff(id) ?? undefined, instruction: recorded.instruction, free: recorded.free, keepLook: recorded.keepLook, scene: recorded.scene });
       return;
     }
-    if (project.research && !project.plan) execute({ steps: ["design", "scene"] });
-    else execute({ lyricsText: readLyricsHandoff(id) ?? undefined });
+    if (project.research && !project.plan) start({ steps: ["design", "scene"] });
+    else start({ lyricsText: readLyricsHandoff(id) ?? undefined });
   };
-  const rerunAll = () => execute({ lyricsText: lastRequest?.lyricsText ?? readLyricsHandoff(id) ?? undefined, free: lastRequest?.free });
-  const redesign = (text: string, withResearch: boolean, free = false) => execute({ steps: withResearch ? ["research", "design", "scene"] : ["design", "scene"], instruction: text || undefined, free });
+  const rerunAll = () => start({ lyricsText: lastRequest?.lyricsText ?? readLyricsHandoff(id) ?? undefined, free: lastRequest?.free, keepLook: lastRequest?.keepLook });
+  const redesign = (text: string, withResearch: boolean, free = false) => start({ steps: withResearch ? ["research", "design", "scene"] : ["design", "scene"], instruction: text || undefined, free });
 
   // ---------------------------------------------------------------------------
 
@@ -300,7 +326,7 @@ export function ProcessClient({
   const exportHref = `/p/${encodeURIComponent(id)}/export`;
   const headerTitle = project?.meta.title || initial?.title || "";
   const headerArtist = project?.meta.artist ?? initial?.artist ?? "";
-  const headerPalette = project ? validPalette(project.plan?.keyVisual.palette.map((c) => c.hex)) : (initial?.palette ?? []);
+  const headerPalette = project ? validPalette(songColors(project.plan)) : (initial?.palette ?? []);
 
   const header = (actions?: ReactNode, titleOverride?: string) => (
     <AppHeader
@@ -309,7 +335,7 @@ export function ProcessClient({
       title={titleOverride}
       heading={
         titleOverride == null && (project || initial) ? (
-          <ProjectHeading id={id} title={headerTitle || "載入中…"} subtitle={headerArtist || undefined} palette={headerPalette} />
+          <ProjectHeading id={id} title={headerTitle || "載入中…"} subtitle={headerArtist || undefined} palette={headerPalette} still={initial} />
         ) : undefined
       }
       actions={actions}
@@ -394,7 +420,23 @@ export function ProcessClient({
   const silentFile = isNearlySilent(project.analysis);
   // 設計方向 (phase 4): the comparison spans the page once directions exist; before that a compact block in the main column
   const hasDirections = !!project.directions?.directions.length;
-  const hasAiStills = aiStills(project.assets).length > 0;
+  const poster = activePoster(plan);
+  // 「重新產生畫面」 with a 音樂祭看板 on the wall: only the picture underneath was drawn again
+  const cinemaRedrawn = showDone && poster != null && lastRequest?.scene === "cinema";
+  const wallNote = showDone && poster ? wallUnchanged(runState.logs) : null;
+  const backgroundsPanel = backgroundsOffered ? (
+    <AiBackgrounds
+      projectId={project.id}
+      assets={project.assets}
+      job={stillsJob}
+      motion={motion}
+      gate={stillsGateNote(project)}
+      onAssets={applyAssets}
+      references={referenceThumbs(project)}
+      role={<BackdropRole project={project} onProject={setProject} stills={project.assets.filter(isAiStill).length} />}
+      material={{ project, onProject: setProject }}
+    />
+  ) : null;
   const directions = !running ? (
     <DirectionsSection project={project} onProject={setProject} disabled={running} offline={offline} wide={hasDirections} />
   ) : null;
@@ -456,7 +498,7 @@ export function ProcessClient({
             footer={running ? "可以離開這個頁面：處理會在背景繼續，回來時會自動接上進度。" : undefined}
           />
 
-          {(plan || project.research) && <RedesignBox disabled={running} hasResearch={project.research != null} offline={offline} onRedesign={redesign} />}
+          {(plan || project.research) && <RedesignBox disabled={running} hasResearch={project.research != null} offline={offline} poster={poster} onRedesign={redesign} />}
 
           {!running && <ManualClaudeCard onOpen={() => setManualOpen(true)} connected={!offline && server.state.kind === "ok"} />}
 
@@ -491,16 +533,21 @@ export function ProcessClient({
           {showDone && (
             <Banner
               tone={silentFile ? "warning" : "success"}
-              title={silentFile ? "設計完成，但音檔幾乎沒有聲音" : "設計完成"}
+              title={silentFile ? "設計完成，但音檔幾乎沒有聲音" : cinemaRedrawn ? "電影感的畫面換好了" : "設計完成"}
               animateIn
               description={
                 // round 24 (m10): never 「每一段的畫面都準備好了」 for a file with no sound, or a song whose times are guesses
                 silentFile ? (
                   <>只做了一個安靜的單一畫面，沒有段落可以排{project.lyrics.lines.length > 0 ? "；歌詞時間只是平均分配，上台請用手動切換逐句送出" : ""}。換上有聲音的音檔後再重新設計。</>
+                ) : cinemaRedrawn ? (
+                  <>
+                    {elapsed >= 1000 && `用時 ${formatElapsed(elapsed)}。`}
+                    {poster.subject === "own" ? "看板印的是這首歌自己的主角，會跟著新的畫面換。" : "牆上還是同一張看板。"}畫面風格切到電影感，就看得到新的畫面。
+                  </>
                 ) : (
                   <>
                     {lastRequest?.instruction ? `已依指示「${lastRequest.instruction}」重新設計` : "主視覺與每一段的畫面都準備好了"}
-                    {elapsed >= 1000 && `，用時 ${formatElapsed(elapsed)}`}。
+                    {elapsed >= 1000 && `，用時 ${formatElapsed(elapsed)}`}。{wallNote}
                     {estimatedLines > 0 ? "段落是依估計的歌詞時間排的：先到歌詞編輯器對時，再重新設計會更準；現在進控制台也能用手動切換上台。" : "檢查段落安排，沒問題就進入控制台準備上台。"}
                   </>
                 )
@@ -603,22 +650,15 @@ export function ProcessClient({
               key={`${plan.keyVisual.title}|${plan.sections.map((x) => x.id).join()}`}
               project={project}
               reveal={showDone}
-              scene={{ disabled: running, offline, onRegenerate: (instruction) => execute({ steps: ["scene"], instruction: instruction || undefined }), onProject: setProject }}
+              picks={picks}
+              cinema={poster ? backgroundsPanel : undefined}
+              cinemaJob={foldedJobLine({ run: stillsJob.run, material: stillsJob.materialRun, clip: motion.starting != null || motion.status?.pending != null, failed: !!(stillsJob.error || motion.error) })}
+              scene={{ disabled: running, offline, onRegenerate: (instruction) => start({ steps: ["scene"], scene: "cinema", instruction: instruction || undefined }), onProject: setProject }}
             />
           )}
 
-          {/* AI 背景圖: offered with a key once there is a design; without a key only to manage stills already kept */}
-          {!running && ((aiBackgroundsEnabled && plan) || hasAiStills || titleMaterialOf(project.assets) != null) && (
-            <AiBackgrounds
-              projectId={project.id}
-              assets={project.assets}
-              gate={stillsGateNote(project)}
-              onAssets={applyAssets}
-              references={referenceThumbs(project)}
-              role={<BackdropRole project={project} onProject={setProject} stills={project.assets.filter(isAiStill).length} />}
-              material={{ project, onProject: setProject }}
-            />
-          )}
+          {/* (with a 音樂祭看板 on the wall it is among 「電影感的設定」 above) */}
+          {!poster && backgroundsPanel}
 
           {!hasDirections && showSummary && directions}
 

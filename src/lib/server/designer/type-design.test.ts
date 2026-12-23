@@ -312,6 +312,8 @@ describe("the structured output schema", () => {
     delete draft.sceneProgram;
     // round 22: the transition character is the normaliser's (from the genre), not written by Claude
     delete draft.transitionCharacter;
+    // round 43: and of the poster only the proposal is Claude's (whether it is on and its arrangement are the site's)
+    draft.poster = { style: "collage", inks: "moss", subject: "own", glyph: "海", reason: "浪花撕成紙邊。" };
     expect(DesignPlanDraftSchema.safeParse(draft).success).toBe(true);
     expect(validate(designPlanJsonSchema(), draft)).toEqual([]);
     // and rejects karaoke in a section

@@ -45,7 +45,7 @@ import { MANUAL_KEY } from "./hotkeys";
 import { aiStills, errorText, withStillsOnStage } from "./ai-backgrounds";
 import type { SafetyPatch } from "@/lib/stage/safety";
 import type { CollectedVisual, Asset, DesignPlan, LyricLine, PipelineEvent, PipelineStepId, Project, ProjectOutput, SceneId } from "@/lib/types";
-import { DISCONNECTED, HEARTBEAT_MS, openProjectionWindow, ProjectionLink, randomId, type OutputStatus, type OutputTarget } from "./link";
+import { DISCONNECTED, HEARTBEAT_MS, listenPlans, openProjectionWindow, ProjectionLink, randomId, type OutputStatus, type OutputTarget } from "./link";
 import { LiveClock } from "./live-clock";
 import {
   effectiveDuration,
@@ -62,7 +62,7 @@ import {
   trackPrevLine,
 } from "./navigation";
 import { computeWaveformPeaks } from "./peaks";
-import { patchSection, sceneBank, type SectionPatch } from "./plan-edit";
+import { adoptShared, patchSection, samePart, sceneBank, withoutPoster, type SectionPatch } from "./plan-edit";
 import { loadSession, saveSession } from "./session";
 import { clampOffset, defaultSettings, hasStoredSettings, loadPreferredMode, loadSettings, PLAYBACK_RATES, savePreferredMode, saveSettings, type ConsoleSettings } from "./settings";
 import { TapClock } from "./tap";
@@ -308,6 +308,12 @@ export class ConsoleController {
 
   // projection link
   private outputWindow: Window | null = null;
+  /** in a show (another channel, or none yet): stops listening on the song's own for a poster picked on the overview */
+  private songUnsub: (() => void) | null = null;
+  /** the plan another window posted while the song is being loaded */
+  private heardPlan: DesignPlan | null = null;
+  /** the picture under a poster that made this console read the song again: once for each */
+  private heardProgram: DesignPlan["sceneProgram"] = null;
   private projectBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
   /** the latest AI 背景圖 on / off press (an older press's answers are not applied) */
   private aiStageOp = 0;
@@ -366,7 +372,7 @@ export class ConsoleController {
         if (this.preloadProject) this.link.post({ type: "preload", project: this.preloadProject });
       },
       onStatus: (output, otherConsole) => this.set({ output, otherConsole }),
-      onPlan: (projectId, plan) => this.adoptTypeSystem(projectId, plan),
+      onPlan: (projectId, plan) => this.adoptPlan(projectId, plan),
       onRemoteKey: (key) => {
         for (const l of this.remoteKeyListeners) l(key);
       },
@@ -449,6 +455,9 @@ export class ConsoleController {
     }
     this.syncUnsub = this.sync.subscribe(() => this.onSyncChange());
     if (this.channelTarget) this.openLink(this.channelTarget);
+    if (this.channelTarget !== channelName(this.id)) {
+      this.songUnsub = listenPlans(this.id, (plan) => this.adoptPlan(this.id, { ...plan, typeSystem: this.snapshot.project?.plan?.typeSystem }));
+    }
     this.heartbeatTimer = setInterval(() => this.heartbeat(), HEARTBEAT_MS);
     this.listenWindow();
     if (this.snapshot.project) this.onProjectReady(this.snapshot.project);
@@ -482,6 +491,8 @@ export class ConsoleController {
     this.releaseMic();
     this.releaseAudio();
     this.link.close();
+    this.songUnsub?.();
+    this.songUnsub = null;
     for (const t of this.noticeTimers.values()) clearTimeout(t);
     this.noticeTimers.clear();
     // a running re-design keeps going on the server; the next load shows its result
@@ -585,11 +596,16 @@ export class ConsoleController {
     this.loadAbort?.abort();
     const abort = new AbortController();
     this.loadAbort = abort;
+    this.heardPlan = null;
     if (!quiet && !this.snapshot.project) this.set({ load: { status: "loading" } });
     try {
       const project = await api.getProject(this.id);
       if (abort.signal.aborted || !this.attached) return;
-      this.applyProject(project, { keepPlan: this.pendingPlan != null });
+      // a poster picked while the answer was on its way is newer than the answer
+      const poster = (this.heardPlan as DesignPlan | null)?.poster;
+      // (an edit on its way to the server may not be in the answer either)
+      const keepPlan = this.pendingPlan != null || this.snapshot.save.status === "saving";
+      this.applyProject(poster && project.plan ? { ...project, plan: { ...project.plan, poster } } : project, { keepPlan });
       this.set({ load: { status: "ready" } });
     } catch (err) {
       if (abort.signal.aborted || !this.attached) return;
@@ -606,7 +622,10 @@ export class ConsoleController {
   /** Replace the project (load, reload, re-design) and resync everything. */
   private applyProject(project: Project, opts: { keepPlan?: boolean } = {}): void {
     const current = this.snapshot.project;
-    let next = opts.keepPlan && current?.plan ? { ...project, plan: current.plan } : project;
+    // (the poster and the picture under it are never edited here: the server's copy is the newer one)
+    const edited = opts.keepPlan && current?.plan ? adoptShared(current.plan, { ...(project.plan ?? current.plan), typeSystem: current.plan.typeSystem }) : null;
+    if (edited && this.pendingPlan) this.pendingPlan = adoptShared(this.pendingPlan, edited);
+    let next = edited ? { ...project, plan: edited } : project;
     // an output edit still waiting to be saved wins over the server's copy
     if (this.pendingOutput && current) next = { ...next, output: current.output };
     const first = !current;
@@ -2021,11 +2040,6 @@ export class ConsoleController {
   }
 
   /**
-   * 字體藝術: the 排版 editor (another window) changed this song's type system and saved it. The
-   * console takes the type system (keeping its own section edits, saved or not) and shows it on the
-   * projection at once; it does not save it again (the editor did).
-   */
-  /**
    * Keys pressed in this console's projection window (a presentation clicker aimed at the projector,
    * or the projecting computer's keyboard while the output is fullscreen). The console view maps them
    * with the same hotkey table as its own keyboard. Returns the unsubscribe function.
@@ -2035,21 +2049,32 @@ export class ConsoleController {
     return () => this.remoteKeyListeners.delete(listener);
   }
 
-  adoptTypeSystem(projectId: string, plan: DesignPlan): void {
+  /**
+   * Another window changed this song's plan and saves it itself: the 排版 editor its type system (字體藝術),
+   * the design overview its poster (音樂祭看板). The console takes those two (keeping its own section
+   * edits, saved or not) and shows them on the projection at once; it does not save them again.
+   */
+  adoptPlan(projectId: string, plan: DesignPlan): void {
     const project = this.snapshot.project;
+    if (this.loadAbort && projectId === this.id) this.heardPlan = plan;
     if (!project?.plan || project.id !== projectId || this.snapshot.redesign.running) return;
-    const typeSystem = plan.typeSystem ?? null;
-    if (JSON.stringify(project.plan.typeSystem ?? null) === JSON.stringify(typeSystem)) return;
-    const withType = (p: DesignPlan): DesignPlan => {
-      const next: DesignPlan = { ...p };
-      if (typeSystem) next.typeSystem = typeSystem;
-      else delete next.typeSystem;
-      return next;
-    };
-    this.set({ project: { ...project, plan: withType(project.plan) } });
-    if (this.pendingPlan) this.pendingPlan = withType(this.pendingPlan);
-    this.broadcastProject(true);
-    this.publish();
+    const from = { typeSystem: plan.typeSystem, poster: plan.poster };
+    const next = adoptShared(project.plan, from);
+    if (next !== project.plan) {
+      this.set({ project: { ...project, plan: next } });
+      // the edit waiting to be saved carries them too: it would write the old ones back
+      if (this.pendingPlan) this.pendingPlan = adoptShared(this.pendingPlan, from);
+      this.broadcastProject(true);
+      this.publish();
+    }
+    // the picture under a poster changed too (a poster may print its model): the stored one is read, for the
+    // window that posted this may hold an older copy
+    if (!plan.poster || samePart(plan.sceneProgram, project.plan.sceneProgram)) this.heardProgram = null;
+    else if (!samePart(plan.sceneProgram, this.heardProgram)) {
+      this.heardProgram = plan.sceneProgram;
+      void this.load(true);
+      this.heardPlan = plan;
+    }
   }
 
   /**
@@ -2196,7 +2221,8 @@ export class ConsoleController {
       this.pendingPlan = null;
       this.set({ save: { status: "saving", error: null } });
       try {
-        const saved = await api.updateProject(this.id, { plan });
+        // (the poster is the overview's to save: this window may not have heard of the last pick)
+        const saved = await api.updateProject(this.id, { plan: withoutPoster(plan) });
         const current = this.snapshot.project;
         if (current && saved?.updatedAt) this.set({ project: { ...current, updatedAt: saved.updatedAt } });
         if (!this.pendingPlan) this.set({ save: { status: "saved", error: null } });
@@ -2220,7 +2246,7 @@ export class ConsoleController {
       void fetch(`/api/projects/${encodeURIComponent(this.id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ plan }),
+        body: JSON.stringify({ plan: withoutPoster(plan) }),
         keepalive: true,
       }).catch(() => {});
     } catch {
@@ -2232,7 +2258,7 @@ export class ConsoleController {
   // Re-design (streamed pipeline run: steps ["design"])
   // -------------------------------------------------------------------------
 
-  async redesign(instruction: string): Promise<boolean> {
+  async redesign(instruction: string, opts: { keepLook?: boolean } = {}): Promise<boolean> {
     if (this.snapshot.redesign.running || !this.snapshot.project) return false;
     const text = instruction.trim();
     this.set({ redesign: { running: true, instruction: text, log: [], text: "", error: null, finishedAt: this.snapshot.redesign.finishedAt } });
@@ -2243,7 +2269,7 @@ export class ConsoleController {
     try {
       // a re-design keeps the research; a project that never had one researches first
       const steps: Array<"research" | "design"> = this.snapshot.project?.research ? ["design"] : ["research", "design"];
-      const project = await api.process(this.id, { steps, ...(text ? { instruction: text } : {}) }, (e) => this.onPipelineEvent(e), abort.signal);
+      const project = await api.process(this.id, { steps, ...(text ? { instruction: text } : {}), ...(opts.keepLook ? { keepLook: true } : {}) }, (e) => this.onPipelineEvent(e), abort.signal);
       if (!this.attached) return false;
       this.flushDelta();
       this.pendingPlan = null;

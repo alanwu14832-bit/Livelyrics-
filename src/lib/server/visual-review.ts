@@ -2,18 +2,22 @@
 //
 //   who may ask   Claude is connected, the feature is on (LIVELYRICS_VISUAL_REVIEW), the song has a
 //                 program Claude wrote (or one pasted from claude.ai), switched on, and no pipeline
-//                 run is in progress.
+//                 run is in progress. A song that shows a 音樂祭看板 (round 43) is always worth a look:
+//                 the frames are its printed sheets, and only the poster's choices may change.
 //   how often     once per program on its own, and only a program that was just written
 //                 (REVIEW_AUTO_WINDOW_MS: opening an old song never starts a paid turn): `SceneProgram.review` records every outcome, a failed
 //                 turn included, and the project remembers which programs were looked at (`seen`), so
 //                 a page opened again — or a stale tab that writes an older copy of the plan back —
-//                 never pays twice. The operator's button may ask again.
+//                 never pays twice. A poster is looked at on its own when the pipeline says that Claude has just made it
+//                 (`due`), once per run: never for a pick by hand, an adopted direction or a switch of the
+//                 look. The operator's button may ask again.
 //   one at a time a lease on the project (the private `visualReview`, like AI 背景圖's), taken in the
 //                 same atomic write that checks everything else and released when the request ends;
 //                 it expires on its own when a function was killed.
 //   what is kept  the designer module decides (reviewSceneProgram): the seen program, or a corrected
 //                 one that passed the validator, the probe and the no-regression rule. It is saved
-//                 only while the project still holds the program that was looked at.
+//                 only while the project still holds what was looked at: the program, or the poster's picks
+//                 and what they print. Which of the two is on the wall by then does not matter.
 //
 // The frames come from the browser (the server has no GL). Their labels do not: state, section and
 // time are the server's own plan (`reviewFrames`), a frame that is not in it is refused.
@@ -25,9 +29,12 @@ import { stillsCanShow } from "@/lib/console/ai-backgrounds";
 import { stageBackgrounds } from "@/lib/stage/media/background";
 import { critiqueStates } from "@/lib/stage/program/critique";
 import { KEY_SETTLE_SECONDS, keyMomentOf } from "@/lib/stage/program/model";
+import { normalizePoster, type Poster } from "@/lib/poster/spec";
+import { activePoster } from "@/lib/poster/view";
 import { programKey } from "@/lib/stage/program/validate";
-import type { DesignPlan, LyricLine, Project, SceneProgram, SectionDesign } from "@/lib/types";
+import type { DesignPlan, LyricLine, Project, SceneProgram, SceneProgramReview, SectionDesign } from "@/lib/types";
 import {
+  posterKey,
   REVIEW_MAX_FRAME_CHARS,
   REVIEW_MAX_FRAMES,
   REVIEW_STATES,
@@ -39,7 +46,7 @@ import {
 import { planHash } from "@/lib/plan-hash";
 import { HttpError } from "./http";
 import { frameThumb } from "./thumb";
-import { markSeen, reviewLease, reviewRunning, reviewSeen, setLease } from "./visual-review-state";
+import { markSeen, programStamp, reviewDue, reviewLease, reviewRunning, reviewSeen, setLease, setReviewDue } from "./visual-review-state";
 import { sceneDesignRequest, withLiveStatus } from "./pipeline";
 import { updateProject } from "./storage";
 import { isCloudStorage } from "./store";
@@ -69,9 +76,13 @@ export function visualReviewConfig(env: Record<string, string | undefined> = pro
 // what to render
 // ---------------------------------------------------------------------------
 
-/** Identifies the program a review is about (its code and when it was written). */
-export function reviewStamp(program: Pick<SceneProgram, "source" | "createdAt">): string {
-  return programKey(`${program.createdAt ?? ""}|${program.source}`);
+/**
+ * Identifies the picture a review is about: the program (its code and when it was written), or for a poster
+ * song (round 43) the poster and what it prints — frames of other inks, or of another model, are frames of
+ * another picture. The program under a poster is not in it.
+ */
+export function reviewStamp(program: Pick<SceneProgram, "source" | "createdAt" | "sculpture">, poster: Poster | null = null, assets?: Project["assets"]): string {
+  return poster ? programKey(`poster|${posterKey(poster, { plan: { sceneProgram: program }, assets })}`) : programStamp(program);
 }
 
 type TimedLine = Pick<LyricLine, "text" | "start" | "end">;
@@ -128,6 +139,11 @@ function liveProcessing(project: Project): boolean {
 export function reviewRefusal(project: Project, processing: boolean): string | null {
   const program = project.plan?.sceneProgram;
   if (!program) return "這首歌還沒有專屬畫面。";
+  if (activePoster(project.plan)) {
+    // the wall shows the poster, whoever drew the picture underneath
+    if (processing) return "這首歌正在處理中，完成後才能看成品。";
+    return framesOf(project).length ? null : "這首歌沒有可以看的段落。";
+  }
   if (program.monument) return "雕塑畫面由舞台直接算出，沒有程式需要修正。";
   if (program.engine !== "claude" && program.engine !== "manual") return "這個畫面由離線作曲器產生；先用「重新產生畫面」請 Claude 寫一個，才能請它看成品。";
   if (program.enabled === false) return "專屬畫面目前關閉（投影用內建場景），打開後才能看成品。";
@@ -138,11 +154,21 @@ export function reviewRefusal(project: Project, processing: boolean): string | n
 
 /** Why this program is not looked at on its own (繁中), or null when an automatic review is due. */
 export function autoRefusal(project: Project, program: SceneProgram, now = Date.now()): string | null {
+  if (activePoster(project.plan)) {
+    const due = reviewDue(project);
+    if (due == null) return "只有 Claude 剛做好、還沒有人換過的看板會自動看成品；可以按「請設計師看成品」。";
+    return now - due > REVIEW_AUTO_WINDOW_MS ? "這張看板不是剛設計好的，不會自動看成品；可以按「請設計師看成品」。" : null;
+  }
   if (program.engine !== "claude") return "只有 Claude 寫的畫面會自動看成品；可以按「請設計師看成品」。";
-  if (program.review || reviewSeen(project, reviewStamp(program))) return "這個畫面已經看過成品了。";
+  if (program.review || reviewSeen(project, programStamp(program))) return "這個畫面已經看過成品了。";
   const written = Date.parse(program.createdAt ?? "");
   if (!Number.isFinite(written) || now - written > REVIEW_AUTO_WINDOW_MS) return "這個畫面不是剛寫好的，不會自動看成品；可以按「請設計師看成品」。";
   return null;
+}
+
+/** A poster's picks: the switch is not one. */
+function picksOf({ style, inks, subject, glyph, vary }: Poster): Omit<Poster, "on"> {
+  return { style, inks, subject, glyph, vary };
 }
 
 function serverRefusal(configured: boolean): string | null {
@@ -157,7 +183,7 @@ export function visualReviewStatus(project: Project, opts: { configured?: boolea
   const refusal = off ?? reviewRefusal(project, liveProcessing(project));
   const running = reviewRunning(project, opts.now);
   const eligible = !refusal;
-  const stamp = program ? reviewStamp(program) : "";
+  const stamp = program ? reviewStamp(program, activePoster(project.plan), project.assets) : "";
   return {
     enabled: !off,
     eligible,
@@ -241,7 +267,8 @@ export async function runVisualReview(id: string, request: ParsedReviewRequest, 
     const refusal = reviewRefusal(p, liveProcessing(p));
     if (refusal) throw new HttpError(409, refusal);
     const program = p.plan!.sceneProgram!;
-    if (reviewStamp(program) !== request.stamp) throw new HttpError(409, "專屬畫面已經更新，請重新整理頁面後再看成品。");
+    const poster = activePoster(p.plan);
+    if (reviewStamp(program, poster, p.assets) !== request.stamp) throw new HttpError(409, poster ? "看板已經換過了，請再按一次「請設計師看成品」。" : "專屬畫面已經更新，請重新整理頁面後再看成品。");
     if (reviewRunning(p)) throw new ReviewBusyError();
     const notDue = request.manual ? null : autoRefusal(p, program);
     if (notDue) throw new HttpError(409, notDue);
@@ -259,29 +286,32 @@ export async function runVisualReview(id: string, request: ParsedReviewRequest, 
     const plan = claimed.plan!;
     const req = await sceneDesignRequest(claimed, plan, { vision: false });
     const backgrounds = stageBackgrounds(claimed).length > 0 && stillsCanShow(claimed);
-    const reviewed = await designer.reviewSceneProgram(
-      req,
-      plan,
-      frames,
-      { onLog: (message) => console.info(`[livelyrics] visual-review project=${id} ${message}`) },
-      { timeoutMs: isCloudStorage() ? CLOUD_REVIEW_BUDGET_MS : LOCAL_REVIEW_BUDGET_MS, ...deps, configured },
-      { backgrounds },
-    );
+    const cb = { onLog: (message: string) => console.info(`[livelyrics] visual-review project=${id} ${message}`) };
+    const turn = { timeoutMs: isCloudStorage() ? CLOUD_REVIEW_BUDGET_MS : LOCAL_REVIEW_BUDGET_MS, ...deps, configured };
+    const printed = activePoster(plan) ? await designer.reviewPoster(req, plan, frames, cb, turn) : null;
+    const reviewed = printed?.program ?? (await designer.reviewSceneProgram(req, plan, frames, cb, turn, { backgrounds }));
+    const review: SceneProgramReview = { ...reviewed.review!, of: printed ? picksOf(printed.poster) : null };
+    const due = reviewDue(claimed);
     let changed = false;
     saved = await updateProject(id, (p) => {
       if (reviewLease(p)?.id === leaseId) setLease(p, null);
-      // the turn was paid for whatever happens next: this program is never looked at on its own again
-      markSeen(p, [request.stamp, reviewStamp(reviewed)]);
+      // the turn was paid for whatever happens next: what Claude made in that run is never looked at on its own again
+      markSeen(p, [programStamp(claimed.plan!.sceneProgram!), programStamp(reviewed)]);
+      if (reviewDue(p) === due) setReviewDue(p, null);
       const current = p.plan?.sceneProgram;
-      // the program was regenerated (or the plan redesigned) while Claude was looking: its review is void
-      if (!p.plan || !current || reviewStamp(current) !== request.stamp) {
+      // (whether the poster is switched on is the operator's, and no part of what was looked at)
+      const poster = printed ? normalizePoster(p.plan?.poster) : null;
+      // the program was regenerated, or the poster picked anew, while Claude was looking: its review is void
+      if (!p.plan || !current || !!poster !== !!printed || reviewStamp(current, poster, p.assets) !== request.stamp) {
         changed = true;
         return;
       }
       const cardShowsPlan = p.thumb != null && p.thumb.plan === planHash(p.plan);
-      p.plan = { ...p.plan, sceneProgram: { ...reviewed, enabled: current.enabled } };
+      // only a corrected program takes the place of the one that is there; else it keeps what was changed on it meanwhile
+      const sceneProgram = !printed && review.verdict === "revised" ? { ...reviewed, review, enabled: current.enabled } : { ...current, review };
+      p.plan = { ...p.plan, sceneProgram, ...(printed && poster ? { poster: { ...printed.poster, on: poster.on } } : {}) };
       // the library card's picture follows the plan's hash: a program that was only looked at is the same picture
-      if (cardShowsPlan && p.thumb && reviewed.review?.verdict !== "revised") p.thumb = { ...p.thumb, plan: planHash(p.plan) };
+      if (cardShowsPlan && p.thumb && review.verdict !== "revised") p.thumb = { ...p.thumb, plan: planHash(p.plan) };
     });
     // …and a corrected one gets a frame of the new program right away (round 25, m2), until the design
     // overview saves its key still again
@@ -294,7 +324,7 @@ export async function runVisualReview(id: string, request: ParsedReviewRequest, 
       }
     }
     console.info(`[livelyrics] visual-review project=${id} verdict=${reviewed.review?.verdict ?? "?"} frames=${frames.length} saved=${!changed}`);
-    if (changed) throw new HttpError(409, "看成品的期間專屬畫面已經換過了，這次的結果沒有套用。");
+    if (changed) throw new HttpError(409, `看成品的期間${printed ? "看板" : "專屬畫面"}已經換過了，這次的結果沒有套用。`);
     return saved;
   } finally {
     // a failure before the save (a cancelled request, storage trouble): let the next request in

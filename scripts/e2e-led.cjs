@@ -118,7 +118,8 @@ function flashyPlan(plan) {
   const whiteHold = i;
   sections.push(mk(i, 31, 45, { label: "白場", scene: "gradient", colorway: ["#ffffff", "#ffffff", "#ffffff"], sceneParams: { speed: 0.1, density: 0.2, intensity: 1, audioReactivity: 0 }, transitionIn: "cut", lyricColor: "#000000" }));
   sections.push(mk(i + 1, 45, 73, { label: "尾聲", scene: "nebula", colorway: base.colorway, transitionIn: "fade", lyricStyle: "line-fade" }));
-  return { plan: { ...plan, sections, lines: [], cues: [] }, whiteHold, cutStart };
+  // (without the song's own picture, which is another one in every run: a lantern on a white ground is no white field)
+  return { plan: { ...plan, sceneProgram: undefined, sections, lines: [], cues: [] }, whiteHold, cutStart };
 }
 
 /** Mirrors maxFlashesPerSecond in src/lib/stage/safety.ts. */
@@ -287,7 +288,8 @@ async function measure(popup, seconds) {
     // each measurement starts playback in the console, then parks the console on about:blank and
     // samples the projection window alone (its limiter runs there, fed by nothing but the design).
     const openConsole = async () => {
-      await page.goto(`${BASE}/p/${song.id}`, { waitUntil: "networkidle" });
+      // (not "networkidle": Chromium keeps the paused song's audio request open once it has buffered enough of it)
+      await page.goto(`${BASE}/p/${song.id}`, { waitUntil: "load" });
       await page.waitForSelector('section[aria-label="時間軸"] canvas', { timeout: 60000 });
       await page.waitForTimeout(1200);
       await page.getByRole("tab", { name: "控制" }).click();
@@ -513,7 +515,7 @@ async function measure(popup, seconds) {
   } finally {
     await browser.close();
   }
-  const benign = (p) => /Download the React DevTools|favicon/.test(p);
+  const benign = (p) => /Download the React DevTools|favicon|GL Driver Message|READ-usage buffer|too many errors, no more errors/.test(p);
   const real = problems.filter((p) => !benign(p));
   console.log("\n--- browser problems ---");
   for (const p of real.slice(0, 30)) console.log(p);

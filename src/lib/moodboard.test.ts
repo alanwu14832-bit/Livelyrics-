@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coerceMoodboard, colorDistance, extractMoodStats, fitWithin, hexRgb, kmeans, mergedMoodboard, moodSummary, sanitizeMoodStats } from "./moodboard";
+import { coerceMoodboard, colorDistance, colourNote, extractMoodStats, fitWithin, hexRgb, kmeans, mergedMoodboard, moodSummary, sanitizeMoodStats } from "./moodboard";
 import type { MoodImage } from "./types";
 
 /** RGBA pixels: `parts` = [hex, share] filled in order (a flat image of stripes). */
@@ -109,6 +109,14 @@ describe("stored mood boards", () => {
       ["b00000000001", "band"],
       ["p00000000001", undefined],
     ]);
+  });
+});
+
+describe("colourNote", () => {
+  it("tells a colour that is liked from one that is turned down, and from a note about something else", () => {
+    for (const note of ["喜歡這個顏色", "色調就要這樣", "這個配色不錯", "love this colour", "Color!"]) expect(colourNote(note), note).toBe(1);
+    for (const note of ["不要這個顏色", "不喜歡這種色調", "配色別用這張的", "避免這個顏色", "not this color", "don't use these colours"]) expect(colourNote(note), note).toBe(-1);
+    for (const note of ["這種顆粒感", "不要這種字", "", undefined, null]) expect(colourNote(note), String(note)).toBe(0);
   });
 });
 

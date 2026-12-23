@@ -7,7 +7,7 @@
 
 import { Reorder, useDragControls } from "motion/react";
 import type { KeyboardEvent, ReactNode } from "react";
-import { ProjectArt, validPalette } from "@/components/home/ProjectArt";
+import { ProjectArt } from "@/components/home/ProjectArt";
 import { PUSH } from "@/components/home/transitions";
 import { processHref } from "@/components/process/steps";
 import { Button, Menu, MenuItem, MenuSeparator, Spinner, Tag, cx } from "@/components/ui";
@@ -126,7 +126,7 @@ export function SetlistRow({ item, index, count, songNumber, song, arc, busy, di
       <div className="relative flex min-h-[64px] min-w-0 items-center gap-3 px-(--row-pad-x) py-2.5 after:pointer-events-none after:absolute after:right-0 after:bottom-0 after:left-[92px] after:h-(--hairline) after:bg-separator [li:last-child>&]:after:hidden">
         <span className="w-6 shrink-0 text-center text-[15px] leading-5 text-label-2 tabular">{isSong ? songNumber : <span className="sr-only">{LOOK_KIND_INFO[item.kind].label}</span>}</span>
         {isSong ? (
-          <ProjectArt id={item.projectId} palette={validPalette(song?.palette)} placeholderIconSize={16} className="size-11 shrink-0 rounded-[8px]" />
+          <ProjectArt id={item.projectId} palette={song?.palette} thumb={song?.thumb} placeholderIconSize={16} className="size-11 shrink-0 rounded-[8px]" />
         ) : (
           <LookThumb look={item.look} kind={item.kind} className="size-11 shrink-0 rounded-[8px]" />
         )}

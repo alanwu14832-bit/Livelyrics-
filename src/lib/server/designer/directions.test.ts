@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BetaContentBlockParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { defaultBible } from "@/lib/band";
+import type { InkSetId } from "@/lib/poster/inks";
 import { DesignPlanSchema } from "@/lib/schema";
 import type { BandBible, MoodImage } from "@/lib/types";
 import { designParams, userContent } from "./claude";
@@ -8,6 +9,7 @@ import { hexToHsl, hueDistance } from "./color";
 import { buildDirections, DirectionDraftSchema, expandDirection, normalizeDirectionDrafts, offlineDirectionSpecs } from "./directions";
 import { proposeDirections } from "./index";
 import { moodPalette, visionContent } from "./moodboard";
+import { givenInks } from "./poster-choice";
 import { jsonOutputFormat } from "./output-schema";
 import { offlineDesign } from "./offline";
 import { fakeTransport, message, text } from "./testing/fake-claude";
@@ -38,6 +40,36 @@ function hues(hexes: string[]) {
 }
 
 describe("offline directions", () => {
+  it("print their posters in the mood board's colours, whatever the song", () => {
+    const board = [mood("a00000000001", ["#e8452c", "#15151c"]), mood("a00000000002", ["#1fa3a8", "#f2efe8"]), mood("a00000000003", ["#1b2a6b", "#f0b429"])];
+    for (let i = 0; i < 16; i++) {
+      const r = req({ moodboard: board, songId: `mood-${i}`, analysis: null });
+      const posters = buildDirections(offlineDirectionSpecs(r), r, { engine: "offline", now: "2026-09-29T00:00:00.000Z" }).map((d) => d.plan.poster!);
+      expect(new Set(posters.map((p) => p.inks)).size, `song ${i}`).toBe(3);
+      // red-orange, teal, deep blue and gold are on the board: no pink, purple or acid green wall
+      for (const p of posters) expect(["blush", "magenta", "acid", "violet", "lavender"], `song ${i}`).not.toContain(p.inks);
+    }
+  });
+
+  it("one of them wears the colour a note on the board likes, and none wears one that is turned down", () => {
+    const colours = [["#e8452c", "#15151c"], ["#1fa3a8", "#f2efe8"], ["#1b2a6b", "#d8d8dc"], ["#2e7d32", "#101010"]];
+    const inks = (board: MoodImage[], i: number) => {
+      const r = req({ moodboard: board, songId: `liked-${i}`, analysis: null });
+      return buildDirections(offlineDirectionSpecs(r), r, { engine: "offline", now: "2026-09-29T00:00:00.000Z" }).map((d) => d.plan.poster!.inks as InkSetId);
+    };
+    colours.forEach(([hex], k) => {
+      const own = givenInks({ given: [hex] })!;
+      const board = (note: string) => colours.map((c, j) => mood(`a0000000000${j}`, c, j === k ? note : undefined));
+      for (let i = 0; i < 4; i++) {
+        const three = inks(board("喜歡這個顏色"), i);
+        expect(three.some((id) => own.has(id)), `${hex} ${i}: ${three}`).toBe(true);
+        expect(new Set(three).size, `${hex} ${i}: ${three}`).toBe(3);
+      }
+    });
+    // red and green on the board, and the green one is not wanted
+    for (let i = 0; i < 6; i++) for (const id of inks([mood("a00000000001", colours[0]), mood("a00000000002", colours[3], "不要這個顏色")], i)) expect(["moss", "acid", "teal"], `song ${i}`).not.toContain(id);
+  }, 30_000);
+
   it("are three valid, clearly different plans (palette, scenes, lyric styles, type)", () => {
     const r = req();
     const specs = offlineDirectionSpecs(r);

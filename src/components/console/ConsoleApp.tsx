@@ -15,15 +15,17 @@
 // MIDI controllers (phase 5a) run the same actions as the keys, through the same dispatch and HUD
 // (plus the faders, the ProPresenter-style line notes and the section notes); X is 回到手動.
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Banner, Button, EmptyState, Spinner, ToastStack, type HudHandle, type ToastItem } from "@/components/ui";
 import { MusicNotesIcon, WarningCircleIcon, type UiIcon } from "@/components/ui/Icon";
+import { useMediaQuery } from "@/components/ui/use-media-query";
 import type { ConsoleController } from "@/lib/console/controller";
 import { useConsoleController, useConsoleSnapshot } from "@/lib/console/hooks";
 import { PhoneConsole } from "./PhoneConsole";
 import { hotkeyAction, type ConsoleAction, type HotkeyAction, type HotkeyHelpGroup } from "@/lib/console/hotkeys";
 import { commandAction } from "@/lib/midi/actions";
 import type { MidiCommand } from "@/lib/midi/mapping";
+import { activePoster } from "@/lib/poster/view";
 import { CuePanel } from "./CuePanel";
 import { applyControl, heldHud, hudForAction, manualHud } from "./feedback";
 import { HelpOverlay } from "./HelpOverlay";
@@ -39,14 +41,8 @@ import { ControllerSheet } from "./sync/ControllerSheet";
 import { useMidiCommands } from "./sync/hooks";
 import { Timeline } from "./Timeline";
 import { TopBar } from "./TopBar";
+import type { SongHeader } from "@/lib/server/song-header";
 import { useConsoleHotkeys } from "./useConsoleHotkeys";
-
-/** What the server already knows about the song, so the loading state shows its title and art. */
-export interface ConsoleIntro {
-  title: string;
-  artist: string;
-  palette: string[];
-}
 
 /** The show console's hooks into the song console. */
 export interface ShowSlots {
@@ -61,23 +57,10 @@ export interface ShowSlots {
 /** Hotkeys that also work while the shortcut help sheet is open (it only explains them). */
 const HELP_PASSTHROUGH = new Set<HotkeyAction["type"]>(["blackout", "lyrics", "freeze", "scene", "followPlan", "offset", "tap", "mode", "hold", "loop", "manual"]);
 
-const PHONE_QUERY = "(max-width: 899px)";
-function subscribePhone(cb: () => void) {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
-  const mq = window.matchMedia(PHONE_QUERY);
-  mq.addEventListener("change", cb);
-  return () => mq.removeEventListener("change", cb);
-}
 /** narrower than the desktop console can be laid out in (live; false on the server) */
-function usePhoneWidth(): boolean {
-  return useSyncExternalStore(
-    subscribePhone,
-    () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(PHONE_QUERY).matches,
-    () => false,
-  );
-}
+const usePhoneWidth = () => useMediaQuery("(max-width: 899px)");
 
-export function ConsoleApp({ id, intro }: { id: string; intro?: ConsoleIntro | null }) {
+export function ConsoleApp({ id, intro }: { id: string; intro?: SongHeader | null }) {
   const controller = useConsoleController(id);
   return <SongConsole controller={controller} intro={intro} />;
 }
@@ -91,7 +74,7 @@ function ColumnState({ icon, title, description }: { icon: UiIcon | ReactNode; t
   );
 }
 
-export function SongConsole({ controller, intro, show }: { controller: ConsoleController; intro?: ConsoleIntro | null; show?: ShowSlots }) {
+export function SongConsole({ controller, intro, show }: { controller: ConsoleController; intro?: SongHeader | null; show?: ShowSlots }) {
   const id = controller.id;
   const snap = useConsoleSnapshot(controller);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -383,6 +366,7 @@ export function SongConsole({ controller, intro, show }: { controller: ConsoleCo
         redesign={snap.redesign}
         hasPlan={!!project.plan}
         hasResearch={!!project.research}
+        poster={activePoster(project.plan)}
         onBlackout={blackoutFromSheet}
         onClose={() => setRedesignOpen(false)}
       />

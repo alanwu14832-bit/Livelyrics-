@@ -14,6 +14,7 @@ import type { ProgramDraw } from "../gl/renderer";
 import type { SectionKind } from "../../types";
 import { composeSculptureProgram, sculptureSections } from "./compose";
 import { SCULPTURE_DOC } from "./doc";
+import { toneKey } from "./gl";
 import { LIBRARY_IDS, MODELS, libraryModel } from "./library";
 import { invert, mul, placed, point } from "./math";
 import { sculptureMesh, triangulate, VERTEX_FLOATS } from "./mesh";
@@ -330,5 +331,16 @@ describe("the program that carries a model", () => {
     expect(sameProgram({ program: draw(LEFT, 0, null) }, { program: draw(RIGHT, 0, null) })).toBe(true);
     expect(sameProgram({ program: draw(LEFT) }, { program: draw(LEFT, 0, libraryModel("tram")!.sculpture) })).toBe(false);
     expect(blendProgramDraw(draw(LEFT, 0), draw(LEFT, 1), 0.5).turn).toBeCloseTo(0.5, 9);
+  });
+});
+
+describe("the tone picture of a poster", () => {
+  it("is drawn again when another style frames the model, also while the song stands still", () => {
+    const s = storedSculpture({ library: LIBRARY_IDS[0] })!;
+    const pose = { time: 12, light: 0.8, pulse: 0, open: 1, turn: 0, songProgress: 0.5, zone: [0.05, 0.1, 0.5, 0.9], aspect: 16 / 9 } as PoseInput;
+    const key = (over: Partial<PoseInput>) => toneKey(s, { ...pose, ...over }, 1920, 1080);
+    expect(key({ fill: [1.12, 1.26] })).not.toBe(key({ fill: [0.94, 0.94] }));
+    expect(key({ fill: null })).not.toBe(key({ fill: [0.94, 0.94] }));
+    expect(key({ fill: [0.94, 0.94] })).toBe(key({ fill: [0.94, 0.94] }));
   });
 });

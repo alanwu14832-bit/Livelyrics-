@@ -14,6 +14,7 @@ import { api } from "@/lib/api-client";
 import { TYPE_VOICE_IDS } from "@/lib/schema";
 import { normalizeTypeSystem } from "@/lib/type/normalize";
 import { VOICES } from "@/lib/type/vocab";
+import { normalizePoster } from "@/lib/poster/spec";
 import { exampleProgram, instantiateExample } from "@/lib/stage/program/examples";
 import { FORM_IDS, composeSceneProgram, type FormId } from "@/lib/stage/program/composer";
 import { hashString } from "@/lib/stage/motif";
@@ -80,6 +81,12 @@ function withProgram(p: Project, program: string | undefined): Project {
     const material = (MATERIAL_IDS as readonly string[]).includes(piece[2] ?? "") ? (piece[2] as MaterialId) : undefined;
     const sceneProgram = composeMonumentProgram({ form: piece[1] as PieceId, material, tone: piece[3] ? "ice" : "song", mirror: piece[5] ? piece[5] === "l" : undefined, seed: hashString(p.id), sections: p.plan.sections, lyrics: p.lyrics.lines.length > 0, salt: Number(piece[4] ?? 0) });
     return { ...p, plan: { ...p.plan, sceneProgram } };
+  }
+  // poster:<style>[/<inks>[/<subject>[/<vary>]]] — 音樂祭看板
+  const sheet = /^poster:([a-z]+)(?:\/([a-z]+))?(?:\/([a-z-]+))?(?:\/(\d+))?$/.exec(program);
+  if (sheet) {
+    const poster = normalizePoster({ on: true, style: sheet[1], inks: sheet[2], subject: sheet[3] ?? "own", glyph: "", vary: Number(sheet[4] ?? 0) });
+    return poster ? { ...p, plan: { ...p.plan, poster } } : p;
   }
   // composer:<form>[:<salt>] — the offline composer with one form (the lab's view of every form)
   const m = /^composer:([a-z]+)(?::(\d+))?$/.exec(program);

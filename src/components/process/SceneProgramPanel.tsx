@@ -14,13 +14,14 @@ import { useEffect, useId, useState } from "react";
 import { Banner, Button, InsetGroup, ListRow, Sheet, Switch, Tag, TextArea } from "@/components/ui";
 import { SparkleIcon } from "@/components/ui/Icon";
 import { api } from "@/lib/api-client";
+import { withoutPoster } from "@/lib/console/plan-edit";
 import { formatTimeShort } from "@/lib/timeline";
 import type { Project, SceneProgram, TypeRelation } from "@/lib/types";
-import { reviewLine } from "@/lib/visual-review";
 import { saveThumb, useKeyStill } from "./key-still";
 import { MonumentPanel } from "./MonumentPanel";
+import { cinemaProject, lookOf, wallReview } from "./poster-model";
 import { SculpturePanel } from "./SculpturePanel";
-import { reviewPhaseLine, useVisualReview } from "./visual-review";
+import { reviewNote, type VisualReviewControl } from "./visual-review";
 
 const ENGINE_LABEL: Record<SceneProgram["engine"], string> = { claude: "Claude 撰寫", offline: "離線作曲器", example: "範例程式", manual: "手動貼上" };
 
@@ -44,22 +45,29 @@ export interface SceneProgramActions {
   onProject?: (project: Project) => void;
 }
 
-export function SceneProgramPanel({ project, actions }: { project: Project; actions?: SceneProgramActions }) {
+export function SceneProgramPanel({
+  project,
+  actions,
+  review,
+}: {
+  project: Project;
+  actions?: SceneProgramActions;
+  /** 看成品 of this picture (held by the summary); absent while a 音樂祭看板 is on the wall */
+  review?: VisualReviewControl;
+}) {
   const plan = project.plan;
   const program = plan?.sceneProgram ?? null;
-  const still = useKeyStill(program ? project : null);
+  // with a 音樂祭看板 on the wall this panel still shows the design underneath (電影感)
+  const poster = lookOf(plan) === "poster";
+  const still = useKeyStill(program ? cinemaProject(project) : null);
   // the rendered key still also becomes the song's picture in the library
   const readyStill = still.status === "ready" && still.still.program.state !== "failed" ? still.still : null;
   useEffect(() => {
-    if (readyStill) void saveThumb(project, readyStill);
-  }, [project, readyStill]);
-  // 看成品: only where the page can act on it (the design overview, Claude connected, no run in progress)
-  const review = useVisualReview(project, {
-    active: !!actions && !actions.offline && !actions.disabled && !!program && program.enabled !== false && (program.engine === "claude" || program.engine === "manual"),
-    ready: readyStill != null && readyStill.program.state === "ready",
-    onProject: actions?.onProject,
-  });
-  const reviewText = reviewPhaseLine(review.phase) ?? reviewLine(program?.review);
+    // (the library shows the wall: with a poster on, PosterPanel saves its own)
+    if (readyStill && !poster) void saveThumb(project, readyStill);
+  }, [project, readyStill, poster]);
+  const reviewed = wallReview(plan);
+  const reviewText = review && plan ? reviewNote(review, plan) : null;
   const [sheet, setSheet] = useState(false);
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -72,7 +80,7 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
     setSaving(true);
     setError(null);
     try {
-      const saved = await api.updateProject(project.id, { plan: { ...plan, sceneProgram: { ...program, enabled } } });
+      const saved = await api.updateProject(project.id, { plan: { ...withoutPoster(plan), sceneProgram: { ...program, enabled } } });
       actions?.onProject?.(saved);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -124,7 +132,7 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
               </p>
             )}
             {reviewText && (
-              <p className="mt-1 px-1 text-[13px] leading-5 text-label-2" data-testid="scene-review" data-review-phase={review.phase.phase} data-review-verdict={program.review?.verdict ?? ""} aria-live="polite">
+              <p className="mt-1 px-1 text-[13px] leading-5 text-label-2" data-testid="scene-review" data-review-phase={review?.phase.phase} data-review-verdict={reviewed?.verdict ?? ""} aria-live="polite">
                 {reviewText}
               </p>
             )}
@@ -181,7 +189,7 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
             <SparkleIcon size={16} />
             {program ? "重新產生畫面…" : "產生專屬畫面…"}
           </Button>
-          {review.status?.eligible && (
+          {review?.status?.eligible && (
             <Button
               variant="gray"
               disabled={actions.disabled || review.busy}
@@ -189,7 +197,7 @@ export function SceneProgramPanel({ project, actions }: { project: Project; acti
               data-testid="scene-review-ask"
               title="把這首歌的幾格實際畫面交給 Claude 看，需要時修正一次（會用一次 Claude API）"
             >
-              {program?.review ? "請設計師再看一次成品" : "請設計師看成品"}
+              {reviewed ? "請設計師再看一次成品" : "請設計師看成品"}
             </Button>
           )}
         </div>

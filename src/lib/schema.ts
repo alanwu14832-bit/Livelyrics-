@@ -6,6 +6,7 @@
 // of optional), numeric ranges live in .describe() text, and enums are closed.
 
 import { z } from "zod";
+import { INK_SET_IDS } from "./poster/inks";
 
 // ---------------------------------------------------------------------------
 // Closed vocabularies the renderer implements
@@ -447,6 +448,21 @@ export const SceneProgramCheckSchema = z.object({
 });
 export type SceneProgramCheck = z.infer<typeof SceneProgramCheckSchema>;
 
+/** 音樂祭看板 (round 43): the flat, printed look laid over a design (src/lib/poster). */
+export const POSTER_STYLES = ["print", "billboard", "labels", "collage", "matrix", "showtime", "wave", "concrete", "monolith"] as const;
+export const PosterSchema = z.object({
+  on: z.boolean(),
+  style: z.enum(POSTER_STYLES),
+  /** an ink set's id (src/lib/poster/inks.ts) */
+  inks: z.string(),
+  /** what is printed beside the words: "own" = the design's own 3D model, a library model's id, "none" */
+  subject: z.string(),
+  /** one character of the song, set as tall as the wall; "" = none */
+  glyph: z.string(),
+  /** which arrangement of the style (換一個排法) */
+  vary: z.number(),
+});
+
 /**
  * Round 31 (看成品): the designer looked at this program's real frames — rendered by the browser with
  * the words on screen — and kept or corrected it. One automatic review per program; the operator can
@@ -466,6 +482,11 @@ export const SceneProgramReviewSchema = z.object({
   frames: z.number(),
   model: z.string().optional(),
   at: z.string(),
+  /**
+   * round 43: the picture this is about — the picks of the 音樂祭看板 as the verdict left them, or null for the
+   * program itself (電影感). Absent on older reviews. A line about another picture is not shown.
+   */
+  of: PosterSchema.omit({ on: true }).nullable().optional(),
 });
 export type SceneProgramReview = z.infer<typeof SceneProgramReviewSchema>;
 
@@ -534,6 +555,8 @@ export const DesignPlanSchema = z.object({
   sceneProgram: SceneProgramSchema.nullable().optional(),
   /** round 22: the song's transition character; absent = derived from the type system (older plans) */
   transitionCharacter: TransitionCharacterSchema.nullable().optional(),
+  /** 音樂祭看板 (round 43); absent / null = the design as it is */
+  poster: PosterSchema.nullable().optional(),
 });
 export type DesignPlan = z.infer<typeof DesignPlanSchema>;
 
@@ -549,8 +572,18 @@ export type DesignPlan = z.infer<typeof DesignPlanSchema>;
 export const AUTO_LYRIC_STYLE_IDS = LYRIC_STYLE_IDS.filter((id) => id !== "karaoke" && id !== "subtitle") as Exclude<LyricStyleId, "karaoke" | "subtitle">[];
 export const AutoLyricStyleIdSchema = z.enum(AUTO_LYRIC_STYLE_IDS as [Exclude<LyricStyleId, "karaoke" | "subtitle">, ...Exclude<LyricStyleId, "karaoke" | "subtitle">[]]);
 
+/** The poster a designer proposes; whether it is on and its arrangement are the site's (poster-choice.ts fills what is missing). */
+export const PosterDraftSchema = z.object({
+  style: z.enum(POSTER_STYLES).describe("看板樣式 id"),
+  inks: z.enum(INK_SET_IDS).describe("油墨組 id"),
+  subject: z.string().describe('印在字旁邊的東西："own"（下一步替這首歌做的 3D 主角）、模型庫的 id，或 "none"（只有字和形狀）'),
+  glyph: z.string().describe("沒有人唱的時候撐滿整面牆的一個字：歌名或 hook 裡最有畫面的一個中文字，不用虛字（的、了、是、在、我、你）；歌名沒有中文字就空字串"),
+  reason: z.string().describe("為什麼是這個樣式配這組油墨（繁體中文，一句，40 字以內）"),
+});
+export type PosterDraft = z.infer<typeof PosterDraftSchema>;
+
 /** The DesignPlan Claude writes: the type system for every line, no karaoke / subtitle styles. */
-export const DesignPlanDraftSchema = DesignPlanSchema.omit({ sceneProgram: true, transitionCharacter: true }).extend({
+export const DesignPlanDraftSchema = DesignPlanSchema.omit({ sceneProgram: true, transitionCharacter: true, poster: true }).extend({
   sections: z
     .array(SectionDesignSchema.extend({ lyricStyle: AutoLyricStyleIdSchema.describe("舊版渲染器的後備樣式；有 typeSystem 時每一行都依它的構圖排版") }))
     .describe("cover the whole song from 0 to duration without gaps, in time order"),
@@ -558,4 +591,5 @@ export const DesignPlanDraftSchema = DesignPlanSchema.omit({ sceneProgram: true,
     .array(LineDesignSchema.extend({ styleOverride: AutoLyricStyleIdSchema.nullable().describe("null = use section style") }))
     .describe("only lines that need special treatment; may be empty"),
   typeSystem: TypeSystemDraftSchema.describe("這首歌的字體語言與每一行歌詞的構圖（字體藝術）"),
+  poster: PosterDraftSchema.nullable().optional().describe("音樂祭看板：這首歌在牆上的樣子；null = 由系統挑"),
 });

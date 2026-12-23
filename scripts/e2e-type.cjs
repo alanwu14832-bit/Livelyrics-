@@ -356,7 +356,7 @@ const notBlank = (page, selector) =>
 
   console.log("\n--- browser problems ---");
   // the projection's audio element may log a benign autoplay notice in headless Chromium
-  const real = problems.filter((p) => !/Autoplay|play\(\) request was interrupted|NotAllowedError/.test(p));
+  const real = problems.filter((p) => !/Autoplay|play\(\) request was interrupted|NotAllowedError|GL Driver Message|READ-usage buffer|too many errors, no more errors/.test(p));
   for (const p of real) console.log(p);
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} checks passed, ${real.length} browser problems`);

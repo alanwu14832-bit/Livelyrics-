@@ -20,6 +20,8 @@ export interface SculptureDraw {
 }
 
 const SHADOW = 1024;
+/** The print's colours: a material's own lightness is all that shows. */
+const GREYS: SculptureColors = { bg: [0, 0, 0], pri: [1, 1, 1], acc: [1, 1, 1], ink: [1, 1, 1], palette: [] };
 
 interface Prog {
   program: WebGLProgram;
@@ -45,6 +47,11 @@ interface ShadowMap {
   fbo: WebGLFramebuffer;
   tex: WebGLTexture;
   depth: WebGLRenderbuffer;
+}
+
+/** What a tone picture depends on besides the model itself: with the same key the last one is shown again. */
+export function toneKey(s: Pick<Sculpture, "camera" | "size">, q: PoseInput, width: number, height: number): string {
+  return `${width}x${height}|${s.camera.yaw.toFixed(2)}|${s.camera.pitch.toFixed(2)}|${s.size.toFixed(3)}|${q.time.toFixed(3)}|${q.open}|${q.turn}|${q.songProgress}|${q.zone.join()}|${q.aspect.toFixed(4)}|${q.fill?.join() ?? ""}`;
 }
 
 export class SculpturePass {
@@ -225,11 +232,30 @@ export class SculpturePass {
     }
   }
 
+  /** what the surface holds when it was last drawn for print (`tone`) */
+  private printed = "";
+
+  /**
+   * 音樂祭看板: the model as a tone picture (r light, g paint, a cover) instead of a lit one. The same
+   * request as last time is not drawn again: printed things move on twelfths of a second.
+   */
+  tone(s: Sculpture, pose: PoseInput, width: number, height: number): WebGLTexture | null {
+    const q = { ...pose, pulse: 0, songProgress: Math.round(pose.songProgress * 240) / 240 };
+    const key = toneKey(s, q, width, height);
+    if (this.surface && this.printed === key && this.printedOf === s.parts) return this.surface.tex;
+    const tex = this.draw({ sculpture: s, pose: q, colors: GREYS }, width, height, 1, true);
+    this.printed = tex ? key : "";
+    this.printedOf = s.parts;
+    return tex;
+  }
+  private printedOf: unknown = null;
+
   /**
    * Draw the model at `width` × `height`; its texture (premultiplied), or null when it cannot be
    * drawn. The caller's buffer, attribute 0 and framebuffer bindings must be set again afterwards.
    */
-  draw(d: SculptureDraw, width: number, height: number, amount = 1): WebGLTexture | null {
+  draw(d: SculptureDraw, width: number, height: number, amount = 1, print = false): WebGLTexture | null {
+    this.printed = "";
     const progs = this.programs();
     const l = progs ? this.load(d.sculpture) : null;
     const surface = l ? this.surfaceFor(width, height) : null;
@@ -366,6 +392,7 @@ export class SculpturePass {
       const u = body();
       this.attributes(l, true);
       u.f("uMirror", 1);
+      u.f("uPrint", 0);
       u.f("uRipple", floor === "water" ? 0.001 + d.pose.time : 0);
       u.f("uFade", floor === "water" ? 0.5 : 0.34);
       // the nearest surface only, already as faint as a reflection: blended, a shut door would show the room behind it
@@ -397,13 +424,14 @@ export class SculpturePass {
     u.f("uMirror", 0);
     u.f("uRipple", 0);
     u.f("uFade", 1);
+    u.f("uPrint", print ? 1 + Math.hypot(...pose.eye.map((x, k) => x - pose.centre[k])) : 0);
     drawNodes(node, false);
     if (mesh.nodes.some((n) => n.glass)) {
       gl.depthMask(false);
       drawNodes(node, true);
       gl.depthMask(true);
     }
-    this.motes(progs.motes, d, pose, viewProj, lamps, amount);
+    if (!print) this.motes(progs.motes, d, pose, viewProj, lamps, amount);
     this.disableExtra();
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);

@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { MANUAL_REPLY_MAX_BYTES } from "@/lib/api-client";
-import { DesignPlanSchema } from "@/lib/schema";
+import { DesignPlanDraftSchema, DesignPlanSchema } from "@/lib/schema";
 import { activeSafety, DEFAULT_SAFETY } from "@/lib/stage/safety";
 import type { Asset, MoodImage } from "@/lib/types";
 import { DirectionDraftSchema } from "./directions";
@@ -149,7 +149,8 @@ describe("the claude.ai prompt", () => {
     const r = req();
     const st = analyzeStructure(r);
     const plan = JSON.parse(planTemplate(r, st, false).json);
-    expect(DesignPlanSchema.safeParse(plan).success).toBe(true);
+    // round 43: the template is what a designer writes (its poster is a proposal, not a stored one)
+    expect(DesignPlanDraftSchema.safeParse(plan).success).toBe(true);
     expect(plan.sections.map((s: { start: number }) => s.start)).toEqual([0, 8, 24]);
     const compact = planTemplate(r, st, true);
     expect(compact.shown).toBe(2);
@@ -297,8 +298,12 @@ describe("clear errors and the fix prompt", () => {
     expect(r.notes.some((n) => n.includes("4.5:1"))).toBe(true);
     expect(r.notes.some((n) => n.includes("段落時間已對齊"))).toBe(true);
     expect(r.plan!.sections.at(-1)!.end).toBe(73);
-    // LED 安全模式 says what changes on stage (flash transitions become fades)
-    expect(r.safety.some((s) => s.includes("閃白轉場改為淡入"))).toBe(true);
+    // LED 安全模式 says what changes on the wall: nothing of a poster (it has no flash); of the design itself, in a
+    // song that shows it, flash transitions become fades
+    expect(r.safety).toEqual([expect.stringContaining("音樂祭看板只有直接換張")]);
+    const previous = offlineDesign(req());
+    const cinema = readManualReply(`\`\`\`json\n${JSON.stringify(plan)}\n\`\`\``, "plan", req({ previous: { ...previous, poster: { ...previous.poster!, on: false } } }), SAFE);
+    expect(cinema.ok && cinema.safety.some((s) => s.includes("閃白轉場改為淡入"))).toBe(true);
   });
 
   it("caps the size of what is pasted, and refuses empty text", () => {

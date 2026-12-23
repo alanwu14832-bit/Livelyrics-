@@ -15,6 +15,7 @@ import { TRANSITION_SECONDS, clockRate, type DirectorFrame, type SceneSlot, type
 import { follow, rawFeatures } from "./features";
 import { DEFAULT_OVERRIDES, type StageState } from "./protocol";
 import { clamp, lyricLookAt, resolveLook, type StageLook } from "./resolve";
+import { posterState } from "../poster/view";
 import { lineIndexAt, sectionIndexAt } from "../timeline";
 import type { Project } from "../types";
 import { programModeKey } from "./program/model";
@@ -118,7 +119,7 @@ function targetOf(look: StageLook): SceneTarget {
  * transitions, an unchanged look only transitions for "flash", the first section never does.
  */
 export function offlineSceneFrame(project: Project, t: number, clock: SceneClock): OfflineSceneFrame {
-  const state = trackStateAt(project, t);
+  const state = posterState(project, trackStateAt(project, t), t);
   const look = resolveLook(project, state, t);
   const lyricLook = lyricLookAt(project, state, t, look);
   const current: SceneSlot = { target: targetOf(look), clock: clock.at(t) };

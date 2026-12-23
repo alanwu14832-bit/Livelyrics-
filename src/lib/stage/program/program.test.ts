@@ -7,6 +7,7 @@ import { MAX_LOOP_ITERATIONS, stripComments, validateProgram } from "./validate"
 import { createDemoProject } from "../demo";
 import { resolveLook } from "../resolve";
 import { initialStageState } from "../protocol";
+import { posterProject } from "../../poster/view";
 
 const OK_BODY = `
 float wave(vec2 p) { return sin(p.x * 8.0 + uTime) * 0.5 + 0.5; }
@@ -222,6 +223,14 @@ describe("program normalization and composition", () => {
     expect(pd.zone[3]).toBeGreaterThan(pd.zone[1]);
     const forced = resolveLook(project, { ...state, overrides: { ...state.overrides, scene: "rain" } }, t);
     expect(programFrame({ project, look: forced, t, beat: 0, beatIndex: 0, master: 1, typeBox: null, typeAmt: 0 })).toBeNull();
+    // 音樂祭看板: its picture follows the beat of the song's own grid, not how many this window has counted
+    const wall = posterProject({ ...project, plan: { ...project.plan!, poster: { on: true, style: "print", inks: "ember", subject: "umbrella", glyph: "雨", vary: 0 } } })!;
+    const quiet = resolveLook(wall, { ...initialStageState(wall.id), t: 2, sectionIndex: 0 }, 2);
+    const posterAt = (beatIndex: number, gridBeat: number | null) => programFrame({ project: wall, look: quiet, t: 2, beat: 0, beatIndex, gridBeat, master: 1, typeBox: null, typeAmt: 0 })!.poster!;
+    expect(posterAt(3, 40).crop).toBe(posterAt(999, 40).crop);
+    expect(posterAt(3, 40).subject).toEqual(posterAt(999, 40).subject);
+    expect(posterAt(40, null).crop).toBe(posterAt(3, 40).crop);
+    expect([0, 8, 16, 24, 32].map((b) => posterAt(0, b).subject!.camera.yaw).filter((v, i, a) => a.indexOf(v) === i).length).toBeGreaterThan(3);
     expect(programFrame({ project, look, t, beat: 0, beatIndex: 0, master: 1, typeBox: null, typeAmt: 0, disabled: new Set([pd.key]) })).toBeNull();
   });
 });

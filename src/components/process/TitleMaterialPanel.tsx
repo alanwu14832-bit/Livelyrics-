@@ -8,7 +8,8 @@
 // real glyphs (./title-glyphs.ts), the press is confirmed with what is sent (a picture that shows
 // the song's title and artist, no lyric) and what it costs, and the answer is shown here seen only
 // through the letters, the way the stage uses it. The material belongs to one layout of the card:
-// when the layout has changed since, the panel says the stage no longer shows it.
+// when the layout has changed since, the panel says the stage no longer shows it. A 音樂祭看板 prints the
+// title flat, in its own layout: with one on the wall no material is sold, and the panel says why.
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Alert, Button, Select, Spinner, Switch } from "@/components/ui";
@@ -17,9 +18,11 @@ import { api } from "@/lib/api-client";
 import { AI_BACKGROUND_PROVIDER_LABEL, type AiBackgroundResponse, type AiBackgroundStatus } from "@/lib/ai-background";
 import { errorText } from "@/lib/console/ai-backgrounds";
 import { TITLE_MATERIALS, titleMaterialOf, type TitleMaterialRequest } from "@/lib/title-material";
-import { titleCardEnabled, titleCardNote } from "@/lib/type/title-card";
+import { activePoster } from "@/lib/poster/view";
+import { titleCardEnabled } from "@/lib/type/title-card";
 import type { Asset, Project } from "@/lib/types";
 import { BackgroundRequestError, connectionError, readBackgroundResponse } from "./ai-backgrounds-model";
+import { cardNote } from "./poster-model";
 import { glyphsBase64, previewMaterial, renderTitleGlyphs, type TitleGlyphs } from "./title-glyphs";
 
 export interface TitleMaterialContext {
@@ -64,6 +67,7 @@ export function TitleMaterialPanel({ project, onProject, ...ctx }: { project: Pr
   const stageId = useId();
   const { status, busy } = ctx;
   const on = titleCardEnabled(project.output);
+  const poster = activePoster(project.plan) != null;
   const material = titleMaterialOf(project.assets);
   const [saving, setSaving] = useState(false);
   const [choice, setChoice] = useState(TITLE_MATERIALS[0].id);
@@ -158,7 +162,7 @@ export function TitleMaterialPanel({ project, onProject, ...ctx }: { project: Pr
   const supported = status?.material?.supported === true;
   const blocked = status?.material?.blocked;
   const chosen = TITLE_MATERIALS.find((m) => m.id === choice) ?? TITLE_MATERIALS[0];
-  const canPress = on && supported && !blocked && !busy && !running && !rendering && !!glyphs && !!status;
+  const canPress = on && !poster && supported && !blocked && !busy && !running && !rendering && !!glyphs && !!status;
 
   const start = async () => {
     setAsk(false);
@@ -202,7 +206,7 @@ export function TitleMaterialPanel({ project, onProject, ...ctx }: { project: Pr
         <Switch id={switchId} checked={on} onChange={toggle} disabled={saving || running} data-title-card-switch="" />
       </div>
       <p className="mt-2 text-[13px] leading-5 text-label-2" data-title-card-note="">
-        {titleCardNote(project)}
+        {cardNote(project)}
       </p>
 
       {on && (
@@ -211,6 +215,11 @@ export function TitleMaterialPanel({ project, onProject, ...ctx }: { project: Pr
           <p className="mt-1 text-[13px] leading-5 text-label-2">
             請 AI 替歌名的字加上材質。字本身仍然是字型排出來的，AI 畫的圖只用在字裡面，所以不會出現錯字。
           </p>
+          {poster && (
+            <p className="mt-1 text-[13px] leading-5 text-label" data-title-material-poster="">
+              看板的歌名只用墨色印，不會有質感。畫面風格切回電影感，才能上質感。
+            </p>
+          )}
 
           {material && (
             <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start" data-title-material-card="">
@@ -231,7 +240,11 @@ export function TitleMaterialPanel({ project, onProject, ...ctx }: { project: Pr
                   </p>
                 ) : (
                   <p className="mt-1 text-[13px] leading-5 text-label-2">
-                    {material.stageOff === true ? "已關閉，舞台顯示原本的字卡。" : "舞台和匯出的影片會用它顯示歌名。亮度會維持在看得清楚的範圍，所以材質的暗部比這裡淡。"}
+                    {material.stageOff === true
+                      ? "已關閉，舞台顯示原本的字卡。"
+                      : poster
+                        ? "只在電影感顯示，現在牆上的看板不會用到它。"
+                        : "舞台和匯出的影片會用它顯示歌名。亮度會維持在看得清楚的範圍，所以材質的暗部比這裡淡。"}
                   </p>
                 )}
                 <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -277,7 +290,7 @@ export function TitleMaterialPanel({ project, onProject, ...ctx }: { project: Pr
             status && (
               <p className="mt-3 text-[13px] leading-5 text-label-2" data-title-material-unsupported="">
                 {status.enabled ? "上質感需要 Google Gemini 的生圖金鑰（目前設定的服務不能依圖片改畫）。" : "伺服器設定生圖金鑰（Google Gemini）後才能上質感。"}
-                {material ? "已存的質感照常使用。" : ""}
+                {material && !poster ? "已存的質感照常使用。" : ""}
               </p>
             )
           )}

@@ -7,6 +7,7 @@
 
 import { deflateSync } from "node:zlib";
 import { planHash } from "@/lib/plan-hash";
+import { activePoster, posterProject } from "@/lib/poster/view";
 import { compileForCpu } from "@/lib/stage/program/glsl-eval";
 import { keyMomentOf } from "@/lib/stage/program/model";
 import { stateUniforms } from "@/lib/stage/program/probe";
@@ -66,7 +67,9 @@ export function encodePng(width: number, height: number, rgb: Uint8Array): Buffe
  * One frame of the project's scene program at its key moment, as a card thumbnail. Null when the
  * plan has no enabled program or the CPU evaluator cannot run it. Never throws.
  */
-export function frameThumb(project: Pick<Project, "plan" | "meta" | "analysis" | "lyrics" | "output">): ProjectThumb | null {
+export function frameThumb(stored: Pick<Project, "plan" | "meta" | "analysis" | "lyrics" | "output">): ProjectThumb | null {
+  // round 43: a poster song's card wears the poster's inks, not the design underneath
+  const project = posterProject({ ...stored } as Project);
   const plan = project.plan;
   const program = plan?.sceneProgram;
   if (!plan || !program || program.enabled === false || !plan.sections.length) return null;
@@ -88,17 +91,23 @@ export function frameThumb(project: Pick<Project, "plan" | "meta" | "analysis" |
     const u = stateUniforms(program, ps, section, index, plan.sections.length, { palette, res, time: t });
     const compiled = compileForCpu(checked.code, u);
     const rgb = new Uint8Array(w * h * 3);
+    // a poster is flat colours with hard edges: at this size one sample a pixel makes stairs of them
+    const at = activePoster(stored.plan) ? [0.25, 0.75] : [0.5];
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        // fc has its origin at the bottom left; the PNG's rows run top to bottom
-        const c = compiled.scene([((x + 0.5) / w) * res[0], (1 - (y + 0.5) / h) * res[1]]).color;
-        const o = (y * w + x) * 3;
-        for (let k = 0; k < 3; k++) rgb[o + k] = Math.round(Math.min(1, Math.max(0, Number.isFinite(c[k]) ? c[k] : 0)) * 255);
+        const sum = [0, 0, 0];
+        for (const dy of at)
+          for (const dx of at) {
+            // fc has its origin at the bottom left; the PNG's rows run top to bottom
+            const c = compiled.scene([((x + dx) / w) * res[0], (1 - (y + dy) / h) * res[1]]).color;
+            for (let k = 0; k < 3; k++) sum[k] += Math.min(1, Math.max(0, Number.isFinite(c[k]) ? c[k] : 0));
+          }
+        for (let k = 0; k < 3; k++) rgb[(y * w + x) * 3 + k] = Math.round((sum[k] / (at.length * at.length)) * 255);
       }
     }
     const url = `data:image/png;base64,${encodePng(w, h, rgb).toString("base64")}`;
     if (url.length > THUMB_MAX_CHARS) return null;
-    return { url, plan: planHash(plan), kind: "frame" };
+    return { url, plan: planHash(stored.plan), kind: "frame" };
   } catch {
     return null;
   }

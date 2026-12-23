@@ -6,6 +6,8 @@ import { isValidBandId } from "@/lib/band";
 import { getBand, withBandAssets } from "@/lib/server/band-storage";
 import { withLiveProjectJob } from "@/lib/server/jobs";
 import { deleteProject, getProject, updateProject } from "@/lib/server/storage";
+import { settleHandPick } from "@/lib/server/visual-review-state";
+import { normalizePoster, type Poster } from "@/lib/poster/spec";
 import { applyMetaPatch, applyOutputPatch, parseLyricsPatch, parsePlanPatch, parseThumbPatch, parseTimecodePatch, parseVocalPatch } from "@/lib/server/validate";
 import type { DesignPlan, Lyrics, ProjectOutput, ProjectThumb, SongMeta, SongTimecode } from "@/lib/types";
 
@@ -26,7 +28,7 @@ export const GET = handle(async (_req: Request, ctx: Ctx) => {
 export const PATCH = handle(async (req: Request, ctx: Ctx) => {
   const id = requireProjectId((await ctx.params).id);
   const body = await readJson(req, MAX_PATCH_BYTES);
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "請求內容必須是物件 { meta?, lyrics?, plan?, output?, timecode?, thumb?, vocal? }");
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "請求內容必須是物件 { meta?, lyrics?, plan?, poster?, output?, timecode?, thumb?, vocal? }");
   const patch = body as Record<string, unknown>;
 
   // validate everything before touching the file
@@ -34,6 +36,13 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
   let plan: DesignPlan | undefined;
   if (patch.lyrics !== undefined) lyrics = parseLyricsPatch(patch.lyrics);
   if (patch.plan !== undefined) plan = parsePlanPatch(patch.plan);
+  // round 43: a pick of the 音樂祭看板 alone — a page that holds an older plan must not save the rest of it over
+  // what the console or the 排版 editor changed meanwhile
+  let poster: Poster | undefined;
+  if (patch.poster !== undefined) {
+    poster = normalizePoster(patch.poster) ?? undefined;
+    if (!poster) throw new HttpError(400, "poster 不是有效的看板設定");
+  }
   if (patch.meta !== undefined && (typeof patch.meta !== "object" || patch.meta === null || Array.isArray(patch.meta))) {
     throw new HttpError(400, "meta 必須是物件");
   }
@@ -63,9 +72,15 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
   // (validated against the stored analysis's envelope grid; nothing else in the analysis changes)
   let vocal: number[] | undefined;
   if (patch.vocal !== undefined) vocal = parseVocalPatch(patch.vocal, existing.analysis);
-  if (!meta && !lyrics && !plan && !output && bandId === undefined && timecode === undefined && thumb === undefined && !vocal) return json(withLiveStatus(await withBandAssets(existing)));
+  if (poster && !plan && !existing.plan) throw new HttpError(409, "這首歌還沒有設計方案，先完成設計再換成看板。");
+  if (!meta && !lyrics && !plan && !poster && !output && bandId === undefined && timecode === undefined && thumb === undefined && !vocal) return json(withLiveStatus(await withBandAssets(existing)));
 
+  // the small picture alone (the library made it) is no work on the song: it keeps its date and its place in the list
+  const keepDate = thumb !== undefined && !meta && !lyrics && !plan && !poster && !output && bandId === undefined && timecode === undefined && !vocal;
   const saved = await updateProject(id, (p) => {
+    // (a design step replaces the plan when it ends; the scene step decides what the poster prints)
+    if (poster && withLiveStatus(p).status === "processing") throw new HttpError(409, "這首歌正在處理中，完成後再換看板。");
+    const before = p.plan;
     if (meta) p.meta = applyMetaPatch(p.meta, patch.meta);
     if (lyrics) {
       // ids are re-numbered on every lyrics save: keep per-line designs on the same text
@@ -76,7 +91,11 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
       else delete p.timingChange;
       p.lyrics = lyrics;
     }
-    if (plan) p.plan = plan;
+    // a plan that says nothing of a 音樂祭看板 leaves the song's: the console and the editors never change it, and
+    // may hold an older one
+    if (plan) p.plan = "poster" in plan || !before?.poster ? plan : { ...plan, poster: before.poster };
+    if (poster && p.plan) p.plan = { ...p.plan, poster };
+    if (plan || poster) settleHandPick(p, before);
     if (vocal && p.analysis) p.analysis = { ...p.analysis, vocal: parseVocalPatch(vocal, p.analysis) };
     if (output) p.output = applyOutputPatch(p.output, patch.output);
     if (timecode !== undefined) {
@@ -94,7 +113,7 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
       if (bandId) p.bandId = bandId;
       else delete p.bandId;
     }
-  });
+  }, { keepDate });
   return json(withLiveStatus(await withBandAssets(saved)));
 });
 

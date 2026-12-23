@@ -472,7 +472,7 @@ async function clipboard(page) {
     await browser.close();
     if (stub) await new Promise((r) => stub.close(r));
   }
-  const relevant = problems.filter((p) => !/favicon|Download the React DevTools/.test(p));
+  const relevant = problems.filter((p) => !/favicon|Download the React DevTools|GL Driver Message|READ-usage buffer|too many errors, no more errors/.test(p));
   if (relevant.length) {
     console.log("\nBrowser problems:");
     for (const p of relevant.slice(0, 30)) console.log(`  ${p}`);

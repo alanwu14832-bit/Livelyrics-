@@ -155,7 +155,7 @@ export function DesignerPick({ projectId, assets, pick, generating, onAnswer, on
     setNotice("");
     try {
       const answer = await request(`${url}/pick`, { method: "POST" });
-      if (mounted.current) onAnswer(answer);
+      onAnswer(answer);
     } catch (err) {
       if (!mounted.current) return;
       if (err instanceof BackgroundRequestError && err.uncertain) {

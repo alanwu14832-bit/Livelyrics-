@@ -41,6 +41,8 @@ interface Sprite {
 }
 
 const PLATE_COLOR: Record<PlateId, string> = { ink: "#ff0000", accent: "#00ff00", spot: "#0000ff" };
+/** 音樂祭看板: the sheet's own ground, as a fourth plate (the shader reads it as min(r, g, b)). */
+const GROUND_PLATE = "#ffffff";
 const MAX_SPRITE_PIXELS = 48_000_000;
 
 function bucket(px: number): number {
@@ -136,7 +138,8 @@ export class TypePainter {
 
   private sprite(g: GlyphBox, px: number, kind: "plate" | "halo", color: string, soft = 0): Sprite {
     const b = bucket(px);
-    const key = `${kind}|${g.font}|${g.weight}|${b}|${g.font === "latin" ? Math.round((g.tracking / Math.max(1, g.size)) * 1000) : 0}|${color}|${soft}|${g.ch}`;
+    const sx = g.sx ?? 1;
+    const key = `${kind}|${g.font}|${g.weight}|${b}|${g.font === "latin" ? Math.round((g.tracking / Math.max(1, g.size)) * 1000) : 0}|${color}|${soft}|${sx === 1 ? "" : sx.toFixed(3)}${g.bold ? `b${g.bold}` : ""}${g.mid ? "m" : ""}|${g.ch}`;
     const hit = this.sprites.get(key);
     if (hit) {
       hit.used = this.tick;
@@ -149,7 +152,7 @@ export class TypePainter {
     // an echo's softness (round 22): a blur that grows with how far back the copy is
     const blur = soft > 0 ? Math.min(32, b * (0.012 + 0.01 * soft)) : 0;
     // sideways runs are drawn unrotated (the transform turns them): the cell is along the text
-    const pad = Math.ceil(b * 0.34 + halo * 2.2 + blur * 2.5);
+    const pad = Math.ceil(b * 0.34 * Math.max(1, sx) + halo * 2.2 + blur * 2.5);
     const w = cellW + pad * 2;
     const h = Math.max(cellH, b) + pad * 2;
     const canvas = makeCanvas(w, h);
@@ -158,7 +161,11 @@ export class TypePainter {
     if (g.font === "latin" && tracking) ctx.letterSpacing = `${tracking}px`;
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
-    const cx = w / 2 + (g.font === "latin" && tracking ? tracking / 2 : 0);
+    let cx = w / 2 + (g.font === "latin" && tracking ? tracking / 2 : 0);
+    if (g.mid) {
+      const m = ctx.measureText(g.ch);
+      cx += (((m.actualBoundingBoxLeft || 0) - (m.actualBoundingBoxRight || 0)) / 2) * sx;
+    }
     const cy = h / 2;
     // CJK and Latin share the alphabetic baseline under the CJK em box centre (as CSS lays them out)
     const baseline = cy + this.center(g.weight) * b;
@@ -180,7 +187,23 @@ export class TypePainter {
       ctx.fillText(g.ch, cx - 100000, baseline);
     } else {
       ctx.fillStyle = color;
-      ctx.fillText(g.ch, cx, baseline);
+      // 音樂祭看板: a letter pulled wider or narrower is drawn so, not scaled afterwards; a face with one
+      // thin weight is drawn with a pen that much thicker
+      if (g.bold) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = g.bold * b;
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+      }
+      if (sx !== 1) {
+        ctx.translate(cx, baseline);
+        ctx.scale(sx, 1);
+        ctx.fillText(g.ch, 0, 0);
+        if (g.bold) ctx.strokeText(g.ch, 0, 0);
+      } else {
+        ctx.fillText(g.ch, cx, baseline);
+        if (g.bold) ctx.strokeText(g.ch, cx, baseline);
+      }
     }
     const s: Sprite = { canvas, cx: w / 2, cy, cw: cellW, ch: Math.max(cellH, b), pixels: canvas.width * canvas.height, used: this.tick };
     this.sprites.set(key, s);
@@ -212,6 +235,10 @@ export class TypePainter {
     for (const it of items) {
       if (it.alpha <= 0.002) continue;
       const pieces = it.comp.pieces;
+      if (it.comp.poster) {
+        this.paintPoster(it, scale, (plate) => (plates ? PLATE_COLOR[plate] : colorOf(plate)), plates ? GROUND_PLATE : it.comp.poster.colors.ground);
+        continue;
+      }
       // halos under the readable text, then the plates
       ctx.globalCompositeOperation = plates ? "lighter" : "source-over";
       for (const p of pieces) if (this.wantsHalo(p)) this.drawPiece(it, p, scale, "halo", "#000", plates);
@@ -236,6 +263,53 @@ export class TypePainter {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
+  }
+
+  /**
+   * 音樂祭看板: the pieces lie over each other like paper (a later label covers an earlier one), so each
+   * replaces the plates under it instead of adding to them; no halo. Letters cut out of a block are printed
+   * in the ground's colour (all three plates at once), and so are the lines on a board.
+   */
+  private paintPoster(it: PaintItem, scale: number, colorOf: (plate: PlateId) => string, ground: string) {
+    const ctx = this.ctx;
+    for (const p of it.comp.pieces) {
+      if (it.clock.since < p.delay || (it.clock.exit ?? 0) > 0) continue;
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = Math.min(1, it.alpha * p.alpha);
+      if (p.rect) {
+        const r = p.rect;
+        ctx.setTransform(scale, 0, 0, scale, (r.x + r.w / 2) * scale, (r.y + r.h / 2) * scale);
+        if (p.tilt) ctx.rotate(p.tilt);
+        ctx.fillStyle = p.knockout ? ground : colorOf(p.plate);
+        ctx.fillRect(-r.w / 2, -r.h / 2, r.w, r.h);
+      }
+      if (!p.glyphs.length) continue;
+      for (const g of p.glyphs) {
+        const px = g.size * scale;
+        const s = this.sprite(g, px, "plate", p.knockout ? ground : colorOf(g.plate));
+        const f = px / bucket(px);
+        const c = Math.cos(g.rotate) * f;
+        const n = Math.sin(g.rotate) * f;
+        ctx.setTransform(c, n, -n, c, g.x * scale, g.y * scale);
+        ctx.drawImage(s.canvas, -s.cx, -s.cy);
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  /** 音樂祭看板: one character, as large as `size` px allows, in the middle of a square. */
+  glyphPicture(ch: string, weight: number, size: number): HTMLCanvasElement {
+    const c = makeCanvas(size, size);
+    const ctx = c.getContext("2d")!;
+    const role: FontRole = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(ch) ? "cjk" : "latin";
+    const px = role === "cjk" ? size * 0.98 : size * 1.05;
+    ctx.font = this.font(role, weight, px);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#fff";
+    ctx.fillText(role === "latin" ? ch.toLocaleUpperCase() : ch, size / 2, size / 2 + this.center(weight) * px * (role === "cjk" ? 0.96 : 1));
+    return c;
   }
 
   private wantsHalo(p: Piece): boolean {

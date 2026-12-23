@@ -13,8 +13,10 @@ import { ConsoleController, type OutputStatus } from "@/lib/console/controller";
 import { selectOverrides, selectSectionIndex, useStageValue } from "@/lib/console/hooks";
 import { LYRIC_STYLE_HINTS, LYRIC_STYLE_LABELS, SCENE_HINTS, SCENE_LABELS } from "@/lib/console/labels";
 import { offeredLyricStyles, sceneBank } from "@/lib/console/plan-edit";
+import { posterShown } from "@/lib/poster/colors";
 import { programName, sectionWall } from "@/lib/stage/program/wall";
 import { SCENE_IDS } from "@/lib/schema";
+import { hasTypeSystem } from "@/lib/type/resolve";
 import type { StageOverrides, StageStore } from "@/lib/stage/protocol";
 import type { Project, SceneId } from "@/lib/types";
 import { limiterView, useLimiterStats } from "@/lib/console/limiter-status";
@@ -74,6 +76,8 @@ function ControlTabImpl({
   // the program is the 「跟隨設計」 tile (key 0), keys 1–9 replace it with a built-in scene
   const program = noun === "歌詞" ? programName(plan) : null;
   const wall = program ? sectionWall(plan, sectionIndex) : null;
+  const poster = posterShown(plan);
+  const setByType = !ov.lyricStyle && (poster || hasTypeSystem(plan));
   const anyOverride =
     ov.blackout || !ov.lyricsVisible || ov.freeze || ov.scene != null || ov.lyricStyle != null || ov.testPattern || ov.intensity !== 1 || ov.lyricScale !== 1;
   const safety = safetyOf(project);
@@ -81,7 +85,7 @@ function ControlTabImpl({
   const { request: toggleSafety, alert: safetyAlert } = useSafetyToggle((patch) => controller.updateSafety(patch));
   // AI 背景圖: only for a song that keeps stills
   const stillsOn = anyStillOn(project.assets);
-  const showStills = !!controller.setAiBackgrounds && aiStills(project.assets).length > 0;
+  const showStills = !!controller.setAiBackgrounds && aiStills(project.assets).length > 0 && (!poster || plan?.poster?.subject === "still");
 
   return (
     <div className="flex flex-col gap-5 px-3 pb-4">
@@ -143,7 +147,7 @@ function ControlTabImpl({
           >
             <span className="flex min-w-0 items-center gap-1.5">
               <Kbd className={cx(ov.scene == null && "bg-tint-soft")}>0</Kbd>
-              <span className="min-w-0 truncate text-c-body font-medium">專屬畫面：{program}</span>
+              <span className="min-w-0 truncate text-c-body font-medium">{poster ? "音樂祭看板" : "專屬畫面"}：{program}</span>
               <PlanMark label={planLabel} className={cx("ml-auto", ov.scene == null && TINT_ON_SOFT)} />
             </span>
             <span className={cx("min-w-0 truncate text-c-footnote", ov.scene == null ? TINT_ON_SOFT : "text-label-2")}>{wall.note || wall.name}</span>
@@ -198,7 +202,13 @@ function ControlTabImpl({
             })}
           </div>
         )}
-        {program && <Footnote>專屬畫面是這首歌設計好的畫面。按 1–9 會換成內建場景（套用到所有段落），按 0 或「跟隨設計」回到專屬畫面。</Footnote>}
+        {program && (
+          <Footnote>
+            {poster
+              ? "看板是這首歌現在的畫面。按 1–9 會先收起看板，回到電影感並換成內建場景（套用到所有段落），按 0 或「跟隨設計」回到看板。"
+              : "專屬畫面是這首歌設計好的畫面。按 1–9 會換成內建場景（套用到所有段落），按 0 或「跟隨設計」回到專屬畫面。"}
+          </Footnote>
+        )}
       </section>
 
       <section aria-labelledby="ctl-style">
@@ -216,7 +226,7 @@ function ControlTabImpl({
         <div className="mt-1 grid grid-cols-3 gap-1.5">
           {offeredLyricStyles(project, { text: noun === "文字", current: ov.lyricStyle }).map((style) => {
             const active = ov.lyricStyle === style;
-            const inPlan = planStyle === style;
+            const inPlan = !poster && planStyle === style;
             return (
               <Tooltip key={style} content={LYRIC_STYLE_HINTS[style]}>
                 <button
@@ -235,7 +245,7 @@ function ControlTabImpl({
             );
           })}
         </div>
-        <Footnote>{noun === "文字" ? "打勾的是這個畫面的設計。覆寫會一直套用，直到按下「跟隨設計」。" : "打勾的是目前段落的設計。覆寫會套用到所有段落，直到按下「跟隨設計」。"}</Footnote>
+        <Footnote>{noun === "文字" ? "打勾的是這個畫面的設計。覆寫會一直套用，直到按下「跟隨設計」。" : poster ? "現在的字由看板排版。選一種呈現會先收起看板，回到電影感並用這種呈現顯示歌詞，直到按下「跟隨設計」。" : "打勾的是目前段落的設計。覆寫會套用到所有段落，直到按下「跟隨設計」。"}</Footnote>
       </section>
 
       <section aria-labelledby="ctl-master">
@@ -263,7 +273,9 @@ function ControlTabImpl({
             resetValue={1}
             onChange={(lyricScale) => controller.setOverrides({ lyricScale })}
             format={(v) => `×${v.toFixed(2)}`}
-            hint="現場螢幕太小或觀眾太遠時放大"
+            // (字體藝術 and a 音樂祭看板 fit each line to the wall; a line's own size is set in 排版)
+            disabled={setByType}
+            hint={setByType ? "這首歌的每一句都由排版撐滿；要改單句的大小請到「排版」" : "現場螢幕太小或觀眾太遠時放大"}
           />
         </Group>
       </section>

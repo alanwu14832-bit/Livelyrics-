@@ -3,8 +3,8 @@
 
 import { defaultOutput } from "@/lib/output";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { channelName, type StageMessage, type StageState } from "@/lib/stage/protocol";
-import type { Project } from "@/lib/types";
+import { channelName, showChannelName, type StageMessage, type StageState } from "@/lib/stage/protocol";
+import type { DesignPlan, Project } from "@/lib/types";
 import { ConsoleController } from "./controller";
 import { section, testLyrics, testPlan } from "./test-fixtures";
 
@@ -382,6 +382,127 @@ describe("ConsoleController", () => {
     const patch = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "PATCH");
     expect(JSON.parse(String((patch![1] as RequestInit).body)).plan.typeSystem.voice).toBe("ink");
     editor.close();
+    c.detach();
+  });
+
+  const poster = { on: true, style: "print" as const, inks: "ember", subject: "padlock", glyph: "", vary: 0 };
+  /** what the design overview posts on the song's own channel */
+  const overviewPosts = async (plan: DesignPlan, act: () => Promise<unknown> = () => flush(60)) => {
+    const overview = new BroadcastChannel(channelName("ctrltest"));
+    overview.postMessage({ type: "plan", projectId: "ctrltest", plan });
+    await act();
+    overview.close();
+  };
+  const savedPlans = () => fetchMock.mock.calls.flatMap(([, init]) => ((init as RequestInit | undefined)?.method === "PATCH" ? [JSON.parse(String((init as RequestInit).body)).plan as DesignPlan] : []));
+
+  it("a poster picked on the design overview reaches the projection at once; this console's own saves leave it out", async () => {
+    const c = await ready();
+    const plan = c.getSnapshot().project!.plan!;
+    // an edit made here, not saved yet
+    c.updateSection(0, { scene: "tunnel" });
+    received = [];
+    fetchMock.mockClear();
+    await overviewPosts({ ...plan, poster });
+    expect(c.getSnapshot().project!.plan!.poster).toEqual(poster);
+    expect(received.some((m) => m.type === "project" && m.project.plan?.poster?.style === "print" && m.project.plan.sections[0].scene === "tunnel")).toBe(true);
+    await c.flushSave();
+    // (the server keeps the stored one: this window may not have heard of the last pick)
+    expect(savedPlans()).toHaveLength(1);
+    expect(savedPlans()[0]).not.toHaveProperty("poster");
+    expect(savedPlans()[0].sections[0].scene).toBe("tunnel");
+    // …and neither does the save on the way out
+    c.updateSection(0, { scene: "waves" });
+    c.detach();
+    expect(savedPlans()[1]).not.toHaveProperty("poster");
+    expect(savedPlans()[1].sections[0].scene).toBe("waves");
+    await c.attach();
+    // switched back to 電影感
+    await flush();
+    received = [];
+    await overviewPosts({ ...plan, poster: { ...poster, on: false } });
+    expect(received.some((m) => m.type === "project" && m.project.plan?.poster?.on === false)).toBe(true);
+    c.detach();
+  });
+
+  it("the picture under a poster follows too (it may be what is printed), read from the server; a song without a poster keeps its own", async () => {
+    const program = (title: string) => ({ version: 1, engine: "offline", title, concept: "", source: "x", sections: [], enabled: true }) as unknown as NonNullable<DesignPlan["sceneProgram"]>;
+    const title = () => c.getSnapshot().project!.plan!.sceneProgram?.title;
+    const reads = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === undefined).length;
+    let stored: DesignPlan = { ...testPlan(), sceneProgram: program("夜車") };
+    serve = () => ({ ...makeProject(), plan: stored });
+    const c = await ready();
+    const plan = c.getSnapshot().project!.plan!;
+    c.updateSection(0, { scene: "tunnel" });
+    fetchMock.mockClear();
+    await overviewPosts({ ...plan, sceneProgram: program("雨傘") });
+    expect([title(), reads()]).toEqual(["夜車", 0]);
+    // the overview saved another model under its poster
+    const own = { ...poster, subject: "own" };
+    stored = { ...plan, poster: own, sceneProgram: program("雨傘") };
+    await overviewPosts(stored);
+    expect([title(), reads()]).toEqual(["雨傘", 1]);
+    await c.flushSave();
+    // the edit that was waiting does not write the old one back
+    expect(savedPlans()[0]).toMatchObject({ sceneProgram: { title: "雨傘" }, sections: [{ scene: "tunnel" }, {}, {}] });
+    // a window with an older copy picks an ink: the pick counts, not its copy, and it costs one read at most
+    await overviewPosts({ ...plan, poster: { ...own, inks: "teal" } });
+    await overviewPosts({ ...plan, poster: { ...own, inks: "moss" } });
+    expect(c.getSnapshot().project!.plan!.poster?.inks).toBe("moss");
+    expect([title(), reads()]).toEqual(["雨傘", 2]);
+    c.detach();
+  });
+
+  it("in a show, on air or armed, the console hears of a poster on the song's own channel", async () => {
+    for (const channel of [showChannelName("s1"), null]) {
+      const c = new ConsoleController("ctrltest", { channel });
+      c.attach();
+      await flush();
+      const plan = c.getSnapshot().project!.plan!;
+      const onAir = channel ? spy(channel) : null;
+      await overviewPosts({ ...plan, poster });
+      expect(c.getSnapshot().project!.plan!.poster).toEqual(poster);
+      if (onAir) expect(onAir.messages.some((m) => m.type === "project" && m.project.plan?.poster?.style === "print")).toBe(true);
+      onAir?.ch.close();
+      c.detach();
+      // off the page: nothing is heard any more
+      await overviewPosts({ ...plan, poster: { ...poster, inks: "teal" } });
+      expect(c.getSnapshot().project!.plan!.poster).toEqual(poster);
+    }
+  });
+
+  it("a poster that was saved while the console was loading the song is on it all the same", async () => {
+    let answer = () => {};
+    const slow = new Promise<void>((r) => (answer = r));
+    fetchMock.mockImplementation(async () => {
+      const read = JSON.stringify({ ...makeProject(), plan: { ...testPlan(), poster } });
+      await slow;
+      return new Response(read, { status: 200 });
+    });
+    const c = new ConsoleController("ctrltest");
+    c.attach();
+    await overviewPosts({ ...testPlan(), poster: { ...poster, inks: "teal" } }, async () => {
+      await flush(30);
+      answer();
+      await flush(30);
+    });
+    expect(c.getSnapshot().project!.plan!.poster?.inks).toBe("teal");
+    c.detach();
+  });
+
+  it("a re-design for the lyrics' new timing keeps the poster; one the operator asks for does not say so", async () => {
+    const asked: unknown[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!String(url).endsWith("/process")) return new Response(JSON.stringify(serve()), { status: 200 });
+      asked.push(JSON.parse(String(init!.body)));
+      return new Response(`data: ${JSON.stringify({ type: "done", project: makeProject() })}\n\n`, { status: 200 });
+    });
+    const c = await ready();
+    expect(await c.redesign("", { keepLook: true })).toBe(true);
+    expect(await c.redesign("副歌更熱血")).toBe(true);
+    expect(asked).toEqual([
+      { steps: ["research", "design"], keepLook: true },
+      { steps: ["research", "design"], instruction: "副歌更熱血" },
+    ]);
     c.detach();
   });
 

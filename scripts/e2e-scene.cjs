@@ -83,12 +83,13 @@ const programState = (page, scope = "") =>
     return el ? { backend: el.getAttribute("data-stage-backend"), program: el.getAttribute("data-scene-program") } : null;
   }, scope);
 
-async function waitProgram(page, want, timeout = 60000) {
+async function waitProgram(page, want, { timeout = 60000, piece = false } = {}) {
   await page
-    .waitForFunction((w) => {
+    .waitForFunction(({ w, piece }) => {
       const el = document.querySelector("[data-stage-backend]");
-      return el && el.getAttribute("data-scene-program") === w;
-    }, want, { timeout })
+      // (a 雕塑畫面 has a program of its own, which takes longer to compile: the wall is dark until it is there)
+      return el && el.getAttribute("data-scene-program") === w && (!piece || /drawn|failed/.test(el.getAttribute("data-scene-monument") ?? ""));
+    }, { w: want, piece }, { timeout })
     .catch(() => {});
   return programState(page);
 }
@@ -215,7 +216,8 @@ const STRIPES =
     watch(output, "output");
     await output.setViewportSize({ width: 640, height: 360 });
     await output.goto(`${BASE}/p/${id}/output`, { waitUntil: "load" });
-    const outState = await waitProgram(output, "ready");
+    const piece = !!program?.monument;
+    const outState = await waitProgram(output, "ready", { piece });
     check("the projection window draws the scene program", outState?.program === "ready", JSON.stringify(outState));
     const outFrame = await notBlank(output);
     check("the projection frame is not blank", !!outFrame?.ok, JSON.stringify(outFrame));
@@ -224,7 +226,7 @@ const STRIPES =
     const consolePage = await context.newPage();
     watch(consolePage, "console");
     await consolePage.goto(`${BASE}/p/${id}`, { waitUntil: "networkidle" });
-    const preState = await waitProgram(consolePage, "ready");
+    const preState = await waitProgram(consolePage, "ready", { piece });
     check("the console preview draws the scene program", preState?.program === "ready", JSON.stringify(preState));
     await shot(consolePage, "scene-02-console");
 
@@ -295,7 +297,7 @@ const STRIPES =
     const grab = async (t) => {
       const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
       await p.goto(`${BASE}/stage-lab?project=${id}&program=plan&chrome=0&play=0&aq=0&t=${t}`, { waitUntil: "load" });
-      await waitProgram(p, "ready", 60000);
+      await waitProgram(p, "ready");
       await p.waitForTimeout(3000);
       const b = await p.screenshot();
       await p.close();
@@ -383,7 +385,7 @@ const STRIPES =
     await browser.close();
   }
   // the deliberate compile failure is logged by the stage (expected)
-  const benign = (p) => /Download the React DevTools|favicon|專屬畫面|program:|編譯失敗|compile/i.test(p);
+  const benign = (p) => /Download the React DevTools|favicon|GL Driver Message|READ-usage buffer|too many errors, no more errors|專屬畫面|program:|編譯失敗|compile/i.test(p);
   const real = problems.filter((p) => !benign(p));
   console.log("\n--- browser problems ---");
   for (const p of real.slice(0, 30)) console.log(p);
