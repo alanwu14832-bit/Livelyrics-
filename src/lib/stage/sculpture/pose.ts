@@ -22,6 +22,8 @@ export interface PoseInput {
   /** the words' zone in uv (x0, y0, x1, y1; y up) */
   zone: readonly number[];
   aspect: number;
+  /** 音樂祭看板, nobody singing: the whole frame is the model's, its outline in the middle and as large as either of these lets it be (of the frame's width and height; over 1 = the frame crops it) */
+  fill?: readonly [number, number] | null;
 }
 
 export interface SculpturePose {
@@ -174,11 +176,11 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   // as tall as its share of the room; a wide model is held by the room's width instead (withdrawn in a
   // verse like the others), or runs off the frame's far edge when it asks to (never into the words)
   const bleed = room.side === 0 ? 1.04 * Math.min(s.size, 1) : lerp(1.0, s.camera.bleed, open) * s.size;
-  const size = Math.min((want * roomH) / h, (bleed * roomW * lerp(0.78, 1, open)) / w);
+  const size = p.fill ? Math.min((p.fill[0] * p.aspect) / w, p.fill[1] / h) : Math.min((want * roomH) / h, (bleed * roomW * lerp(0.78, 1, open)) / w);
   const over = Math.max(0, size * w - roomW);
-  const cx = ((room.x0 + room.x1) / 2) * p.aspect + (room.side * over) / 2;
+  const cx = p.fill ? p.aspect / 2 : ((room.x0 + room.x1) / 2) * p.aspect + (room.side * over) / 2;
   // stands on its floor: a little below the room's middle in a verse
-  const cy = (room.y0 + room.y1) / 2 - 0.02 * (1 - open);
+  const cy = p.fill ? 0.5 : (room.y0 + room.y1) / 2 - 0.02 * (1 - open);
   // uv(height units) → clip
   const sx = (2 * size) / p.aspect;
   const sy = 2 * size;

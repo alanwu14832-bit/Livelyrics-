@@ -7,7 +7,7 @@ import type { RGB } from "../stage/color";
 import { LIBRARY_IDS } from "../stage/sculpture/library";
 import { beatPhaseAt, lineIndexAt, sectionIndexAt } from "../timeline";
 import { DEFAULT_OUTPUT } from "../output";
-import { stageRoom } from "../stage/sculpture/pose";
+import { poseSculpture, stageRoom } from "../stage/sculpture/pose";
 import type { LyricLine, LyricSafeArea, Project } from "../types";
 import { DOT_PITCH, fieldColor, markColor, photoFit, posterFrame, PRINT_FPS, printedModel, slender, WIPE_SECONDS, type PosterDraw, posterRoom, splitOf } from "./frame";
 import { apart, INK_SET_IDS, INK_SETS, INK_STATES } from "./inks";
@@ -155,7 +155,7 @@ describe("posterFrame", () => {
       }
   });
 
-  it("words on one side leave the other to the picture; alone it has the wall, and is larger than its room", () => {
+  it("words on one side leave the other to the picture; alone it has the wall", () => {
     const p = shown(auditLyrics(AUDIT_SONGS.find((s) => s.key === "ballad")!).lines, { style: "print", subject: "umbrella" });
     const sides = new Set<number>();
     for (let t = 0; t < T; t += 0.5) {
@@ -173,10 +173,33 @@ describe("posterFrame", () => {
       }
     }
     expect(sides.has(-1) || sides.has(1)).toBe(true);
-    const own = posterViewOf(p.plan)!.subject!;
     const alone = frameAt(shown([], { style: "print", subject: "umbrella" }), 43)!;
     expect([alone.side, alone.alone, alone.words, alone.copies]).toEqual([0, true, false, 1]);
-    expect(alone.subject!.size).toBeGreaterThan(own.size * 1.3);
+  });
+
+  it("alone, one thing stands in the middle of the wall, a little larger than it, whatever it is and however it is turned", () => {
+    let met = 0;
+    for (const subject of LIBRARY_IDS)
+      for (const [style, most] of [["print", 1.27], ["matrix", 0.95]] as const) {
+        const p = shown([], { style, subject });
+        for (const t of [1, 9, 17, 43]) {
+          const f = frameAt(p, t)!;
+          if (!f.subject || f.copies > 1) continue;
+          expect(f.fill, `${subject} ${style}`).not.toBeNull();
+          met++;
+          for (const aspect of [16 / 9, 32 / 9, 9 / 16]) {
+            const { box } = poseSculpture(f.subject, { time: f.time, open: f.open, light: 0.8, turn: 0, songProgress: f.songProgress, pulse: 0, zone: f.zone, aspect, fill: f.fill });
+            const at = `${subject} ${style} ${t} ${aspect.toFixed(2)}: ${box.map((v) => v.toFixed(2)).join()}`;
+            expect((box[0] + box[2]) / 2, at).toBeCloseTo(0.5, 2);
+            expect((box[1] + box[3]) / 2, at).toBeCloseTo(0.5, 2);
+            const [w, h] = [box[2] - box[0], box[3] - box[1]];
+            expect(Math.max(w, h), at).toBeLessThanOrEqual(most);
+            // …and it takes the wall as far as one of the two lets it
+            expect(Math.max(w / f.fill![0], h / f.fill![1]), at).toBeCloseTo(1, 2);
+          }
+        }
+      }
+    expect(met).toBeGreaterThan(40);
   });
 
   it("a slender thing alone stands there three times, or on a narrow board of its own", () => {

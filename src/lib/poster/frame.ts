@@ -56,6 +56,8 @@ export interface PosterDraw {
   split: [number, number];
   /** what the picture is told the words take (uv, y up) */
   zone: Room;
+  /** alone and one: how far its outline may fill the wall (of its width and height; over 1 = the wall crops it); null = beside the words, in its board or one of three */
+  fill: [number, number] | null;
   /** words on the wall */
   words: boolean;
   /** nothing is sung: the picture has the wall to itself */
@@ -254,8 +256,10 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   }
   const thin = !!model && slender(model);
   const sign = thin ? SIGN_SPLIT.slender : SIGN_SPLIT.wide;
-  // (a board of lamps has few of them: there the whole outline is what is recognized)
-  const scale = !alone ? 1.24 : look.style === "matrix" ? 1.5 : copies > 1 ? 1.16 : signs ? 1.3 : 1.42;
+  const scale = !alone ? 1.24 : copies > 1 ? 1.16 : 1.3;
+  // cropped by the wall, but never past knowing what it is. (A board of lamps has few of them: there the whole
+  // outline is what is recognized)
+  const fill: PosterDraw["fill"] = !alone || copies > 1 || (signs && aspect >= 0.8) ? null : look.style === "matrix" ? [0.94, 0.94] : [1.12, 1.26];
   const zone = signs && aspect >= 0.8 ? ([sign, 0.1, sign + 0.55, 0.9] as Room) : copies > 1 ? ([-0.05, 0.4, -0.01, 0.6] as Room) : posterRoom(look.side, aspect, view.split).words;
   return {
     style: look.style,
@@ -277,6 +281,7 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     side: look.side,
     split: view.split,
     zone,
+    fill,
     words,
     alone,
     pictured,

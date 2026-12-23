@@ -1409,7 +1409,7 @@ export class StageRenderer {
     let tex: WebGLTexture | null = null;
     const aspect = this.width / Math.max(1, this.height);
     try {
-      tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: p.zone, aspect }, this.width, this.height);
+      tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: p.zone, aspect, fill: p.fill }, this.width, this.height);
     } catch (e) {
       this.broken.add(s.parts);
       this.report("sculpture", `看板的主角無法繪製：${e instanceof Error ? e.message : String(e)}`);
