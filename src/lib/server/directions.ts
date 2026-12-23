@@ -10,7 +10,7 @@ import { mergedMoodboard } from "@/lib/moodboard";
 import * as designer from "@/lib/server/designer";
 import type { DesignerCallbacks, DesignerDeps, DesignRequest, VisionImage } from "@/lib/server/designer";
 import { withPoster } from "@/lib/server/designer/poster-choice";
-import { CINEMA_ONLY } from "@/lib/server/designer/poster-words";
+import { ALREADY_SO, CINEMA_ONLY } from "@/lib/server/designer/poster-words";
 import { isVisionMediaType, MAX_VISION_IMAGE_BYTES, MAX_VISION_TOTAL_BYTES } from "@/lib/server/designer/moodboard";
 import { normalizePoster } from "@/lib/poster/spec";
 import { DesignPlanSchema } from "@/lib/schema";
@@ -123,8 +123,9 @@ export async function reviseForProject(id: string, directionId: string, note: st
   const text = note.trim();
   if (!text) throw new HttpError(400, "請寫下要怎麼修改這個方向");
   const logs: string[] = [];
-  // (what is on the wall is the song's plan, which a revised direction leaves alone)
-  const cb: DesignerCallbacks = { signal: opts.signal, onLog: (m) => logs.push(m === CINEMA_ONLY ? "這個意見只改了這個方向的電影感；它的看板沒有變。" : m) };
+  // (the wall shows the song's plan, which a revised direction leaves alone: these two are about the direction's poster)
+  const own: Record<string, string> = { [CINEMA_ONLY]: "這個意見只改了這個方向的電影感；它的看板沒有變。", [ALREADY_SO]: "這個方向的看板已經是這樣了，沒有變。" };
+  const cb: DesignerCallbacks = { signal: opts.signal, onLog: (m) => logs.push(own[m] ?? m) };
   const req = await designRequestFor(project, { vision: opts.deps?.configured ?? designer.isClaudeConfigured(), signal: opts.signal, onLog: (m) => logs.push(m) });
   req.previous = direction.plan;
   req.words = text.slice(0, 600);

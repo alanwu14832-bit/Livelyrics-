@@ -14,6 +14,8 @@ import { sculptureWish } from "./sculpture-choice";
 
 /** Said (and looked for by the design overview) when an instruction was understood and the wall is what it was. */
 export const CINEMA_ONLY = "這個指示只改了電影感；牆上的看板沒有變，風格與墨色可以在「畫面風格」直接換。";
+/** …and when there was nothing to change at all. */
+export const ALREADY_SO = "看板已經是這樣了：牆上的看板沒有變。";
 
 // ---------------------------------------------------------------------------
 // names
@@ -194,9 +196,9 @@ function calmer(poster: Poster, song: PosterInput, empty: boolean): PosterStyle 
 /** 「更大聲」 and 「留白」 say something about a poster and nothing about the design's scenes (instruction.ts). */
 const LOUD_WORDS = /大聲|吵一點|更吵/;
 const EMPTY_WORDS = /留白(?!太多|少)/;
-/** The poster as the words ask for it. Nothing understood, or already so: the same picks. */
-export function posterByWords(poster: Poster, words: string, song: PosterInput): Poster {
-  if (leavesPoster(words)) return poster;
+/** The poster as the words ask for it (nothing understood, or already so: the same picks), and whether they were about it. */
+export function readWords(poster: Poster, words: string, song: PosterInput): { poster: Poster; understood: boolean } {
+  if (leavesPoster(words)) return { poster, understood: true };
   const next = { ...poster };
   const asked = asksFor(words);
   const { named, rest } = readNames(asked.text);
@@ -218,10 +220,14 @@ export function posterByWords(poster: Poster, words: string, song: PosterInput):
   else if (colour) next.inks = colour.mono ? "mono" : inksOfHue(next, song, colour.hue!);
   else if (push) next.inks = inksStep({ ...next, inks: poster.inks }, song, push > 0);
 
-  if (asksForNothing(words) || refusesPrinted(words, poster, song.plan)) next.subject = "none";
-  else next.subject = thingAsked(words)?.id ?? next.subject;
-  return next;
+  const nothing = asksForNothing(words) || refusesPrinted(words, poster, song.plan);
+  const thing = thingAsked(words)?.id;
+  if (nothing) next.subject = "none";
+  else if (thing) next.subject = thing;
+  return { poster: next, understood: !!(style || inks || colour || push || nothing || thing) };
 }
+
+export const posterByWords = (poster: Poster, words: string, song: PosterInput): Poster => readWords(poster, words, song).poster;
 
 /** What changed, for the log (繁中). */
 export function posterDifference(from: Poster, to: Poster): string[] {

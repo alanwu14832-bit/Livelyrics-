@@ -20,7 +20,7 @@ import { checkPlan } from "./manual-reply";
 import { buildManualPrompt } from "./manual";
 import { jsonOutputFormat } from "./output-schema";
 import { choosePoster, posterInput } from "./poster-choice";
-import { CINEMA_ONLY } from "./poster-words";
+import { ALREADY_SO, CINEMA_ONLY } from "./poster-words";
 import { buildPosterScenePrompt, modelFormat, POSTER_REVIEW_SYSTEM, POSTER_SCENE_SYSTEM, PosterReviewDraftSchema, PosterSceneDraftSchema } from "./poster-scene";
 import { SCENE_SYSTEM } from "./scene-program";
 import type { SceneReviewFrame } from "./scene-review";
@@ -180,6 +180,14 @@ describe("a plan and its poster", () => {
     expect((await designSong(req({ instruction: "換成撕紙拼貼，用螢光綠" }), { onLog: (m) => first.push(m) }, free)).poster).toMatchObject({ style: "collage", inks: "acid" });
     expect(first.join()).toContain("看板換成「撕紙拼貼」；看板的墨色換成「螢光綠」");
     expect(first.join()).not.toContain("看不懂");
+    // understood, and already so: nothing changes, and it is not called unintelligible
+    for (const [instruction, over] of [["換成波浪字", {}], ["用晴空", {}], ["不要主角", { subject: "none" }], ["主角換成一扇門", { subject: "door" }], ["大聲一點", { style: "billboard", inks: "acid" }], ["看板不要動", {}]] as Array<[string, Partial<Poster>]>) {
+      const as = { ...previous, poster: { ...previous.poster!, ...over } };
+      const { plan, logs } = await offline(as, { instruction });
+      expect(plan.poster, instruction).toEqual(as.poster);
+      expect(logs, instruction).toContain(ALREADY_SO);
+      expect(logs.join(), instruction).not.toContain("看不懂");
+    }
     // what nobody understood is said to be that, and changes neither
     const { plan, logs } = await offline(previous, { instruction: "嗯哼" });
     expect(plan.poster).toEqual(previous.poster);
@@ -199,6 +207,10 @@ describe("a plan and its poster", () => {
     }
     // named, it is changed, and stays off
     expect((await offline(off, { instruction: "看板換成撕紙拼貼" })).plan.poster).toEqual({ ...off.poster, style: "collage" });
+    // with Claude too: what is on the wall is what the words are about
+    for (const instruction of ["黑白", "主角換成雨傘", "看板不要動，更熱血"]) expect((await claude({ previous: off, instruction })).poster, instruction).toEqual(off.poster);
+    expect((await claude({ previous: withIt(), instruction: "看板不要動，更熱血" })).poster).toEqual(poster());
+    expect((await claude({ previous: off, instruction: "看板換成撕紙拼貼" })).poster).toMatchObject({ on: false, style: "collage", inks: "moss" });
   });
 
   it("an arc moves the inks by its heat: a breather and a finale never look the same, the rest is the operator's", async () => {
@@ -214,6 +226,10 @@ describe("a plan and its poster", () => {
     }
     const { logs } = await offline(withIt(), { arc: { ...arc, energy: 0.2 } });
     expect(logs.join()).toMatch(/依整場弧線，看板的墨色換成「.+」；風格、主角與排法不變。/);
+    // one that is switched off is not on the wall: it stays as it was left
+    const off = withIt({ on: false });
+    for (const plan of [(await offline(off, { arc: { ...arc, energy: 0.2 } })).plan, await claude({ previous: off, arc: { ...arc, energy: 0.2 } })]) expect(plan.poster).toEqual(off.poster);
+    expect((await offline(off, { arc: { ...arc, energy: 0.2 } })).logs.join()).not.toContain("看板的墨色");
   });
 
   it("LIVELYRICS_POSTER=off: new designs keep a poster that is not shown", async () => {

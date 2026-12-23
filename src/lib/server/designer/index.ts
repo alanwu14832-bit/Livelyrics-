@@ -33,7 +33,7 @@ import { backupModelName, withRetries, type RetryOptions } from "./retry";
 import { hasApiKey, storedApiKey } from "@/lib/server/api-key";
 import { normalizePlan } from "./normalize";
 import { isGrave, posterFromDraft, posterInput, printsPicture, withPoster, type PosterInput } from "./poster-choice";
-import { asksForNothing, CINEMA_ONLY, leavesPoster, namesPoster, posterByWords, posterDifference, posterForArc, refusesPrinted, thingAsked, withoutNames } from "./poster-words";
+import { ALREADY_SO, asksForNothing, CINEMA_ONLY, leavesPoster, namesPoster, posterByWords, posterDifference, posterForArc, readWords, refusesPrinted, thingAsked, withoutNames } from "./poster-words";
 import { buildPosterReviewPrompt, buildPosterScenePrompt, ownModelProgram, POSTER_REVIEW_SYSTEM, POSTER_SCENE_SYSTEM, PosterReviewDraftSchema, PosterSceneDraftSchema, type PosterReviewDraft } from "./poster-scene";
 import { INK_SETS } from "@/lib/poster/inks";
 import { normalizePoster, POSTER_STYLE_INFO, type Poster } from "@/lib/poster/spec";
@@ -275,7 +275,8 @@ function offlinePlan(req: DesignRequest, cb: SafeCallbacks, claudeFailed: boolea
         cb.onDelta(planSummary(plan));
         return { plan, made: "edit" };
       }
-      cb.onLog("離線設計師看不懂這個指示，保留目前的設計。在首頁的「設定」加入 Anthropic API 金鑰後，就能用一句話重新設計。");
+      const already = poster?.on && readWords(poster, wordsOf(req), posterInput(req, previous)).understood;
+      cb.onLog(already ? ALREADY_SO : "離線設計師看不懂這個指示，保留目前的設計。在首頁的「設定」加入 Anthropic API 金鑰後，就能用一句話重新設計。");
     } else {
       cb.onLog("保留目前的設計方案（已重新對齊歌曲長度與歌詞）。");
     }
@@ -323,7 +324,7 @@ export async function designSong(
   return designFresh(req, cb, d, cbs);
 }
 
-/** The poster as the words ask for it, offline. One that is switched off is not on the wall: only words that name it are about it. */
+/** The poster as the words ask for it, offline; one that is not shown only by words that name it. */
 const askedPoster = (poster: Poster, words: string, song: PosterInput): Poster => (poster.on || namesPoster(words) ? posterByWords(poster, words, song) : poster);
 
 /**
@@ -353,9 +354,11 @@ type MadeBy = "claude" | "new" | "edit";
 function posterTurn(req: DesignRequest, by: MadeBy): "none" | "keep" | "edit" | "new" {
   const words = wordsOf(req);
   if (!req.previous || (by !== "edit" && asksNewDirection(words))) return "new";
-  if (!normalizePoster(req.previous.poster)) return !req.keepLook && namesPoster(words) ? "new" : "none";
+  const before = normalizePoster(req.previous.poster);
+  if (!before) return !req.keepLook && namesPoster(words) ? "new" : "none";
   if (req.keepWorld || req.keepLook || leavesPoster(words)) return "keep";
-  if (words) return "edit";
+  // one that is switched off is not on the wall: only words that name it are about it
+  if (words) return before.on || namesPoster(words) ? "edit" : "keep";
   return by === "claude" && !req.arc ? "new" : "keep";
 }
 
@@ -372,7 +375,7 @@ function posterFor(req: DesignRequest, plan: DesignPlan, cbs: SafeCallbacks, by:
     const away = req.previous && asksNewDirection(words) ? { looks: [lookOfPlan(req.previous), ...(req.recentLooks ?? [])] } : {};
     out = withPoster(req, plan, { proposed: opts.proposed, awaiting, asked: (p, song) => askedPoster(p, words, song), ...(req.arc ? { energy: req.arc.energy } : {}), ...away });
   } else if (turn === "keep") {
-    out = withPoster(req, plan, { keep: true, ...(req.arc ? { asked: (p, song) => posterForArc(p, req.arc!.energy, song) } : {}) });
+    out = withPoster(req, plan, { keep: true, asked: (p, song) => (req.arc && p.on ? posterForArc(p, req.arc.energy, song) : p) });
   } else if (by === "claude") {
     // 主角 is the operator's: Claude changes it when the words ask for a thing, and takes it away when they say so
     const before = normalizePoster(req.previous!.poster)!;
@@ -388,7 +391,7 @@ function posterFor(req: DesignRequest, plan: DesignPlan, cbs: SafeCallbacks, by:
     const look = `「${POSTER_STYLE_INFO[poster.style].label}」配「${inks}」${poster.on ? "" : "（目前關閉，牆上是電影感的設計）"}`;
     const reason = (opts.proposed as { reason?: unknown } | null | undefined)?.reason;
     if (turn !== "keep") cbs.onLog(`音樂祭看板：${look}${typeof reason === "string" && reason.trim() ? `。${reason.trim().slice(0, 80)}` : ""}`);
-    else if (!req.arc) cbs.onLog(`音樂祭看板沿用${look}`);
+    else if (!req.arc || !poster.on) cbs.onLog(`音樂祭看板沿用${look}`);
     else cbs.onLog(poster.inks === normalizePoster(req.previous?.poster)?.inks ? `看板的墨色「${inks}」已經合這首歌在弧線裡的能量，沒有換。` : `依整場弧線，看板的墨色換成「${inks}」；風格、主角與排法不變。`);
   }
   return out;

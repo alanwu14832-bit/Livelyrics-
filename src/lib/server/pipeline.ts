@@ -46,7 +46,7 @@ import { isCloudStorage } from "./store";
 import { isRawNetworkError, networkErrorText } from "./net-error";
 import { asksNewDirection, keepsWorld } from "./designer/keep-world";
 import { posterChanges } from "./designer/poster-choice";
-import { CINEMA_ONLY } from "./designer/poster-words";
+import { ALREADY_SO, CINEMA_ONLY } from "./designer/poster-words";
 import { setReviewDue } from "./visual-review-state";
 
 export type PipelineStep = "lyrics" | "research" | "design" | "scene";
@@ -671,7 +671,7 @@ async function runStep(run: RunInternal, step: PipelineStep, project: Project, s
         onLog: (message) => {
           const hit = typeof message === "string" ? /^設計完成（([^）]+)）/.exec(message) : null;
           if (hit) claudeModel = hit[1];
-          if (message === CINEMA_ONLY) wall = `。${message}`;
+          if (message === CINEMA_ONLY || message === ALREADY_SO) wall = `。${message}`;
           live.onLog?.(message);
         },
       };
