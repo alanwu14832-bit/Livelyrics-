@@ -266,6 +266,26 @@ describe("整批換風格 on a band's page", () => {
     for (let i = 0; i < 40 && !(await stored(ids)).every((p) => isStill(p.thumb)); i++) await settle(100);
     expect((await stored(ids)).map((p) => [lookOfSong(p), isStill(p.thumb)])).toEqual(ids.map(() => ["poster", true]));
   });
+
+  it("ten cards get their stills, though the connection goes for a moment and a song is opened in between", async () => {
+    const { band, ids } = await bandWith(..."一二三四五六七八九十");
+    const host = await openBand(band);
+    stage.frameMs = 60;
+    await start(host);
+    await done();
+    await press(byTestId(host, "look-switch-run"));
+    const made = async () => (await stored(ids)).filter((p) => isStill(p.thumb)).length;
+    for (let i = 0; i < 100 && (await made()) < 2; i++) await settle(20);
+    net.down = true;
+    await settle(150);
+    net.down = false;
+    expect(await made()).toBeLessThan(10);
+    // a song is opened, then back to the list: the others are still owed their pictures, however many
+    await leave();
+    await openBand(band);
+    for (let i = 0; i < 100 && (await made()) < 10; i++) await settle(50);
+    expect(await made()).toBe(10);
+  });
 });
 
 describe("整批換風格 on the library", () => {
@@ -296,10 +316,24 @@ describe("整批換風格 on the library", () => {
     expect(await looks(ids)).toBe("poster poster poster poster");
   });
 
-  it("is offered from two designed songs on, and says what is not changed now", async () => {
+  it("says which songs it leaves alone, and is not there for a single one", async () => {
     const { ids } = await bandWith("甲", "乙", "丙");
-    await updateProject(ids[0], (p) => void (p.plan = null));
-    await updateProject(ids[1], (p) => void (p.plan = null));
+    // 丙 is being designed right now
+    let busy = [ids[0]];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const answer = await serve(url, init);
+      if (url !== "/api/projects") return answer;
+      return Response.json(((await answer.json()) as ProjectSummary[]).map((p) => (busy.includes(p.id) ? { ...p, status: "processing" } : p)));
+    });
+    const host = await open(createElement(ProjectLibrary));
+    await press(byTestId(host, "look-switch-open"));
+    expect(byTestId(host, "look-switch")!.textContent).toContain("作品庫有 2 首設計好的歌：0 首是看板，2 首是電影感。");
+    expect(byTestId(host, "look-switch")!.textContent).toContain("有 1 首正在處理，這次不會換。");
+    await press(byTestId(host, "look-switch-run"));
+    await done();
+    expect(await looks(ids)).toBe("cinema poster poster");
+    await leave();
+    busy = ids.slice(0, 2);
     page = await mount(createElement(ProjectLibrary));
     await until(() => page!.host.textContent.includes("甲"));
     expect(byTestId(page.host, "look-switch-open")).toBeNull();
