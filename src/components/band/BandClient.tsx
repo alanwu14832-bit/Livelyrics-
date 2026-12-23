@@ -11,6 +11,7 @@ import { AssetLibrary } from "@/components/assets/AssetLibrary";
 import { MoodBoard } from "@/components/moodboard/MoodBoard";
 import { BandArt, bandHref } from "@/components/home/BandShelf";
 import { ProjectArt } from "@/components/home/ProjectArt";
+import { useThumbBackfill, withStill } from "@/components/home/thumb-backfill";
 import { PUSH } from "@/components/home/transitions";
 import { processHref } from "@/components/process/steps";
 import { Alert, AppHeader, Banner, Button, EmptyState, InsetGroup, ListRow, Menu, MenuItem, MenuSeparator, Sheet, Skeleton, SkeletonGroup, Spinner, Tag, TextField, cx, pageContainerClass } from "@/components/ui";
@@ -87,6 +88,7 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
     };
   }, [load]);
 
+  const stills = useThumbBackfill(state.kind === "ok" ? state.songs : null);
   const band = state.kind === "ok" ? state.band : null;
   const designed = state.kind === "ok" ? state.songs.filter((s) => s.hasPlan).length : 0;
   // cloud mode: a generation recorded on the band keeps running on the server (refresh, other tab)
@@ -257,7 +259,7 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
               />
               <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-x-5 gap-y-6">
                 {state.songs.map((p) => (
-                  <SongCard key={p.id} project={p} />
+                  <SongCard key={p.id} project={withStill(p, stills)} />
                 ))}
                 <li className="min-w-0">
                   <Link

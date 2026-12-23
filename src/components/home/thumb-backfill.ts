@@ -4,7 +4,7 @@
 // design overview saved one, or never opened there) gets one rendered here, quietly, after the page
 // settled — newest first, one at a time (the key still shares the style frames' WebGL queue), a few
 // per visit. The renderer is loaded on demand so the home page stays light; the card shows the drawn
-// palette artwork until the still is ready.
+// palette artwork, or the server's quick frame, until the still is ready.
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api-client";
@@ -14,10 +14,16 @@ import type { ProjectSummary } from "@/lib/types";
 export const BACKFILL_MAX = 4;
 const START_DELAY_MS = 1200;
 
-/** The cards that need a still: designed, settled, no thumbnail yet (newest first). */
+/** No picture, or only the server's quick frame of a new plan: a small PNG without the words (a still is a JPEG). */
+const rough = (thumb: string | undefined): boolean => !thumb || thumb.startsWith("data:image/png");
+
+/** A song as its card shows it: with the still that was made on this page, where the stored picture is a rough one. */
+export const withStill = (p: ProjectSummary, made: Readonly<Record<string, string>>): ProjectSummary => (made[p.id] && rough(p.thumb) ? { ...p, thumb: made[p.id] } : p);
+
+/** The cards that need a still: designed, settled, no real one yet (newest first). */
 export function thumbCandidates(projects: readonly ProjectSummary[], done: ReadonlySet<string>, max = BACKFILL_MAX): string[] {
   return projects
-    .filter((p) => p.hasPlan && !p.thumb && p.status === "ready" && !done.has(p.id))
+    .filter((p) => p.hasPlan && rough(p.thumb) && p.status === "ready" && !done.has(p.id))
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
     .slice(0, max)
     .map((p) => p.id);

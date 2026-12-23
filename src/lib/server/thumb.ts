@@ -7,7 +7,7 @@
 
 import { deflateSync } from "node:zlib";
 import { planHash } from "@/lib/plan-hash";
-import { posterProject } from "@/lib/poster/view";
+import { activePoster, posterProject } from "@/lib/poster/view";
 import { compileForCpu } from "@/lib/stage/program/glsl-eval";
 import { keyMomentOf } from "@/lib/stage/program/model";
 import { stateUniforms } from "@/lib/stage/program/probe";
@@ -91,12 +91,18 @@ export function frameThumb(stored: Pick<Project, "plan" | "meta" | "analysis" | 
     const u = stateUniforms(program, ps, section, index, plan.sections.length, { palette, res, time: t });
     const compiled = compileForCpu(checked.code, u);
     const rgb = new Uint8Array(w * h * 3);
+    // a poster is flat colours with hard edges: at this size one sample a pixel makes stairs of them
+    const at = activePoster(stored.plan) ? [0.25, 0.75] : [0.5];
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        // fc has its origin at the bottom left; the PNG's rows run top to bottom
-        const c = compiled.scene([((x + 0.5) / w) * res[0], (1 - (y + 0.5) / h) * res[1]]).color;
-        const o = (y * w + x) * 3;
-        for (let k = 0; k < 3; k++) rgb[o + k] = Math.round(Math.min(1, Math.max(0, Number.isFinite(c[k]) ? c[k] : 0)) * 255);
+        const sum = [0, 0, 0];
+        for (const dy of at)
+          for (const dx of at) {
+            // fc has its origin at the bottom left; the PNG's rows run top to bottom
+            const c = compiled.scene([((x + dx) / w) * res[0], (1 - (y + dy) / h) * res[1]]).color;
+            for (let k = 0; k < 3; k++) sum[k] += Math.min(1, Math.max(0, Number.isFinite(c[k]) ? c[k] : 0));
+          }
+        for (let k = 0; k < 3; k++) rgb[(y * w + x) * 3 + k] = Math.round((sum[k] / (at.length * at.length)) * 255);
       }
     }
     const url = `data:image/png;base64,${encodePng(w, h, rgb).toString("base64")}`;
