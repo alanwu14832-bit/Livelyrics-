@@ -8,7 +8,7 @@ import type { ManualApplyResult, ManualPromptResult, ManualTarget } from "@/lib/
 import { ensureSceneProgram } from "@/lib/server/designer/scene-program";
 import { withPoster } from "@/lib/server/designer/poster-choice";
 import { buildManualPrompt } from "@/lib/server/designer/manual";
-import { extractBrief, MAX_BRIEF_CHARS, readManualReply } from "@/lib/server/designer/manual-reply";
+import { extractBrief, MAX_BRIEF_CHARS, readManualReply, replyPoster } from "@/lib/server/designer/manual-reply";
 import { DesignPlanSchema } from "@/lib/schema";
 import { projectSafety } from "@/lib/stage/safety";
 import type { Project } from "@/lib/types";
@@ -19,6 +19,7 @@ import { HttpError } from "./http";
 import { withLiveStatus } from "./pipeline";
 import { visualsConfig } from "./research/visuals";
 import { getProject, updateProject } from "./storage";
+import { setReviewDue } from "./visual-review-state";
 
 /** Downloading the material a reply lists must leave the apply well inside the route's 60 s. */
 const MANUAL_COLLECT_BUDGET_MS = 25_000;
@@ -61,9 +62,10 @@ export async function manualApplyForProject(id: string, input: { target: ManualT
       const before = { ...req, previous: p.plan };
       const next = ensureSceneProgram(before, plan);
       // the poster again, now that the program is known: what it prints, and whether this song shows posters
-      p.plan = withPoster(before, next, { proposed: plan.poster });
+      p.plan = withPoster(before, next, replyPoster(outcome.poster, p.plan));
       delete p.timingChange;
       p.planSource = { engine: "manual-claude", at: now };
+      setReviewDue(p, null);
       // the pasted plan replaces an adopted direction
       for (const d of p.directions?.directions ?? []) if (d.status === "selected") d.status = "proposed";
       if (p.status !== "ready") {

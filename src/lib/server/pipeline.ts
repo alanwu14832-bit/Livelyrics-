@@ -34,6 +34,9 @@ import { getBand, withBandAssets } from "./band-storage";
 import { HttpError } from "./http";
 import { findBestLyrics } from "./lrclib";
 import { planHash } from "@/lib/plan-hash";
+import { normalizePoster, POSTER_STYLE_INFO } from "@/lib/poster/spec";
+import { activePoster } from "@/lib/poster/view";
+import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import { frameThumb } from "./thumb";
 import { getProject, listBandSongs, listKeyVisualTitles, listRecentForms, listRecentLooks, updateProject } from "./storage";
 import { collectForProject } from "./collect-visuals";
@@ -41,7 +44,10 @@ import { findReleaseGroup, VISUALS_BUDGET_MS, visualsConfig } from "./research/v
 import { collectedSummary } from "@/lib/visuals";
 import { isCloudStorage } from "./store";
 import { isRawNetworkError, networkErrorText } from "./net-error";
-import { keepsWorld } from "./designer/keep-world";
+import { asksNewDirection, keepsWorld } from "./designer/keep-world";
+import { posterChanges } from "./designer/poster-choice";
+import { isWallNote } from "./designer/poster-words";
+import { setReviewDue } from "./visual-review-state";
 
 export type PipelineStep = "lyrics" | "research" | "design" | "scene";
 export const ALL_STEPS: readonly PipelineStep[] = ["lyrics", "research", "design", "scene"];
@@ -82,8 +88,11 @@ export interface PipelineRun {
   readonly finished: Promise<void>;
 }
 
-/** A cloud step request after its claim (see claimCloudRun). */
-export interface CloudClaim {
+/** What a run is asked to do, besides its steps. */
+type RunOptions = Pick<ProcessRequest, "instruction" | "arc" | "free" | "keepLook" | "scene">;
+
+/** A cloud step request after its claim (see claimCloudRun), with what its run was asked to do (this request's word, else the recorded one). */
+export interface CloudClaim extends RunOptions {
   runId: string;
   /** every step of the client-driven run */
   steps: PipelineStep[];
@@ -91,11 +100,6 @@ export interface CloudClaim {
   last: boolean;
   /** the project after the claim */
   project: Project;
-  /** what the run was asked to do (this request's, else the recorded run's) */
-  instruction?: string;
-  arc?: ProcessRequest["arc"];
-  /** the run does not call the Claude API (免費研究 + the offline designer) */
-  free?: boolean;
 }
 
 interface RunInternal extends PipelineRun {
@@ -136,7 +140,7 @@ const registry: Registry = (g.__livelyricsPipeline ??= { runs: new Map() });
 // ---------------------------------------------------------------------------
 
 function requestKey(r: ProcessRequest): string {
-  return JSON.stringify([normalizeSteps(r.steps), r.lyricsText ?? "", r.instruction ?? "", r.arc ?? null, Boolean(r.free)]);
+  return JSON.stringify([normalizeSteps(r.steps), r.lyricsText ?? "", r.instruction ?? "", r.arc ?? null, Boolean(r.free), Boolean(r.keepLook), r.scene ?? ""]);
 }
 
 export function normalizeSteps(steps: ProcessRequest["steps"]): PipelineStep[] {
@@ -301,17 +305,13 @@ export async function claimCloudRun(projectId: string, request: ProcessRequest, 
   if (steps.some((s) => !all.includes(s))) throw new HttpError(400, "處理參數錯誤：步驟不屬於這次處理");
   const runId = request.run?.id ?? randomUUID();
   const at = new Date(now).toISOString();
-  let instruction: string | undefined;
-  let arc: ProcessRequest["arc"];
-  let free = false;
+  let options: RunOptions = {};
   const project = await updateProject(projectId, (p) => {
     const record = p.pipeline;
     const fresh = p.status === "processing" && record?.status === "running" && !isStaleProcessing(p.updatedAt, now);
     if (fresh && record && (record.current !== null || record.runId !== runId)) throw new PipelineBusyError(busyMessage(record));
     const same = record?.runId === runId ? record : undefined;
-    instruction = request.instruction ?? same?.instruction;
-    arc = request.arc ?? same?.arc;
-    free = Boolean(request.free || same?.free);
+    options = runOptions(request, same);
     p.status = "processing";
     delete p.error;
     p.pipeline = {
@@ -322,19 +322,23 @@ export async function claimCloudRun(projectId: string, request: ProcessRequest, 
       startedAt: same?.startedAt || at,
       updatedAt: at,
       results: same?.results ?? {},
-      ...(instruction ? { instruction } : {}),
-      ...(arc ? { arc } : {}),
-      ...(free ? { free: true } : {}),
+      ...options,
     };
   });
+  return { runId, steps: all, last: steps[steps.length - 1] === all[all.length - 1], project, ...options };
+}
+
+/** A cloud run keeps what it was asked to do on its record: a continued or retried step that leaves it out gets it from there. */
+function runOptions(request: RunOptions, recorded: RunOptions = {}): RunOptions {
+  const instruction = request.instruction ?? recorded.instruction;
+  const arc = request.arc ?? recorded.arc;
+  const scene = request.scene ?? recorded.scene;
   return {
-    runId,
-    steps: all,
-    last: steps[steps.length - 1] === all[all.length - 1],
-    project,
     ...(instruction ? { instruction } : {}),
     ...(arc ? { arc } : {}),
-    ...(free ? { free: true } : {}),
+    ...(request.free || recorded.free ? { free: true } : {}),
+    ...(request.keepLook || recorded.keepLook ? { keepLook: true } : {}),
+    ...(scene ? { scene } : {}),
   };
 }
 
@@ -565,9 +569,13 @@ function designerCallbacks(run: RunInternal, step: PipelineStepId, signal: Abort
   };
 }
 
-/** This run skips the Claude API (ProcessRequest.free; a cloud step keeps its recorded run's choice). */
+/** What the run was asked to do (a cloud step keeps its recorded run's word), and all of its steps. */
+const optionsOf = (run: RunInternal): RunOptions => run.cloud ?? run.request;
+const stepsOf = (run: RunInternal): PipelineStep[] => (run.cloud ? run.cloud.steps : normalizeSteps(run.request.steps));
+
+/** This run skips the Claude API (ProcessRequest.free). */
 function isFreeRun(run: RunInternal): boolean {
-  return Boolean(run.cloud ? run.cloud.free : run.request.free);
+  return Boolean(optionsOf(run).free);
 }
 
 /** Cloud: Claude has a budget inside the request's time limit. A free run never calls Claude. */
@@ -619,6 +627,8 @@ async function runStep(run: RunInternal, step: PipelineStep, project: Project, s
         }
         if (collected.length) collectedImages = (await loadVisionImages(project, collected, { signal, budgetUsed: moodboardImages })).images;
       }
+      const asked = optionsOf(run);
+      const steps = stepsOf(run);
       if (collected.length) emit(run, { type: "log", step: "design", message: `設計參考研究找到的素材：${collectedSummary(collected)?.replace(/^找到/, "") ?? ""}${collected.some((c) => c.use === "stage") ? `（${collected.filter((c) => c.use === "stage").length} 張可以上台）` : "（都只當參考）"}` });
       const input = {
         moodboard,
@@ -635,17 +645,14 @@ async function runStep(run: RunInternal, step: PipelineStep, project: Project, s
         research: project.research,
         // 免費研究's public facts drive the offline designer (genre grammar, the findings notes)
         publicInfo: project.research?.publicInfo ?? null,
-        // a cloud step of a recorded run keeps the run's instruction and arc
-        instruction: run.cloud ? run.cloud.instruction : run.request.instruction,
+        instruction: asked.instruction,
         previous: project.plan,
         // round 20 (m9): 「重新研究並設計」 without an instruction keeps the current world
-        keepWorld: keepsWorld({
-          research: (run.cloud ? run.cloud.steps : normalizeSteps(run.request.steps)).includes("research"),
-          design: true,
-          instruction: run.cloud ? run.cloud.instruction : run.request.instruction,
-          hasPlan: project.plan != null,
-        }),
-        arc: (run.cloud ? run.cloud.arc : run.request.arc) ?? null,
+        keepWorld: keepsWorld({ research: steps.includes("research"), design: true, instruction: asked.instruction, hasPlan: project.plan != null }),
+        // round 43: …「歌詞時間改了」 the poster over it; and a printed model of its own needs the next step to build it
+        keepLook: asked.keepLook,
+        sceneStep: steps.includes("scene") && asked.scene !== "cinema",
+        arc: asked.arc ?? null,
         // the library's other key-visual titles: a new design gets a title of its own
         takenTitles: await listKeyVisualTitles(project.id).catch(() => []),
         // the composer's seed and the band's other songs (never the same picture twice in a row)
@@ -657,11 +664,14 @@ async function runStep(run: RunInternal, step: PipelineStep, project: Project, s
       const live = designerCallbacks(run, "design", signal);
       // designSong's success log names Claude's model; every other path is the offline designer
       let claudeModel: string | null = null;
+      // round 43: words that moved nothing on the wall are said to have done so, also where only the result is read
+      let wall = "";
       const cb: DesignerCallbacks = {
         ...live,
         onLog: (message) => {
           const hit = typeof message === "string" ? /^設計完成（([^）]+)）/.exec(message) : null;
           if (hit) claudeModel = hit[1];
+          if (isWallNote(message)) wall = `。${message}`;
           live.onLog?.(message);
         },
       };
@@ -670,16 +680,27 @@ async function runStep(run: RunInternal, step: PipelineStep, project: Project, s
       const checked = DesignPlanSchema.safeParse(plan);
       if (!checked.success) throw new Error("設計方案格式不正確");
       const madeBy: string | null = claudeModel;
+      const keeps = input.keepWorld || (project.plan != null && (!!asked.keepLook || !!asked.arc));
+      const edit = !!asked.instruction?.trim() && !asksNewDirection(asked.instruction);
       return {
         apply: (p) => {
-          p.plan = checked.data;
+          const before = normalizePoster(p.plan?.poster);
+          const made = normalizePoster(checked.data.poster);
+          // whether a poster shows is the operator's switch, as it is by now
+          const poster = made && { ...made, on: before ? before.on : made.on };
+          p.plan = poster ? { ...checked.data, poster } : checked.data;
           // round 19 (M6): the new plan follows the current lyric timing
           delete p.timingChange;
           // who made it: Claude, or the offline designer (following 免費研究's findings when there are some)
           const at = new Date().toISOString();
           p.planSource = madeBy ? { engine: "claude", model: madeBy, at } : { engine: p.research?.engine === "free" ? "free" : "offline", at };
+          // 看成品: Claude looks once at the poster it has just chosen — not at one the run was told to keep or an
+          // edit left alone, and never after a run that was to cost nothing
+          const moved = !!poster && (!before || Object.keys(posterChanges(before, poster)).length > 0);
+          if (madeBy && poster?.on && !keeps && (moved || !edit)) setReviewDue(p, Date.now());
+          else if (!madeBy || moved || !poster?.on) setReviewDue(p, null);
         },
-        message: `主視覺「${checked.data.keyVisual.title}」，${checked.data.sections.length} 個段落、${checked.data.cues.length} 個操作提示`,
+        message: `主視覺「${checked.data.keyVisual.title}」，${checked.data.sections.length} 個段落、${checked.data.cues.length} 個操作提示${wall}`,
       };
     }
     case "scene":
@@ -739,29 +760,45 @@ async function sceneStep(run: RunInternal, project: Project, signal: AbortSignal
   if (!plan) return { skipped: true, message: "還沒有設計方案，略過專屬畫面" };
   const free = isFreeRun(run);
   const claude = designer.isClaudeConfigured() && !free;
-  const steps = run.cloud ? run.cloud.steps : normalizeSteps(run.request.steps);
-  const instruction = (run.cloud ? run.cloud.instruction : run.request.instruction)?.trim() || undefined;
+  const asked = optionsOf(run);
+  const steps = stepsOf(run);
+  const instruction = asked.instruction?.trim() || undefined;
   const designed = steps.includes("design");
   if (!claude && designed && plan.sceneProgram) {
     return { skipped: true, message: `沿用設計步驟的專屬畫面「${plan.sceneProgram.title}」（離線作曲器）` };
   }
+  // round 43: 「重新產生畫面」 under 電影感的設定 is about the design itself: the poster over it is not this step's
+  const shown = asked.scene === "cinema" ? { ...plan, poster: undefined } : plan;
+  const before = activePoster(shown);
   // round 20 (m9): a re-research without an instruction kept the world, its written program included
   const written = plan.sceneProgram && (plan.sceneProgram.engine === "claude" || plan.sceneProgram.engine === "manual");
-  if (written && keepsWorld({ research: steps.includes("research"), design: designed, instruction, hasPlan: true })) {
+  const keeps = keepsWorld({ research: steps.includes("research"), design: designed, instruction, hasPlan: true });
+  if (written && keeps) {
     return { skipped: true, message: `保留目前的專屬畫面「${plan.sceneProgram!.title}」（沒有指示，不換世界觀）` };
   }
-  const req = await sceneDesignRequest(project, plan, { instruction, arc: (run.cloud ? run.cloud.arc : run.request.arc) ?? null, vision: claude, signal });
+  // …and so did it, a run on new lyric times and an arc with the poster: what it prints is the operator's
+  // (a first design has nothing to keep: its poster may wait for the model this step builds)
+  const waits = before?.subject === "own" && !storedSculpture(plan.sceneProgram?.sculpture);
+  if (before && !waits && (keeps || asked.keepLook || asked.arc)) {
+    return { skipped: true, message: `保留目前的看板「${POSTER_STYLE_INFO[before.style].label}」與它的主角` };
+  }
+  const req = await sceneDesignRequest(project, plan, { instruction, arc: asked.arc ?? null, vision: claude, signal });
   const cb = designerCallbacks(run, "scene", signal);
   const deps = designerDeps(run) ?? {};
   // without Claude: another draw of the composer (a regenerate), or the first one for an older plan
   const salt = plan.sceneProgram ? designer.composerSalt(plan.sceneProgram) + 1 : 0;
-  const result = await raceAbort(designer.designSceneProgram(req, plan, cb, deps, { salt, redraw: !designed }), signal);
+  const result = await raceAbort(designer.designSceneProgram(req, shown, cb, deps, { salt, redraw: !designed }), signal);
   if (result.skipped) return { skipped: true, message: `略過：${result.skipped}` };
   const { program, poster } = result;
   return {
     apply: (p) => {
-      // (round 43: a poster song's step decides what is printed; whether it is shown stays the operator's switch)
-      if (p.plan) p.plan = { ...p.plan, sceneProgram: program, ...(poster ? { poster: { ...poster, on: p.plan.poster?.on ?? poster.on } } : {}) };
+      if (!p.plan) return;
+      // (round 43: a poster song's step decides what is printed. Only what it changed goes over the poster as it is
+      // by now; whether it is shown stays the operator's switch)
+      const now = poster && before ? normalizePoster(p.plan.poster) : null;
+      p.plan = { ...p.plan, sceneProgram: program, ...(now && poster && before ? { poster: { ...now, ...posterChanges(before, poster) } } : {}) };
+      // 看成品: `model` is there when Claude made what is printed (not when the step fell back)
+      if (now?.on && result.model) setReviewDue(p, Date.now());
     },
     message: `${poster ? "看板與畫面" : "專屬畫面"}「${program.title}」（${result.engine === "claude" ? `Claude${result.model ? `，${result.model}` : ""}` : "離線作曲器"}）`,
   };

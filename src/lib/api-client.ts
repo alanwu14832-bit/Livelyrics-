@@ -641,6 +641,16 @@ export interface ProcessRequest {
   /** with steps ["scene"]: draw the design's own picture (電影感); a 音樂祭看板 on the wall is left alone */
   scene?: "cinema";
   /**
+   * 音樂祭看板 (round 43): the song's poster stays as it is, picks included, whatever Claude proposes with its new
+   * design (「歌詞時間改了」: the same look on the new timing). An arc run keeps its style and its subject anyway.
+   */
+  keepLook?: boolean;
+  /**
+   * 「重新產生畫面」 under 電影感的設定 (steps ["scene"]): the design's own picture, as for a song without a
+   * poster. The poster over it is neither read nor written, and no model is built for its print.
+   */
+  scene?: "cinema";
+  /**
    * Cloud mode: this request is one step of a run the page drives (`steps` holds that step). The
    * server records the run on the project so a refreshed page can continue it.
    */

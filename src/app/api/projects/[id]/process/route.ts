@@ -63,7 +63,9 @@ export const POST = handle(async (req: Request, ctx: Ctx) => {
     const sameRequest =
       JSON.stringify(runSteps) === JSON.stringify(normalizeSteps(request.steps)) &&
       (handleRun.run.request.instruction ?? "") === (request.instruction ?? "") &&
-      (handleRun.run.request.lyricsText ?? "") === (request.lyricsText ?? "");
+      (handleRun.run.request.lyricsText ?? "") === (request.lyricsText ?? "") &&
+      Boolean(handleRun.run.request.keepLook) === Boolean(request.keepLook) &&
+      handleRun.run.request.scene === request.scene;
     prelude.push({ type: "attached", steps: runSteps, sameRequest });
     prelude.push({
       type: "log",

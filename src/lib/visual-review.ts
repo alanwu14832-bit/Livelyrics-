@@ -3,9 +3,12 @@
 // (GET), renders them with the export renderer, and sends them back (POST); the server shows them to
 // Claude once and stores the outcome on the program (`SceneProgram.review`).
 
+import type { Poster } from "./poster/spec";
 import { activePoster } from "./poster/view";
+import { stageBackgrounds } from "./stage/media/background";
 import { programKey } from "./stage/program/validate";
-import type { Project, SceneProgramReview } from "./types";
+import { sculptureKey } from "./stage/sculpture/stored";
+import type { Project, SceneProgram, SceneProgramReview } from "./types";
 
 /** how many frames one review looks at (the song's arc states: a verse, the build, the first and the last chorus) */
 export const REVIEW_MAX_FRAMES = 4;
@@ -31,7 +34,7 @@ export interface VisualReviewStatus {
   enabled: boolean;
   /** this song's program can be reviewed now */
   eligible: boolean;
-  /** eligible, and Claude's program has never been looked at: the page starts one review on its own */
+  /** eligible, and Claude has just made what is on the wall and never seen it: the page starts one review on its own */
   auto: boolean;
   /** a review of this song is running (another tab, or one started before a reload) */
   running: boolean;
@@ -111,12 +114,17 @@ export function reviewPhaseLine(phase: ReviewPhase): string | null {
   }
 }
 
-/** Identifies the program on the page (its code, when it was written, whether it was looked at). */
-export function reviewKey(project: Pick<Project, "id" | "plan">): string {
+/** What a 音樂祭看板 shows: its picks, and the thing it prints when they only say whose it is (the song's own model, its AI 背景圖). */
+export function posterKey(poster: Poster, project: { plan: { sceneProgram?: Pick<SceneProgram, "sculpture"> | null } | null; assets?: unknown }): string {
+  const printed = poster.subject === "own" ? sculptureKey(project.plan?.sceneProgram?.sculpture) : poster.subject === "still" ? stageBackgrounds(project).map((a) => a.id).join() : "";
+  return [poster.style, poster.inks, poster.subject, poster.glyph, poster.vary, printed].join("/");
+}
+
+/** Identifies the picture on the page: the program (its code, when it was written, whether it was looked at) and the poster over it. */
+export function reviewKey(project: Pick<Project, "id" | "plan"> & Partial<Pick<Project, "assets">>): string {
   const program = project.plan?.sceneProgram;
   if (!program) return "";
   // (with a 音樂祭看板 on, the picture is the poster's: another style is another thing to look at)
-  const p = activePoster(project.plan);
-  const poster = p ? [p.style, p.inks, p.subject, p.glyph, p.vary].join("/") : "";
-  return `${project.id}|${poster}|${program.engine}|${program.enabled !== false}|${program.createdAt ?? ""}|${programKey(program.source)}|${program.review?.at ?? ""}`;
+  const poster = activePoster(project.plan);
+  return `${project.id}|${poster ? posterKey(poster, project) : ""}|${program.engine}|${program.enabled !== false}|${program.createdAt ?? ""}|${programKey(program.source)}|${program.review?.at ?? ""}`;
 }

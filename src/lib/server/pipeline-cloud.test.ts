@@ -161,6 +161,24 @@ describe("cloud pipeline (one step per request)", () => {
     expect((await getProject(p.id))!.status).toBe("ready");
   });
 
+  it("so are `keepLook` and `scene` (round 43): a run continued after a reload is still the same run", async () => {
+    designerMock.researchSong.mockResolvedValue(research);
+    designerMock.designSong.mockResolvedValue(plan());
+    const p = await newProject();
+    const run = { id: "run-look", steps: ["research", "design"] as Array<"lyrics" | "research" | "design"> };
+    await step(p.id, "research", run, { keepLook: true, scene: "cinema" });
+    expect((await getProject(p.id))!.pipeline).toMatchObject({ runId: "run-look", keepLook: true, scene: "cinema" });
+    const claim = await claimCloudRun(p.id, { steps: ["design"], run });
+    expect(claim).toMatchObject({ keepLook: true, scene: "cinema" });
+    await collect(runCloudSteps(p.id, { steps: ["design"], run }, claim));
+    expect(designerMock.designSong.mock.calls[0][0]).toMatchObject({ keepLook: true });
+    // another run starts without them
+    const next = await claimCloudRun(p.id, { steps: ["design"], run: { id: "run-next", steps: ["design"] } });
+    expect(next.keepLook).toBeUndefined();
+    expect(next.scene).toBeUndefined();
+    expect((await getProject(p.id))!.pipeline).not.toHaveProperty("keepLook");
+  });
+
   it("refuses a second request while a step runs, or while another run is in progress", async () => {
     let release!: () => void;
     designerMock.researchSong.mockImplementation(() => new Promise<Research>((resolve) => (release = () => resolve(research))));

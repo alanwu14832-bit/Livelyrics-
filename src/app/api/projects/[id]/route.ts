@@ -6,6 +6,7 @@ import { isValidBandId } from "@/lib/band";
 import { getBand, withBandAssets } from "@/lib/server/band-storage";
 import { withLiveProjectJob } from "@/lib/server/jobs";
 import { deleteProject, getProject, updateProject } from "@/lib/server/storage";
+import { settleHandPick } from "@/lib/server/visual-review-state";
 import { normalizePoster, type Poster } from "@/lib/poster/spec";
 import { applyMetaPatch, applyOutputPatch, parseLyricsPatch, parsePlanPatch, parseThumbPatch, parseTimecodePatch, parseVocalPatch } from "@/lib/server/validate";
 import type { DesignPlan, Lyrics, ProjectOutput, ProjectThumb, SongMeta, SongTimecode } from "@/lib/types";
@@ -75,6 +76,9 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
   if (!meta && !lyrics && !plan && !poster && !output && bandId === undefined && timecode === undefined && thumb === undefined && !vocal) return json(withLiveStatus(await withBandAssets(existing)));
 
   const saved = await updateProject(id, (p) => {
+    // (a design step replaces the plan when it ends; the scene step decides what the poster prints)
+    if (poster && withLiveStatus(p).status === "processing") throw new HttpError(409, "這首歌正在處理中，完成後再換看板。");
+    const before = p.plan;
     if (meta) p.meta = applyMetaPatch(p.meta, patch.meta);
     if (lyrics) {
       // ids are re-numbered on every lyrics save: keep per-line designs on the same text
@@ -85,8 +89,11 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
       else delete p.timingChange;
       p.lyrics = lyrics;
     }
-    if (plan) p.plan = plan;
+    // a plan that says nothing of a 音樂祭看板 leaves the song's: the console and the editors never change it, and
+    // may hold an older one
+    if (plan) p.plan = "poster" in plan || !before?.poster ? plan : { ...plan, poster: before.poster };
     if (poster && p.plan) p.plan = { ...p.plan, poster };
+    if (plan || poster) settleHandPick(p, before);
     if (vocal && p.analysis) p.analysis = { ...p.analysis, vocal: parseVocalPatch(vocal, p.analysis) };
     if (output) p.output = applyOutputPatch(p.output, patch.output);
     if (timecode !== undefined) {
