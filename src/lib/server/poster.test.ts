@@ -284,6 +284,60 @@ describe("a run that is not about the poster", () => {
     expect(none.log.join()).not.toContain("看板");
   });
 
+  /** What Claude's design step answers: the plan with a poster of its own. */
+  const design = (poster: unknown) => JSON.parse(JSON.stringify({ ...bare, sceneProgram: undefined, transitionCharacter: undefined, poster }));
+  const proposal = { style: "print", inks: "moss", subject: "own", glyph: "燈", reason: "" };
+  const arc = { showName: "夏夜", position: 1, total: 8, role: "build" as const, energy: 0.9, emphasis: "primary" as const, note: "" };
+
+  it("a song from before there were posters gets none from a redesign, an arc or new lyric times, with Claude or without", async () => {
+    const runs = [{ steps: ["design" as const] }, { steps: ["design" as const, "scene" as const] }, { steps: ["design" as const], arc }, { steps: ["design" as const], keepLook: true }, { steps: ["design" as const], instruction: "副歌再亮一點" }];
+    for (const body of runs) {
+      const song = await makeSong(bare);
+      const log = await messages(song.id, { ...body, free: true });
+      expect("poster" in (await stored(song.id)).plan!, JSON.stringify(body)).toBe(false);
+      expect(log.join(), JSON.stringify(body)).not.toContain("看板");
+      claude(design(proposal), scene);
+      const log2 = await messages(song.id, body);
+      expect("poster" in (await stored(song.id)).plan!, `Claude ${JSON.stringify(body)}`).toBe(false);
+      expect(log2.join(), `Claude ${JSON.stringify(body)}`).not.toContain("看板");
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("a note about something else buys no model with Claude, and a design run without the scene step waits for none", async () => {
+    for (const subject of ["umbrella", "none", "still"]) {
+      const song = await makeSong({ ...bare, poster: { ...worn, subject } });
+      const t = claude(design(proposal), lighthouse);
+      const log = await messages(song.id, { steps: ["design", "scene"], instruction: "副歌再亮一點" });
+      expect(t.calls, subject).toHaveLength(1);
+      // (Claude read the words: its style and inks may move with them)
+      expect((await stored(song.id)).plan!.poster, subject).toEqual({ ...worn, inks: "moss", glyph: "燈", subject });
+      expect(log.join("\n"), subject).toContain("這個指示沒有要換主角，看板印的東西不變");
+      vi.restoreAllMocks();
+    }
+    // 「不要立體主角」: one call for the design, none for a model
+    const song = await makeSong({ ...bare, poster: { ...worn, subject: "umbrella" } });
+    const t = claude(design(proposal), lighthouse);
+    await messages(song.id, { steps: ["design", "scene"], instruction: "不要立體主角" });
+    expect(t.calls).toHaveLength(1);
+    expect((await stored(song.id)).plan!.poster!.subject).toBe("none");
+    vi.restoreAllMocks();
+    // the console's 重新設計 has no step that would build the model Claude wants: the song's other choice, at once
+    const console_ = await makeSong({ ...bare, sceneProgram: written(), poster: worn });
+    claude(design(proposal));
+    await messages(console_.id, { steps: ["design"] });
+    const alone = (await stored(console_.id)).plan!;
+    expect(alone.poster).toMatchObject({ on: true, style: "print", inks: "moss" });
+    expect(alone.poster!.subject).not.toBe("own");
+    vi.restoreAllMocks();
+    // …while the run that has it builds it
+    const both = await makeSong({ ...bare, poster: worn });
+    const two = claude(design(proposal), lighthouse);
+    await messages(both.id, { steps: ["design", "scene"] });
+    expect(two.calls).toHaveLength(2);
+    expect((await stored(both.id)).plan!.poster).toMatchObject({ style: "labels", inks: "taxi", subject: "own", glyph: "燈" });
+  });
+
   it("「重新研究並設計」 keeps the poster with the world: no model is bought for it, and no other one is announced", async () => {
     const hand: Poster = { ...worn, subject: "umbrella" };
     for (const keepLook of [false, true]) {

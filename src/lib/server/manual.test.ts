@@ -174,13 +174,11 @@ describe("POST /api/projects/[id]/manual", () => {
         d.plan = change(d.plan!);
       });
     const apply = async (id: string, poster?: unknown) => {
-      const { poster: _own, ...reply } = JSON.parse(claudePlan("港口")) as DesignPlan;
-      const res = await post(id, { action: "apply", target: "plan", reply: `\`\`\`json\n${JSON.stringify(poster === undefined ? reply : { ...reply, poster })}\n\`\`\`` });
+      const reply = { ...(JSON.parse(claudePlan("港口")) as DesignPlan), poster };
+      const res = await post(id, { action: "apply", target: "plan", reply: `\`\`\`json\n${JSON.stringify(reply)}\n\`\`\`` });
       expect(res.status).toBe(200);
       return (await getProject(id))!.plan!;
     };
-    const { poster: _none, ...bare } = (await demoProject()).plan!;
-
     // "own" is the template's default: the model stays on the plan, and it is what the poster prints
     const asked = await apply((await song((p) => own({ ...p, poster: worn }))).id, { style: "labels", inks: "taxi", subject: "own", glyph: "", reason: "" });
     expect(asked.sceneProgram!.sculpture).toEqual({ data: tower });
@@ -197,7 +195,7 @@ describe("POST /api/projects/[id]/manual", () => {
         expect(kept.poster, `${on} ${JSON.stringify(said)}`).toEqual({ ...worn, on, subject: "own" });
       }
     // an old song stays without one, until a reply brings one
-    const old = await song(() => bare as DesignPlan);
+    const old = await song((p) => ({ ...p, poster: undefined }));
     expect((await apply(old.id)).poster ?? null).toBeNull();
     expect((await apply(old.id, { style: "wave", inks: "sky", subject: "none", glyph: "", reason: "" })).poster).toMatchObject({ on: true, style: "wave", inks: "sky", subject: "none" });
     // the first design of a song is a new one
