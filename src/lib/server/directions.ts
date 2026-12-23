@@ -14,7 +14,7 @@ import { ALREADY_SO, CINEMA_ONLY, switchNote } from "@/lib/server/designer/poste
 import { isVisionMediaType, MAX_VISION_IMAGE_BYTES, MAX_VISION_TOTAL_BYTES } from "@/lib/server/designer/moodboard";
 import { normalizePoster } from "@/lib/poster/spec";
 import { DesignPlanSchema } from "@/lib/schema";
-import type { DesignDirection, DirectionEngine, DirectionSet, MoodImage, Project } from "@/lib/types";
+import type { DesignDirection, DirectionEngine, DirectionSet, MoodImage, Project, RecentLook } from "@/lib/types";
 import { bandAssetFileOf, getBand } from "./band-storage";
 import { HttpError } from "./http";
 import { assetFileOf, getProject, listBandSongs, listRecentForms, listRecentLooks, updateProject } from "./storage";
@@ -52,8 +52,12 @@ export async function loadVisionImages(
   return { images, skipped };
 }
 
-/** Everything the designer reads for one song (the band's bible, libraries and mood board merged in). */
-export async function designRequestFor(project: Project, opts: { vision: boolean; signal?: AbortSignal; onLog?: (m: string) => void }): Promise<DesignRequest> {
+/**
+ * Everything the designer reads for one song (the band's bible, libraries and mood board merged in). `looks`:
+ * what it must keep apart from, where the caller knows (a poster asks nothing else of the library, which is
+ * not read again then).
+ */
+export async function designRequestFor(project: Project, opts: { vision: boolean; looks?: RecentLook[]; signal?: AbortSignal; onLog?: (m: string) => void }): Promise<DesignRequest> {
   const band = project.bandId ? await getBand(project.bandId).catch(() => null) : null;
   const moodboard = mergedMoodboard({ moodboard: project.moodboard, bandMoodboard: band?.moodboard });
   const req: DesignRequest = {
@@ -71,9 +75,9 @@ export async function designRequestFor(project: Project, opts: { vision: boolean
     // phase 8: 研究找到的素材 (all of them are references; those on stage are in `assets` too)
     collected: project.collected ?? [],
     songId: project.id,
-    bandSongs: await listBandSongs(project.bandId, project.id).catch(() => []),
-    recentForms: await listRecentForms(project.id).catch(() => []),
-    recentLooks: await listRecentLooks(project.id).catch(() => []),
+    bandSongs: opts.looks ? [] : await listBandSongs(project.bandId, project.id).catch(() => []),
+    recentForms: opts.looks ? [] : await listRecentForms(project.id).catch(() => []),
+    recentLooks: opts.looks ?? (await listRecentLooks(project.id).catch(() => [])),
   };
   if (opts.vision && moodboard.length) {
     const { images, skipped } = await loadVisionImages(project, moodboard, { signal: opts.signal });

@@ -5,7 +5,7 @@
 // straight to Vercel Blob and are then registered with the same routes (JSON instead of
 // multipart), and `process` drives the pipeline one step per request (src/lib/process-runner.ts).
 
-import type { Poster } from "./poster/spec";
+import type { Look, Poster } from "./poster/spec";
 import { bandAssetUrl, projectAssetUrl } from "./asset-scope";
 import type { BiblePatch } from "./band";
 import type { OutputPatch } from "./output";
@@ -239,6 +239,19 @@ export const api = {
     })
       .then((r) => json<{ project: Project }>(r))
       .then((x) => x.project),
+
+  /**
+   * One song of 「全部換成看板」 (round 44), or of the way back: it keeps its place in the library. `still`: the
+   * picture its card had when it last wore that look, with the song's date by then; `given`: only while it wears
+   * this. Answers whether it changed (it may have had the look already), what the library says about it now, and
+   * its plan.
+   */
+  switchLook: (id: string, look: Look, opts: { still?: { url: string; updatedAt: string }; given?: string } = {}) =>
+    fetch(`/api/projects/${id}/poster`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ look, ...opts }),
+    }).then((r) => json<{ changed: boolean; summary: ProjectSummary; plan: DesignPlan }>(r)),
 
   deleteProject: (id: string) => fetch(`/api/projects/${id}`, { method: "DELETE" }).then((r) => json<{ ok: true }>(r)),
 

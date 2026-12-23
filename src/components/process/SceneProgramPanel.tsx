@@ -49,11 +49,14 @@ export function SceneProgramPanel({
   project,
   actions,
   review,
+  picking = false,
 }: {
   project: Project;
   actions?: SceneProgramActions;
   /** 看成品 of this picture (held by the summary); absent while a 音樂祭看板 is on the wall */
   review?: VisualReviewControl;
+  /** a pick of the look is on its way to the server: until it is there, this picture is not the song's */
+  picking?: boolean;
 }) {
   const plan = project.plan;
   const program = plan?.sceneProgram ?? null;
@@ -64,8 +67,8 @@ export function SceneProgramPanel({
   const readyStill = still.status === "ready" && still.still.program.state !== "failed" ? still.still : null;
   useEffect(() => {
     // (the library shows the wall: with a poster on, PosterPanel saves its own)
-    if (readyStill && !poster) void saveThumb(project, readyStill);
-  }, [project, readyStill, poster]);
+    if (readyStill && !poster && !picking) void saveThumb(project, readyStill);
+  }, [project, readyStill, poster, picking]);
   const reviewed = wallReview(plan);
   const reviewText = review && plan ? reviewNote(review, plan) : null;
   const [sheet, setSheet] = useState(false);

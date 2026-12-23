@@ -56,7 +56,11 @@ const AUDIO_FILE_RE = /^audio\.[a-z0-9]{1,5}$/;
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const STATUSES: readonly ProjectStatus[] = ["new", "processing", "ready", "error"];
 const STALE_TEMP_MS = 12 * 60 * 60 * 1000;
-/** bump when summarize() changes: stored cloud summaries of another version are recomputed */
+/**
+ * bump when summarize() changes: stored cloud summaries of another version are recomputed (from the whole document,
+ * each time the list is read, until the song is written again). `look.picks` (round 44) needed no new version: it is
+ * only asked of songs that 整批換風格 has just written.
+ */
 const SUMMARY_VERSION = 5;
 
 // ---------------------------------------------------------------------------
@@ -284,7 +288,8 @@ function fromDoc(doc: StoredDoc): Project {
 // summaries
 // ---------------------------------------------------------------------------
 
-function summarize(project: Project): ProjectSummary {
+/** What the library says about a project (its card, and what the next designs must not repeat). */
+export function summarize(project: Project): ProjectSummary {
   const palette = songColors(project.plan);
   const accent = [palette[1], palette[0]].find((c) => HEX_COLOR_RE.test(c ?? ""));
   const summary: ProjectSummary = {

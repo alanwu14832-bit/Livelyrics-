@@ -16,6 +16,7 @@ import { withoutMotion } from "@/lib/ai-background";
 import { api } from "@/lib/api-client";
 import { planHash } from "@/lib/plan-hash";
 import { songColors } from "@/lib/poster/colors";
+import { unreached } from "@/lib/error-text";
 import { THUMB_MAX_CHARS, type Project } from "@/lib/types";
 
 export interface KeyStill {
@@ -131,9 +132,19 @@ const savedThumbs = new Map<string, string>();
  * artwork, so a failure is only logged.
  */
 export async function saveThumb(project: Project, still: KeyStill): Promise<string | null> {
+  return savedThumbs.get(project.id) === planHash(project.plan)
+    ? null
+    : sendThumb(project, still).catch((err: unknown) => {
+        console.info("[Livelyrics] 無法儲存作品庫縮圖：", err);
+        return null;
+      });
+}
+
+/** The same for a song that was read from the server just now: what it has there is what counts, and a failure is the caller's. */
+export async function sendThumb(project: Project, still: KeyStill): Promise<string | null> {
   const plan = planHash(project.plan);
   // round 25: the server's program frame (kind "frame") is replaced by the full key still
-  if (!plan || (project.thumb?.plan === plan && project.thumb.kind !== "frame") || savedThumbs.get(project.id) === plan) return null;
+  if (!plan || (project.thumb?.plan === plan && project.thumb.kind !== "frame")) return null;
   savedThumbs.set(project.id, plan);
   try {
     const img = new Image();
@@ -148,13 +159,14 @@ export async function saveThumb(project: Project, still: KeyStill): Promise<stri
     let url = canvas.toDataURL("image/jpeg", 0.72);
     if (url.length > THUMB_MAX_CHARS) url = canvas.toDataURL("image/jpeg", 0.5);
     if (url.length > THUMB_MAX_CHARS) return null;
-    await api.updateProject(project.id, { thumb: { url, plan } });
+    const { thumb } = await api.updateProject(project.id, { thumb: { url, plan } }).catch(unreached);
+    // (整批換風格 or another window was faster: the server keeps the picture that fits the song now)
+    if (thumb?.plan !== plan) throw new Error("這首歌的畫面已經換了");
     noteWallThumb(project.id, url, songColors(project.plan));
     return url;
   } catch (err) {
     if (savedThumbs.get(project.id) === plan) savedThumbs.delete(project.id);
-    console.info("[Livelyrics] 無法儲存作品庫縮圖：", err);
-    return null;
+    throw err;
   }
 }
 

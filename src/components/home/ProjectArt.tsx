@@ -7,7 +7,7 @@
 // similar colours still read as different covers. A project that has no design yet
 // gets the neutral placeholder tile with a music note (Apple Music's missing-artwork look).
 //
-//   <ProjectArt id={p.id} palette={p.palette} className="aspect-[16/10] rounded-xl" />
+//   <ProjectArt id={p.id} palette={p.palette} className="aspect-video rounded-xl" />
 //   <ProjectArt id={id} palette={palette} className="size-8 rounded-[7px]" />   header thumbnail
 //
 // The SVG uses preserveAspectRatio="xMidYMid slice", so any box shape crops the same picture.

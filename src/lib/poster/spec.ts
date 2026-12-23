@@ -10,6 +10,9 @@ import { INK_SET_IDS, type InkSetId } from "./inks";
 export { POSTER_STYLES };
 export type PosterStyle = (typeof POSTER_STYLES)[number];
 
+/** What the wall shows: 音樂祭看板, or the design underneath (電影感). */
+export type Look = "poster" | "cinema";
+
 /** What is printed beside the words: the design's own 3D model, one of the library's, the song's AI 背景圖, or nothing. */
 export type PosterSubject = "own" | "none" | "still" | (string & {});
 

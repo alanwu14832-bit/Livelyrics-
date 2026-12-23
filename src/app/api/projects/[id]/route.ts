@@ -1,6 +1,7 @@
 import { handle, HttpError, json, readJson, requireProjectId } from "@/lib/server/http";
 import { remapPlanLines } from "@/lib/lyrics/remap";
 import { nextTimingChange } from "@/lib/lyrics/timing-change";
+import { planHash } from "@/lib/plan-hash";
 import { cancelRun, withLiveStatus } from "@/lib/server/pipeline";
 import { isValidBandId } from "@/lib/band";
 import { getBand, withBandAssets } from "@/lib/server/band-storage";
@@ -103,8 +104,9 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
       else delete p.timecode;
     }
     if (thumb !== undefined) {
-      if (thumb) p.thumb = thumb;
-      else delete p.thumb;
+      if (!thumb) delete p.thumb;
+      // (a still that was on its way when the song's look changed is no picture of it any more)
+      else if (thumb.plan === planHash(p.plan)) p.thumb = thumb;
     }
     if (bandId !== undefined && bandId !== (p.bandId ?? null)) {
       // leaving a band: sections that showed the old band's material fall back to the scene

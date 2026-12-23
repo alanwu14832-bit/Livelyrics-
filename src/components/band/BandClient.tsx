@@ -10,6 +10,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { AssetLibrary } from "@/components/assets/AssetLibrary";
 import { MoodBoard } from "@/components/moodboard/MoodBoard";
 import { BandArt, bandHref } from "@/components/home/BandShelf";
+import { LOOKS_CHANGED, LookSwitch, useLookRuns } from "@/components/home/LookSwitch";
 import { ProjectArt } from "@/components/home/ProjectArt";
 import { useThumbBackfill, withStill } from "@/components/home/thumb-backfill";
 import { PUSH } from "@/components/home/transitions";
@@ -64,16 +65,22 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
   const [deleting, setDeleting] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const pickerRef = useRef<(() => void) | null>(null);
+  const { running: switching, changed: switched, mayLoad, turn, note } = useLookRuns();
 
   const load = useCallback(async () => {
+    const current = mayLoad();
+    if (!current) return;
     try {
       const [band, projects, shows] = await Promise.all([api.getBand(id), api.listProjects(), api.listShows(id)]);
+      if (!current()) return;
       setState({ kind: "ok", band, songs: projects.filter((p) => p.bandId === id), others: projects.filter((p) => !p.bandId), shows });
     } catch (err) {
+      if (!current()) return;
       const message = err instanceof Error ? err.message : String(err);
-      setState(/找不到/.test(message) ? { kind: "missing" } : { kind: "error", message });
+      // (a page that is there stays when the list cannot be read again: a lost connection must not take it away)
+      setState((s) => (/找不到/.test(message) ? { kind: "missing" } : s.kind === "ok" ? s : { kind: "error", message }));
     }
-  }, [id]);
+  }, [id, mayLoad]);
 
   useEffect(() => {
     // the first load runs after mount (no synchronous state update in the effect body)
@@ -82,13 +89,18 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
       if (document.visibilityState === "visible") void load();
     };
     document.addEventListener("visibilitychange", onFocus);
+    window.addEventListener("online", load);
+    window.addEventListener(LOOKS_CHANGED, load);
     return () => {
       clearTimeout(t);
       document.removeEventListener("visibilitychange", onFocus);
+      window.removeEventListener("online", load);
+      window.removeEventListener(LOOKS_CHANGED, load);
     };
   }, [load]);
 
-  const stills = useThumbBackfill(state.kind === "ok" ? state.songs : null);
+  const stills = useThumbBackfill(state.kind === "ok" ? state.songs : null, switched, switching ? 0 : undefined);
+  const songs = useMemo(() => (state.kind === "ok" ? state.songs.map((p) => withStill(p, stills)) : []), [state, stills]);
   const band = state.kind === "ok" ? state.band : null;
   const designed = state.kind === "ok" ? state.songs.filter((s) => s.hasPlan).length : 0;
   // cloud mode: a generation recorded on the band keeps running on the server (refresh, other tab)
@@ -249,6 +261,15 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
                 description="這些歌都在樂團的視覺聖經裡設計，也能使用樂團素材。"
                 actions={
                   <>
+                    <LookSwitch
+                      songs={songs}
+                      where="這個樂團"
+                      onSong={(song) => {
+                        note(song);
+                        setState((s) => (s.kind === "ok" ? { ...s, songs: s.songs.map((p) => (p.id === song.id ? song : p)) } : s));
+                      }}
+                      onRunning={turn}
+                    />
                     {state.others.length > 0 && (
                       <Button variant="plain" icon={PlusIcon} onClick={() => setAdding(true)}>
                         從作品庫加入
@@ -258,14 +279,14 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
                 }
               />
               <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-x-5 gap-y-6">
-                {state.songs.map((p) => (
-                  <SongCard key={p.id} project={withStill(p, stills)} />
+                {songs.map((p) => (
+                  <SongCard key={p.id} project={p} />
                 ))}
                 <li className="min-w-0">
                   <Link
                     href={`/?band=${encodeURIComponent(band.id)}`}
                     transitionTypes={["pop"]}
-                    className="press-tile flex aspect-[16/10] w-full flex-col items-center justify-center gap-1.5 rounded-xl bg-fill-4 text-label-2 hover:bg-fill-3"
+                    className="press-tile flex aspect-video w-full flex-col items-center justify-center gap-1.5 rounded-xl bg-fill-4 text-label-2 hover:bg-fill-3"
                   >
                     <MusicNotesPlusIcon size={28} className="text-tint" />
                     <span className="text-[13px] leading-5 font-medium text-tint-text">上傳新歌</span>
@@ -367,7 +388,7 @@ function SongCard({ project: p }: { project: ProjectSummary }) {
     <li className="min-w-0">
       <Link href={href} transitionTypes={PUSH} className="group/song block min-w-0 rounded-xl outline-offset-4">
         <span className="block rounded-xl transition-[transform,box-shadow] duration-200 ease-out group-hover/song:scale-[1.02] group-hover/song:shadow-lift group-active/song:scale-[.98] motion-reduce:group-hover/song:scale-100">
-          <ProjectArt id={p.id} palette={p.palette} thumb={p.thumb} className="aspect-[16/10] rounded-xl" />
+          <ProjectArt id={p.id} palette={p.palette} thumb={p.thumb} className="aspect-video rounded-xl" />
         </span>
         <span className="mt-3 block truncate text-[17px] leading-6 font-semibold text-label">{p.title}</span>
         <span className="flex min-w-0 items-center gap-2 text-[12px] leading-[18px] text-label-2">

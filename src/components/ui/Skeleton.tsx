@@ -4,7 +4,7 @@
 // Server-safe.
 //
 //   <SkeletonGroup label="載入作品庫">
-//     <Skeleton className="aspect-[16/10] rounded-xl" />
+//     <Skeleton className="aspect-video rounded-xl" />
 //     <SkeletonText lines={2} />
 //   </SkeletonGroup>
 

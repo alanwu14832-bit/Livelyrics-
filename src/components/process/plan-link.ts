@@ -6,6 +6,7 @@
 // overview changed since this page loaded would otherwise be saved over by the next pick.
 
 import { useCallback, useEffect, useRef } from "react";
+import { announcePlan } from "@/lib/console/link";
 import { adoptShared } from "@/lib/console/plan-edit";
 import { channelName, parseStageMessage } from "@/lib/stage/protocol";
 import type { DesignPlan, Project } from "@/lib/types";
@@ -33,11 +34,10 @@ export function usePlanLink(id: string, setProject: (update: (p: Project | null)
   }, [id, setProject]);
   return useCallback(
     (plan) => {
-      if (!plan || typeof BroadcastChannel === "undefined") return;
-      const ch = channel.current ?? new BroadcastChannel(channelName(id));
-      ch.postMessage({ type: "plan", projectId: id, plan });
+      if (!plan) return;
+      if (channel.current) channel.current.postMessage({ type: "plan", projectId: id, plan });
       // the page was left while its last pick was being saved: a console opened meanwhile still hears of it
-      if (ch !== channel.current) ch.close();
+      else announcePlan(id, plan);
     },
     [id],
   );

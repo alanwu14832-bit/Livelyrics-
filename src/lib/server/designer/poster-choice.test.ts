@@ -10,7 +10,7 @@ import { hexToHsl, hueDistance } from "./color";
 import { analyzeFindings } from "./findings";
 import { offlineDesign } from "./offline";
 import { chooseGlyph, choosePoster, givenInks, isGrave, isTaigi, posterFromDraft, posterInput, postersOn, rankInks, rankStyles, withPoster } from "./poster-choice";
-import { lookOfPlan, type RecentLook } from "./recent";
+import { lookOfPlan, looksBeside, type RecentLook } from "./recent";
 import { auditInput, type AuditSong } from "./testing/audit-songs";
 import { demoAnalysis } from "./testing/fixtures";
 import type { DesignerInput } from "./types";
@@ -268,5 +268,18 @@ describe("on a plan", () => {
     expect(lookOfPlan(made)).toMatchObject({ poster: made.poster!.style, inks: made.poster!.inks });
     expect(lookOfPlan({ ...made, poster: { ...made.poster!, on: false } }).poster).toBeUndefined();
     expect(INK_SET_IDS).toContain(made.poster!.inks);
+  });
+
+  it("整批換風格 keeps a song apart from the ones beside it in the library, however long ago they were made", () => {
+    const wears = (poster?: string): RecentLook => ({ form: "rain", ...(poster ? { poster, inks: "ember" } : {}) });
+    const library = ["wave", "print", undefined, "matrix", "here", undefined, "collage", "labels"].map((style, i) => ({ id: `s${i}`, look: style === "here" ? wears("billboard") : wears(style) }));
+    // the nearest first (of two as near, the one above), without itself and without a song in 電影感
+    expect(looksBeside(library, "s4").map((l) => l.poster)).toEqual(["matrix", "collage", "print", "labels", "wave"]);
+    expect(looksBeside([{ id: "s1" }, { id: "s2", look: wears() }], "s1")).toEqual([]);
+    // the very same song right below another one is given another poster
+    const above = pick(s);
+    const beside = pick({ ...s, recentLooks: looksBeside([{ id: "up", look: { poster: above.style, inks: above.inks } }, { id: "me" }], "me") });
+    expect(beside.style).not.toBe(above.style);
+    expect(beside.inks).not.toBe(above.inks);
   });
 });

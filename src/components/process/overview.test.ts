@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AI_BACKGROUND_ORIGIN, MAX_AI_BACKGROUND_CALLS, MAX_AI_BACKGROUNDS } from "@/lib/ai-background";
 import { testLyrics, testPlan } from "@/lib/console/test-fixtures";
 import { defaultOutput } from "@/lib/output";
+import { planHash } from "@/lib/plan-hash";
 import type { Poster } from "@/lib/poster/spec";
 import { channelName, type StageMessage } from "@/lib/stage/protocol";
 import type { Asset, DesignPlan, Project } from "@/lib/types";
@@ -81,6 +82,9 @@ function serve(over: { plan?: Partial<DesignPlan>; assets?: Asset[]; output?: Pa
       // (a plan without a poster keeps the stored one)
       if (body.plan) store({ plan: { ...(plan().poster ? { poster: plan().poster } : {}), ...(body.plan as DesignPlan) } });
       if (body.poster) store({ plan: { ...plan(), poster: body.poster as Poster } });
+      // (the card's picture: only one of the plan that is stored, and no work on the song)
+      const thumb = body.thumb as Project["thumb"];
+      if (thumb?.plan === planHash(plan())) s.song = { ...s.song, thumb };
       return [200, s.song];
     },
     [`GET ${REVIEW}`]: () => [200, { enabled: true, eligible: !!picksOf(plan().poster as Poster) || plan().sceneProgram?.engine === "claude", auto: s.review.auto, running: false, stamp: stamp(), frames: [{ state: "chorus", sectionId: "s1", t: 12 }] }],

@@ -17,6 +17,7 @@ import { easeOut, spring } from "@/lib/motion";
 import { formatTimeShort } from "@/lib/timeline";
 import type { ProjectSummary } from "@/lib/types";
 import { AssignBandSheet } from "./AssignBandSheet";
+import { LOOKS_CHANGED, LookSwitch, useLookRuns } from "./LookSwitch";
 import { useStorageMode } from "./use-storage-mode";
 import { ProjectArt, validPalette } from "./ProjectArt";
 import { useThumbBackfill, withStill } from "./thumb-backfill";
@@ -79,17 +80,21 @@ export function ProjectLibrary({
   const skeletonCount = useSyncExternalStore(noSubscribe, () => readCount() || 3, () => 3);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusAfterExit = useRef(false);
+  const { running: switching, changed: switched, mayLoad, turn, note } = useLookRuns();
 
   const load = useCallback(() => {
+    const current = mayLoad();
+    if (!current) return;
     api
       .listProjects()
       .then((projects) => {
+        if (!current()) return;
         setState({ kind: "ok", projects: sortProjects(projects) });
         setNow(Date.now());
         writeCount(projects.length);
       })
       .catch((err: unknown) => setState((s) => (s.kind === "ok" ? s : { kind: "error", message: err instanceof Error ? err.message : String(err) })));
-  }, []);
+  }, [mayLoad]);
 
   useEffect(() => {
     load();
@@ -98,10 +103,14 @@ export function ProjectLibrary({
     };
     document.addEventListener("visibilitychange", onFocus);
     window.addEventListener("focus", onFocus);
+    window.addEventListener("online", load);
+    window.addEventListener(LOOKS_CHANGED, load);
     const tick = setInterval(() => setNow(Date.now()), 60_000);
     return () => {
       document.removeEventListener("visibilitychange", onFocus);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", load);
+      window.removeEventListener(LOOKS_CHANGED, load);
       clearInterval(tick);
     };
   }, [load]);
@@ -115,12 +124,13 @@ export function ProjectLibrary({
 
   const projects = useMemo(() => (state.kind === "ok" ? state.projects : []), [state]);
   // designed songs without a saved key still get one, a few per visit (the card shows it at once)
-  const backfilled = useThumbBackfill(state.kind === "ok" ? state.projects : null);
+  const backfilled = useThumbBackfill(state.kind === "ok" ? state.projects : null, switched, switching ? 0 : undefined);
+  const cards = useMemo(() => projects.map((p) => withStill(p, backfilled)), [projects, backfilled]);
   const visible = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    if (!q) return projects;
-    return projects.filter((p) => `${p.title} ${p.artist}`.toLowerCase().includes(q));
-  }, [projects, filter]);
+    if (!q) return cards;
+    return cards.filter((p) => `${p.title} ${p.artist}`.toLowerCase().includes(q));
+  }, [cards, filter]);
 
   const confirmDelete = async () => {
     if (!pendingDelete) return;
@@ -153,8 +163,8 @@ export function ProjectLibrary({
 
   return (
     <section aria-labelledby="library-title" className={className}>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        <h2 id="library-title" ref={headingRef} tabIndex={-1} className="text-title-1 text-label outline-none">
+      <div className="mb-6 flex flex-wrap items-end gap-x-3 gap-y-3">
+        <h2 id="library-title" ref={headingRef} tabIndex={-1} className="mr-auto text-title-1 text-label outline-none">
           作品庫
           {count != null && count > 0 && (
             <span className="ml-2.5 font-normal text-label-2 tabular">
@@ -163,8 +173,17 @@ export function ProjectLibrary({
             </span>
           )}
         </h2>
+        <LookSwitch
+          songs={cards}
+          where="作品庫"
+          onSong={(song) => {
+            note(song);
+            setState((s) => (s.kind === "ok" ? { ...s, projects: s.projects.map((p) => (p.id === song.id ? song : p)) } : s));
+          }}
+          onRunning={turn}
+        />
         {projects.length > SEARCH_THRESHOLD && (
-          <label className="relative w-64 max-w-full">
+          <label className="relative w-64 max-w-full max-sm:w-full">
             <span className="sr-only">搜尋作品</span>
             <MagnifyingGlassIcon size={16} className="pointer-events-none absolute top-1/2 left-2.5 z-[1] -translate-y-1/2 text-label-2" />
             <TextField type="search" aria-label="搜尋作品庫" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="搜尋歌名或樂團" className="pl-8!" />
@@ -176,7 +195,7 @@ export function ProjectLibrary({
         <SkeletonGroup label="載入作品庫" className={GRID}>
           {Array.from({ length: skeletonCount }, (_, i) => (
             <div key={i} className="min-w-0">
-              <Skeleton className="aspect-[16/10] rounded-xl!" />
+              <Skeleton className="aspect-video rounded-xl!" />
               <SkeletonText lines={2} className="mt-3.5 w-3/4" />
             </div>
           ))}
@@ -218,7 +237,7 @@ export function ProjectLibrary({
                   exit={{ opacity: 0, scale: 0.96, filter: "blur(4px)", transition: { duration: 0.15, ease: easeOut } }}
                   transition={spring}
                 >
-                  <ProjectCard project={withStill(p, backfilled)} now={now} onDelete={() => setPendingDelete(p)} onReprocess={() => reprocess(p)} onAssign={() => setAssigning(p)} />
+                  <ProjectCard project={p} now={now} onDelete={() => setPendingDelete(p)} onReprocess={() => reprocess(p)} onAssign={() => setAssigning(p)} />
                 </motion.li>
               ))}
             </AnimatePresence>
@@ -331,7 +350,7 @@ function ProjectCard({ project: p, now, onDelete, onReprocess, onAssign }: { pro
               "group-active/link:scale-[.98] group-active/link:duration-(--dur-press) motion-reduce:transition-[box-shadow] motion-reduce:group-hover/card:scale-100"
             }
           >
-            <ProjectArt id={p.id} palette={p.palette} thumb={p.thumb} className="aspect-[16/10] rounded-xl" />
+            <ProjectArt id={p.id} palette={p.palette} thumb={p.thumb} className="aspect-video rounded-xl" />
           </div>
         </ViewTransition>
         <div className="mt-3 min-w-0 pr-9">

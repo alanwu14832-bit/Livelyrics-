@@ -69,6 +69,14 @@ function sameStatus(a: OutputStatus, b: OutputStatus): boolean {
   return a.connected === b.connected && a.count === b.count && a.width === b.width && a.height === b.height && a.fullscreen === b.fullscreen && sameLimiter(a.limiter, b.limiter);
 }
 
+/** Tell the windows that have a song open (its console and projection, its overview) about its changed plan. */
+export function announcePlan(id: string, plan: DesignPlan): void {
+  if (typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel(channelName(id));
+  channel.postMessage({ type: "plan", projectId: id, plan });
+  channel.close();
+}
+
 /** Hear the plans other windows post on a song's own channel, without driving it. Returns how to stop. */
 export function listenPlans(id: string, onPlan: (plan: DesignPlan) => void): () => void {
   if (typeof BroadcastChannel === "undefined") return () => {};
