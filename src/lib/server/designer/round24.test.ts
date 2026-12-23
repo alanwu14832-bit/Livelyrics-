@@ -89,12 +89,15 @@ describe("N4 · the copy says what the wall shows", () => {
   });
 
   it("the console names each section by the program's form and its role there", () => {
-    const p = songs.find((s) => s.key === "demo")!.plan;
+    // (the design itself: with its 音樂祭看板 on, the wall is named after the poster)
+    const p: DesignPlan = { ...songs.find((s) => s.key === "demo")!.plan, poster: undefined };
     const names = p.sections.map((_, i) => sectionWall(p, i));
     expect(names.every((w) => w.program && w.name.startsWith(p.sceneProgram!.title))).toBe(true);
     const chorus = p.sections.findIndex((s) => s.kind === "chorus");
     expect(names[chorus].name).toContain("打開");
     expect(names[chorus].note).toContain("越出畫面");
+    const printed: DesignPlan = { ...p, poster: { on: true, style: "print", inks: "ember", subject: "none", glyph: "", vary: 0 } };
+    expect(printed.sections.every((_, i) => sectionWall(printed, i).name.startsWith("網點海報・"))).toBe(true);
     // no program: the built-in scene
     const plain: DesignPlan = { ...p, sceneProgram: undefined };
     expect(sectionWall(plain, chorus)).toEqual({ name: SCENE_LABELS[p.sections[chorus].scene], note: "", program: false });

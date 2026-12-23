@@ -354,6 +354,21 @@ describe("a run that is not about the poster", () => {
     expect((await stored(left.id)).plan!.poster).toEqual(worn);
   });
 
+  it("a scene step of its own makes a look due when Claude made what is printed, a PATCH that says so does not", async () => {
+    const hand: Poster = { ...worn, subject: "umbrella", glyph: "", vary: 0 };
+    const song = await makeSong({ ...bare, poster: hand });
+    const said = await projectOf(await patchSong(song.id, { plan: { ...song.plan!, sceneProgram: written() } }));
+    expect(auto(said)).toBe(false);
+    const t = claude({ sculpture: "library:umbrella", concept: "", poster: null });
+    await messages(song.id, { steps: ["scene"] });
+    const made = await stored(song.id);
+    expect(t.calls).toHaveLength(1);
+    expect(made.plan!.poster).toMatchObject({ on: true, style: "print", inks: "ember", subject: "umbrella" });
+    expect(auto(made)).toBe(true);
+    await messages(song.id, { steps: ["design"], free: true });
+    expect(auto(await stored(song.id))).toBe(false);
+  });
+
   it("「重新研究並設計」 keeps the poster with the world: no model is bought for it, and no other one is announced", async () => {
     const hand: Poster = { ...worn, subject: "umbrella" };
     for (const keepLook of [false, true]) {

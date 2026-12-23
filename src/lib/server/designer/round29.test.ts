@@ -34,7 +34,8 @@ describe("N5: the library has thirteen forms", () => {
       expect(wallThing({ title: "x", recipe: `${f}/film/drift#0` }), f).not.toBe("「x」");
     }
     // the console / timeline name: the form's own label and what it does here, no raw English
-    const plan = offlineDesign(songInput("demo"));
+    // (of the design itself: with its 音樂祭看板 on, the wall is named after the poster)
+    const plan = { ...offlineDesign(songInput("demo")), poster: undefined };
     for (const f of NEW_FORMS) {
       const program = composeSceneProgram({ seed: 5, forms: [f], sections: sectionsOf(plan) });
       const wall = sectionWall({ ...plan, sceneProgram: program }, 2);
@@ -101,7 +102,8 @@ describe("N5: the library has thirteen forms", () => {
 
 describe("the new forms respect the palette", () => {
   it("their sources never mix toward white and keep the subject hue (uPri / uAcc, inkOf)", () => {
-    const plan = offlineDesign(songInput("demo"));
+    // (of the design itself: with its 音樂祭看板 on, the wall is named after the poster)
+    const plan = { ...offlineDesign(songInput("demo")), poster: undefined };
     for (const f of NEW_FORMS) {
       const src = composeSceneProgram({ seed: 3, forms: [f], sections: sectionsOf(plan) }).source.replace(/\/\/.*$/gm, "");
       expect(src, f).not.toMatch(/mix\([^;]*vec3\(1\.0\)/);
