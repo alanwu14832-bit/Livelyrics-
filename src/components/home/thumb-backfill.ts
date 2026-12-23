@@ -6,12 +6,12 @@
 // per visit. The renderer is loaded on demand so the home page stays light; the card shows the drawn
 // palette artwork, or the server's quick frame, until the still is ready.
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api-client";
 import type { ProjectSummary } from "@/lib/types";
 
 /** at most this many stills per page visit */
-export const BACKFILL_MAX = 4;
+export const BACKFILL_MAX = 8;
 const START_DELAY_MS = 1200;
 
 /** No picture, or only the server's quick frame of a new plan: a small PNG without the words (a still is a JPEG). */
@@ -35,7 +35,8 @@ const tried = new Set<string>();
 /** React: thumbnails rendered on this page, by project id (data URLs). */
 export function useThumbBackfill(projects: readonly ProjectSummary[] | null): Record<string, string> {
   const [made, setMade] = useState<Record<string, string>>({});
-  const ids = projects ? thumbCandidates(projects, tried).join(",") : "";
+  // (of the list as it was loaded: were it asked again after every still, the next song would be dropped half-way)
+  const ids = useMemo(() => (projects ? thumbCandidates(projects, tried).join(",") : ""), [projects]);
   useEffect(() => {
     if (!ids) return;
     let cancelled = false;
@@ -47,13 +48,15 @@ export function useThumbBackfill(projects: readonly ProjectSummary[] | null): Re
         tried.add(id);
         try {
           const project = await api.getProject(id);
-          if (cancelled || !project.plan) continue;
-          const still = await keyStill(project);
-          if (cancelled || still.program.state === "failed") continue;
+          if (!project.plan) continue;
+          const still = await keyStill(project, () => !cancelled);
+          if (still.program.state === "failed") continue;
           const url = await saveThumb(project, still);
           if (url && !cancelled) setMade((m) => ({ ...m, [id]: url }));
         } catch (err) {
-          console.info("[Livelyrics] 作品庫縮圖沒有產生：", err);
+          // left the page before this one's turn came: the next visit makes it
+          if (cancelled) tried.delete(id);
+          else console.info("[Livelyrics] 作品庫縮圖沒有產生：", err);
         }
       }
     }, START_DELAY_MS);
