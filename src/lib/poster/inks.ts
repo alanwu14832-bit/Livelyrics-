@@ -157,7 +157,7 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
     flip: pair("#ff8a52", "#1e0b30", "#f3ecff", "#1e0b30", "#f3ecff"),
   },
   show: {
-    label: "街頭招牌", heat: 0.9,
+    label: "市場招牌", heat: 0.9,
     calm: pair("#0a5f3c", "#fff6d6", "#ffd23f", "#04251a", "#ffd23f"),
     rise: pair("#fffdf4", "#17130a", "#ec6397", "#17130a", "#ffd23f"),
     loud: pair("#ffd23f", "#17130a", "#fffdf4", "#17130a", "#ec6397"),

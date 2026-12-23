@@ -188,6 +188,8 @@ export function wordsBox(comps: readonly Composition[], W: number, H: number): [
 export class TypeLayer {
   private painter: TypePainter;
   private current: Active | null = null;
+  /** what of the current line is on the wall: all of it, or (音樂祭看板) the sheet of a long line that is up */
+  private shown: Composition | null = null;
   private leaving: Active[] = [];
   private cache = new Map<string, Composition>();
   private visibleAmt = 1;
@@ -232,26 +234,27 @@ export class TypeLayer {
     // the card's "line" is the title (its index is not a lyric's)
     const cardText = cur && cur.index === TITLE_CARD_INDEX ? titleCardText(project) : null;
     const line = cardText ? { text: cardText.title } : cur ? project.lyrics?.lines?.[cur.index] : undefined;
-    const key = cur && line ? `${cur.index}|${cur.comp.recipe}|${cur.comp.voice}|${line.text}` : "";
+    const comp = cur ? (this.shown ?? cur.comp) : null;
+    const key = cur && comp && line ? `${cur.index}|${comp.recipe}|${comp.voice}|${line.text}|${comp.poster ? comp.key : ""}` : "";
     if (key === this.textKey) return;
     this.textKey = key;
     el.textContent = line?.text ?? "";
-    if (cur) {
-      el.dataset.recipe = cur.comp.recipe;
-      el.dataset.voice = cur.comp.voice;
+    if (cur && comp) {
+      el.dataset.recipe = comp.recipe;
+      el.dataset.voice = comp.voice;
       el.dataset.line = String(cur.index);
       // the display word's box as fractions of the canvas (x0, y0, x1, y1; y down): the legibility check measures it apart
-      const db = displayBox([cur.comp]);
+      const db = displayBox([comp]);
       const W = this.canvasSize.width || 1920;
       const H = this.canvasSize.height || 1080;
       if (db) el.dataset.display = [db.x / W, db.y / H, (db.x + db.w) / W, (db.y + db.h) / H].map((v) => Math.min(1.2, Math.max(-0.2, v)).toFixed(4)).join(",");
       else delete el.dataset.display;
       // …and everything the line draws (the legibility check's picture is measured outside it)
-      const b = cur.comp.bounds;
+      const b = comp.bounds;
       if (b.w > 0 && b.h > 0) el.dataset.bounds = [b.x / W, b.y / H, (b.x + b.w) / W, (b.y + b.h) / H].map((v) => Math.min(1.2, Math.max(-0.2, v)).toFixed(4)).join(",");
       else delete el.dataset.bounds;
       // round 27: the readable glyphs' box — what the scene program's wordsMask / knockout clears (uTypeBox)
-      const rb = cur.comp.readBounds;
+      const rb = comp.readBounds;
       if (rb.w > 0 && rb.h > 0) el.dataset.read = [rb.x / W, rb.y / H, (rb.x + rb.w) / W, (rb.y + rb.h) / H].map((v) => Math.min(1.2, Math.max(-0.2, v)).toFixed(4)).join(",");
       else delete el.dataset.read;
     } else {
@@ -314,7 +317,7 @@ export class TypeLayer {
 
   /** The current line's readable text as fractions of the canvas (x0, y0, x1, y1; y down). */
   textBounds(output: ProjectOutput): [number, number, number, number] | null {
-    const c = this.current?.comp;
+    const c = this.current ? (this.shown ?? this.current.comp) : null;
     if (!c || c.readBounds.w <= 0) return null;
     const W = output.width || 1920;
     const H = output.height || 1080;
@@ -329,7 +332,7 @@ export class TypeLayer {
    * Computed from the compositions (no layout read).
    */
   clearBounds(output: ProjectOutput): [number, number, number, number] | null {
-    return wordsBox([...this.leaving.map((a) => a.comp), ...(this.current ? [this.current.comp] : [])], output.width || 1920, output.height || 1080);
+    return wordsBox([...this.leaving.map((a) => a.comp), ...(this.current ? [this.shown ?? this.current.comp] : [])], output.width || 1920, output.height || 1080);
   }
 
   /** The composition currently entering or holding (diagnostics, the editor). */
@@ -533,6 +536,11 @@ export class TypeLayer {
     }
   }
 
+  /** Seconds since a line came up: on the song's clock, or since its cue. */
+  private sinceOf(a: Active, f: TypeLayerFrame): number {
+    return (a.enterAt != null ? f.t - a.enterAt : (f.nowEpoch - a.cueAt) / 1000) - a.delay;
+  }
+
   private frame(f: TypeLayerFrame): TypeDraw | null {
     const { project, state, now } = f;
     const plan = project.plan;
@@ -578,6 +586,7 @@ export class TypeLayer {
       cur.key = next.key;
       cur.comp = next.comp;
     }
+    this.shown = this.current ? partAt(this.current.comp, this.sinceOf(this.current, f)).comp : null;
     // at most three lines leaving (fast cueing)
     while (this.leaving.length > 3) this.leaving.shift();
     this.syncText(project);
@@ -595,7 +604,7 @@ export class TypeLayer {
     const items: PaintItem[] = [];
     const uniforms = [];
     const clockOf = (a: Active, leaving: boolean): TypeClock => {
-      let since = (a.enterAt != null ? f.t - a.enterAt : (f.nowEpoch - a.cueAt) / 1000) - a.delay;
+      let since = this.sinceOf(a, f);
       // a leaving line has entered, whatever the clock did since (a seek back must not hide it)
       if (leaving) since = Math.max(since, a.comp.enterDur + 0.6);
       const exit = a.exitAt != null ? clamp01((now - a.exitAt) / 1000 / Math.max(0.05, a.comp.exitDur)) : null;

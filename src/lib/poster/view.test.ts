@@ -97,8 +97,11 @@ describe("posterProject", () => {
     q.plan!.sections.forEach((s, i) => {
       const own = p.plan!.sections[i];
       const pair = INK_SETS.cobalt[posterViewOf(q.plan)!.table.sections[i].state];
-      expect(s).toMatchObject({ id: own.id, kind: own.kind, start: own.start, end: own.end, media: own.media, transitionIn: "cut", lyricColor: pair.ink, colorway: [pair.ground, pair.light, pair.accent] });
+      expect(s).toMatchObject({ id: own.id, kind: own.kind, start: own.start, end: own.end, media: own.media ? { ...own.media, opacity: 1 } : own.media, transitionIn: "cut", lyricColor: pair.ink, colorway: [pair.ground, pair.light, pair.accent] });
     });
+    // a photograph the operator let shine through at 40 % is printed like any other
+    const faint = posterProject(project(PRINT, (x) => (x.plan!.sections[1].media = { assetId: "a1", treatment: "full", fit: "cover", opacity: 0.4, blend: "normal" } as never)));
+    expect(faint.plan!.sections[1].media).toMatchObject({ assetId: "a1", opacity: 1 });
     expect(q.plan!.keyVisual).toBe(p.plan!.keyVisual);
     expect(q.plan!.cues).toBe(p.plan!.cues);
     expect(q.lyrics).toBe(p.lyrics);

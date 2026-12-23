@@ -11,7 +11,7 @@ import type { Frame } from "./frame";
 import { EMPTY_BOX, glyphBox, unionBox, type Box, type CanvasSpec, type Composition, type GlyphBox, type LineContext, type Measure, type Piece, type PlateId, type ResolvedHint, type ResolvedTypeSystem } from "./model";
 import { breakCost, gapAfter, levelled, rowW, splitRows, type Item } from "./poster-items";
 import { hash32, mixUnit } from "./rng";
-import { keySpan, type LineText } from "./text";
+import { endsOnFunctionWord, keySpan, type LineText } from "./text";
 
 export interface PosterInput {
   lt: LineText;
@@ -323,6 +323,8 @@ function heroRun(inp: PosterInput, items: readonly Item[], widest: number): [num
       if (before > 3.3 || after > 3.3) continue;
       if (rowW(items.slice(0, a)) > 13 || rowW(items.slice(b)) > 13) continue;
       if (run.some((it) => inp.lt.dark[it.unit])) continue;
+      // (WHERE / the / STONES: a word that only leads to the next is never the large one)
+      if (run[run.length - 1].font === "latin" && endsOnFunctionWord(inp.lt.units, run[run.length - 1].unit)) continue;
       const said = run.filter((it) => it.emph).length / run.length;
       const seen = run.some((it) => PICTURE_CHARS.has(it.ch)) ? 1 : 0;
       const score = 2.4 * said + 0.9 * seen + (b === m ? 0.8 : 0) - 0.28 * Math.max(0, before) - 0.28 * Math.max(0, after) - 0.5 * Math.abs(Math.log(w / 3.3));

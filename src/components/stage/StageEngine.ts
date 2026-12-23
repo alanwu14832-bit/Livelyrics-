@@ -33,6 +33,7 @@ import { activeProgram, programCode } from "@/lib/stage/program/model";
 import { monumentKey, storedMonument } from "@/lib/stage/monument/spec";
 import { sculptureKey, storedSculpture } from "@/lib/stage/sculpture/stored";
 import { programFrame, programLookKey } from "@/lib/stage/program/runtime";
+import { posterLookAt } from "@/lib/poster/state";
 import { posterProject, posterViewOf } from "@/lib/poster/view";
 import type { ProgramDraw } from "@/lib/stage/gl/renderer";
 import type { Asset, LyricStyleId, Project, ProjectOutput, SceneId } from "@/lib/types";
@@ -882,9 +883,10 @@ export class StageEngine {
     else delete this.root.dataset.sceneProgram;
   }
 
-  private updateFallback(look: StageLook, visible: boolean) {
+  /** The picture without WebGL; `sheet` = the ground a 音樂祭看板 has now (its words are painted in that sheet's inks). */
+  private updateFallback(look: StageLook, visible: boolean, sheet: string | null = null) {
     const [bg, pri, acc] = look.colorway;
-    const key = visible ? `${look.scene}|${bg}|${pri}|${acc}` : "hidden";
+    const key = visible ? `${look.scene}|${bg}|${pri}|${acc}|${sheet ?? ""}` : "hidden";
     if (key === this.fallbackKey) return;
     this.fallbackKey = key;
     this.fallback.style.display = visible ? "block" : "none";
@@ -892,7 +894,7 @@ export class StageEngine {
     this.fallback.style.background =
       look.scene === "blackout"
         ? "#000"
-        : `radial-gradient(120% 90% at 22% 18%, ${rgba(pri, 0.55)} 0%, transparent 60%), radial-gradient(100% 80% at 82% 88%, ${rgba(acc, 0.4)} 0%, transparent 58%), ${bg}`;
+        : (sheet ?? `radial-gradient(120% 90% at 22% 18%, ${rgba(pri, 0.55)} 0%, transparent 60%), radial-gradient(100% 80% at 82% 88%, ${rgba(acc, 0.4)} 0%, transparent 58%), ${bg}`);
   }
 
   private frame(now: number) {
@@ -1093,7 +1095,9 @@ export class StageEngine {
       }
     } else if (r?.lost) backend = "lost";
     this.applyCssCap(safety, r != null && !r.lost && safety.on && r.safetyState() === "failed");
-    this.updateFallback(look, backend === "fallback" || backend === "lost");
+    const bare = backend === "fallback" || backend === "lost";
+    const view = bare ? posterViewOf(project.plan) : null;
+    this.updateFallback(look, bare, view ? (posterLookAt(view.table, view.lines, view.duration, look.sectionIndex, line, t, words.held).look?.pair.ground ?? null) : null);
     this.canvas.style.visibility = backend === "fallback" || backend === "lost" ? "hidden" : "visible";
 
     if (!typeMode)

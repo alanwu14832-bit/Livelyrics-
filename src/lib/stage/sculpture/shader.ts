@@ -130,7 +130,7 @@ void main() {
   fs: `${io(gl2).fs}${LIGHT}
 uniform float uMirror;
 uniform float uFade;
-uniform float uPrint;
+uniform float uPrint; // 0, or 1 + how far the eye is from the middle of the model
 VARY vec3 vP;
 VARY vec3 vN;
 VARY vec3 vR;
@@ -211,13 +211,15 @@ void main() {
   float sky = uMirror > 0.5 ? 0.8 : shadowOf(uTopMap, uTopLight * vec4(at, 1.0), 0.06, 0.004, turn);
   float open = ao * mix(0.45, 1.0, sky);
   if (uPrint > 0.5) {
-    // 音樂祭看板 (round 43): what a printer's screen needs — the light on it, how light its paint is, its cover
+    // 音樂祭看板 (round 43): what a printer's screen needs — the light on it, how light its paint is, how far
+    // back it stands (0.5 the middle of the model: where that jumps, one part ends and another begins), its cover
     float half1 = pow(clamp(dot(n, uKeyDir) * 0.5 + 0.5, 0.0, 1.0), 1.3);
     float tone = half1 * mix(0.45, 1.0, sh) * mix(0.55, 1.0, ao);
     tone += 0.25 * pow(1.0 - max(dot(n, v), 0.0), 3.0) * max(dot(n, uRimDir), 0.0);
     if (vFeel.y > 0.05) tone = max(tone, 0.9);
     float paint = sqrt(clamp(dot(base, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0));
-    FRAG = vec4(clamp(tone, 0.0, 1.0), paint, 0.0, 1.0);
+    float back = clamp(0.5 + (length(uEye - vP) - uPrint + 1.0) / (uSize * 3.0), 0.0, 1.0);
+    FRAG = vec4(clamp(tone, 0.0, 1.0), paint, back, 1.0);
     return;
   }
   float nl = dot(n, uKeyDir);

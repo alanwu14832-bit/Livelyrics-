@@ -419,7 +419,7 @@ export class SculpturePass {
     u.f("uMirror", 0);
     u.f("uRipple", 0);
     u.f("uFade", 1);
-    u.f("uPrint", print ? 1 : 0);
+    u.f("uPrint", print ? 1 + Math.hypot(...pose.eye.map((x, k) => x - pose.centre[k])) : 0);
     drawNodes(node, false);
     if (mesh.nodes.some((n) => n.glass)) {
       gl.depthMask(false);

@@ -34,15 +34,15 @@ export interface PosterStyleInfo {
 }
 
 export const POSTER_STYLE_INFO: Record<PosterStyle, PosterStyleInfo> = {
-  print: { label: "網點海報", description: "平塗的底色上，把歌裡的東西印成兩色網點剪貼，旁邊是撐滿的黑體大字", suits: "搖滾、獨立、民謠、流行，歌詞裡有具體的東西" },
-  billboard: { label: "滿版大字", description: "只有字和色塊：每一行歌詞撐滿整面牆，列與列互相反白", suits: "龐克、嘻哈、口號式的副歌" },
-  labels: { label: "標籤貼紙", description: "每一句拆成幾張斜貼的標籤，旁邊是網點剪貼的主角", suits: "車庫、另類、俏皮或嗆的歌" },
+  print: { label: "網點海報", description: "平塗的底色上，把歌裡的東西印成兩色網點剪貼，旁邊是大字；慢歌用粗明體，其他用粗黑體", suits: "搖滾、獨立、民謠、流行，歌詞裡有具體的東西" },
+  billboard: { label: "滿版大字", description: "只有字和色塊：副歌撐滿整面牆、一列反白，或把一個詞放到最大", suits: "龐克、嘻哈、口號式的副歌" },
+  labels: { label: "標籤貼紙", description: "每一句拆成幾張標籤：一張大的斜貼，其餘小小的，旁邊是主角做成的貼紙", suits: "車庫、另類、俏皮或嗆的歌" },
   collage: { label: "撕紙拼貼", description: "撕開的色紙、白色紙邊、麥克筆字，主角像從雜誌剪下來貼上去", suits: "低傳真、獨立、情緒粗糙的歌" },
-  matrix: { label: "點陣燈牌", description: "整面牆是一塊燈牌：字和圖都由燈點組成，副歌整面亮起", suits: "城市流行、電子、夜晚、公路" },
-  showtime: { label: "秀場招牌", description: "放射條紋、跑馬燈泡、立體厚度的大字，台灣秀場和招牌的熱鬧", suits: "台語、放克、舞曲、自嘲或歡樂的歌" },
-  wave: { label: "波浪字", description: "幾行字沿著波浪互相咬合，把整個畫面填滿，字會慢慢流動", suits: "迷幻、夢幻流行、律動感強的歌" },
-  concrete: { label: "水泥直排", description: "像印在水泥牆上的直排大字，留白很多，安靜", suits: "抒情、後搖、敘事的歌" },
-  monolith: { label: "一字頂天", description: "一個字比螢幕還高，被畫面邊緣切掉；整句歌詞放在旁邊", suits: "金屬、硬蕊、沉重或極簡的歌" },
+  matrix: { label: "點陣燈牌", description: "整面牆是一塊黑底燈牌，字和圖由一顆顆燈點組成；主歌是這首歌的顏色，副歌是白光", suits: "城市流行、電子、夜晚、公路" },
+  showtime: { label: "街頭招牌", description: "幾塊平面招牌拼滿整面牆，每一小句一塊，常有一塊直掛", suits: "台語、放克、舞曲、自嘲或歡樂的歌" },
+  wave: { label: "波浪字", description: "瘦長的圓角字沿著波浪上下咬合，把整個畫面填滿，字會慢慢流動", suits: "迷幻、夢幻流行、律動感強的歌" },
+  concrete: { label: "水泥直排", description: "平塗的底色上直排大字，留白很多，安靜", suits: "抒情、後搖、敘事的歌" },
+  monolith: { label: "一字頂天", description: "一個字比螢幕還高，被畫面邊緣切掉；整句歌詞小小地放在旁邊", suits: "金屬、硬蕊、沉重或極簡的歌" },
 };
 
 export function isPosterStyle(x: unknown): x is PosterStyle {

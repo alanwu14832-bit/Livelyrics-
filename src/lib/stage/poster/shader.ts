@@ -38,7 +38,7 @@ uniform float uCopies;   // how many of it stand side by side
 uniform float uSign;     // street signs: where the picture's board ends (uv)
 uniform vec4 uVary;
 uniform float uPitch;    // the screen's pitch (px)
-uniform sampler2D uPic;  // the model: r light on it, g how light its paint is, a cover (premultiplied)
+uniform sampler2D uPic;  // the model: r light on it, g how light its paint is, b how far back, a cover (premultiplied)
 uniform float uPicOn;
 uniform sampler2D uPhoto; // …or a photograph (the band's, or an AI 背景圖), printed like everything else
 uniform float uPhotoOn;
@@ -109,6 +109,23 @@ float dotsAt(vec2 fc) {
   float w = clamp(1.7 / uPitch, 0.015, 0.45);
   return smoothstep(0.6 - w, 0.6 + w, s);
 }
+// a thin line of ink where one part of the model stands before another: in flat colours two light parts
+// that overlap would be one shape. (Along a sloping part the depth changes evenly, which is no edge.)
+float seam(vec2 fc) {
+  if (uPhotoOn > 0.5) return 0.0;
+  vec4 c = picAt(fc / uRes);
+  if (c.a < 0.9) return 0.0;
+  float r = max(0.0019 * uRes.y, 1.0);
+  float m = 0.0;
+  for (int i = 0; i < 4; i++) {
+    float a = float(i) * 0.78539816;
+    vec2 o = vec2(cos(a), sin(a)) * r;
+    vec4 p = picAt((fc + o) / uRes);
+    vec4 q = picAt((fc - o) / uRes);
+    if (p.a > 0.9 && q.a > 0.9) m = max(m, abs(p.z + q.z - 2.0 * c.z));
+  }
+  return smoothstep(0.03, 0.05, m);
+}
 // the print has three flat steps — paper, a tint of dots, the full ink — and their borders are cut clean:
 // a screen that ran through every border gave the edges teeth. A part as thin as a dot (a rib, a wire, the
 // seam between light and shade) takes no dots either, which would break it into dashes: it goes with what
@@ -132,7 +149,8 @@ vec2 picture(vec2 fc) {
     float d = toneOf(p);
     k += vec2(d > 0.68 ? 1.0 : d > 0.3 ? mid : 0.0, smoothstep(0.35, 0.65, p.a));
   }
-  return k * 0.25;
+  k *= 0.25;
+  return vec2(max(k.x, seam(fc)), k.y);
 }
 // how near the picture's edge is: 1 on it and within r (height units) of it
 float nearPicture(vec2 fc, float r) {

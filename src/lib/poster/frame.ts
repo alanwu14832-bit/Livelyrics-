@@ -5,7 +5,7 @@
 
 import { parseHex, type RGB } from "../stage/color";
 import type { Sculpture } from "../stage/sculpture/spec";
-import { boardPitch, QUIET_FLOOR, QUIET_FLOOR_TALL } from "../type/poster";
+import { QUIET_FLOOR, QUIET_FLOOR_TALL } from "../type/poster";
 import { hash32, mixUnit } from "../type/rng";
 import { lineIndexAt, sectionIndexAt } from "../timeline";
 import { BOTTOM_BAND } from "../type/frame";
@@ -213,7 +213,8 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   // behind the picture a shape takes its colour and the picture the paper of whichever of the sheet's inks is lighter
   let light = color(p.light);
   const shape = light;
-  if (shapeKind > 0) light = lum(ink) > lum(ground) ? ink : ground;
+  // (torn paper is always behind it)
+  if (shapeKind > 0 || look.style === "collage") light = lum(ink) > lum(ground) ? ink : ground;
 
   const seed = look.seed;
   const step = Math.floor((f.clock ?? t) * PRINT_FPS) / PRINT_FPS;
@@ -227,7 +228,7 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const thin = !!model && slender(model);
   const sign = thin ? SIGN_SPLIT.slender : SIGN_SPLIT.wide;
   // (a board of lamps has few of them: there the whole outline is what is recognized)
-  const scale = !alone ? 1.24 : look.style === "matrix" ? 1.5 : copies > 1 ? 1.16 : signs ? 1.3 : 1.7;
+  const scale = !alone ? 1.24 : look.style === "matrix" ? 1.5 : copies > 1 ? 1.16 : signs ? 1.3 : 1.42;
   const zone = signs && aspect >= 0.8 ? ([sign, 0.1, sign + 0.55, 0.9] as Room) : copies > 1 ? ([-0.05, 0.4, -0.01, 0.6] as Room) : posterRoom(look.side, aspect, view.split).words;
   return {
     style: look.style,

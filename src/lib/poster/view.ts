@@ -96,7 +96,9 @@ function derive(plan: DesignPlan, lines: readonly LyricLine[], duration: number,
   const table = posterTable(plan, lines, duration, poster, pictured, edited);
   const sections: SectionDesign[] = plan.sections.map((s, i) => {
     const p = table.sections[i].pair;
-    return { ...s, colorway: [p.ground, p.light, p.accent], lyricColor: p.ink, transitionIn: "cut" };
+    // (a photograph is printed or it is not: how far it shone through the design's own picture says nothing here)
+    const media = s.media ? { ...s.media, opacity: 1 } : s.media;
+    return { ...s, media, colorway: [p.ground, p.light, p.accent], lyricColor: p.ink, transitionIn: "cut" };
   });
   const own = plan.sceneProgram;
   const sceneProgram: SceneProgram = {
