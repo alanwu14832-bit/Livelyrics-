@@ -9,7 +9,7 @@ import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import type { DesignPlan } from "@/lib/types";
 import { hexToHsl, hueDistance } from "./color";
 import { parseInstruction } from "./instruction";
-import { givenInks, isGrave, rankStyles, SOBER, type PosterInput } from "./poster-choice";
+import { FESTIVE, givenInks, isGrave, rankStyles, SOBER, type PosterInput } from "./poster-choice";
 import { sculptureWish } from "./sculpture-choice";
 
 /** Said (and looked for by the design overview) when an instruction was understood and the wall is what it was. */
@@ -158,16 +158,12 @@ function ownPool(poster: Poster, song: PosterInput): InkSetId[] {
   return kept.length ? kept : pool;
 }
 
-/**
- * A step hotter or calmer, as near in colour as one gets; the present set when it is the last on that side. The words
- * asked for a change: when the band's own colours have none on that side, another set does it.
- */
-function inksStep(poster: Poster, song: PosterInput, up: boolean): InkSetId {
+/** A step hotter or calmer in a pool, as near in colour as one gets; the present set when it is the last on that side. */
+function inksStep(poster: Poster, pool: readonly InkSetId[], up: boolean): InkSetId {
   const from = heatOf(poster.inks);
   const aim = up ? from + 0.3 : from - 0.25;
-  const side = (pool: InkSetId[]) => pool.filter((id) => (up ? heatOf(id) - from : from - heatOf(id)) > 0.09);
-  const own = side(ownPool(poster, song));
-  return nearest(own.length ? own : side(inkPool(poster, song)), (id) => Math.abs(heatOf(id) - aim) / 0.25 + apart(poster.inks, id) / 120) ?? poster.inks;
+  const side = pool.filter((id) => (up ? heatOf(id) - from : from - heatOf(id)) > 0.09);
+  return nearest(side, (id) => Math.abs(heatOf(id) - aim) / 0.25 + apart(poster.inks, id) / 120) ?? poster.inks;
 }
 
 /** The set whose chorus is nearest to a hue. */
@@ -213,6 +209,13 @@ function calmer(poster: Poster, song: PosterInput, empty: boolean): PosterStyle 
   return LOUDNESS[quiet] < LOUDNESS[poster.style] ? quiet : poster.style;
 }
 
+/** The song's next style on that side, whatever the present one; the present one when there is none. */
+function styleStep(poster: Poster, song: PosterInput, up: boolean): PosterStyle {
+  const from = LOUDNESS[poster.style];
+  const grave = isGrave(song);
+  return rankStyles(song).find((s) => (up ? LOUDNESS[s] > from : LOUDNESS[s] < from) && !(grave && FESTIVE.has(s))) ?? poster.style;
+}
+
 // ---------------------------------------------------------------------------
 // the words
 // ---------------------------------------------------------------------------
@@ -243,7 +246,16 @@ export function readWords(poster: Poster, words: string, song: PosterInput): { p
   const colour = coloured.findLast(main) ?? coloured[coloured.length - 1];
   if (inks) next.inks = inks;
   else if (colour) next.inks = colour.mono ? "mono" : inksOfHue(next, song, colour.hue!);
-  else if (push) next.inks = inksStep({ ...next, inks: poster.inks }, song, push > 0);
+  else if (push) {
+    const up = push > 0;
+    const now = { ...next, inks: poster.inks };
+    next.inks = inksStep(now, ownPool(now, song), up);
+    // the band's own colours have none on that side: the style goes a step that way instead, and only then other inks
+    if (next.inks === poster.inks && next.style === poster.style) {
+      if (!style && Math.abs(push) >= 1) next.style = styleStep(poster, song, up);
+      if (next.style === poster.style) next.inks = inksStep(now, inkPool(now, song), up);
+    }
+  }
 
   const nothing = asksForNothing(words) || refusesPrinted(words, poster, song.plan);
   const thing = thingAsked(words)?.id;

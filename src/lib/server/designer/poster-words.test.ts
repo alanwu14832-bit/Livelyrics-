@@ -7,7 +7,7 @@ import { POSTER_STYLE_INFO, POSTER_STYLES, type Poster, type PosterStyle } from 
 import type { DesignPlan } from "@/lib/types";
 import { hexToHsl, hueDistance } from "./color";
 import { offlineDesign } from "./offline";
-import { choosePoster, givenInks, posterInput, SOBER, type PosterInput } from "./poster-choice";
+import { choosePoster, givenInks, posterInput, rankStyles, SOBER, type PosterInput } from "./poster-choice";
 import { leavesPoster, namesPoster, posterByWords, posterDifference, posterForArc, suitsArc, thingAsked, withoutNames } from "./poster-words";
 import { AUDIT_SONGS, auditInput, type AuditSong } from "./testing/audit-songs";
 import { demoInput } from "./testing/fixtures";
@@ -63,8 +63,10 @@ describe("words about a poster", () => {
       for (const style of POSTER_STYLES) {
         for (const words of ["副歌更熱血一點", "最後一次副歌要最炸", "更大聲", "特別熱血"]) {
           const up = read(words, { inks, style });
-          if (inks !== "acid" && inks !== "show") expect(heat(up.inks), `${words} ${inks} ${style}`).toBeGreaterThan(heat(inks));
-          expect(up.style === style, `${words} ${style}`).toBe(!quiet.includes(style));
+          // (nothing is hotter than 螢光綠 and 市場招牌: there the sheets get louder instead)
+          const hottest = inks === "acid" || inks === "show";
+          if (!hottest) expect(heat(up.inks), `${words} ${inks} ${style}`).toBeGreaterThan(heat(inks));
+          if (!hottest || quiet.includes(style)) expect(up.style === style, `${words} ${style}`).toBe(!quiet.includes(style));
           expect(quiet, `${words} ${style}`).not.toContain(up.style);
         }
         for (const words of ["整體更安靜、留白多一點", "溫柔一點", "留白"]) {
@@ -177,23 +179,27 @@ describe("which words are about a poster", () => {
 });
 
 describe("words for a band with colours of its own", () => {
-  it("更熱血 and 更安靜 always do something: in the band's colours where they have it, else beyond them", () => {
-    for (let hue = 0; hue < 360; hue += 12) {
-      const c = (n: number) => Math.round(255 * (0.5 - 0.4 * Math.max(-1, Math.min(n - 3, 9 - n, 1)))).toString(16).padStart(2, "0");
-      const hex = `#${c(((hue / 30) % 12) + 0)}${c((hue / 30 + 8) % 12)}${c((hue / 30 + 4) % 12)}`;
-      const song: PosterInput = { ...demo, given: [hex] };
+  it("更熱血 and 更安靜 always do something, and stay in the band's colours as long as another style can do it", () => {
+    for (const given of [["#1b2a6b"], ["#2036f5"], ["#e8452c"], ["#2e7d32"], ["#14b987"], ["#800080"], ["#ffd21a"], ["#ff4d95"], []]) {
+      const song: PosterInput = { ...demo, given };
       const own = givenInks(song)!;
-      for (const inks of own) {
-        // (the hottest there is stays)
-        if (!INK_SET_IDS.some((id) => heat(id) - heat(inks) > 0.09)) continue;
-        const up = read("副歌更熱血一點", { inks }, song);
-        expect(up, `${hex} ${inks}`).not.toEqual(poster({ inks }));
-        const hotter = [...own].filter((id) => heat(id) - heat(inks) > 0.09 && id !== "show" && id !== "night");
-        if (hotter.length) expect(own.has(up.inks as InkSetId), `${hex} ${inks} → ${up.inks}`).toBe(true);
-      }
+      for (const inks of own)
+        for (const style of ["concrete", "wave", "print", "collage"] as const)
+          for (const words of ["副歌更熱血一點", "整體更安靜"]) {
+            const to = read(words, { inks, style }, song);
+            const at = `${given} ${style} ${inks} ${words} → ${to.style} ${to.inks}`;
+            if (style === "concrete" && words === "整體更安靜" && to.style === style) continue;
+            expect(to, at).not.toEqual(poster({ inks, style }));
+            if (to.style !== style || own.has(to.inks as InkSetId)) expect(own.has(to.inks as InkSetId), at).toBe(true);
+            else expect(rankStyles(song).some((x) => (words.includes("熱血") ? ["labels", "showtime", "billboard", "matrix"] : ["concrete", "wave"]).includes(x) && x !== style), at).toBe(false);
+          }
     }
-    expect(read("副歌更熱血一點", { inks: "cobalt" }, { ...demo, given: ["#1b2a6b"] }).inks).not.toBe("cobalt");
+    // navy: 鈷藍 stays, the sheets get louder
+    const louder = read("副歌更熱血一點", { inks: "cobalt" }, { ...demo, given: ["#1b2a6b"] });
+    expect(own(["#1b2a6b"]).has(louder.inks as InkSetId)).toBe(true);
+    expect(louder.style === "print" && louder.inks === "cobalt").toBe(false);
   });
+  const own = (given: string[]) => givenInks({ given })!;
 });
 
 describe("a song's place in a show's arc", () => {

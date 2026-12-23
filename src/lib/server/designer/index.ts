@@ -398,7 +398,7 @@ function posterFor(req: DesignRequest, plan: DesignPlan, cbs: SafeCallbacks, by:
     if (turn !== "keep") cbs.onLog(`音樂祭看板：${look}${typeof reason === "string" && reason.trim() ? `。${reason.trim().slice(0, 80)}` : ""}`);
     else if (!req.arc || !poster.on) cbs.onLog(`音樂祭看板沿用${look}`);
     else if (poster.inks !== normalizePoster(req.previous?.poster)?.inks) cbs.onLog(`依整場弧線，看板的墨色換成「${inks}」；風格、主角與排法不變。`);
-    else cbs.onLog(suitsArc(poster, req.arc.energy) ? `看板的墨色「${inks}」已經合這首歌在弧線裡的能量，沒有換。` : `樂團的顏色裡，看板現在的墨色「${inks}」最接近這首歌在弧線裡的能量，沒有換。`);
+    else cbs.onLog(suitsArc(poster, req.arc.energy) ? `看板的墨色「${inks}」已經合這首歌在弧線裡的能量，沒有換。` : `看板的墨色「${inks}」沒有換：適合這首歌的墨色裡，沒有更接近它在弧線裡的能量的。`);
   }
   return out;
 }

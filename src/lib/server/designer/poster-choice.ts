@@ -208,7 +208,7 @@ function stylesOf(input: PosterInput, song: Song): PosterStyle[] {
 /** Sets a song about death may wear: no pinks, no yellow, no show. */
 export const SOBER: readonly InkSetId[] = ["concrete", "mono", "cobalt", "teal", "lavender", "moss", "night"];
 /** …and styles it is not put up in. */
-const FESTIVE: ReadonlySet<PosterStyle> = new Set<PosterStyle>(["showtime", "labels"]);
+export const FESTIVE: ReadonlySet<PosterStyle> = new Set<PosterStyle>(["showtime", "labels"]);
 const CALM_INKS: ReadonlySet<InkSetId> = new Set<InkSetId>(["concrete", "mono", "cobalt", "teal", "lavender"]);
 
 /** What reads as a colour from the back of a field: a tinted black or a cream paper does not. */
@@ -244,31 +244,35 @@ function bandColours(req: Pick<DesignerInput, "bible" | "moodboard">): string[] 
   return own.length ? own.filter(coloured) : undefined;
 }
 
-/**
- * How close the band's colours are kept (degrees): red-orange may be an orange wall, not a pink one. A colour no set
- * is that near (a leaf green, a violet red) gets the nearest there are.
- */
-const IN_COLOUR = [25, 40, 60, 90] as const;
-/** The band's colours are black, white and greys. */
-const COLOURLESS: ReadonlySet<InkSetId> = new Set<InkSetId>(["mono", "night", "concrete"]);
+/** How close the band's colours are kept (degrees): red-orange may be an orange wall, not a pink one. */
+const IN_COLOUR = 25;
+/** The band's colours are black, white and greys: these sets, and 水泥 (whose chorus is orange) before any other. */
+const COLOURLESS: ReadonlySet<InkSetId> = new Set<InkSetId>(["mono", "night"]);
+
 /**
  * The sets that stand in the colours the band gave: their chorus does (黑白珊瑚 goes by its accent), or all their other
- * walls are that very colour (紫與檸檬 for a purple band, not for a blue one). Null = nothing was given.
+ * walls are that very colour (紫與檸檬 for a purple band, not for a blue one). At least the two nearest, so that a leaf
+ * green or a violet red, which no set is, has some too and two songs of a band need not look the same. Null = nothing
+ * was given.
  */
 export function givenInks(input: Pick<PosterInput, "given">): ReadonlySet<InkSetId> | null {
   if (!input.given) return null;
   const hues = input.given.map((hex) => hexToHsl(hex).h);
   if (!hues.length) return COLOURLESS;
-  const within = (hex: string, reach: number) => hues.some((h) => hueDistance(h, hexToHsl(hex).h) <= reach);
-  for (const reach of IN_COLOUR) {
-    const fits = INK_SET_IDS.filter((id) => {
-      const { calm, rise, loud, flip } = INK_SETS[id];
-      const others = [calm.ground, rise.ground, flip.ground].filter(coloured);
-      return within(coloured(loud.ground) ? loud.ground : loud.accent, reach) || (others.length > 1 && others.every((hex) => within(hex, 10)));
-    });
-    if (fits.length) return new Set(fits);
-  }
-  return null;
+  const off = (hex: string) => Math.min(...hues.map((h) => hueDistance(h, hexToHsl(hex).h)));
+  const far = INK_SET_IDS.map((id) => {
+    const { calm, rise, loud, flip } = INK_SETS[id];
+    const others = [calm.ground, rise.ground, flip.ground].filter(coloured).map(off);
+    const chorus = off(coloured(loud.ground) ? loud.ground : loud.accent);
+    if (others.length < 2) return { id, by: chorus };
+    // (紫與檸檬's lemon is no way to be yellow or green: where the other walls are another colour altogether, the
+    // chorus has to be that very one)
+    const next = Math.min(...others);
+    return { id, by: Math.min(chorus <= (next > 90 ? 10 : IN_COLOUR) ? chorus : Math.max(chorus, next), Math.max(...others) + 15) };
+  }).sort((a, b) => a.by - b.by);
+  // (as good as the second is as good as chosen)
+  const reach = far[1].by <= IN_COLOUR ? IN_COLOUR : far[1].by + 5;
+  return new Set(far.filter((f) => f.by <= reach).map((f) => f.id));
 }
 
 /** The ink sets that fit the song in this style, best first. */
@@ -281,8 +285,8 @@ function inksOf(input: PosterInput, song: Song, style: PosterStyle): InkSetId[] 
   const seed = songSeed(input);
   const taken = new Set(input.taken?.inks ?? []);
   const own = givenInks(input);
-  /** other directions' sets come last, sets outside the band's own colours before those */
-  const rank = (id: InkSetId) => (taken.has(id) ? 2 : own && !own.has(id) ? 1 : 0);
+  /** the band's own colours first, other directions' sets last */
+  const rank = (id: InkSetId) => (taken.has(id) ? 3 : !own || own.has(id) ? 0 : own === COLOURLESS && id === "concrete" ? 1 : 2);
   const pool = INK_SET_IDS.filter((id) => !song.grave || SOBER.includes(id));
   const ranked = pool
     .map((id) => {

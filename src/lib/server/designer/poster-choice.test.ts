@@ -9,7 +9,7 @@ import type { DesignPlan } from "@/lib/types";
 import { hexToHsl, hueDistance } from "./color";
 import { analyzeFindings } from "./findings";
 import { offlineDesign } from "./offline";
-import { chooseGlyph, choosePoster, isGrave, isTaigi, posterFromDraft, posterInput, postersOn, rankInks, rankStyles, withPoster } from "./poster-choice";
+import { chooseGlyph, choosePoster, givenInks, isGrave, isTaigi, posterFromDraft, posterInput, postersOn, rankInks, rankStyles, withPoster } from "./poster-choice";
 import { lookOfPlan, type RecentLook } from "./recent";
 import { auditInput, type AuditSong } from "./testing/audit-songs";
 import { demoAnalysis } from "./testing/fixtures";
@@ -100,6 +100,13 @@ describe("the style", () => {
   });
 });
 
+const hslHex = (hue: number, s = 0.8, l = 0.5): string => {
+  const f = (n: number) => {
+    const k = (n + hue / 30) % 12;
+    return Math.round(255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0");
+  };
+  return `#${f(0)}${f(8)}${f(4)}`;
+};
 const CANDY: InkSetId[] = ["magenta", "blush", "sky", "acid", "violet", "taxi", "show", "peach"];
 
 describe("the inks", () => {
@@ -120,10 +127,12 @@ describe("the inks", () => {
       ["#7a3cff", ["violet", "lavender"]],
       // a blue band does not sing its choruses on 紫與檸檬's lemon
       ["#2036f5", ["cobalt", "lavender"]],
-      // no set is a leaf green or a plain purple: the nearest there are, not any
-      ["#2e7d32", ["moss"]],
+      // …nor a yellow one in 紫與檸檬's purple
+      ["#ffd21a", ["taxi", "acid", "show"]],
+      // no set is a leaf green or a plain purple: the two nearest there are, not any
+      ["#2e7d32", ["moss", "acid", "teal"]],
       ["#9b59b6", ["violet", "lavender"]],
-      ["#800080", ["magenta", "blush", "lavender", "violet"]],
+      ["#800080", ["magenta", "blush", "lavender"]],
     ];
     const board = (hex: string) => [{ stats: { palette: [hex, "#ff6a9c", "#15151c"], weights: [0.7, 0.05, 0.25] } }] as unknown as DesignerInput["moodboard"];
     const bible = (hex: string) => ({ palette: [{ hex: "#0b1020", role: "背景" }, { hex, role: "主色" }, { hex: "#f0eadc", role: "歌詞" }] }) as unknown as DesignerInput["bible"];
@@ -148,13 +157,23 @@ describe("the inks", () => {
     for (const given of [{ bible: grey }, { moodboard: photos }])
       for (const title of ["熱", "夜", "信"]) {
         const s = { ...song(title, ["punk"]), ...given };
-        for (let salt = 0; salt < 9; salt++) expect(["mono", "night", "concrete"], `${title} ${salt}`).toContain(still(s, salt));
+        for (let salt = 0; salt < 9; salt++) expect(["mono", "night"], `${title} ${salt}`).toContain(still(s, salt));
+        // three directions side by side: 水泥, whose chorus is orange, only when the two are taken
         const a = still(s);
         const b = still(s, 0, [a]);
-        expect(new Set([a, b, still(s, 0, [a, b])])).toEqual(new Set(["mono", "night", "concrete"]));
+        expect(new Set([a, b])).toEqual(new Set(["mono", "night"]));
+        expect(still(s, 0, [a, b])).toBe("concrete");
       }
     expect(posterInput({ ...song("信", ["pop"]), moodboard: [{}] as unknown as DesignerInput["moodboard"] }, planOf()).given).toBeUndefined();
     expect(posterInput(song("信", ["pop"]), planOf()).given).toBeUndefined();
+  });
+
+  it("give every band at least two sets of its own, whatever its colour", () => {
+    for (let hue = 0; hue < 360; hue += 3) {
+      const own = givenInks({ given: [hslHex(hue)] })!;
+      expect(own.size, `${hue}`).toBeGreaterThan(1);
+      expect(own.size, `${hue}`).toBeLessThan(7);
+    }
   });
 
   it("a black and white design with one accent is a black and white poster, not one in the accent's neighbours", () => {
