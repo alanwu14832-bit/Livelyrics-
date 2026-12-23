@@ -11,7 +11,8 @@
 // for the chorus, WebGL1 included, in every style; the panel's picks (style, inks, what is printed, one
 // character, arrangement) are saved alone and shown, and a window that saves the plan leaves them; 電影感
 // brings the design back untouched; a song from before the posters gets one with a press and keeps its
-// design; the export draws the same frame twice; when a run let Claude make what is printed, Claude looks at
+// design; the export draws the same frame twice, a line's rows come with the voice and the wall turns a
+// plate with the bar while nobody sings (round 45); when a run let Claude make what is printed, Claude looks at
 // the printed sheets once, may change the picks once, and is not asked again whatever the operator picks
 // next (nor for a poster picked by hand); the page fits a 390 px screen.
 const { chromium } = (() => {
@@ -399,6 +400,17 @@ const closeSheet = (page) => page.keyboard.press("Escape");
       check("the export prints the sheet", look.three > 0.6, `${look.ground}, three inks ${(look.three * 100).toFixed(0)}%`);
       check("the same moment is the same frame, whatever was drawn between", (await apart(page, a, b)) < 0.02 && (await apart(page, a, between)) > 10);
       if (SHOTS) fs.writeFileSync(path.join(SHOTS, "poster-export.png"), a);
+      // round 45: a sheet's rows come with the voice (「把心跳交給這個晚上」 is sung from 28 to 32 s), and while
+      // nobody sings the wall turns a plate with the song's bars (the intro: one from 0, the next from 4 s)
+      const early = await exportFrame(page, "0:28.15");
+      const late = await exportFrame(page, "0:31.50");
+      const [few, all] = [await inks(page, early), await inks(page, late)];
+      check("a line's rows come up one after the other: the sheet has more on it once it is sung", few.ground === all.ground && few.share > all.share + 0.01 && (await apart(page, early, late)) > 1, `${few.ground} ${(few.share * 100).toFixed(1)}% → ${all.ground} ${(all.share * 100).toFixed(1)}%`);
+      const first = await exportFrame(page, "0:02.00");
+      const second = await exportFrame(page, "0:05.50");
+      const turned = await apart(page, first, second);
+      check("while nothing is sung the wall is another plate after the bar", turned > 4, `the frames are ${turned.toFixed(1)} apart`);
+      if (SHOTS) for (const [name, png] of [["rows-early", early], ["rows-late", late], ["plate-0", first], ["plate-1", second]]) fs.writeFileSync(path.join(SHOTS, `poster-${name}.png`), png);
     }
 
     // --- 看成品 ------------------------------------------------------------------

@@ -488,6 +488,14 @@ export function sheetTimes(m: PosterMark, c: SheetClock): number[] | null {
     for (let guard = 0; guard < 4096 && grid.start(k) > at; guard++) k--;
     return grid.start(k) - t0;
   };
+  /** the beat after the one at `x` */
+  const beatAfter = (x: number): number => {
+    const at = t0 + x + 1e-6;
+    let k = grid!.index;
+    for (let guard = 0; guard < 4096 && grid!.start(k) <= at; guard++) k++;
+    for (let guard = 0; guard < 4096 && grid!.start(k - 1) > at; guard++) k--;
+    return grid!.start(k) - t0;
+  };
   const out: number[] = [0];
   let event = 0;
   for (let i = 1; i < a.sung.length; i++) {
@@ -500,8 +508,17 @@ export function sheetTimes(m: PosterMark, c: SheetClock): number[] | null {
       const e = s * ARRIVE_RECKONED;
       own = beatBefore(e) ?? e;
     }
-    const x = Math.min(Math.max(own, event), last);
-    if (x - event >= gap) event = x;
+    let x = Math.max(own, event);
+    if (x - event < gap) {
+      // too near the change before it: it waits for the first beat that is clear of that one — if its word is not
+      // sung before then (early, never late); else it comes with the change before it
+      const clear = event + gap;
+      const b = beatBefore(clear);
+      const wait = b == null ? clear : b >= clear - 1e-9 ? b : beatAfter(b);
+      x = wait <= s + 1e-9 ? wait : event;
+    }
+    x = Math.min(x, last);
+    if (x - event >= gap - 1e-9) event = x;
     out.push(event);
   }
   return event > 0 ? out : null;

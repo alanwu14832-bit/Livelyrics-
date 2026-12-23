@@ -86,6 +86,18 @@ describe("posterFrame", () => {
     for (const dt of [0, 0.1, 0.2]) expect(frameAt(sung, start + dt)!.wipe).toBe(1);
   });
 
+  it("a section that follows a sheet whose words were still up comes at once: no strips over a wall the words have just left", () => {
+    const start = PLAN.sections[2].start;
+    // (sung right up to the chorus: its sheet is on the wall until the section changes)
+    const sung = shown([{ id: "l0", text: "等待有人把它點燃", start: start - 3, end: start }], { style: "collage" });
+    expect(frameAt(sung, start - 0.1)!.words).toBe(true);
+    for (let ms = 0; ms < 320; ms += 20) expect(frameAt(sung, start + ms / 1000)!.wipe, String(ms)).toBe(1);
+    // …while a wall that showed the section's own picture is still covered strip by strip
+    const quiet = shown([{ id: "l0", text: "等待有人把它點燃", start: start - 9, end: start - 6 }], { style: "collage" });
+    expect(frameAt(quiet, start - 0.1)!.words).toBe(false);
+    expect(frameAt(quiet, start + 0.1)!.wipe).toBeLessThan(1);
+  });
+
   it("words across the wall stand on a flat ground: no picture under them, not even a pale one, nor after they are gone", { timeout: 60_000 }, () => {
     let crossed = 0;
     for (const style of POSTER_STYLES)

@@ -253,7 +253,9 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     const line = sheetLine(view.table, view.lines, view.duration, { section: last }, lineIndexAt({ lines: view.lines as never } as never, t0, view.duration), t0);
     const seen = f.muted || (line != null && !lineShown(view.table, line)) ? null : line;
     const before = posterLookAt(view.table, view.lines, view.duration, last, seen, t0, { muted: f.muted }).look;
-    if (before && before.pair.ground !== p.ground) {
+    // (a sheet whose words were still up goes with them, at once: words that vanish and a ground that is then
+    // covered strip by strip are four changes of the wall within a moment, which the flash limiter steps in on)
+    if (seen == null && before && before.pair.ground !== p.ground) {
       from = color(before.pair.ground);
       wipe = since / WIPE_SECONDS;
     }

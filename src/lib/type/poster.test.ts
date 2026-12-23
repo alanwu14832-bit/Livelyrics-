@@ -1154,23 +1154,32 @@ describe("with the voice: the parts of a sheet come up one after the other", () 
     expect(sheetTimes(m, clock(0.2))!.map((x) => +x.toFixed(6))).toEqual([0, 1, 2.25, 3]);
     expect(sheetTimes(m, { since: 0.2, left: 5.8, t: 4.2, voice: true })!.map((x) => +x.toFixed(6))).toEqual([0, 0.9, 2.25, 3]);
   });
-  it("a part that would come too near the change before it comes with that one, and none later than a second before the sheet goes", () => {
+  it("a part that would come too near the change before it waits until it is clear of that one — or comes with it, where its word is sung sooner; none later than a second before the sheet goes", () => {
     const same = (sung: number[], life = 6) => sheetTimes(mark(comp("print", { layout: "fill" }), { sung, timed: true, mixed: false }), { since: 0.1, left: life - 0.1, t: 4.1, voice: true });
-    // (no grid: each a fifth of a second before its word)
-    expect(same([0, 0.4, 0.75, 2])!.map((x) => +x.toFixed(6))).toEqual([0, 0, 0.55, 1.8]);
-    expect(same([0, 1, 1.2, 1.25, 3])!.map((x) => +x.toFixed(6))).toEqual([0, 0.8, 0.8, 0.8, 2.8]);
+    // (no grid: each a fifth of a second before its word, and three tenths apart)
+    expect(same([0, 0.4, 0.75, 2])!.map((x) => +x.toFixed(6))).toEqual([0, 0.3, 0.6, 1.8]);
+    // 「1.25」 is sung before anything could be clear of the part at 1.1: it comes with that one
+    expect(same([0, 1, 1.2, 1.25, 3])!.map((x) => +x.toFixed(6))).toEqual([0, 0.8, 1.1, 1.1, 2.8]);
+    expect(same([0, 0.2, 0.4])!.map((x) => +x.toFixed(6))).toEqual([0, 0, 0.3]);
+    // never late: no part comes after its first word has begun
+    for (const sung of [[0, 0.1, 0.25, 0.31, 0.9], [0, 0.35, 0.5, 0.7, 1.4], [0, 2, 2.05, 2.1, 2.4]]) same(sung)!.forEach((x, i) => expect(x, `${sung} ${i}`).toBeLessThanOrEqual(sung[i] + 1e-9));
     // the sheet goes after 3 s: nothing later than 1.95
     expect(same([0, 1, 2.5, 2.9], 3)!.map((x) => +x.toFixed(6))).toEqual([0, 0.8, 1.95, 1.95]);
     // too short a life for any part to come later and still be read
     expect(same([0, 0.6, 1], 1.3)).toBeNull();
     // all of it within a moment of the cut: at once, as it always did
-    expect(same([0, 0.2, 0.4])).toBeNull();
+    expect(same([0, 0.1, 0.25])).toBeNull();
   });
   it("where the parts change the wall both ways each keeps a second clear of the cut and of the others", () => {
     const mixed = (sung: number[], life = 8) => sheetTimes(mark(comp("labels", { layout: "labels" }), { sung, timed: true, mixed: true }), { since: 0.1, left: life - 0.1, t: 4.1, voice: true });
     expect(mixed([0, 0.9, 1.6, 2.2, 4])!.map((x) => +x.toFixed(6))).toEqual([0, 0, 1.4, 1.4, 3.8]);
     expect(mixed([0, 1.5, 2.2, 3.5])!.map((x) => +x.toFixed(6))).toEqual([0, 1.3, 1.3, 3.3]);
-    expect(mixed([0, 0.9, 1.1])).toBeNull();
+    expect(mixed([0, 0.9, 1.1])!.map((x) => +x.toFixed(6))).toEqual([0, 0, 1.05]);
+    expect(mixed([0, 0.5, 0.9])).toBeNull();
+    // on the song's beats: a board whose own beat is too near the cut waits for the next one, as long as its phrase is not sung before
+    const boards = mark(comp("showtime", { layout: "boards" }), { sung: [0, 2.4, 4.4], timed: false, mixed: true });
+    expect(sheetTimes(boards, clock(0.2, 8))).toEqual([0, 1.5, 3]);
+    expect(sheetTimes(mark(comp("showtime", { layout: "boards" }), { sung: [0, 1.2, 4.4], timed: false, mixed: true }), clock(0.2, 8))).toEqual([0, 0, 2.5]);
   });
   it("over every sheet of the audit songs, at two tempi: never more changes in a second than the flash rules allow", { timeout: 60_000 }, () => {
     let parted = 0;
