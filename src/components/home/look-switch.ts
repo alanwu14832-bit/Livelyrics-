@@ -1,6 +1,6 @@
-// 整批換風格 (round 44): which songs of a list change their look, going through them one at a time, and
-// what is said about it. One at a time because a song's first poster is chosen away from the ones beside it
-// in the library, so the songs before it must have theirs. Pure: the page hands in the request.
+// 整批換風格 (round 44): which songs of a list change their look, going through them one at a time, what 復原
+// takes back, and what is said about it. One at a time because a song's first poster is chosen away from the
+// ones beside it in the library, so the songs before it must have theirs. The page hands in the request.
 
 import { errorText } from "@/lib/error-text";
 import type { Look } from "@/lib/poster/spec";
@@ -15,6 +15,9 @@ export const otherLook = (look: Look): Look => (look === "poster" ? "cinema" : "
 /** What a song's wall shows, as the library knows it. */
 export const lookOfSong = (p: Pick<ProjectSummary, "look">): Look => (p.look?.poster ? "poster" : "cinema");
 
+/** …by name: the poster's style and inks (「print/ember」), or 「cinema」. */
+export const wallName = ({ look }: Pick<ProjectSummary, "look">): string => (look?.poster ? `${look.poster}/${look.inks}` : "cinema");
+
 const settled = (p: ProjectSummary): boolean => !!p.hasPlan && p.status !== "processing";
 
 /** The designed songs of a list by what their wall shows, and those that are being processed right now. */
@@ -27,7 +30,10 @@ export function countLooks(songs: readonly ProjectSummary[]): Record<Look, numbe
 export const songsToSwitch = (songs: readonly ProjectSummary[], look: Look): ProjectSummary[] => songs.filter((p) => settled(p) && lookOfSong(p) !== look);
 
 /** A song in one of its looks: work on it moves its date and makes it another picture, a change of the whole library's look does not. */
-const wall = (p: ProjectSummary, look: Look): string => `${p.id}@${p.updatedAt}@${look}`;
+const inLook = (p: ProjectSummary, look: Look): string => `${p.id}@${p.updatedAt}@${look}`;
+
+/** A picture of the wall with its words, made in the browser; the server's rough frames are PNGs. */
+export const isStill = (thumb: string | undefined): thumb is string => !!thumb?.startsWith("data:image/jpeg");
 
 /**
  * The stills the cards have shown on this page: a song that gets its look back gets its picture back too
@@ -36,43 +42,55 @@ const wall = (p: ProjectSummary, look: Look): string => `${p.id}@${p.updatedAt}@
 export class StillMemory {
   private readonly stills = new Map<string, string>();
 
-  /** Keep what the cards show now. (The server's rough frames, PNGs, are not worth keeping.) */
+  /** Keep what the cards show now, but for the server's rough frames. */
   see(songs: readonly ProjectSummary[]): void {
-    for (const p of songs) if (p.thumb?.startsWith("data:image/jpeg")) this.stills.set(wall(p, lookOfSong(p)), p.thumb);
+    for (const p of songs) if (isStill(p.thumb)) this.stills.set(inLook(p, lookOfSong(p)), p.thumb);
   }
 
-  /** The still of a song in a look it does not wear now. */
-  of(song: ProjectSummary, look: Look): string | undefined {
-    return this.stills.get(wall(song, look));
+  /** The still of a song in a look it does not wear now, with the date of the song it is of. */
+  of(song: ProjectSummary, look: Look): { url: string; updatedAt: string } | undefined {
+    const url = this.stills.get(inLook(song, look));
+    return url ? { url, updatedAt: song.updatedAt } : undefined;
   }
+}
+
+/** One press of the button, until its last song. */
+export interface SwitchJob {
+  look: Look;
+  /** it is 復原 */
+  back: boolean;
+  /** its songs, in the list's order */
+  ids: readonly string[];
+  /** what the songs were given so far, over several goes (繼續), by id; "" where the answer got lost */
+  given: Readonly<Record<string, string>>;
 }
 
 export interface SwitchReport {
-  look: Look;
-  /** the songs that changed, by id */
-  changed: string[];
+  /** what the songs that changed wear now (`wallName`), by id */
+  changed: Record<string, string>;
   failed: { id: string; title: string; why: string }[];
-  /** the songs it did not come to, by id: it was stopped, or gave up */
-  left: string[];
+  /** the songs after GIVE_UP_AFTER refusals in a row were not asked for */
   gaveUp: boolean;
 }
 
-/** Change the songs one after the other. A refusal is noted and the next song goes on. */
+/**
+ * Change the songs one after the other; `send` answers with what a song wears now, or null when it had the look
+ * already (another window was first). A refusal is noted and the next song goes on.
+ */
 export async function switchSongs(
   songs: readonly ProjectSummary[],
-  look: Look,
-  send: (song: ProjectSummary) => Promise<unknown>,
+  send: (song: ProjectSummary) => Promise<string | null>,
   { onSong, stopped }: { onSong?: (song: ProjectSummary, index: number) => void; stopped?: () => boolean } = {},
 ): Promise<SwitchReport> {
-  const report: SwitchReport = { look, changed: [], failed: [], left: [], gaveUp: false };
+  const report: SwitchReport = { changed: {}, failed: [], gaveUp: false };
   let refused = 0;
   for (const [i, song] of songs.entries()) {
-    report.gaveUp = refused >= GIVE_UP_AFTER;
-    if (report.gaveUp || stopped?.()) return { ...report, left: songs.slice(i).map((p) => p.id) };
+    if (stopped?.()) return report;
+    if (refused >= GIVE_UP_AFTER) return { ...report, gaveUp: true };
     onSong?.(song, i);
     try {
-      await send(song);
-      report.changed.push(song.id);
+      const now = await send(song);
+      if (now) report.changed[song.id] = now;
       refused = 0;
     } catch (err) {
       report.failed.push({ id: song.id, title: song.title, why: errorText(err, "伺服器沒有正常回應。") });
@@ -82,15 +100,63 @@ export async function switchSongs(
   return report;
 }
 
-/** The same job after another go at its rest (繼續): what changed before still counts. */
-export const goOn = (before: SwitchReport | undefined, went: SwitchReport): SwitchReport => (before ? { ...went, changed: [...before.changed, ...went.changed] } : went);
+/** What the last press of the button gave to which songs. */
+export interface Undo {
+  look: Look;
+  given: Readonly<Record<string, string>>;
+}
 
-/** What a run came to, in one or two sentences. `back`: it was 復原. */
-export function reportText({ look, changed, failed, left, gaveUp }: SwitchReport, back = false): string {
-  const missing = failed.length + left.length;
-  const n = changed.length;
-  const why = gaveUp ? `連續 ${GIVE_UP_AFTER} 首都沒有成功，先停下來。` : "";
-  if (!n) return `${back ? "沒有換回來" : "一首都沒有換"}。${why}`;
-  if (!missing) return back ? `${n} 首都換回原本的畫面了。` : `${n} 首都換成${LOOK_NAME[look]}了。`;
+/** The songs 復原 takes back: those that still wear what they were given. A poster somebody has picked since is theirs. */
+export const givenSongs = (songs: readonly ProjectSummary[], undo: Undo | null): ProjectSummary[] =>
+  undo ? songs.filter((p) => lookOfSong(p) === undo.look && Object.hasOwn(undo.given, p.id) && (undo.given[p.id] === "" || undo.given[p.id] === wallName(p))) : [];
+
+/** The job after a go at it: a song whose answer got lost may have changed all the same, so it counts as given something. */
+export function jobAfter(job: SwitchJob, went: SwitchReport): SwitchJob {
+  return { ...job, given: { ...job.given, ...Object.fromEntries(went.failed.map((f) => [f.id, ""])), ...went.changed } };
+}
+
+/** …and the way back: a press starts its own, 繼續 adds to it, 復原 uses it up; a go that changed nothing leaves the last one. */
+export function undoAfter(before: Undo | null, job: SwitchJob, went: SwitchReport): Undo | null {
+  if (!Object.keys(went.changed).length) return before;
+  const given = job.back ? Object.fromEntries(Object.entries(before?.given ?? {}).filter(([id]) => !Object.hasOwn(went.changed, id))) : job.given;
+  return Object.keys(given).length ? { look: job.back ? otherLook(job.look) : job.look, given } : null;
+}
+
+const UNDO_KEY = "livelyrics:look-undo";
+/** (where the browser keeps nothing, a private window: until the page is loaded again) */
+let kept: string | null = null;
+
+/** The last run's way back, kept in this browser: it is still there after a reload, or tomorrow. */
+export function readUndo(): Undo | null {
+  let text = kept;
+  try {
+    text = window.localStorage.getItem(UNDO_KEY);
+  } catch {
+    /* the copy above */
+  }
+  try {
+    const { look, given } = JSON.parse(text ?? "null") as Partial<Undo>;
+    return (look === "poster" || look === "cinema") && !!given && typeof given === "object" && Object.values(given).every((x) => typeof x === "string") ? { look, given } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeUndo(undo: Undo | null): void {
+  kept = undo && JSON.stringify(undo);
+  try {
+    if (kept) window.localStorage.setItem(UNDO_KEY, kept);
+    else window.localStorage.removeItem(UNDO_KEY);
+  } catch {
+    /* the copy above */
+  }
+}
+
+/** What a job came to so far, in one or two sentences: `n` songs have the look, `missing` do not. */
+export function reportText({ look, back }: Pick<SwitchJob, "look" | "back">, n: number, missing: number, gaveUp = false): string {
+  // (never 「6 首都」: that is a capital city)
+  const why = gaveUp ? `連續 ${GIVE_UP_AFTER} 首歌都沒有成功，先停下來。` : "";
+  if (!n) return `${back ? "沒有換回來" : "一首歌都沒有換"}。${why}`;
+  if (!missing) return `${n} 首歌${n > 1 ? "都" : ""}${back ? "換回原本的畫面" : `換成${LOOK_NAME[look]}`}了。`;
   return `${back ? "換回" : "換了"} ${n} 首，還有 ${missing} 首沒有${back ? "換回來" : "換"}。${why}`;
 }

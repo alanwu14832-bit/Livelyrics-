@@ -119,6 +119,9 @@ export class FakeElement extends FakeNode {
 /** window and document for React, stubbed as globals (vi.unstubAllGlobals takes them away again). */
 export function stubDocument(extra: Record<string, unknown> = {}) {
   const listeners = new Map<string, Set<(e: unknown) => void>>();
+  const emit = (type: string, event: unknown = {}) => {
+    for (const fn of [...(listeners.get(type) ?? [])]) fn(event);
+  };
   const doc = new FakeNode(9, "#document", null) as FakeNode & Record<string, unknown>;
   const body = new FakeElement("body", doc);
   const html = new FakeElement("html", doc);
@@ -135,6 +138,7 @@ export function stubDocument(extra: Record<string, unknown> = {}) {
     sessionStorage: storage,
     addEventListener: (type: string, fn: (e: unknown) => void) => void (listeners.get(type) ?? listeners.set(type, new Set()).get(type)!).add(fn),
     removeEventListener: (type: string, fn: (e: unknown) => void) => void listeners.get(type)?.delete(fn),
+    dispatchEvent: (event: Event) => emit(event.type, event),
     getSelection: () => null,
     // (looked up when called: a test may have put its own clock in)
     setTimeout: (fn: () => void, ms?: number) => setTimeout(fn, ms),
@@ -179,9 +183,7 @@ export function stubDocument(extra: Record<string, unknown> = {}) {
   return {
     body,
     /** what the browser would send the page (pagehide, beforeunload) */
-    emit: (type: string, event: unknown = {}) => {
-      for (const fn of [...(listeners.get(type) ?? [])]) fn(event);
-    },
+    emit,
   };
 }
 

@@ -10,7 +10,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { AssetLibrary } from "@/components/assets/AssetLibrary";
 import { MoodBoard } from "@/components/moodboard/MoodBoard";
 import { BandArt, bandHref } from "@/components/home/BandShelf";
-import { LookSwitch, useLookRuns } from "@/components/home/LookSwitch";
+import { LOOKS_CHANGED, LookSwitch, useLookRuns } from "@/components/home/LookSwitch";
 import { ProjectArt } from "@/components/home/ProjectArt";
 import { useThumbBackfill, withStill } from "@/components/home/thumb-backfill";
 import { PUSH } from "@/components/home/transitions";
@@ -75,8 +75,10 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
       if (!current()) return;
       setState({ kind: "ok", band, songs: projects.filter((p) => p.bandId === id), others: projects.filter((p) => !p.bandId), shows });
     } catch (err) {
+      if (!current()) return;
       const message = err instanceof Error ? err.message : String(err);
-      setState(/找不到/.test(message) ? { kind: "missing" } : { kind: "error", message });
+      // (a page that is there stays when the list cannot be read again: a lost connection must not take it away)
+      setState((s) => (/找不到/.test(message) ? { kind: "missing" } : s.kind === "ok" ? s : { kind: "error", message }));
     }
   }, [id, mayLoad]);
 
@@ -87,9 +89,11 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
       if (document.visibilityState === "visible") void load();
     };
     document.addEventListener("visibilitychange", onFocus);
+    window.addEventListener(LOOKS_CHANGED, load);
     return () => {
       clearTimeout(t);
       document.removeEventListener("visibilitychange", onFocus);
+      window.removeEventListener(LOOKS_CHANGED, load);
     };
   }, [load]);
 
@@ -259,13 +263,10 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
                       songs={songs}
                       where="這個樂團"
                       onSong={(song) => {
-                        note(song.id);
+                        note(song);
                         setState((s) => (s.kind === "ok" ? { ...s, songs: s.songs.map((p) => (p.id === song.id ? song : p)) } : s));
                       }}
-                      onRunning={(on) => {
-                        turn(on);
-                        if (!on) void load();
-                      }}
+                      onRunning={turn}
                     />
                     {state.others.length > 0 && (
                       <Button variant="plain" icon={PlusIcon} onClick={() => setAdding(true)}>
@@ -283,7 +284,7 @@ export function BandClient({ id, initialName }: { id: string; initialName?: stri
                   <Link
                     href={`/?band=${encodeURIComponent(band.id)}`}
                     transitionTypes={["pop"]}
-                    className="press-tile flex aspect-[16/10] w-full flex-col items-center justify-center gap-1.5 rounded-xl bg-fill-4 text-label-2 hover:bg-fill-3"
+                    className="press-tile flex aspect-video w-full flex-col items-center justify-center gap-1.5 rounded-xl bg-fill-4 text-label-2 hover:bg-fill-3"
                   >
                     <MusicNotesPlusIcon size={28} className="text-tint" />
                     <span className="text-[13px] leading-5 font-medium text-tint-text">上傳新歌</span>
@@ -385,7 +386,7 @@ function SongCard({ project: p }: { project: ProjectSummary }) {
     <li className="min-w-0">
       <Link href={href} transitionTypes={PUSH} className="group/song block min-w-0 rounded-xl outline-offset-4">
         <span className="block rounded-xl transition-[transform,box-shadow] duration-200 ease-out group-hover/song:scale-[1.02] group-hover/song:shadow-lift group-active/song:scale-[.98] motion-reduce:group-hover/song:scale-100">
-          <ProjectArt id={p.id} palette={p.palette} thumb={p.thumb} className="aspect-[16/10] rounded-xl" />
+          <ProjectArt id={p.id} palette={p.palette} thumb={p.thumb} className="aspect-video rounded-xl" />
         </span>
         <span className="mt-3 block truncate text-[17px] leading-6 font-semibold text-label">{p.title}</span>
         <span className="flex min-w-0 items-center gap-2 text-[12px] leading-[18px] text-label-2">

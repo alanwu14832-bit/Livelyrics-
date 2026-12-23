@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectSummary } from "@/lib/types";
-import { countLooks, GIVE_UP_AFTER, goOn, lookOfSong, reportText, songsToSwitch, StillMemory, switchSongs, type SwitchReport } from "./look-switch";
+import { countLooks, givenSongs, GIVE_UP_AFTER, jobAfter, lookOfSong, readUndo, reportText, songsToSwitch, StillMemory, switchSongs, undoAfter, wallName, writeUndo, type SwitchJob, type SwitchReport } from "./look-switch";
 
 const song = (id: string, over: Partial<ProjectSummary> = {}): ProjectSummary => ({ id, title: `歌${id}`, artist: "", status: "ready", hasPlan: true, duration: 73, updatedAt: "2026-12-01T00:00:00Z", ...over });
 const POSTER = { look: { form: "rain", poster: "print", inks: "ember" } };
@@ -29,80 +29,157 @@ describe("整批換風格: a run", () => {
     const said: string[] = [];
     const report = await switchSongs(
       songs.slice(0, 3),
-      "poster",
       async (p) => {
         said.push(`ask ${p.id}`);
         await new Promise((r) => setTimeout(r, 2));
         said.push(`has ${p.id}`);
+        // (another window was first with b: it did not change here)
+        return p.id === "b" ? null : `print/${p.id}`;
       },
       { onSong: (p, i) => said.push(`${i} ${p.id}`) },
     );
     expect(said).toEqual(["0 a", "ask a", "has a", "1 b", "ask b", "has b", "2 c", "ask c", "has c"]);
-    expect(report).toEqual({ look: "poster", changed: ["a", "b", "c"], failed: [], left: [], gaveUp: false });
+    expect(report).toEqual({ changed: { a: "print/a", c: "print/c" }, failed: [], gaveUp: false });
   });
 
   it("notes a refusal in the server's words and goes on", async () => {
-    const report = await switchSongs(songs.slice(0, 4), "poster", async (p) => {
+    const report = await switchSongs(songs.slice(0, 4), async (p) => {
       if (p.id === "b") throw new Error("這首歌正在處理中，完成後再換畫面風格。");
       if (p.id === "c") throw new Error("502 Bad Gateway");
+      return "cinema";
     });
-    expect(report.changed).toEqual(["a", "d"]);
-    expect(report.failed).toEqual([
-      { id: "b", title: "歌b", why: "這首歌正在處理中，完成後再換畫面風格。" },
-      { id: "c", title: "歌c", why: "伺服器沒有正常回應。" },
-    ]);
-    expect(report).toMatchObject({ left: [], gaveUp: false });
+    expect(report).toEqual({
+      changed: { a: "cinema", d: "cinema" },
+      failed: [
+        { id: "b", title: "歌b", why: "這首歌正在處理中，完成後再換畫面風格。" },
+        { id: "c", title: "歌c", why: "伺服器沒有正常回應。" },
+      ],
+      gaveUp: false,
+    });
   });
 
   it("stops after the song it is at", async () => {
     let stop = false;
-    const send = vi.fn(async (p: ProjectSummary) => void (stop = p.id === "b"));
-    const report = await switchSongs(songs, "cinema", send, { stopped: () => stop });
+    const send = vi.fn(async (p: ProjectSummary) => {
+      stop = p.id === "b";
+      return "cinema";
+    });
+    expect(await switchSongs(songs, send, { stopped: () => stop })).toEqual({ changed: { a: "cinema", b: "cinema" }, failed: [], gaveUp: false });
     expect(send).toHaveBeenCalledTimes(2);
-    expect(report).toEqual({ look: "cinema", changed: ["a", "b"], failed: [], left: ["c", "d", "e", "f"], gaveUp: false });
   });
 
   it("gives up when song after song is refused, not when some are here and there", async () => {
     const offline = vi.fn(async () => {
       throw new TypeError("Failed to fetch");
     });
-    const report = await switchSongs(songs, "poster", offline);
+    const report = await switchSongs(songs, offline);
     expect(offline).toHaveBeenCalledTimes(GIVE_UP_AFTER);
-    expect(report).toMatchObject({ changed: [], left: ["d", "e", "f"], gaveUp: true });
+    expect(report).toMatchObject({ changed: {}, gaveUp: true });
     expect(report.failed.map((f) => f.why)).toEqual(Array(GIVE_UP_AFTER).fill("無法連線到伺服器，請確認網路後再試。"));
-    const some = await switchSongs(songs, "poster", async (p) => {
+    const some = await switchSongs(songs, async (p) => {
       if ("abde".includes(p.id)) throw new Error("x");
+      return "cinema";
     });
-    expect(some).toMatchObject({ changed: ["c", "f"], left: [], gaveUp: false });
+    expect(some).toMatchObject({ changed: { c: "cinema", f: "cinema" }, gaveUp: false });
     // the last song was the third: nothing is left to give up on
-    expect(await switchSongs(songs.slice(0, 3), "poster", offline)).toMatchObject({ left: [], gaveUp: false });
+    expect(await switchSongs(songs.slice(0, 3), offline)).toMatchObject({ gaveUp: false });
+  });
+});
+
+describe("整批換風格: 復原", () => {
+  const job = (over: Partial<SwitchJob> = {}): SwitchJob => ({ look: "poster", back: false, ids: [], given: {}, ...over });
+  const went = (changed: Record<string, string>, refused: string[] = []): SwitchReport => ({ changed, failed: refused.map((id) => ({ id, title: id, why: "" })), gaveUp: false });
+  const wears = (id: string, poster: string, inks: string) => song(id, { look: { poster, inks } });
+
+  it("takes back the last press alone, over all its goes", () => {
+    const one = jobAfter(job(), went({ a: "print/ember", b: "wave/teal" }));
+    const first = undoAfter(null, one, went({ a: "print/ember", b: "wave/teal" }));
+    expect(first).toEqual({ look: "poster", given: { a: "print/ember", b: "wave/teal" } });
+    // 繼續: the job goes on
+    const more = went({ c: "labels/sky" });
+    expect(undoAfter(first, jobAfter(one, more), more)).toEqual({ look: "poster", given: { a: "print/ember", b: "wave/teal", c: "labels/sky" } });
+    // another press: its own songs only
+    for (const look of ["poster", "cinema"] as const) {
+      const x = went({ x: "cinema" });
+      expect(undoAfter(first, jobAfter(job({ look }), x), x)).toEqual({ look, given: { x: "cinema" } });
+    }
+  });
+
+  it("a go that changed nothing leaves the last way back, 復原 uses it up", () => {
+    const before = { look: "poster" as const, given: { a: "print/ember", b: "wave/teal", c: "labels/sky" } };
+    const none = went({}, ["a", "b", "c"]);
+    expect(undoAfter(before, jobAfter(job({ look: "cinema" }), none), none)).toBe(before);
+    const back = job({ look: "cinema", back: true });
+    expect(undoAfter(before, back, went({ a: "cinema", b: "cinema" }, ["c"]))).toEqual({ look: "poster", given: { c: "labels/sky" } });
+    expect(undoAfter(before, back, went({ a: "cinema", b: "cinema", c: "cinema" }))).toBeNull();
+  });
+
+  it("is offered for the songs that still wear what they were given, and for one whose answer got lost", () => {
+    const go = went({ a: "print/ember", b: "wave/teal", c: "labels/sky" }, ["d", "e"]);
+    const undo = undoAfter(null, jobAfter(job(), go), go);
+    // b was given other inks by hand since, c is back in 電影感; of the two lost ones d did change; f was never asked for
+    const now = [wears("a", "print", "ember"), wears("b", "wave", "acid"), song("c"), wears("d", "matrix", "night"), song("e"), wears("f", "print", "ember")];
+    expect(ids(givenSongs(now, undo))).toEqual(["a", "d"]);
+    expect(now.map(wallName)).toEqual(["print/ember", "wave/acid", "cinema", "matrix/night", "cinema", "print/ember"]);
+    expect(givenSongs(now, null)).toEqual([]);
+    // the other way round there is nothing to pick: 電影感 is the design itself
+    expect(ids(givenSongs(now, { look: "cinema", given: { c: "cinema", a: "cinema" } }))).toEqual(["c"]);
+  });
+
+  describe("is kept in this browser", () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const undo = { look: "poster" as const, given: { a: "print/ember", b: "" } };
+
+    it("over a reload; what cannot be read is none", () => {
+      const store = new Map<string, string>();
+      vi.stubGlobal("window", { localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) } });
+      expect(readUndo()).toBeNull();
+      writeUndo(undo);
+      expect([...store.values()]).toEqual([JSON.stringify(undo)]);
+      expect(readUndo()).toEqual(undo);
+      for (const text of ["{", "7", '{"look":"film","given":{}}', '{"look":"poster","given":{"a":1}}', '{"look":"poster"}']) {
+        store.set([...store.keys()][0], text);
+        expect(readUndo(), text).toBeNull();
+      }
+      writeUndo(null);
+      expect(store.size).toBe(0);
+    });
+
+    it("where the browser keeps nothing, until the page is loaded again", () => {
+      const closed = () => {
+        throw new Error("SecurityError");
+      };
+      vi.stubGlobal("window", { localStorage: { getItem: closed, setItem: closed, removeItem: closed } });
+      writeUndo(undo);
+      expect(readUndo()).toEqual(undo);
+      writeUndo(null);
+      expect(readUndo()).toBeNull();
+    });
   });
 });
 
 describe("整批換風格: what it says", () => {
-  const report = (over: Partial<SwitchReport>): SwitchReport => ({ look: "poster", changed: [], failed: [], left: [], gaveUp: false, ...over });
-  const refused = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `${i}`, title: `${i}`, why: "" }));
+  const to = (look: "poster" | "cinema") => ({ look, back: false });
+  const back = { look: "cinema" as const, back: true };
 
   it("all of them, some of them, none", () => {
-    expect(reportText(report({ changed: ["a", "b"] }))).toBe("2 首都換成看板了。");
-    expect(reportText(report({ look: "cinema", changed: ["a", "b"] }))).toBe("2 首都換成電影感了。");
-    expect(reportText(report({ changed: ["a", "b"], failed: refused(1), left: ["c", "d"] }))).toBe("換了 2 首，還有 3 首沒有換。");
-    expect(reportText(report({ failed: refused(1) }))).toBe("一首都沒有換。");
-    expect(reportText(report({ changed: ["a"], failed: refused(3), left: ["c"], gaveUp: true }))).toBe("換了 1 首，還有 4 首沒有換。連續 3 首都沒有成功，先停下來。");
-  });
-
-  it("繼續 counts on from what changed before, and names only what is still refused", () => {
-    const first = report({ changed: ["a", "b"], left: ["c", "d", "e"] });
-    const second = goOn(first, report({ changed: ["c", "e"], failed: refused(1) }));
-    expect(reportText(second)).toBe("換了 4 首，還有 1 首沒有換。");
-    expect(reportText(goOn(second, report({ changed: ["d"] })))).toBe("5 首都換成看板了。");
-    expect(goOn(undefined, first)).toBe(first);
+    expect(reportText(to("poster"), 2, 0)).toBe("2 首歌都換成看板了。");
+    expect(reportText(to("cinema"), 1, 0)).toBe("1 首歌換成電影感了。");
+    expect(reportText(to("poster"), 2, 3)).toBe("換了 2 首，還有 3 首沒有換。");
+    expect(reportText(to("poster"), 0, 1)).toBe("一首歌都沒有換。");
+    expect(reportText(to("poster"), 1, 4, true)).toBe("換了 1 首，還有 4 首沒有換。連續 3 首歌都沒有成功，先停下來。");
   });
 
   it("復原", () => {
-    expect(reportText(report({ look: "cinema", changed: ["a", "b"] }), true)).toBe("2 首都換回原本的畫面了。");
-    expect(reportText(report({ look: "cinema", changed: ["a"], left: ["b"] }), true)).toBe("換回 1 首，還有 1 首沒有換回來。");
-    expect(reportText(report({ look: "cinema", failed: refused(3), left: ["b"], gaveUp: true }), true)).toBe("沒有換回來。連續 3 首都沒有成功，先停下來。");
+    expect(reportText(back, 2, 0)).toBe("2 首歌都換回原本的畫面了。");
+    expect(reportText(back, 1, 0)).toBe("1 首歌換回原本的畫面了。");
+    expect(reportText(back, 1, 1)).toBe("換回 1 首，還有 1 首沒有換回來。");
+    expect(reportText(back, 0, 4, true)).toBe("沒有換回來。連續 3 首歌都沒有成功，先停下來。");
+  });
+
+  it("nothing that reads as a capital city (首都)", () => {
+    const all = [to("poster"), to("cinema"), back].flatMap((job) => [0, 1, 6].flatMap((n) => [0, 1, 6].flatMap((missing) => [false, true].map((gaveUp) => reportText(job, n, missing, gaveUp)))));
+    expect(all.filter((text) => text.includes("首都"))).toEqual([]);
   });
 });
 
@@ -113,12 +190,12 @@ describe("a song that gets its look back gets its picture back", () => {
     memory.see([cinema, song("b", { thumb: "data:image/png;base64,AAAA" }), song("c")]);
     // the library went over to 看板: the date stays, the card has the server's rough frame
     const poster = { ...cinema, ...POSTER, thumb: "data:image/png;base64,BBBB" };
-    expect(memory.of(poster, "cinema")).toBe(STILL);
+    expect(memory.of(poster, "cinema")).toEqual({ url: STILL, updatedAt: cinema.updatedAt });
     expect(memory.of(poster, "poster")).toBeUndefined();
     expect(memory.of(song("b", POSTER), "cinema")).toBeUndefined();
     // …and on the way there again, the poster's own
     memory.see([{ ...poster, thumb: "data:image/jpeg;base64,CCCC" }]);
-    expect(memory.of(cinema, "poster")).toBe("data:image/jpeg;base64,CCCC");
+    expect(memory.of(cinema, "poster")?.url).toBe("data:image/jpeg;base64,CCCC");
     // designed again in between: the old picture is another design's
     expect(memory.of({ ...poster, updatedAt: "2026-12-09T00:00:00Z" }, "cinema")).toBeUndefined();
   });

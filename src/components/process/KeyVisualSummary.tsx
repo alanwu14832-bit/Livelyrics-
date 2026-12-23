@@ -253,14 +253,14 @@ export function KeyVisualSummary({
         {facts ? (
           <CinemaSettings note={cinemaNote(facts.poster, cinema != null && !!plan.typeSystem)} job={cinemaJob}>
             <p className="max-w-[60em] px-4 text-[15px] leading-[22px] text-label-2">{kv.concept}</p>
-            <SceneProgramPanel project={project} actions={actions} />
+            <SceneProgramPanel project={project} actions={actions} picking={picks?.saving} />
             {cinema}
             {palette.length > 0 && colours}
             {marks}
             {notes}
           </CinemaSettings>
         ) : (
-          <SceneProgramPanel project={project} actions={actions} review={review} />
+          <SceneProgramPanel project={project} actions={actions} review={review} picking={picks?.saving} />
         )}
       </Reveal>
 

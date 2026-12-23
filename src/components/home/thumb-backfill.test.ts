@@ -9,7 +9,7 @@ const STILL = "data:image/jpeg;base64,BBBB";
 
 describe("stills for the library's cards", () => {
   it("are made for songs without one, also where only the server's quick frame stands, newest first", () => {
-    const songs = [song("s1"), song("s2", { thumb: FRAME }), song("s3", { thumb: STILL }), song("s4", { hasPlan: false }), song("s5", { status: "processing" }), song("s6")];
+    const songs = [song("s1"), song("s2", { thumb: FRAME }), song("s3", { thumb: STILL }), song("s4", { hasPlan: false }), song("s5", { status: "processing" }), song("s6", { status: "error" })];
     const ids = (done: string[] = [], max?: number) => thumbCandidates(songs, new Set(done), undefined, max).map((s) => s.split("@")[0]);
     expect(ids()).toEqual(["s6", "s2", "s1"]);
     expect(ids([`s6@${songs[5].updatedAt}@cinema`])).toEqual(["s2", "s1"]);

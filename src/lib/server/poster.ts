@@ -23,7 +23,13 @@ export type PosterRequest =
   /** choose a poster for this song and show it; `salt`: another one */
   | { salt: number }
   /** one song of a library that changes its look as a whole; `still`: the card's picture from when it last had that look */
-  | { look: Look; still?: string };
+  | { look: Look; still?: CardStill };
+
+/** A card's picture, and the song it is of: its date says whether anybody has worked on the song since. */
+export interface CardStill {
+  url: string;
+  updatedAt: string;
+}
 
 export function parsePosterRequest(raw: unknown): PosterRequest {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HttpError(400, "請求內容必須是物件 { salt? } 或 { look, still? }");
@@ -31,7 +37,10 @@ export function parsePosterRequest(raw: unknown): PosterRequest {
   if (look !== undefined) {
     if (look !== "poster" && look !== "cinema") throw new HttpError(400, "look 必須是 poster 或 cinema");
     if (salt !== undefined) throw new HttpError(400, "look 和 salt 不能一起用");
-    return { look, ...(still === undefined ? {} : { still: parseStill(still, "still") }) };
+    if (still === undefined) return { look };
+    const { url, updatedAt } = (still ?? {}) as { url?: unknown; updatedAt?: unknown };
+    if (typeof updatedAt !== "string") throw new HttpError(400, "still 必須是物件 { url, updatedAt }");
+    return { look, still: { url: parseStill(url, "still.url"), updatedAt } };
   }
   if (salt === undefined) return { salt: 0 };
   if (typeof salt !== "number" || !Number.isInteger(salt) || salt < 0 || salt > MAX_SALT) throw new HttpError(400, `salt 必須是 0 到 ${MAX_SALT} 的整數`);
@@ -69,23 +78,29 @@ export async function choosePosterForProject(id: string, opts: { salt: number })
  * One song of 「全部換成看板」, or of the way back. 看板 brings back the poster the song had, every pick of it; its
  * first one is chosen away from what the songs beside it in the library wear by then. 電影感 takes it off the
  * wall, it stays stored. Nobody worked on the song: it keeps its date, and so its place in the library.
+ * `changed` false: it had the look already (another window was first), so 復原 has nothing to take back.
  */
-export async function switchLook(id: string, look: Look, opts: { still?: string } = {}): Promise<Project> {
+export async function switchLook(id: string, look: Look, opts: { still?: CardStill } = {}): Promise<{ project: Project; changed: boolean }> {
   const project = await getProject(id);
   if (!project) throw new HttpError(404, "找不到專案");
   const shows = (plan: DesignPlan): Look => (activePoster(plan) ? "poster" : "cinema");
-  if (shows(settledPlan(project)) === look) return project;
+  if (shows(settledPlan(project)) === look) return { project, changed: false };
   const first = look === "poster" && !normalizePoster(project.plan?.poster);
   const req = first ? await designRequestFor(project, { vision: false, looks: looksBeside(await listProjects(), id) }) : null;
-  return updateProject(
+  let changed = false;
+  const saved = await updateProject(
     id,
     (p) => {
       const plan = settledPlan(p);
-      if (shows(plan) === look) return;
+      changed = shows(plan) !== look;
+      if (!changed) return;
       const poster = normalizePoster(plan.poster) ?? (req && withPoster({ ...req, lyrics: p.lyrics, meta: p.meta }, plan).poster);
       if (!poster) throw new HttpError(409, "這首歌的設計剛剛在別的視窗改過，請再換一次。");
-      wear(p, { ...plan, poster: { ...poster, on: look === "poster" } }, opts.still);
+      // (a still of an older design is no picture of this one)
+      const still = opts.still?.updatedAt === p.updatedAt ? opts.still.url : undefined;
+      wear(p, { ...plan, poster: { ...poster, on: look === "poster" } }, still);
     },
     { keepDate: true },
   );
+  return { project: saved, changed };
 }

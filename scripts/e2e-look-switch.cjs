@@ -151,6 +151,7 @@ const settled = async (page, n) => {
     await openSheet(page);
     const said = await sheet(page).textContent();
     check("the sheet counts what is there and what will change", said.includes("作品庫有 7 首設計好的歌：1 首是看板，6 首是電影感。") && (await main(page).textContent()) === "全部換成看板（6 首）", said.slice(0, 60));
+    check("it says beforehand that it can be taken back, that it is free, and what a running show would see", ["換完可以復原", "也不花錢", "這個瀏覽器開著的控制台和投影會馬上跟著換", "正在演出時先不要按"].every((s) => said.includes(s)));
     await shot(page, "2-sheet");
     await page.evaluate(() => {
       window.__seen = [];
@@ -175,7 +176,7 @@ const settled = async (page, n) => {
     await phase(page, "done");
     const seen = await page.evaluate(() => window.__seen);
     check("it goes song by song, in the library's order", seen.length === 6 && seen.every((s, i) => s.startsWith(`第 ${i + 1} 首，共 6 首：〈`)) && seen[0].includes("十七號公路") && seen[5].includes("夜雨未眠"), seen.join(" "));
-    check("and says so", (await report(page)) === "6 首都換成看板了。", await report(page));
+    check("and says so", (await report(page)) === "6 首歌都換成看板了。", await report(page));
     await page.waitForTimeout(300);
     check("the list is read once, when it is through", lists === 1, `${lists}`);
     await shot(page, "4-done");
@@ -189,7 +190,9 @@ const settled = async (page, n) => {
     check("a stored poster came back as it was; one that was on was left alone", JSON.stringify(now[stored].plan.poster) === JSON.stringify({ ...kept, on: true }) && JSON.stringify(now[already].plan.poster) === JSON.stringify(worn));
     const pairs = wall.slice(1).map((p, i) => [wall[i], p]).filter((two) => two.some((p) => p.id !== stored && p.id !== already));
     check("songs beside each other differ in style and in inks", pairs.every(([a, b]) => a.look.poster !== b.look.poster && a.look.inks !== b.look.inks));
-    check("a window that has a song open follows", (await other.getByTestId("poster-panel").getAttribute("data-look")) === "poster");
+    // (its renderer may be busy with a still when the news arrives)
+    const follows = await other.waitForFunction(() => document.querySelector("[data-testid=poster-panel]")?.getAttribute("data-look") === "poster", null, { timeout: 30_000 }).then(() => true, () => false);
+    check("a window that has a song open follows", follows);
     await other.close();
     const fresh = await settled(page, ids.length);
     const changed = fresh.filter((c, i) => c.src !== old[i].src).map((c) => c.title);
@@ -203,7 +206,7 @@ const settled = async (page, n) => {
     await shot(page, "6-again");
     await sheet(page).getByRole("button", { name: "復原" }).click();
     await phase(page, "done");
-    check("復原 takes back what changed, and nothing else", (await report(page)) === "6 首都換回原本的畫面了。" && JSON.stringify(await state()) === JSON.stringify(first), await report(page));
+    check("復原 takes back what changed, and nothing else", (await report(page)) === "6 首歌都換回原本的畫面了。" && JSON.stringify(await state()) === JSON.stringify(first), await report(page));
     await main(page).click();
     await page.waitForTimeout(300);
     const back = await cards(page);
@@ -214,7 +217,6 @@ const settled = async (page, n) => {
     await openSheet(page);
     await main(page).click();
     await page.waitForFunction(() => document.querySelector("[data-testid=look-switch]")?.textContent?.includes("第 2 首"), null, { timeout: WAIT });
-    await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "停止", exact: true }).click();
     check("停止 waits for the song it is at; the sheet stays meanwhile", (await page.getByRole("button", { name: "換完這首就停" }).count()) === 1);
     await phase(page, "done");
@@ -232,10 +234,10 @@ const settled = async (page, n) => {
     check("繼續 does the rest; a refused song is named with its reason", (await report(page)) === "換了 5 首，還有 1 首沒有換。" && (await sheet(page).textContent()).includes("〈鐵皮屋頂〉：這首歌正在處理中，完成後再換畫面風格。"));
     await shot(page, "8-refused");
     await sheet(page).getByRole("button", { name: "繼續換剩下的 1 首" }).click();
-    await page.waitForFunction(() => document.querySelector("[data-testid=look-switch-report]")?.textContent === "6 首都換成看板了。", null, { timeout: WAIT });
+    await page.waitForFunction(() => document.querySelector("[data-testid=look-switch-report]")?.textContent === "6 首歌都換成看板了。", null, { timeout: WAIT });
     await page.getByRole("button", { name: "復原" }).click();
     await page.waitForFunction(() => document.querySelector("[data-testid=look-switch-report]")?.textContent?.includes("換回原本"), null, { timeout: WAIT });
-    check("復原 covers all three goes", (await report(page)) === "6 首都換回原本的畫面了。" && JSON.stringify(await state()) === JSON.stringify(first), await report(page));
+    check("復原 covers all three goes", (await report(page)) === "6 首歌都換回原本的畫面了。" && JSON.stringify(await state()) === JSON.stringify(first), await report(page));
     await main(page).click();
 
     await context.route("**/api/projects/*/poster", (route) => route.abort());
@@ -244,11 +246,36 @@ const settled = async (page, n) => {
     await openSheet(page);
     await main(page).click();
     await phase(page, "done");
-    check("without a connection it gives up and says why", (await report(page)) === "一首都沒有換。連續 3 首都沒有成功，先停下來。" && (await sheet(page).textContent()).includes("無法連線到伺服器"), await report(page));
+    check("without a connection it gives up and says why", (await report(page)) === "一首歌都沒有換。連續 3 首歌都沒有成功，先停下來。" && (await sheet(page).textContent()).includes("無法連線到伺服器"), await report(page));
     await shot(page, "9-offline");
     await context.unroute("**/api/projects/*/poster");
     await main(page).click();
 
+    // Esc is 停止 too; a browser closes a dialog on the second one, whatever the page says
+    await page.route("**/api/projects/*/poster", async (route) => {
+      await new Promise((r) => setTimeout(r, 500));
+      await route.continue();
+    });
+    await openSheet(page);
+    await main(page).click();
+    await page.waitForFunction(() => document.querySelector("[data-testid=look-switch]")?.textContent?.includes("第 2 首"), null, { timeout: WAIT });
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(1500);
+    const few = Object.values(await state()).filter((l) => l === "poster").length;
+    check("Esc stops it as well, the second one at the latest", few === 3, `${few}`);
+    if (await page.evaluate(() => !!document.querySelector("dialog[open]"))) await main(page).click();
+    await page.unroute("**/api/projects/*/poster");
+    // tomorrow, on the same computer: the way back is still there
+    await page.reload({ waitUntil: "networkidle" });
+    await openSheet(page);
+    check("the way back survives a reload", (await sheet(page).textContent()).includes("上次把 2 首換成看板"));
+    await sheet(page).getByRole("button", { name: "復原" }).click();
+    await phase(page, "done");
+    check("…and works", (await report(page)) === "2 首歌都換回原本的畫面了。" && JSON.stringify(await state()) === JSON.stringify(first), await report(page));
+    await main(page).click();
+
+    // (the console names the poster's style, and the ones its lines are set in)
     // --- a band's own songs, by keyboard; one of them is on a console ----------
     const desk = await context.newPage();
     watch(desk, "console");
@@ -270,7 +297,7 @@ const settled = async (page, n) => {
     check("…and changes only those", Object.entries(mine).every(([id, l]) => l === (id === night || id === ids[5] ? "poster" : first[id])), JSON.stringify(mine));
     const look = STYLE[(await project(night)).plan.poster.style];
     await desk.waitForFunction((s) => document.body.textContent.includes(s), look, { timeout: 20_000 }).catch(() => {});
-    check("an open console follows at once", deskBefore.length === 0 && (await named()).join() === look, `${deskBefore.join()} → ${(await named()).join()} (${look})`);
+    check("an open console follows at once", deskBefore.length === 0 && (await named()).includes(look), `${deskBefore.join()} → ${(await named()).join()} (${look})`);
     await desk.close();
     check("the focus stays on the sheet's button, and goes back to where it came from", (await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))) === "look-switch-run");
     await page.keyboard.press("Enter");

@@ -916,7 +916,7 @@ function EmptyDemo({ theme }: { theme: ThemeId }) {
           <SkeletonGroup label="載入作品庫" className="grid grid-cols-2 gap-3">
             {[0, 1].map((i) => (
               <div key={i} className="flex flex-col gap-2">
-                <Skeleton className="aspect-[16/10] rounded-xl" />
+                <Skeleton className="aspect-video rounded-xl" />
                 <SkeletonText lines={2} />
               </div>
             ))}

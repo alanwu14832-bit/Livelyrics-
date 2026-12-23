@@ -1,0 +1,307 @@
+// 整批換風格 on the two pages that have it, mounted on the small DOM against the app's own routes and a real
+// data folder: what a run leaves behind when the connection goes, the page is left, or a list arrives late.
+
+import { promises as fs } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GET as BAND } from "@/app/api/bands/[id]/route";
+import { POST as SWITCH } from "@/app/api/projects/[id]/poster/route";
+import { GET as SONG, PATCH } from "@/app/api/projects/[id]/route";
+import { GET as LIST } from "@/app/api/projects/route";
+import { GET as SHOWS } from "@/app/api/shows/route";
+import { BandClient } from "@/components/band/BandClient";
+import { planHash } from "@/lib/plan-hash";
+import { createBand } from "@/lib/server/band-storage";
+import { offlineDesign } from "@/lib/server/designer/offline";
+import { demoInput } from "@/lib/server/designer/testing/fixtures";
+import { switchLook } from "@/lib/server/poster";
+import { createProject, listProjects, updateProject } from "@/lib/server/storage";
+import type { DesignPlan, ProjectSummary } from "@/lib/types";
+import { byTestId, elements, FakeElement, mount, press, settle, stubDocument } from "../test-dom";
+import { isStill, lookOfSong } from "./look-switch";
+import { ProjectLibrary } from "./ProjectLibrary";
+
+vi.mock("@/lib/fonts", async () => ({ ...(await import("@/lib/font-meta")), fontVariables: "" }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push() {}, replace() {}, refresh() {} }), usePathname: () => "/", useSearchParams: () => new URLSearchParams() }));
+// (Next's own React has the shared-element transition; the cards' springs need a layout)
+vi.mock("react", async (original) => ({ ...(await original<typeof import("react")>()), ViewTransition: ({ children }: { children: unknown }) => children }));
+vi.mock("motion/react", async () => {
+  const { createElement: h, Fragment } = await import("react");
+  const plain = ({ children }: { children?: unknown }) => h(Fragment, null, children as never);
+  return { AnimatePresence: plain, MotionConfig: plain, motion: { li: ({ children }: { children?: unknown }) => h("li", null, children as never) } };
+});
+// the stage: every still takes a moment
+const stage = vi.hoisted(() => ({ frameMs: 2 }));
+vi.mock("@/components/stage/export/OfflineStage", () => ({
+  OfflineStage: class {
+    webgl = true;
+    program = { state: "ready" };
+    prepare = () => Promise.resolve();
+    renderFrame = () => new Promise((r) => setTimeout(r, stage.frameMs));
+    drawFull() {}
+    destroy() {}
+  },
+}));
+vi.setConfig({ testTimeout: 30_000 });
+
+const input = demoInput();
+const bare: DesignPlan = { ...offlineDesign(input), poster: undefined };
+const JPEG = "data:image/jpeg;base64,/9j/4AAQ";
+let root: string;
+let browser: ReturnType<typeof stubDocument>;
+let page: Awaited<ReturnType<typeof mount>> | null = null;
+/** the network: what was asked for, whether it is there, how long a switch takes, and who waits for the list */
+const net = { down: false, ms: 0, asked: [] as string[], list: null as Promise<unknown> | null };
+
+async function serve(url: string, init: RequestInit = {}): Promise<Response> {
+  const method = init.method ?? "GET";
+  const { pathname, href } = new URL(url, "http://localhost");
+  net.asked.push(`${method} ${pathname}`);
+  await Promise.resolve();
+  if (net.down) throw new TypeError("Failed to fetch");
+  const req = new Request(href, { method, headers: init.headers, body: init.body as string | undefined });
+  const ctx = { params: Promise.resolve({ id: pathname.split("/")[3] ?? "" }) };
+  if (pathname === "/api/projects") {
+    const answer = await LIST(req, undefined as never);
+    await net.list;
+    return answer;
+  }
+  if (pathname === "/api/shows") return SHOWS(req, undefined as never);
+  if (pathname.startsWith("/api/bands/")) return BAND(req, ctx);
+  if (pathname.endsWith("/poster")) {
+    if (net.ms) await new Promise((r) => setTimeout(r, net.ms));
+    return SWITCH(req, ctx);
+  }
+  if (pathname.startsWith("/api/projects/")) return (method === "PATCH" ? PATCH : SONG)(req, ctx);
+  return Response.json({ storage: { mode: "local" } });
+}
+const switches = () => net.asked.filter((a) => a.endsWith("/poster")).length;
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(tmpdir(), "livelyrics-look-switch-"));
+  for (const [key, value] of Object.entries({ LIVELYRICS_DATA_DIR: root, LIVELYRICS_STORAGE: "local", VERCEL: "", LIVELYRICS_PASSWORD: "", ANTHROPIC_API_KEY: "" })) vi.stubEnv(key, value);
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  browser = stubDocument();
+  vi.stubGlobal("fetch", serve);
+  Object.assign(net, { down: false, ms: 0, asked: [], list: null });
+  stage.frameMs = 2;
+});
+afterEach(async () => {
+  await leave();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  await fs.rm(root, { recursive: true, force: true });
+});
+const leave = async () => {
+  await page?.unmount();
+  page = null;
+};
+
+/** A band with designed songs in 電影感, each card with its still; their ids as the page lists them (the newest first). */
+async function bandWith(...titles: string[]): Promise<{ band: string; ids: string[] }> {
+  const band = (await createBand("浮島")).id;
+  const ids: string[] = [];
+  for (const title of titles) {
+    const tempPath = path.join(root, `${ids.length}.part`);
+    await fs.writeFile(tempPath, "x");
+    const { id } = await createProject({ meta: { ...input.meta, title }, analysis: input.analysis, bandId: band, audio: { tempPath, ext: "wav" } });
+    await updateProject(id, (p) => {
+      p.lyrics = input.lyrics;
+      p.plan = bare;
+      p.status = "ready";
+    });
+    await updateProject(id, (p) => void (p.thumb = { url: JPEG, plan: planHash(p.plan) }), { keepDate: true });
+    ids.unshift(id);
+    await new Promise((r) => setTimeout(r, 3));
+  }
+  return { band, ids };
+}
+const until = async (ok: () => boolean) => {
+  for (let i = 0; i < 1600 && !ok(); i++) await settle(5);
+  if (!ok()) throw new Error(`waited in vain: ${page?.host.textContent.slice(0, 300)}`);
+};
+const open = async (tree: ReturnType<typeof createElement>) => {
+  page = await mount(tree);
+  await until(() => !!byTestId(page!.host, "look-switch-open"));
+  return page.host;
+};
+const openBand = (band: string) => open(createElement(BandClient, { id: band }));
+const report = () => byTestId(page!.host, "look-switch-report")?.textContent ?? "";
+const button = (text: string) => elements(page!.host).find((e) => e.tagName === "BUTTON" && e.textContent.trim().startsWith(text)) ?? null;
+const there = () => elements(byTestId(page!.host, "look-switch-songs") ?? new FakeElement("ul", null)).filter((e) => e.hasAttribute("data-there")).length;
+const done = () => until(() => byTestId(page!.host, "look-switch")?.getAttribute("data-phase") === "done");
+const start = async (host: FakeElement) => {
+  await press(byTestId(host, "look-switch-open"));
+  await press(byTestId(host, "look-switch-run"));
+};
+const stored = async (ids: string[]): Promise<ProjectSummary[]> => {
+  const all = await listProjects();
+  return ids.map((id) => all.find((p) => p.id === id)!);
+};
+const looks = async (ids: string[]) => (await stored(ids)).map(lookOfSong).join(" ");
+
+describe("整批換風格 on a band's page", () => {
+  it("the connection goes in the middle: the page and the report stay, 繼續 does the rest, 復原 takes all of it back", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙", "丁", "戊");
+    const host = await openBand(band);
+    net.ms = 20;
+    await start(host);
+    await until(() => there() === 2);
+    net.down = true;
+    await done();
+    await settle(50);
+    // (the third song was on its way: its answer is lost, the server had not begun)
+    expect(report()).toMatch(/^換了 [23] 首，還有 [23] 首沒有換。/);
+    expect(host.textContent).toContain("無法連線到伺服器");
+    expect(host.textContent).not.toContain("無法載入樂團");
+    net.down = false;
+    await press(button("繼續換剩下的"));
+    await done();
+    await until(() => report() === "5 首歌都換成看板了。");
+    expect(await looks(ids)).toBe("poster poster poster poster poster");
+    await press(button("復原"));
+    await until(() => report() === "5 首歌都換回原本的畫面了。");
+    expect(await looks(ids)).toBe("cinema cinema cinema cinema cinema");
+    expect(button("復原")).toBeNull();
+  });
+
+  it("a song whose answer got lost did change: the report counts it once the list is read, and 復原 takes it back", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙");
+    const host = await openBand(band);
+    let n = 0;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const answer = await serve(url, init);
+      if (url.endsWith("/poster") && ++n === 2) throw new TypeError("Failed to fetch");
+      return answer;
+    });
+    await start(host);
+    await until(() => report() === "3 首歌都換成看板了。");
+    expect(host.textContent).not.toContain("無法連線到伺服器");
+    await press(button("復原"));
+    await until(() => report() === "3 首歌都換回原本的畫面了。");
+    expect(await looks(ids)).toBe("cinema cinema cinema");
+  });
+
+  it("復原 is for the last press: not for an earlier one, nor for a song another window had switched", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙", "丁");
+    // this page read its list before somebody put a poster on 甲 elsewhere
+    const host = await openBand(band);
+    await switchLook(ids[3], "poster");
+    await start(host);
+    await until(() => report() === "4 首歌都換成看板了。");
+    await press(byTestId(host, "look-switch-run"));
+    await leave();
+    // …tomorrow: the way back is still there, for the three
+    const again = await openBand(band);
+    await press(byTestId(again, "look-switch-open"));
+    expect(byTestId(again, "look-switch")!.textContent).toContain("上次把 3 首換成看板");
+    await press(button("復原"));
+    await until(() => report() === "3 首歌都換回原本的畫面了。");
+    expect(await looks(ids)).toBe("cinema cinema cinema poster");
+    // a new press has its own way back
+    await press(byTestId(again, "look-switch-run"));
+    await switchLook(ids[0], "poster");
+    await start(again);
+    await done();
+    await press(button("復原"));
+    await until(() => report().includes("換回原本"));
+    expect(await looks(ids)).toBe("poster cinema cinema poster");
+  });
+
+  it("a poster somebody picked after the run is theirs: 復原 leaves it on the wall", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙");
+    const host = await openBand(band);
+    await start(host);
+    await done();
+    await press(byTestId(host, "look-switch-run"));
+    const inks = (await stored(ids))[1].look!.inks === "acid" ? "moss" : "acid";
+    await PATCH(new Request(`http://localhost/api/projects/${ids[1]}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ poster: { on: true, style: "wave", inks, subject: "none", glyph: "", vary: 1 } }) }), { params: Promise.resolve({ id: ids[1] }) });
+    await leave();
+    const again = await openBand(band);
+    await press(byTestId(again, "look-switch-open"));
+    expect(byTestId(again, "look-switch")!.textContent).toContain("上次把 2 首換成看板");
+    await press(button("復原"));
+    await until(() => report() === "2 首歌都換回原本的畫面了。");
+    expect(await looks(ids)).toBe(["cinema", "poster", "cinema"].join(" "));
+  });
+
+  it("leaving the page stops the run after the song it is at; coming back finds it as it is, with the way back", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙", "丁", "戊", "己");
+    const host = await openBand(band);
+    net.ms = 60;
+    await start(host);
+    await until(() => there() === 1);
+    await leave();
+    const asked = switches();
+    // …and back before the last song has answered
+    const again = await openBand(band);
+    await settle(200);
+    expect(switches()).toBe(asked);
+    expect(await looks(ids)).toBe("poster poster cinema cinema cinema cinema");
+    await press(byTestId(again, "look-switch-open"));
+    expect(byTestId(again, "look-switch")!.textContent).toContain("2 首是看板，4 首是電影感");
+    expect(byTestId(again, "look-switch")!.textContent).toContain("上次把 2 首換成看板");
+  });
+
+  it("there, back and there again while the stills are being made: in the end every card has a real one", async () => {
+    const { band, ids } = await bandWith("甲", "乙", "丙");
+    await updateProject(ids[1], (p) => void (p.status = "error"), { keepDate: true });
+    const host = await openBand(band);
+    stage.frameMs = 150;
+    await start(host);
+    await done();
+    // the first poster still is being drawn when 復原 passes that song
+    await until(() => net.asked.filter((a) => /^GET \/api\/projects\/./.test(a)).length > 0);
+    await settle(20);
+    await press(button("復原"));
+    await until(() => report().includes("換回原本"));
+    expect((await stored(ids)).map((p) => p.thumb)).toEqual([JPEG, JPEG, JPEG]);
+    await settle(200);
+    await press(byTestId(host, "look-switch-run"));
+    await start(host);
+    await done();
+    for (let i = 0; i < 40 && !(await stored(ids)).every((p) => isStill(p.thumb)); i++) await settle(100);
+    expect((await stored(ids)).map((p) => [lookOfSong(p), isStill(p.thumb)])).toEqual(ids.map(() => ["poster", true]));
+  });
+});
+
+describe("整批換風格 on the library", () => {
+  it("a list that was asked for before the run does not undo what the run has shown; one is read when it is through", async () => {
+    const { ids } = await bandWith("甲", "乙", "丙", "丁");
+    const host = await open(createElement(ProjectLibrary));
+    // the window comes back to the front: the list is asked for, and takes its time
+    let arrive = () => {};
+    net.list = new Promise<void>((r) => (arrive = r));
+    await settle();
+    browser.emit("focus");
+    await settle(20);
+    net.ms = 40;
+    await start(host);
+    await until(() => there() === 1);
+    const reads = () => net.asked.filter((a) => a === "GET /api/projects").length;
+    const before = reads();
+    browser.emit("focus");
+    arrive();
+    net.list = null;
+    await settle(20);
+    expect(there()).toBeGreaterThanOrEqual(1);
+    expect(reads()).toBe(before);
+    await done();
+    await settle(20);
+    expect(report()).toBe("4 首歌都換成看板了。");
+    expect(reads()).toBe(before + 1);
+    expect(await looks(ids)).toBe("poster poster poster poster");
+  });
+
+  it("is offered from two designed songs on, and says what is not changed now", async () => {
+    const { ids } = await bandWith("甲", "乙", "丙");
+    await updateProject(ids[0], (p) => void (p.plan = null));
+    await updateProject(ids[1], (p) => void (p.plan = null));
+    page = await mount(createElement(ProjectLibrary));
+    await until(() => page!.host.textContent.includes("甲"));
+    expect(byTestId(page.host, "look-switch-open")).toBeNull();
+  });
+});

@@ -1,7 +1,8 @@
 // 音樂祭看板 (round 43): POST { salt? } chooses a poster for a designed song and shows it (free, no Claude);
 // answers { project }. `salt` asks for another suggestion.
 // 全部換成看板 (round 44): POST { look, still? } changes one song of a library to 看板 or 電影感 without moving it
-// in the library; answers what the library says about the song now and its plan, { summary, plan }.
+// in the library; answers whether it changed, what the library says about it now, and its plan:
+// { changed, summary, plan }.
 // See src/lib/server/poster.ts.
 
 import { withBandAssets } from "@/lib/server/band-storage";
@@ -20,8 +21,8 @@ export const POST = handle(async (req: Request, ctx: Ctx) => {
   const id = requireProjectId((await ctx.params).id);
   const body = parsePosterRequest(await readJson(req, THUMB_MAX_CHARS + 4 * 1024, {}));
   if ("look" in body) {
-    const saved = await switchLook(id, body.look, { still: body.still });
-    return json({ summary: withLiveStatus(summarize(saved)), plan: saved.plan });
+    const { project, changed } = await switchLook(id, body.look, { still: body.still });
+    return json({ changed, summary: withLiveStatus(summarize(project)), plan: project.plan });
   }
   const saved = await choosePosterForProject(id, { salt: body.salt });
   return json({ project: withLiveStatus(await withBandAssets(saved)) });

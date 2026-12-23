@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api-client";
 import type { Project, ProjectSummary } from "@/lib/types";
+import { wallName } from "./look-switch";
 
 /** at most this many stills per page visit */
 export const BACKFILL_MAX = 8;
@@ -22,7 +23,7 @@ const rough = (thumb: string | undefined): boolean => !thumb || thumb.startsWith
  * A song as the list has it: once somebody works on it, or its wall goes over to the other look (which leaves
  * its date alone), the still that was made here is another picture's.
  */
-const stamp = ({ id, updatedAt, look }: Pick<ProjectSummary, "id" | "updatedAt" | "look">): string => `${id}@${updatedAt}@${look?.poster ? `${look.poster}/${look.inks}` : "cinema"}`;
+const stamp = (p: Pick<ProjectSummary, "id" | "updatedAt" | "look">): string => `${p.id}@${p.updatedAt}@${wallName(p)}`;
 
 /** The stamp the list gives a song that stands as `project` does. */
 export function stampOf({ id, updatedAt, plan }: Pick<Project, "id" | "updatedAt" | "plan">): string {
@@ -36,11 +37,11 @@ export function withStill(p: ProjectSummary, made: Readonly<Record<string, strin
   return still ? { ...p, thumb: still } : p;
 }
 
-/** The cards that need a still, by `stamp`: designed, settled, no real one yet (newest first); `max` of them, and all of `changed`. */
+/** The cards that need a still, by `stamp`: designed, not in the middle of a run, no real one yet (newest first); `max` of them, and all of `changed`. */
 export function thumbCandidates(projects: readonly ProjectSummary[], done: ReadonlySet<string>, changed: ReadonlySet<string> = new Set(), max = BACKFILL_MAX): string[] {
   let room = max;
   return projects
-    .filter((p) => p.hasPlan && rough(p.thumb) && p.status === "ready" && !done.has(stamp(p)))
+    .filter((p) => p.hasPlan && rough(p.thumb) && p.status !== "processing" && !done.has(stamp(p)))
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
     .filter((p) => changed.has(p.id) || room-- > 0)
     .map(stamp);
@@ -49,6 +50,11 @@ export function thumbCandidates(projects: readonly ProjectSummary[], done: Reado
 /** tried this session (rendered, or failed: not retried until the next visit) */
 const tried = new Set<string>();
 const NONE: ReadonlySet<string> = new Set();
+
+/** A song got another look, and the server has only its rough frame of it: it needs a still, also where one was made before. */
+export function wantStill(song: ProjectSummary): void {
+  if (rough(song.thumb)) tried.delete(stamp(song));
+}
 
 /**
  * React: the stills rendered on this page (data URLs), for `withStill`. The list may change while they are being
@@ -71,7 +77,7 @@ export function useThumbBackfill(projects: readonly ProjectSummary[] | null, cha
     const next = () => (me.stopped || document.visibilityState !== "visible" ? undefined : list.current.wanted.find((song) => !tried.has(song)));
     const make = async () => {
       await new Promise((r) => window.setTimeout(r, START_DELAY_MS));
-      const { keyStill, saveThumb } = await import("@/components/process/key-still");
+      const { keyStill, sendThumb } = await import("@/components/process/key-still");
       for (let song = next(); song; song = next()) {
         const it = song;
         // the page was left, or the song wears another look by now: this picture can wait
@@ -84,11 +90,14 @@ export function useThumbBackfill(projects: readonly ProjectSummary[] | null, cha
           if (!project.plan) continue;
           const still = await keyStill(project, () => !waits());
           if (still.program.state === "failed") continue;
-          const url = await saveThumb(project, still);
+          const url = await sendThumb(project, still);
           if (url && !me.stopped) setMade((m) => ({ ...m, [it]: url }));
         } catch (err) {
-          if (waits()) tried.delete(it);
+          const offline = err instanceof TypeError;
+          if (offline || waits()) tried.delete(it);
           else console.info("[Livelyrics] 作品庫縮圖沒有產生：", err);
+          // (the next time the list can be read, the rest is made)
+          if (offline) break;
         }
       }
       rest();

@@ -17,7 +17,7 @@ import { easeOut, spring } from "@/lib/motion";
 import { formatTimeShort } from "@/lib/timeline";
 import type { ProjectSummary } from "@/lib/types";
 import { AssignBandSheet } from "./AssignBandSheet";
-import { LookSwitch, useLookRuns } from "./LookSwitch";
+import { LOOKS_CHANGED, LookSwitch, useLookRuns } from "./LookSwitch";
 import { useStorageMode } from "./use-storage-mode";
 import { ProjectArt, validPalette } from "./ProjectArt";
 import { useThumbBackfill, withStill } from "./thumb-backfill";
@@ -103,10 +103,12 @@ export function ProjectLibrary({
     };
     document.addEventListener("visibilitychange", onFocus);
     window.addEventListener("focus", onFocus);
+    window.addEventListener(LOOKS_CHANGED, load);
     const tick = setInterval(() => setNow(Date.now()), 60_000);
     return () => {
       document.removeEventListener("visibilitychange", onFocus);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener(LOOKS_CHANGED, load);
       clearInterval(tick);
     };
   }, [load]);
@@ -173,13 +175,10 @@ export function ProjectLibrary({
           songs={cards}
           where="作品庫"
           onSong={(song) => {
-            note(song.id);
+            note(song);
             setState((s) => (s.kind === "ok" ? { ...s, projects: s.projects.map((p) => (p.id === song.id ? song : p)) } : s));
           }}
-          onRunning={(on) => {
-            turn(on);
-            if (!on) load();
-          }}
+          onRunning={turn}
         />
         {projects.length > SEARCH_THRESHOLD && (
           <label className="relative w-64 max-w-full max-sm:w-full">
@@ -194,7 +193,7 @@ export function ProjectLibrary({
         <SkeletonGroup label="載入作品庫" className={GRID}>
           {Array.from({ length: skeletonCount }, (_, i) => (
             <div key={i} className="min-w-0">
-              <Skeleton className="aspect-[16/10] rounded-xl!" />
+              <Skeleton className="aspect-video rounded-xl!" />
               <SkeletonText lines={2} className="mt-3.5 w-3/4" />
             </div>
           ))}
@@ -349,7 +348,7 @@ function ProjectCard({ project: p, now, onDelete, onReprocess, onAssign }: { pro
               "group-active/link:scale-[.98] group-active/link:duration-(--dur-press) motion-reduce:transition-[box-shadow] motion-reduce:group-hover/card:scale-100"
             }
           >
-            <ProjectArt id={p.id} palette={p.palette} thumb={p.thumb} className="aspect-[16/10] rounded-xl" />
+            <ProjectArt id={p.id} palette={p.palette} thumb={p.thumb} className="aspect-video rounded-xl" />
           </div>
         </ViewTransition>
         <div className="mt-3 min-w-0 pr-9">

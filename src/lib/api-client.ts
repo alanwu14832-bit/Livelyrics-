@@ -242,14 +242,15 @@ export const api = {
 
   /**
    * One song of 「全部換成看板」 (round 44), or of the way back: it keeps its place in the library. `still`: the
-   * picture its card had when it last wore that look. Answers what the library says about it now, and its plan.
+   * picture its card had when it last wore that look, with the song's date by then. Answers whether it changed
+   * (it may have had the look already), what the library says about it now, and its plan.
    */
-  switchLook: (id: string, look: Look, still?: string) =>
+  switchLook: (id: string, look: Look, still?: { url: string; updatedAt: string }) =>
     fetch(`/api/projects/${id}/poster`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ look, still }),
-    }).then((r) => json<{ summary: ProjectSummary; plan: DesignPlan }>(r)),
+    }).then((r) => json<{ changed: boolean; summary: ProjectSummary; plan: DesignPlan }>(r)),
 
   deleteProject: (id: string) => fetch(`/api/projects/${id}`, { method: "DELETE" }).then((r) => json<{ ok: true }>(r)),
 
