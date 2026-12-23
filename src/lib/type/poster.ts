@@ -14,6 +14,7 @@ import { EMPTY_BOX, glyphBox, unionBox, type Box, type Composition, type FontRol
 import { breakCost, itemsOf, rowW, type Item } from "./poster-items";
 import { boardPitch, fieldOf, layBoards, layColumns, layFill, layGiant, layHero, layLabels, layLamps, layRagged, layStrip, turned, type Laid, type PosterInput, type PosterRows } from "./poster-layouts";
 import { hash32, mixUnit } from "./rng";
+import { TITLE_CARD_LINE_ID } from "./title-card";
 
 export { boardPitch, QUIET_FLOOR, QUIET_FLOOR_TALL } from "./poster-layouts";
 export { contrast };
@@ -78,7 +79,8 @@ function secondRows(inp: PosterInput, f: Frame, width: number): Second | null {
   const text = inp.lt.translation?.trim();
   if (!text) return null;
   const font: FontRole = CJK.test(text) ? "cjk" : "latin";
-  const want = Math.max(f.minRead * 0.85, f.ref * 0.046);
+  // (on the song's title card it is the band's name, which the wall is there to say)
+  const want = Math.max(f.minRead * 0.85, f.ref * (inp.lineId === TITLE_CARD_LINE_ID ? 0.082 : 0.046));
   const em = (t: string) => Math.max(0.1, inp.measure(t, font, 700));
   const parts = font === "cjk" ? [...text] : text.split(/\s+/);
   const glue = font === "cjk" ? "" : " ";
