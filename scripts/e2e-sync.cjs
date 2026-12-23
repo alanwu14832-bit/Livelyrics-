@@ -662,7 +662,7 @@ const OUT_SPY = () => {
   } catch {
     /* already gone */
   }
-  const benign = (p) => /Download the React DevTools|favicon/.test(p);
+  const benign = (p) => /Download the React DevTools|favicon|GL Driver Message|READ-usage buffer/.test(p);
   const real = problems.filter((p) => !benign(p));
   console.log("\n--- browser problems ---");
   for (const p of real.slice(0, 30)) console.log(p);

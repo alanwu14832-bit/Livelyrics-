@@ -104,9 +104,9 @@ export function posterFacts(plan: DesignPlan | null | undefined, still = false):
 
 const STATE_ROLE: Record<InkState, string> = { calm: "主歌", rise: "鋪陳", loud: "副歌", flip: "反面" };
 
-/** The four colours of a poster as a palette (音樂祭看板 prints nothing in the design's own colours), each once. */
+/** The colours of a poster as a palette (音樂祭看板 prints nothing in the design's own colours), each once: its four sheets', and the one it sets a word in. */
 export function posterPalette(facts: PosterFacts): { hex: string; role: string }[] {
-  const all = INK_STATES.map((state) => ({ hex: swatch(facts.poster.style, facts.set[state]), role: STATE_ROLE[state] }));
+  const all = [...INK_STATES.map((state) => ({ hex: swatch(facts.poster.style, facts.set[state]), role: STATE_ROLE[state] })), { hex: facts.set.loud.accent, role: "點綴" }];
   return all.filter((c, i) => all.findIndex((x) => x.hex === c.hex) === i);
 }
 

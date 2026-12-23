@@ -209,14 +209,15 @@ export const SOBER: readonly InkSetId[] = ["concrete", "mono", "cobalt", "teal",
 const FESTIVE: ReadonlySet<PosterStyle> = new Set<PosterStyle>(["showtime", "labels"]);
 const CALM_INKS: ReadonlySet<InkSetId> = new Set<InkSetId>(["concrete", "mono", "cobalt", "teal", "lavender"]);
 
-/** The song's own colour: the palette's main one, or its most coloured (null = a grey palette). */
+/** The song's own colour: the palette's main one, or its most coloured (null = a grey palette, also one with a single accent: 黑白極簡 is not a pink poster). */
 function ownHue(plan: PosterPlan): number | null {
   const palette = plan.keyVisual?.palette ?? [];
   const lead = palette.find((p) => p.role?.includes("主色")) ?? palette[1];
   const seen = [lead, ...palette].filter((p) => typeof p?.hex === "string" && /^#[0-9a-f]{6}$/i.test(p.hex)).map((p) => hexToHsl(p!.hex));
   const vivid = (c: { s: number; l: number }) => c.s >= 0.15 && c.l > 0.08 && c.l < 0.92;
   if (seen[0] && vivid(seen[0])) return seen[0].h;
-  return seen.filter(vivid).sort((a, b) => b.s - a.s)[0]?.h ?? null;
+  const coloured = seen.slice(1).filter(vivid).sort((a, b) => b.s - a.s);
+  return coloured.length > 1 ? coloured[0].h : null;
 }
 
 /** The ink sets that fit the song in this style, best first. */

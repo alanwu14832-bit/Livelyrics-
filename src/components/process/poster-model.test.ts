@@ -106,7 +106,7 @@ describe("音樂祭看板: the panel's picks", () => {
     expect(posterFacts(plan({ poster: { ...poster, on: false } }))).toBeNull();
     expect(posterFacts(plan({ poster }))).toMatchObject({ style: "網點海報", inks: INK_SETS.ember.label, fonts: { cjk: "noto-sans-tc" } });
     // ember prints its verse and the chorus' other side on the same ground
-    expect(posterPalette(posterFacts(plan({ poster }))!).map((c) => c.role)).toEqual(["主歌", "鋪陳", "副歌"]);
+    expect(posterPalette(posterFacts(plan({ poster }))!).map((c) => c.role)).toEqual(["主歌", "鋪陳", "副歌", "點綴"]);
   });
 });
 

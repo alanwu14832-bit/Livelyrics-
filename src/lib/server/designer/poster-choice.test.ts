@@ -111,6 +111,14 @@ describe("the inks", () => {
     }
   });
 
+  it("a black and white design with one accent is a black and white poster, not one in the accent's neighbours", () => {
+    const grey = (over: { hex: string; role: string }[]) => ({ ...planOf(), keyVisual: { palette: [{ hex: "#060607", role: "背景", name: "" }, { hex: "#8a8a8f", role: "主色", name: "" }, ...over.map((c) => ({ ...c, name: "" })), { hex: "#f4f4f2", role: "文字", name: "" }] } }) as never;
+    const s = song("海邊的信", ["pop"]);
+    for (const style of ["print", "billboard", "collage"] as const) expect(rankInks(posterInput(s, grey([{ hex: "#e8452c", role: "點綴" }])), style)[0], style).toBe("mono");
+    // (two colours of its own are a coloured design whose main one happens to be grey)
+    expect(rankInks(posterInput(s, grey([{ hex: "#2a8cff", role: "點綴" }, { hex: "#1f6fd0", role: "點綴" }])), "print")[0]).not.toBe("mono");
+  });
+
   it("show belongs to showtime, night to the lamps, the calm sets to quiet songs", () => {
     const s = song("海邊的信", ["pop"]);
     const place = (style: PosterStyle, id: InkSetId, hex: string) => rankInks(posterInput(s, planOf(hex)), style).indexOf(id);

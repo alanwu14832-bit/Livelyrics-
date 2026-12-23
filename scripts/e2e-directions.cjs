@@ -266,7 +266,10 @@ function imageStats(page, selector) {
     await consolePage.goto(`${BASE}/p/${song.id}`, { waitUntil: "networkidle" });
     await consolePage.waitForTimeout(1500);
     const consoleText = await consolePage.evaluate(() => document.body.innerText);
-    check("the console shows the new plan", consoleText.includes(b.name), b.name);
+    // (round 43: with its 音樂祭看板 on the wall the console names that one's style)
+    const STYLE = { print: "網點海報", billboard: "滿版大字", labels: "標籤貼紙", collage: "撕紙拼貼", matrix: "點陣燈牌", showtime: "街頭招牌", wave: "波浪字", concrete: "水泥直排", monolith: "一字頂天" };
+    const wall = selected.plan.poster?.on ? STYLE[selected.plan.poster.style] : b.name;
+    check("the console shows the new plan", consoleText.includes(wall), wall);
     await consolePage.close();
 
     // undo
@@ -336,7 +339,7 @@ function imageStats(page, selector) {
   } finally {
     await browser.close();
   }
-  const relevant = problems.filter((p) => !/favicon|Download the React DevTools/.test(p));
+  const relevant = problems.filter((p) => !/favicon|Download the React DevTools|GL Driver Message|READ-usage buffer/.test(p));
   if (relevant.length) {
     console.log("\nBrowser problems:");
     for (const p of relevant.slice(0, 30)) console.log(`  ${p}`);
