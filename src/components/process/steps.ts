@@ -3,6 +3,7 @@
 //   /p/[id]/process?run=1          run the pipeline once on arrival (lyrics may come from the sessionStorage handoff)
 //   /p/[id]/process?run=1&steps=design            run only some steps (comma-separated, pipeline order)
 //   ...&instruction=<text>                         art-direction instruction for a re-design
+//   ...&keepLook=1                                 a song with a 音樂祭看板 keeps it (the lyric timing moved)
 
 import type { ProcessRequest } from "@/lib/api-client";
 
@@ -33,12 +34,13 @@ export function firstParam(v: ParamValue): string | undefined {
   return Array.isArray(v) ? v[0] : v;
 }
 
-export function processHref(id: string, opts: { run?: boolean; steps?: readonly ProcessStep[]; instruction?: string } = {}): string {
+export function processHref(id: string, opts: { run?: boolean; steps?: readonly ProcessStep[]; instruction?: string; keepLook?: boolean } = {}): string {
   const p = new URLSearchParams();
   if (opts.run) p.set("run", "1");
   const steps = opts.steps ? PROCESS_STEPS.filter((s) => opts.steps!.includes(s)) : [];
   if (steps.length && steps.length < PROCESS_STEPS.length) p.set("steps", steps.join(","));
   if (opts.instruction?.trim()) p.set("instruction", opts.instruction.trim());
+  if (opts.keepLook) p.set("keepLook", "1");
   const q = p.toString();
   return `/p/${encodeURIComponent(id)}/process${q ? `?${q}` : ""}`;
 }

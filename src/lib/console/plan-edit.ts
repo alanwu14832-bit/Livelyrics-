@@ -74,16 +74,20 @@ export function patchSection(plan: DesignPlan, index: number, patch: SectionPatc
   return { ...plan, sections };
 }
 
+/** The same part of two copies of a plan (absent and null are both "none"). */
+export const samePart = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
 /**
  * What another window changed in this song's plan and saved itself: the type system (the 排版 editor) and
  * the poster (the design overview). The rest of `plan` stays, so section edits made here, saved or not,
- * survive. The same plan object when nothing changed.
+ * survive. The picture under a poster, which may print its 3D model, comes along when `from` brings it: only
+ * the server's copy does, another window's may be older. The same plan object when nothing changed.
  */
-export function adoptShared(plan: DesignPlan, from: Pick<DesignPlan, "typeSystem" | "poster">): DesignPlan {
-  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-  const type = !same(plan.typeSystem, from.typeSystem);
-  const poster = !same(plan.poster, from.poster);
-  if (!type && !poster) return plan;
+export function adoptShared(plan: DesignPlan, from: Pick<DesignPlan, "typeSystem" | "poster" | "sceneProgram">): DesignPlan {
+  const type = !samePart(plan.typeSystem, from.typeSystem);
+  const poster = !samePart(plan.poster, from.poster);
+  const program = from.poster != null && from.sceneProgram != null && !samePart(plan.sceneProgram, from.sceneProgram);
+  if (!type && !poster && !program) return plan;
   const next: DesignPlan = { ...plan };
   if (type) {
     if (from.typeSystem) next.typeSystem = from.typeSystem;
@@ -93,6 +97,17 @@ export function adoptShared(plan: DesignPlan, from: Pick<DesignPlan, "typeSystem
     if (from.poster) next.poster = from.poster;
     else delete next.poster;
   }
+  if (program) next.sceneProgram = from.sceneProgram;
+  return next;
+}
+
+/**
+ * The plan as every window saves it that does not pick the poster: without one, so that the stored poster
+ * stays. A copy that was read before the last pick would otherwise write the old one back.
+ */
+export function withoutPoster(plan: DesignPlan): DesignPlan {
+  const next: DesignPlan = { ...plan };
+  delete next.poster;
   return next;
 }
 

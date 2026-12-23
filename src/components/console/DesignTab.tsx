@@ -10,7 +10,7 @@ import { memo, useMemo } from "react";
 import { AssetLibrary } from "@/components/assets/AssetLibrary";
 import { stageAssets } from "@/lib/asset-scope";
 import { Button, Disclosure, Slider, Tag, Tooltip, cx } from "@/components/ui";
-import { posterFacts, type PosterFacts } from "@/components/process/poster-model";
+import { posterFacts, stillOnStage, wallReview, type PosterFacts } from "@/components/process/poster-model";
 import { SparkleIcon, TextAaIcon } from "@/components/ui/Icon";
 import { Markdown } from "@/components/ui/Markdown";
 import type { ConsoleController } from "@/lib/console/controller";
@@ -20,7 +20,7 @@ import { LYRIC_STYLE_HINTS, LYRIC_STYLE_LABELS, MEDIA_TREATMENT_HINTS, MEDIA_TRE
 import { LYRIC_SCALE_MAX, LYRIC_SCALE_MIN, offeredLyricStyles } from "@/lib/console/plan-edit";
 import { FONTS, fontStack } from "@/lib/fonts";
 import { sectionColors } from "@/lib/poster/colors";
-import { INK_STATES } from "@/lib/poster/inks";
+import { INK_STATES, swatch } from "@/lib/poster/inks";
 import { LYRIC_PLACEMENTS, LYRIC_STYLE_IDS, MEDIA_TREATMENTS, SCENE_IDS } from "@/lib/schema";
 import { formatTimeShort } from "@/lib/timeline";
 import type { Asset, DesignPlan, LyricPlacement, LyricStyleId, MediaTreatment, Project, SceneId, SectionDesign, SectionMedia } from "@/lib/types";
@@ -38,6 +38,14 @@ const TYPE_LYRIC_OPTIONS: ReadonlyArray<{ value: "show" | "hidden"; label: strin
   { value: "show", label: "構圖（字體藝術）" },
   { value: "hidden", label: "不顯示" },
 ];
+/** …and on a 音樂祭看板 they are set by its style */
+const POSTER_LYRIC_OPTIONS: typeof TYPE_LYRIC_OPTIONS = [{ value: "show", label: "顯示" }, TYPE_LYRIC_OPTIONS[1]];
+
+/**
+ * The 歌詞呈現 of the sections hidden here on a 音樂祭看板. A design from before 字體藝術 uses it again in
+ * 電影感, so showing the section must bring it back, not a style nobody chose.
+ */
+const hiddenStyles = new Map<string, LyricStyleId>();
 
 /** 音樂祭看板 on the wall: its style and inks in place of the 字體語言, which only sets 電影感. */
 function PosterCard({ controller, facts }: { controller: ConsoleController; facts: PosterFacts }) {
@@ -50,7 +58,7 @@ function PosterCard({ controller, facts }: { controller: ConsoleController; fact
           <p className="text-c-footnote text-label-2">{facts.description}</p>
           <span className="flex h-5 overflow-hidden rounded-sm ring-hairline" aria-hidden="true">
             {INK_STATES.map((s) => (
-              <span key={s} className="flex-1" style={{ background: facts.set[s].ground }} />
+              <span key={s} className="flex-1" style={{ background: swatch(facts.poster.style, facts.set[s]) }} />
             ))}
           </span>
           <KeyValues
@@ -60,7 +68,7 @@ function PosterCard({ controller, facts }: { controller: ConsoleController; fact
               { key: "字體", value: `${FONTS[facts.fonts.cjk].label}＋${FONTS[facts.fonts.latin].label}` },
             ]}
           />
-          <p className="text-c-footnote text-label-2">風格與墨色在設計總覽更換，這裡和投影會跟著換。</p>
+          <p className="text-c-footnote text-label-2">風格與墨色在設計總覽更換。在這個瀏覽器換，這裡和投影會馬上跟著換；在別台電腦換，要重新整理這一頁才看得到。</p>
           <Button variant="gray" icon={TextAaIcon} onClick={() => controller.openTypeEditor()} className="self-start" data-testid="design-open-type-editor">
             開啟排版
           </Button>
@@ -375,14 +383,18 @@ function SectionGroup({
               <PopupSelect<SceneId> label={wall.program ? "備用內建場景" : "場景"} value={section.scene} options={SCENE_OPTIONS} onChange={(scene) => controller.updateSection(index, { scene })} disabled={disabled} />
             </div>
           </Tooltip>
-          {typeMode ? (
-            <Tooltip content="每一句都依字體藝術排版；構圖在「排版」頁調整">
+          {typeMode || poster ? (
+            <Tooltip content={poster ? "每一句都依看板的風格排；要逐句調整，到「排版」頁" : "每一句都依字體藝術排版；構圖在「排版」頁調整"}>
               <div className="min-w-0">
                 <PopupSelect<"show" | "hidden">
                   label="歌詞"
                   value={section.lyricStyle === "hidden" ? "hidden" : "show"}
-                  options={TYPE_LYRIC_OPTIONS}
-                  onChange={(v) => controller.updateSection(index, { lyricStyle: v === "hidden" ? "hidden" : "line-fade" })}
+                  options={poster ? POSTER_LYRIC_OPTIONS : TYPE_LYRIC_OPTIONS}
+                  onChange={(v) => {
+                    const key = `${controller.id}/${section.id}`;
+                    if (v === "hidden") hiddenStyles.set(key, section.lyricStyle);
+                    controller.updateSection(index, { lyricStyle: v === "hidden" ? "hidden" : ((!typeMode && hiddenStyles.get(key)) || "line-fade") });
+                  }}
                   disabled={disabled}
                 />
               </div>
@@ -400,7 +412,7 @@ function SectionGroup({
               </div>
             </Tooltip>
           )}
-          {!typeMode && (
+          {!typeMode && !poster && (
           <PopupSelect<LyricPlacement>
             label="歌詞位置"
             value={section.lyricPlacement}
@@ -409,7 +421,7 @@ function SectionGroup({
             disabled={disabled}
           />
           )}
-          {!typeMode && (
+          {!typeMode && !poster && (
           <Slider
             label="字級"
             value={section.lyricScale}
@@ -431,7 +443,8 @@ function SectionGroup({
 
 function DesignTabImpl({ controller, project, redesigning, onRedesign }: { controller: ConsoleController; project: Project; redesigning: boolean; onRedesign: () => void }) {
   const plan = project.plan;
-  const poster = posterFacts(plan);
+  const poster = posterFacts(plan, stillOnStage(project));
+  const reviewed = wallReview(plan);
   const sectionIndex = useStageValue(controller.store, selectSectionIndex);
   const sampleText = useMemo(() => {
     const lines = project.lyrics?.lines ?? [];
@@ -474,15 +487,15 @@ function DesignTabImpl({ controller, project, redesigning, onRedesign }: { contr
     <div className="flex flex-col gap-5 px-3 pt-1 pb-4">
       {poster ? <PosterCard controller={controller} facts={poster} /> : <KeyVisualCard controller={controller} plan={plan} sampleText={sampleText} />}
       {/* round 25: Claude's program was rendered and checked (and maybe corrected once) */}
-      {plan.sceneProgram?.check?.summary && (
+      {!poster && plan.sceneProgram?.check?.summary && (
         <div className="-mt-3 px-1" data-testid="design-scene-check">
           <Footnote className="mt-0">{plan.sceneProgram.check.summary}</Footnote>
         </div>
       )}
       {/* round 31: the designer looked at the real frames (the design overview sends them) */}
-      {plan.sceneProgram?.review && (
+      {reviewed && (
         <div className="-mt-3 px-1" data-testid="design-scene-review">
-          <Footnote className="mt-0">{reviewLine(plan.sceneProgram.review)}</Footnote>
+          <Footnote className="mt-0">{reviewLine(reviewed)}</Footnote>
         </div>
       )}
       {!poster && <TypeCard controller={controller} plan={plan} />}

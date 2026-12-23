@@ -10,6 +10,7 @@ import { useEffect, useEffectEvent, useId, useState } from "react";
 import { Button, InsetGroup, ListRow, Sheet, Slider } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { api } from "@/lib/api-client";
+import { withoutPoster } from "@/lib/console/plan-edit";
 import { hashString } from "@/lib/stage/motif";
 import { composeSculptureProgram, sculptureName } from "@/lib/stage/sculpture/compose";
 import { MODELS } from "@/lib/stage/sculpture/library";
@@ -80,7 +81,7 @@ export function SculpturePanel({ project, disabled, onProject, onRegenerate }: {
     setBusy(what);
     setError(null);
     try {
-      onProject?.(await api.updateProject(project.id, { plan: { ...plan, sceneProgram: next } }));
+      onProject?.(await api.updateProject(project.id, { plan: { ...withoutPoster(plan), sceneProgram: next } }));
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

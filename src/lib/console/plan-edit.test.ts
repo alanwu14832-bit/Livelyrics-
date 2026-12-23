@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { patchSection, sceneBank } from "./plan-edit";
+import type { DesignPlan } from "@/lib/types";
+import { adoptShared, patchSection, sceneBank, withoutPoster } from "./plan-edit";
 import { section, testPlan } from "./test-fixtures";
 
 describe("patchSection", () => {
@@ -25,6 +26,26 @@ describe("patchSection", () => {
   it("returns the same plan when nothing changes", () => {
     const plan = testPlan();
     expect(patchSection(plan, 0, { scene: "nebula", lyricScale: 1 })).toBe(plan);
+  });
+});
+
+describe("音樂祭看板: what a window takes from another, and what it saves", () => {
+  const poster = { on: true, style: "print" as const, inks: "ember", subject: "own", glyph: "", vary: 0 };
+  const program = (title: string) => ({ version: 1, engine: "offline", title, concept: "", source: "x", sections: [], enabled: true }) as unknown as NonNullable<DesignPlan["sceneProgram"]>;
+
+  it("the picture is taken along only with a poster", () => {
+    const mine = { ...testPlan(), sceneProgram: program("夜車") };
+    expect(adoptShared(mine, { ...mine, sceneProgram: program("雨傘") })).toBe(mine);
+    const next = adoptShared(mine, { ...mine, poster, sceneProgram: program("雨傘") });
+    expect(next).toMatchObject({ poster, sceneProgram: { title: "雨傘" } });
+    expect(next.sections).toBe(mine.sections);
+    // (a message that names no picture takes none away)
+    expect(adoptShared(mine, { poster }).sceneProgram?.title).toBe("夜車");
+  });
+
+  it("a plan is saved without its poster, and a song without one as it is", () => {
+    expect(withoutPoster({ ...testPlan(), poster })).toEqual(testPlan());
+    expect(withoutPoster(testPlan())).toEqual(testPlan());
   });
 });
 

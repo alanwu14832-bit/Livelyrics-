@@ -203,3 +203,6 @@ export function inksFor(style: string, id: InkSetId): InkSet {
   if (!made) LAMPS.set(id, (made = lampPairs(INK_SETS[id])));
   return made;
 }
+
+/** The colour a sheet is known by, for a swatch: its ground, or (every ground of a lamp board is black) its lamps'. */
+export const swatch = (style: string, p: Pair): string => (style === "matrix" ? p.ink : p.ground);

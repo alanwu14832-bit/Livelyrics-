@@ -92,6 +92,20 @@ describe("runStepwise", () => {
     ]);
   });
 
+  it("carries what the run does with the song's poster on every step, also when another page goes on with it", async () => {
+    const deps = fakeDeps({});
+    await runStepwise("p1", { steps: ["research", "design"], keepLook: true }, () => {}, undefined, deps);
+    await runStepwise("p1", { steps: ["scene"], scene: "cinema" }, () => {}, undefined, deps);
+    expect(deps.requests.map(({ steps, keepLook, scene }) => ({ steps, keepLook, scene }))).toEqual([
+      { steps: ["research"], keepLook: true, scene: undefined },
+      { steps: ["design"], keepLook: true, scene: undefined },
+      { steps: ["scene"], keepLook: undefined, scene: "cinema" },
+    ]);
+    const left = fakeDeps({ projects: [{ ...base, pipeline: record({ steps: ["design", "scene"], keepLook: true, results: { design: { status: "done", at: "" } } }) } as Project] });
+    await runStepwise("p1", { attachOnly: true }, () => {}, undefined, left);
+    expect(left.requests).toEqual([{ steps: ["scene"], run: { id: "run-a", steps: ["design", "scene"] }, keepLook: true }]);
+  });
+
   it("stops at a failed step", async () => {
     const deps = fakeDeps({
       async stream(body, emit) {

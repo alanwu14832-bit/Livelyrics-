@@ -23,7 +23,8 @@ import { sectionWall, type SectionWall } from "@/lib/stage/program/wall";
 import type { DesignPlan, Project, SectionDesign } from "@/lib/types";
 import { CUE_KIND_LABEL, LYRIC_STYLE_LABEL, PLACEMENT_LABEL, SCENE_LABEL, SECTION_KIND_LABEL } from "./labels";
 import { useKeyStill } from "./key-still";
-import { lookOf, posterFacts } from "./poster-model";
+import { cinemaNote, lookOf, posterFacts, stillOnStage, storedPoster } from "./poster-model";
+import type { PosterPicks } from "./poster-picks";
 import { PosterPanel } from "./PosterPanel";
 import { SectionPreview } from "./SectionPreview";
 import { SceneProgramPanel, type SceneProgramActions } from "./SceneProgramPanel";
@@ -83,16 +84,19 @@ export function KeyVisualSummary({
   project,
   reveal = false,
   scene,
-  onPoster,
+  picks,
   cinema,
+  cinemaJob,
 }: {
   project: Project;
   reveal?: boolean;
   scene?: SceneProgramActions;
-  /** a poster pick, shown before it is saved and again once it is (音樂祭看板) */
-  onPoster?: (project: Project) => void;
+  /** 音樂祭看板's picks, held by the page */
+  picks?: PosterPicks;
   /** with the poster on: the page's other panels that only matter to 電影感, shown under 「電影感的設定」 */
   cinema?: ReactNode;
+  /** what is being made in there (foldedJobLine), said while it is closed */
+  cinemaJob?: string | null;
 }) {
   const plan = project.plan;
   const [selected, setSelected] = useState(() => (plan ? featuredSection(plan) : 0));
@@ -102,10 +106,36 @@ export function KeyVisualSummary({
   const program = plan?.sceneProgram ?? null;
   const written = !!program && (posterOn || (program.enabled !== false && (program.engine === "claude" || program.engine === "manual")));
   const wall = useKeyStill(written ? project : null);
+  // once something was picked by hand, no look starts by itself: it would pay to question the operator's own pick
+  const [touched, setTouched] = useState(false);
+  const hand = picks && {
+    ...picks,
+    pick: (change: Parameters<PosterPicks["pick"]>[0]) => {
+      setTouched(true);
+      picks.pick(change);
+    },
+    suggest: () => {
+      setTouched(true);
+      picks.suggest();
+    },
+  };
+  // (what changes a song with a poster is shown on an open console and its projection too)
+  const hasPoster = storedPoster(plan) != null;
+  const show = hasPoster && picks ? picks.adopt : scene?.onProject;
+  const actions = scene && {
+    ...scene,
+    // a switch, a model or a piece picked in the panels of 電影感
+    onProject: (p: Project) => {
+      if (hasPoster) setTouched(true);
+      show?.(p);
+    },
+  };
   const review = useVisualReview(project, {
     active: !!scene && !scene.offline && !scene.disabled && written,
     ready: wall.status === "ready" && wall.still.program.state === "ready",
-    onProject: scene?.onProject,
+    touched,
+    settled: picks?.settled,
+    onProject: show,
   });
   const duration = useMemo(() => {
     if (!plan) return 0;
@@ -124,7 +154,7 @@ export function KeyVisualSummary({
   const current = plan.sections[Math.min(selected, plan.sections.length - 1)];
   const cjk = FONTS[typo.cjkFont]?.label ?? typo.cjkFont;
   const latin = FONTS[typo.latinFont]?.label ?? typo.latinFont;
-  const facts = posterFacts(plan);
+  const facts = posterFacts(plan, stillOnStage(project));
   // the design's own colours, symbol and faces: with a 音樂祭看板 on they are not on the wall, and go under 「電影感的設定」
   const colours = (
     <div className="min-w-0">
@@ -213,24 +243,24 @@ export function KeyVisualSummary({
         )}
       </div>
 
-      {onPoster && (
+      {hand && (
         <Reveal {...next()}>
-          <PosterPanel project={project} disabled={scene?.disabled} review={posterOn ? review : undefined} onProject={onPoster} />
+          <PosterPanel project={project} disabled={scene?.disabled} review={posterOn ? review : undefined} picks={hand} />
         </Reveal>
       )}
 
       <Reveal {...next()}>
-        {posterOn ? (
-          <CinemaSettings titleCard={cinema != null}>
+        {facts ? (
+          <CinemaSettings note={cinemaNote(facts.poster, cinema != null && !!plan.typeSystem)} job={cinemaJob}>
             <p className="max-w-[60em] px-4 text-[15px] leading-[22px] text-label-2">{kv.concept}</p>
-            <SceneProgramPanel project={project} actions={scene} />
+            <SceneProgramPanel project={project} actions={actions} />
             {cinema}
             {palette.length > 0 && colours}
             {marks}
             {notes}
           </CinemaSettings>
         ) : (
-          <SceneProgramPanel project={project} actions={scene} review={review} />
+          <SceneProgramPanel project={project} actions={actions} review={review} />
         )}
       </Reveal>
 
@@ -277,7 +307,7 @@ export function KeyVisualSummary({
  * With a poster on the wall: the panels of the design underneath, behind one disclosure. They are built
  * when it is first opened (their previews render) and stay from then on (a picture may be in the making).
  */
-function CinemaSettings({ titleCard, children }: { /** 歌名字卡 is switched in here too, and a poster shows it */ titleCard: boolean; children: ReactNode }) {
+function CinemaSettings({ note, job, children }: { note: string; job?: string | null; children: ReactNode }) {
   const [seen, setSeen] = useState(false);
   return (
     <div data-testid="cinema-settings">
@@ -287,11 +317,15 @@ function CinemaSettings({ titleCard, children }: { /** 歌名字卡 is switched 
         summary={
           <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 py-2">
             電影感的設定
-            <span className="text-[13px] leading-5 font-normal text-label-2">專屬畫面、立體主角、雕塑畫面、AI 背景圖</span>
+            <span className={cx("text-[13px] leading-5 font-normal", job ? "text-label" : "text-label-2")} data-testid="cinema-job">
+              {job ?? "專屬畫面、立體主角、雕塑畫面、AI 背景圖"}
+            </span>
           </span>
         }
       >
-        <p className="px-4 pt-3 text-[13px] leading-5 text-label-2">這些都屬於電影感，現在不在牆上。改了會留著，畫面風格切回電影感就看得到。{titleCard && "只有「歌名字卡」例外：開著的話，看板也會顯示。"}</p>
+        <p className="px-4 pt-3 text-[13px] leading-5 text-label-2" data-testid="cinema-note">
+          {note}
+        </p>
         {seen && <div className="space-y-8 pt-6">{children}</div>}
       </Disclosure>
     </div>

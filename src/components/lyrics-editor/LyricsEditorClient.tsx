@@ -811,7 +811,9 @@ export function LyricsEditorClient({ id, initial = null }: { id: string; initial
   const tapActive = session != null;
   /** every line is timed by the operator: 「AI 自動對時」 has nothing to place */
   const allReal = lines.length > 0 && timed === lines.length && estimated === 0;
-  const redesignHref = processHref(id, { run: true, steps: project.research ? ["design", "scene"] : ["research", "design", "scene"] });
+  const timingStale = !!project.plan && timingChanged(project.timingChange);
+  // (new sections for the new timing: a song with a 音樂祭看板 keeps the one it has)
+  const redesignHref = processHref(id, { run: true, steps: project.research ? ["design", "scene"] : ["research", "design", "scene"], keepLook: timingStale });
   const analysisPeaks = project.analysis?.peaks ?? [];
   const canSave = dirty || !!saveError;
   const untimed = lines.length - timed;
@@ -911,7 +913,6 @@ export function LyricsEditorClient({ id, initial = null }: { id: string; initial
   }
   // round 25 (m3): one redesign banner at a time — after a save that moved the timing, the saved
   // banner carries the timing advice (and its one 重新設計 button); the timing banner waits until it closes
-  const timingStale = !!project.plan && timingChanged(project.timingChange);
   if (savedInfo) {
     const removed = savedInfo.removed > 0 ? `移除了 ${savedInfo.removed} 個空白行。` : "";
     banners.push(

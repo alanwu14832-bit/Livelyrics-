@@ -30,7 +30,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
 /**
  * Runs / observes the processing pipeline and shows the resulting key visual.
- * Query: ?run=1 [&steps=design|research,design] [&instruction=...] (see components/process/steps.ts).
+ * Query: ?run=1 [&steps=design|research,design] [&instruction=...] [&keepLook=1] (see components/process/steps.ts).
  */
 export default async function ProcessPage({
   params,
@@ -50,6 +50,7 @@ export default async function ProcessPage({
         run={parseRunParam(query.run)}
         steps={parseStepsParam(query.steps)}
         instruction={firstParam(query.instruction)?.slice(0, 4000)}
+        keepLook={parseRunParam(query.keepLook)}
         initial={initial}
         aiBackgroundsEnabled={aiBackgroundEnabled()}
       />

@@ -9,7 +9,9 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Banner, Button, Sheet, TextArea, cx } from "@/components/ui";
 import { CheckCircleIcon, MagnifyingGlassIcon, SparkleIcon, WarningCircleIcon } from "@/components/ui/Icon";
 import { Markdown } from "@/components/ui/Markdown";
+import { posterSuggestions, wallUnchanged } from "@/components/process/poster-model";
 import type { ConsoleController, RedesignState } from "@/lib/console/controller";
+import type { Poster } from "@/lib/poster/spec";
 import { Group, GroupTitle } from "./ui";
 
 const SUGGESTIONS = [
@@ -29,6 +31,7 @@ export function RedesignDialog({
   redesign,
   hasPlan,
   hasResearch,
+  poster,
   onBlackout,
   onClose,
 }: {
@@ -37,6 +40,8 @@ export function RedesignDialog({
   redesign: RedesignState;
   hasPlan: boolean;
   hasResearch: boolean;
+  /** the 音樂祭看板 on the wall: the instructions offered are ones that change it */
+  poster?: Poster | null;
   /** B from inside the sheet (outside its text field) */
   onBlackout: () => void;
   onClose: () => void;
@@ -47,6 +52,7 @@ export function RedesignDialog({
   const running = redesign.running;
   const started = running || redesign.log.length > 0 || redesign.error != null;
   const finished = !running && redesign.finishedAt != null && redesign.error == null && redesign.log.some((l) => l.kind === "done");
+  const wallNote = finished && poster ? wallUnchanged(redesign.log) : null;
 
   // a run started elsewhere (or before a reload) shows its own instruction
   const [prevRunning, setPrevRunning] = useState(running);
@@ -109,6 +115,7 @@ export function RedesignDialog({
         {hasResearch
           ? "用一句話告訴舞台視覺設計師想怎麼改。研究結果會保留，只重做設計方案：主視覺、逐段場景與歌詞呈現、現場提示。"
           : "這首歌還沒有研究資料：會先研究樂團與歌曲，再產生設計方案（主視覺、逐段場景與歌詞呈現、現場提示）。"}
+        {poster && "牆上是音樂祭看板：寫到風格、墨色或氣氛，看板就會跟著換；留空時，有連接 Claude 會換一張新的，沒有就留著現在這張。"}
       </p>
 
       <label className="mt-4 flex flex-col gap-1.5">
@@ -126,12 +133,12 @@ export function RedesignDialog({
           disabled={running}
           rows={3}
           maxLength={4000}
-          placeholder="例如：副歌要更熱血、主歌多留白，整體換成冷色調"
+          placeholder={poster ? "例如：副歌更熱血一點，墨色換成螢光綠" : "例如：副歌要更熱血、主歌多留白，整體換成冷色調"}
           className="resize-none"
         />
       </label>
       <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="建議">
-        {SUGGESTIONS.map((s) => {
+        {(poster ? posterSuggestions(poster) : SUGGESTIONS).map((s) => {
           const on = instruction.includes(s);
           return (
             <button
@@ -196,6 +203,7 @@ export function RedesignDialog({
               )}
             </div>
           </Group>
+          {wallNote && <p className="mt-2 px-1 text-c-footnote text-label">{wallNote}</p>}
           {redesign.error && <Banner tone="error" className="mt-2" title="重新設計失敗" description={redesign.error} />}
         </section>
       )}

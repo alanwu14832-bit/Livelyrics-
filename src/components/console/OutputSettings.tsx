@@ -8,10 +8,11 @@
 import { useId, useState } from "react";
 import { Button, SegmentedControl, Stepper, Switch, TextField, cx } from "@/components/ui";
 import { ExportIcon } from "@/components/ui/Icon";
+import { cardNote } from "@/components/process/poster-model";
 import type { ConsoleController, OutputStatus } from "@/lib/console/controller";
 import { CUSTOM_PRESET, DEFAULT_OUTPUT, OUTPUT_MAX_PX, OUTPUT_MIN_PX, OUTPUT_PRESETS, SAFE_MAX, aspectLabel } from "@/lib/output";
 import { activePoster } from "@/lib/poster/view";
-import { titleCardEnabled, titleCardNote } from "@/lib/type/title-card";
+import { titleCardEnabled } from "@/lib/type/title-card";
 import type { LyricSafeArea, Project } from "@/lib/types";
 import { Footnote, Group, GroupTitle, PopupSelect } from "./ui";
 
@@ -161,7 +162,7 @@ export function OutputSettings({ controller, project, output }: { controller: Co
         <label htmlFor={titleCardId} className="flex min-w-0 flex-col">
           <span className="text-c-body text-label">歌名字卡</span>
           <span className="text-c-footnote text-label-2" data-output-title-card-note="">
-            {titleCardNote(project)}
+            {cardNote(project)}
           </span>
         </label>
         <Switch id={titleCardId} checked={titleCardEnabled(o)} onChange={(on) => controller.updateOutput({ titleCard: on })} data-output-title-card="" />

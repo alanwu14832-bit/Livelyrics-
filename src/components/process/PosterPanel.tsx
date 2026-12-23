@@ -6,22 +6,19 @@
 // call, no charge. The design underneath stays as it is, so the switch goes both ways without loss. Only
 // 「請設計師看成品」 asks Claude: it looks at a few printed sheets and may change the picks once.
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Button, InsetGroup, ListRow, SegmentedControl, Sheet, TextField } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
-import { api } from "@/lib/api-client";
-import { errorText } from "@/lib/console/ai-backgrounds";
-import { INK_SET_IDS, INK_SETS, INK_STATES, type InkSetId, type InkState } from "@/lib/poster/inks";
+import { INK_SET_IDS, INK_SETS, INK_STATES, inksFor, swatch, type InkSetId, type InkState } from "@/lib/poster/inks";
 import { titleGlyph } from "@/lib/poster/glyph";
-import { POSTER_STYLE_INFO, POSTER_STYLES, type Poster, type PosterStyle } from "@/lib/poster/spec";
-import { stageBackgrounds } from "@/lib/stage/media/background";
+import { POSTER_STYLE_INFO, POSTER_STYLES, type PosterStyle } from "@/lib/poster/spec";
 import { MODELS } from "@/lib/stage/sculpture/library";
 import { formatTimeShort } from "@/lib/timeline";
 import type { Project } from "@/lib/types";
-import { reviewLine } from "@/lib/visual-review";
 import { saveThumb, useKeyStill } from "./key-still";
-import { glyphShows, lookOf, nextVary, oneGlyph, ownSubject, pictureNote, savePicks, shownSubject, storedPoster, withPoster, type Look } from "./poster-model";
-import { reviewPhaseLine, type VisualReviewControl } from "./visual-review";
+import { glyphShows, lookOf, nextVary, oneGlyph, ownSubject, pictureNote, shownSubject, stillOnStage, storedPoster, wallReview, type Look } from "./poster-model";
+import type { PosterPicks } from "./poster-picks";
+import { reviewNote, type VisualReviewControl } from "./visual-review";
 
 const LOOKS = [
   { value: "poster", label: "音樂祭看板", caption: "平塗的底色、撐滿牆面的大字，主角印成兩色網點。歌詞一句換一張。" },
@@ -35,23 +32,21 @@ export function PosterPanel({
   project,
   disabled: off,
   review,
-  onProject,
+  picks,
 }: {
   project: Project;
   disabled?: boolean;
-  /** 看成品 of the poster (held by the summary); absent while the design itself is on the wall */
+  /** 看成品 of the wall (held by the summary); absent while the design itself is on it */
   review?: VisualReviewControl;
-  onProject: (project: Project) => void;
+  /** the picks, and how far their saving is (held by the page) */
+  picks: PosterPicks;
 }) {
-  // Claude is looking at these very sheets: a pick now would throw the answer away
-  const looking = review?.phase.phase === "sending" || review?.phase.phase === "waiting";
-  const disabled = off || looking;
+  const { pick, suggesting, saving } = picks;
   const plan = project.plan;
   const poster = storedPoster(plan);
   const on = lookOf(plan) === "poster";
-  const [suggesting, setSuggesting] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Claude is looking at these very sheets: a pick now would throw the answer away (the look can still be switched)
+  const disabled = off || suggesting || review?.holds === true;
   const [sheet, setSheet] = useState(false);
   const headId = useId();
 
@@ -64,79 +59,30 @@ export function PosterPanel({
     if (on && fresh && !saving) void saveThumb(project, fresh);
   }, [on, project, fresh, saving]);
 
-  // picks go out one at a time; `project` moves on while one is being saved
-  const latest = useRef(project);
-  useEffect(() => {
-    latest.current = project;
-  }, [project]);
-  const waiting = useRef<Poster | null>(null);
-  const sending = useRef(false);
-
   if (!plan) return null;
 
-  const pick = async (change: Partial<Poster>) => {
-    const base = waiting.current ?? storedPoster(latest.current.plan);
-    if (!base || disabled || suggesting) return;
-    const before = storedPoster(latest.current.plan);
-    const next = { ...base, ...change };
-    waiting.current = next;
-    // shown before it is saved: the preview above, an open console and its projection follow the tap
-    latest.current = withPoster(latest.current, next);
-    onProject(latest.current);
-    setError(null);
-    if (sending.current) return;
-    sending.current = true;
-    setSaving(true);
-    let kept = before;
-    const { saved, error: failed } = await savePicks(
-      () => {
-        const p = waiting.current;
-        waiting.current = null;
-        return p;
-      },
-      async (p) => {
-        // (the poster alone: this page's copy of the plan may be older than what the console saved)
-        const answer = await api.updateProject(project.id, { poster: p });
-        kept = storedPoster(answer.plan);
-        return answer;
-      },
-    );
-    sending.current = false;
-    setSaving(false);
-    if (failed) {
-      setError(`沒有存成功，已經換回原本的樣子：${failed}`);
-      latest.current = withPoster(latest.current, kept);
-      onProject(latest.current);
-    } else if (saved) {
-      latest.current = saved;
-      onProject(saved);
-    }
-  };
-
-  const choose = async (look: Look) => {
+  const choose = (look: Look) => {
     if (look === (on ? "poster" : "cinema")) return;
-    if (poster) return void pick({ on: look === "poster" });
-    setSuggesting(true);
-    setError(null);
-    try {
-      onProject(await api.suggestPoster(project.id));
-    } catch (e) {
-      setError(errorText(e, "沒有選出看板，請再試一次。"));
-    } finally {
-      setSuggesting(false);
-    }
+    if (poster) pick({ on: look === "poster" });
+    else picks.suggest();
   };
 
-  const subject = poster ? shownSubject(plan, poster) : null;
   const own = ownSubject(plan);
-  const stills = stageBackgrounds(project).length > 0;
-  const reviewText = review ? (reviewPhaseLine(review.phase) ?? reviewLine(plan.sceneProgram?.review)) : null;
+  const stills = stillOnStage(project);
+  const subject = poster ? shownSubject(plan, poster, stills) : null;
+  const reviewed = wallReview(plan);
+  const reviewText = review ? reviewNote(review, plan) : null;
 
   return (
     <section aria-labelledby={headId} className="min-w-0" data-testid="poster-panel" data-look={on ? "poster" : "cinema"} data-poster={on && poster ? `${poster.style}/${poster.inks}/${poster.subject}/${poster.vary}` : ""}>
-      <h3 id={headId} className="text-title-3 text-label">
-        畫面風格
-      </h3>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+        <h3 id={headId} className="text-title-3 text-label">
+          畫面風格
+        </h3>
+        <span role="status" className="text-[13px] leading-5 text-label-2" data-testid="poster-save">
+          {saving ? "儲存中…" : picks.saved ? "已儲存" : ""}
+        </span>
+      </div>
       <div className={cx("mt-4 grid min-w-0 items-start gap-x-8 gap-y-5", on && "md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]")}>
         <div className={cx("min-w-0", !on && "max-w-[34rem]")}>
           <SegmentedControl<Look>
@@ -144,16 +90,16 @@ export function PosterPanel({
             fullWidth
             label="畫面風格"
             value={suggesting || on ? "poster" : "cinema"}
-            onChange={(v) => void choose(v)}
+            onChange={choose}
             options={LOOKS}
-            disabled={disabled || suggesting}
+            disabled={off || suggesting}
           />
           <p className="mt-1 text-[12px] leading-4 text-label-2" aria-live="polite">
             {suggesting ? "正在替這首歌選一張看板…" : "兩種都留著，隨時可以換。換風格、墨色、主角和排法都不用 Claude，也不花錢。"}
           </p>
-          {error && (
+          {picks.error && (
             <p role="alert" className="mt-2 text-[13px] leading-5 text-red-text">
-              {error}
+              {picks.error}
             </p>
           )}
         </div>
@@ -171,7 +117,7 @@ export function PosterPanel({
               {still.status === "error" ? still.error : fresh ? `${formatTimeShort(fresh.t)} 的畫面：${POSTER_STYLE_INFO[poster.style].label}，${INK_SETS[poster.inks].label}` : "正在算出這個樣子…"}
             </figcaption>
             {reviewText && (
-              <p className="mt-1 px-1 text-[13px] leading-5 text-label-2" data-testid="poster-review" data-review-phase={review?.phase.phase} data-review-verdict={plan.sceneProgram?.review?.verdict ?? ""} aria-live="polite">
+              <p className="mt-1 px-1 text-[13px] leading-5 text-label-2" data-testid="poster-review" data-review-phase={review?.phase.phase} data-review-verdict={reviewed?.verdict ?? ""} aria-live="polite">
                 {reviewText}
               </p>
             )}
@@ -185,7 +131,7 @@ export function PosterPanel({
                 data-testid="poster-review-ask"
                 title="把這首歌的幾格實際畫面交給 Claude 看，需要時換一次風格、墨色或排法（會用一次 Claude API）"
               >
-                {plan.sceneProgram?.review ? "請設計師再看一次成品" : "請設計師看成品"}（用一次 Claude）
+                {reviewed ? "請設計師再看一次成品" : "請設計師看成品"}（用一次 Claude）
               </Button>
             )}
           </figure>
@@ -194,27 +140,27 @@ export function PosterPanel({
 
       {on && poster && subject && (
         <div className="mt-6 space-y-7">
-          <StyleGrid value={poster.style} inks={poster.inks} disabled={disabled} onPick={(style) => void pick({ style })} />
-          <InkGrid value={poster.inks} disabled={disabled} onPick={(inks) => void pick({ inks })} />
+          <StyleGrid value={poster.style} inks={poster.inks} disabled={disabled} onPick={(style) => pick({ style })} />
+          <InkGrid style={poster.style} value={poster.inks} disabled={disabled} onPick={(inks) => pick({ inks })} />
             <InsetGroup
               header="內容與排法"
               footer={pictureNote(poster.style, subject.id)}
             >
               <ListRow
                 title="主角"
-                subtitle={subject.name || "不放"}
+                subtitle={subject.name || (poster.subject === "still" ? "AI 背景圖現在不在舞台上，先不放" : "不放")}
                 accessory={
-                  <Button variant="tinted" size="sm" disabled={disabled} onClick={() => setSheet(true)} data-testid="poster-subject-open">
+                  <Button variant="tinted" size="sm" className="max-lg:min-h-11" disabled={disabled} onClick={() => setSheet(true)} data-testid="poster-subject-open">
                     更換…
                   </Button>
                 }
               />
-              {glyphShows(poster.style, subject.id) && <GlyphRow value={poster.glyph} fallback={titleGlyph(project.meta.title)} disabled={disabled} onPick={(glyph) => void pick({ glyph })} />}
+              {glyphShows(poster.style, subject.id) && <GlyphRow value={poster.glyph} fallback={titleGlyph(project.meta.title)} disabled={disabled} onPick={(glyph) => pick({ glyph })} />}
               <ListRow
                 title="排法"
                 subtitle="同樣的風格，換一種擺法"
                 accessory={
-                  <Button variant="tinted" size="sm" disabled={disabled} onClick={() => void pick(nextVary(poster))} data-testid="poster-vary">
+                  <Button variant="tinted" size="sm" className="max-lg:min-h-11" disabled={disabled} onClick={() => pick(nextVary(poster))} data-testid="poster-vary">
                     換一個排法
                   </Button>
                 }
@@ -239,7 +185,7 @@ export function PosterPanel({
                         disabled={disabled}
                         onClick={() => {
                           setSheet(false);
-                          if (!picked) void pick({ subject: m.id });
+                          if (poster.subject !== m.id) pick({ subject: m.id });
                         }}
                         data-testid={`poster-subject-${m.id}`}
                         title={m.note}
@@ -308,7 +254,7 @@ function StyleGrid({ value, inks, disabled, onPick }: { value: PosterStyle; inks
 /** A style's thumbnail; without the file its name stands on the chorus' ground, set as large as it goes. */
 function StylePicture({ style, inks }: { style: PosterStyle; inks: InkSetId }) {
   const [missing, setMissing] = useState(false);
-  const { ground, ink } = INK_SETS[inks].loud;
+  const { ground, ink } = inksFor(style, inks).loud;
   return (
     <span className="relative flex aspect-video w-full items-center justify-center overflow-hidden max-sm:aspect-auto max-sm:w-32 max-sm:shrink-0 max-sm:self-stretch" style={{ background: ground, color: ink, containerType: "inline-size" }} aria-hidden="true">
       <span className="font-black whitespace-nowrap" style={{ fontSize: "24cqw", lineHeight: 1 }}>
@@ -322,7 +268,7 @@ function StylePicture({ style, inks }: { style: PosterStyle; inks: InkSetId }) {
   );
 }
 
-function InkGrid({ value, disabled, onPick }: { value: InkSetId; disabled?: boolean; onPick: (inks: InkSetId) => void }) {
+function InkGrid({ style, value, disabled, onPick }: { style: PosterStyle; value: InkSetId; disabled?: boolean; onPick: (inks: InkSetId) => void }) {
   const name = useId();
   return (
     <Choices title="墨色：主歌、鋪陳、副歌、副歌的反面" className="grid grid-cols-4 gap-x-3 gap-y-4 sm:grid-cols-8">
@@ -331,7 +277,7 @@ function InkGrid({ value, disabled, onPick }: { value: InkSetId; disabled?: bool
           <span className={cx(TILE, "flex h-11 rounded-md shadow-[inset_0_0_0_var(--hairline)_var(--separator)]")}>
             <input type="radio" name={name} className="sr-only" checked={value === id} disabled={disabled} onChange={() => onPick(id)} />
             {INK_STATES.map((s) => (
-              <span key={s} style={{ flexGrow: STRIPE[s], background: INK_SETS[id][s].ground }} />
+              <span key={s} style={{ flexGrow: STRIPE[s], background: swatch(style, inksFor(style, id)[s]) }} />
             ))}
           </span>
           <span className={cx("mt-1.5 block text-[12px] leading-4", value === id ? "font-semibold text-label" : "text-label-2")}>{INK_SETS[id].label}</span>

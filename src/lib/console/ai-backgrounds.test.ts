@@ -54,12 +54,29 @@ describe("AI 背景圖 on the operator's side", () => {
   });
 
   it("a 音樂祭看板 on the wall hides them, over a 雕塑畫面 too", () => {
-    const plan = (on: boolean) => ({ sections: [], poster: { on, style: "print", inks: "ember", subject: "own", glyph: "", vary: 0 }, sceneProgram: { source: "x", sections: [], enabled: true, monument: { form: "ribbon" } } }) as unknown as DesignPlan;
+    const plan = (on: boolean, subject = "own") => ({ sections: [], poster: { on, style: "print", inks: "ember", subject, glyph: "", vary: 0 }, sceneProgram: { source: "x", sections: [], enabled: true, monument: { form: "ribbon" } } }) as unknown as DesignPlan;
     const song = { output: defaultOutput(), plan: plan(true), assets: [still("a")] };
     expect(stillsGate(song)).toBe("poster");
     expect(stillsTileSub(song)).toBe("音樂祭看板開著時不顯示");
     expect(stillsGateNote(song)!.until).toContain("電影感");
     expect(stillsGate({ ...song, plan: plan(false) })).toBe("piece");
+    // …unless it is what the poster prints
+    const printed = { ...song, plan: plan(true, "still") };
+    expect(stillsCanShow(printed)).toBe(true);
+    expect(stillsTileSub(printed)).toBe("已開啟・1 張");
+    expect(stillsGateNote(printed)).toBeNull();
+    expect(stillsGate({ ...printed, output: output({ flashLimit: false }) })).toBe("flash-off");
+  });
+
+  it("before a still is paid for that will not show, the question gives the real reason", () => {
+    const plan = (over: object) => ({ sections: [], ...over }) as unknown as DesignPlan;
+    const poster = stillsGateNote({ output: defaultOutput(), plan: plan({ poster: { on: true, style: "print", inks: "ember", subject: "none", glyph: "", vary: 0 } }) })!;
+    expect(poster.title).toMatch(/^牆上是看板/);
+    expect(poster.until).toContain("主角換成「AI 背景圖」");
+    const piece = stillsGateNote({ output: defaultOutput(), plan: plan({ sceneProgram: { source: "x", sections: [], enabled: true, monument: { form: "ribbon" } } }) })!;
+    expect(piece.title).toMatch(/雕塑/);
+    for (const gate of [poster, piece]) expect(gate.title + gate.note + gate.until).not.toContain("LED");
+    expect(stillsGateNote({ output: output({ enabled: false }) })!.title).toBe("LED 安全保護關閉中，仍要生成？");
   });
 
   it("switches every still on or off and leaves other assets alone", () => {

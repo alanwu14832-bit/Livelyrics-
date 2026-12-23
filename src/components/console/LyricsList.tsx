@@ -321,9 +321,10 @@ function LyricsListImpl({
                 icon={SparkleIcon}
                 disabled={redesigning}
                 onClick={() => {
-                  // round 19 (M6): the console's own re-design (no instruction): new sections from the new timing
+                  // round 19 (M6): the console's own re-design (no instruction): new sections from the new timing;
+                  // a song with a 音樂祭看板 keeps the one it has
                   setRedesigning(true);
-                  void controller.redesign("").finally(() => setRedesigning(false));
+                  void controller.redesign("", { keepLook: true }).finally(() => setRedesigning(false));
                 }}
               >
                 {redesigning ? "重新設計中…" : "重新設計"}

@@ -684,6 +684,9 @@ export interface PipelineRecord {
   arc?: SongArcDirective;
   /** the run does not call the Claude API (免費研究 + the offline designer) */
   free?: boolean;
+  /** ProcessRequest.keepLook and .scene: what the run does with the song's 音樂祭看板 */
+  keepLook?: boolean;
+  scene?: "cinema";
 }
 
 /** A long server job (a Claude call) recorded on its document in cloud mode. */

@@ -4,6 +4,7 @@ import {
   BackgroundRequestError,
   consentLine,
   countsLine,
+  foldedJobLine,
   generateStills,
   pickable,
   progressLine,
@@ -153,5 +154,18 @@ describe("reference pictures (round 32): what the panel says", () => {
     expect(referenceOutcome(2, 2)).toBe("已參考樂團的圖片。");
     expect(referenceOutcome(2, 0)).toBe("參考圖讀不到，這次只用了文字描述。");
     expect(referenceOutcome(3, 1)).toBe("其中 1 張參考了樂團的圖片，其餘只用了文字描述。");
+  });
+});
+
+describe("「電影感的設定」 folded away (round 43)", () => {
+  it("names the paid job inside it, or that the last one failed", () => {
+    const idle = { run: null, material: false, clip: false, failed: false };
+    expect(foldedJobLine(idle)).toBeNull();
+    expect(foldedJobLine({ ...idle, run: { index: 2, total: 3 } })).toBe("正在生成第 2／3 張…");
+    expect(foldedJobLine({ ...idle, material: true })).toBe("正在替字卡上質感…");
+    expect(foldedJobLine({ ...idle, clip: true })).toBe("正在製作動態背景…");
+    expect(foldedJobLine({ ...idle, failed: true })).toBe("剛才的生成沒有完成，展開看原因");
+    // what is being made now says more than what failed before
+    expect(foldedJobLine({ ...idle, clip: true, failed: true })).toBe("正在製作動態背景…");
   });
 });
