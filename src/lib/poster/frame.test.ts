@@ -752,7 +752,7 @@ describe("律動: what the music's hits do to the sheet (round 46)", () => {
   const struck = (t: number): Posed => ({ t, weight: 1, low: 1, high: 0, side: 1, loud: 0.5, attack: 0, swing: 1, next: t + 2 });
   const hitAt = (t: number, poses = [struck(t - 0.05)]): Groove => {
     const last = poses[poses.length - 1].t;
-    const accents = [-3, -2, -1, 0, 1, 2, 3].map((k, n) => ({ ...struck(last + k / 2), n, beat: (k + 4) % 4, pose: 3, drive: n + 1, rest: n / 2, posed: poses[0] }));
+    const accents = [-3, -2, -1, 0, 1, 2, 3].map((k, n) => ({ ...struck(last + k / 2), n, beat: (k + 4) % 4, over: 0 as const, pose: 3, drive: n + 1, rest: n / 2, posed: poses[0] }));
     return { ...STILL, press: 0.7, loud: 0.5, pose: 3, swing: 1, poses, accents, recent: accents.filter((a) => a.t <= t) };
   };
   const words = () => shown(auditLyrics(AUDIT_SONGS[0]).lines, { style: "print" });

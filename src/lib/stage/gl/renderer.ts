@@ -44,7 +44,7 @@ import type { Sculpture } from "../sculpture/spec";
 import { photoFit, posterRoom, SIGN_SPLIT, type PosterDraw } from "../../poster/frame";
 import { MOST_BOARDS, RIM, runOf, type SignsDraw } from "../../poster/signs";
 import { MOST_STRIPS, type StripsDraw } from "../../poster/strips";
-import type { CameraDraw } from "../camera";
+import { lampColour, type CameraDraw } from "../camera";
 import { CAMERA_FRAGMENT, CAMERA_UNIFORMS } from "../scenes/camera";
 import { POSTER_UNIFORMS, posterFragment, posterVertex, programStyle } from "../poster/shader";
 import { MODE_CUT, blendProgramDraw, blendSlotColors, sameProgram } from "../program/runtime";
@@ -1333,6 +1333,7 @@ export class StageRenderer {
             zone: pd.zone,
             aspect: this.width / Math.max(1, this.height),
             strike: this.music?.turn,
+            dance: this.music,
           },
           colors: { bg: u.bg, pri: u.primary, acc: u.accent, ink: pd.ink, palette: pd.palette },
         },
@@ -1692,10 +1693,10 @@ export class StageRenderer {
     const shown = under ?? dest;
     // 律動: the finished picture goes into its own target first, and the camera lays it into `shown`. A poster has the
     // music in its own drawing; the lit piece is never enlarged (its slow gesture is the movement), it takes the light.
-    const camera = !poster && req.camera ? (piece ? { ...req.camera, zoom: 1 } : req.camera) : null;
+    const camera = !poster && req.camera ? (piece ? { ...req.camera, zoom: 1, beam: 0 } : req.camera) : null;
     this.music = camera;
     this.bars = (poster && type?.poster?.bars) || null;
-    const lens = camera && (camera.zoom > 1.0005 || camera.light > 0.003) ? this.cameraProgram() : null;
+    const lens = camera && (camera.zoom > 1.0005 || camera.light > 0.003 || camera.beam > 0.003 || camera.hush > 0.003) ? this.cameraProgram() : null;
     const seen = lens?.program ? this.target(11) : null;
     const out = seen ?? shown;
     // a scene program reads the lyric's type mask: upload this frame's plates before the scene
@@ -1717,14 +1718,14 @@ export class StageRenderer {
       if (later) this.drawSculpture(later, pre);
     } else this.drawSceneLayer(req, pre);
     if (picture && finishReady && finish) this.drawFinish(finishReady, picture, finish, out);
-    if (seen && lens && camera) this.drawCamera(lens, seen, camera, shown);
+    if (seen && lens && camera) this.drawCamera(lens, seen, camera, req.current.uniforms.primary, shown);
     // the legibility guarantee aims at the contrast after the safety pass (its soften and cap)
     if (under && typeProg && type) this.drawType(typeProg, under, type, dest, false, req.safety?.soften ?? 0, req.safety?.gain ?? 1);
     return true;
   }
 
   /** 律動: `picture` as the camera sees it, with the light the last hit has opened, into `dest` (null = the screen). See src/lib/stage/scenes/camera.ts. */
-  private drawCamera(p: ProgramEntry, picture: Target, c: CameraDraw, dest: Target | null) {
+  private drawCamera(p: ProgramEntry, picture: Target, c: CameraDraw, colour: RGB, dest: Target | null) {
     const gl = this.gl;
     const L = p.locations;
     const f1 = (n: string, v: number) => {
@@ -1746,6 +1747,12 @@ export class StageRenderer {
     const ub = L.get("uBox");
     if (ub) gl.uniform4f(ub, c.box[0], c.box[1], c.box[2], c.box[3]);
     f1("uBoxAmt", c.boxAmount);
+    f1("uBeam", Math.min(1, Math.max(0, c.beam)));
+    f1("uFan", Math.min(1, Math.max(0, c.fan)));
+    f1("uHush", Math.min(1, Math.max(0, c.hush)));
+    const ut = L.get("uTint");
+    const tint = lampColour(colour);
+    if (ut) gl.uniform3f(ut, tint[0], tint[1], tint[2]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0);

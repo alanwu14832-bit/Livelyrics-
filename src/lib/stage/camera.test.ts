@@ -1,10 +1,10 @@
 // 律動 for the cinema look: what the music does to a finished picture, and that no light moves far enough to flash.
 
 import { describe, expect, it } from "vitest";
-import { cameraOf, driven, lightGain, LULL, NEAR, struckBy, SURGE, surged, TURN, UNSTRUCK, type CameraInput } from "./camera";
+import { cameraOf, driven, lampColour, lampLight, lampsAt, lightGain, LULL, NEAR, seen, struckBy, SURGE, surged, TURN, UNSTRUCK, type CameraInput } from "./camera";
 import { accentsFrom, grooveFrom, LEVELS, REST, STILL, type Groove } from "./groove";
 import { compileForCpu, type Uniforms } from "./program/glsl-eval";
-import { CAMERA_FRAGMENT, CAMERA_UNIFORMS } from "./scenes/camera";
+import { CAMERA_FRAGMENT, CAMERA_UNIFORMS, HUSH, LAMPS } from "./scenes/camera";
 
 const at = (g: Partial<Groove>, over: Partial<CameraInput> = {}) => cameraOf({ groove: { ...STILL, ...g }, reactivity: 1, drive: 0, ...over });
 const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
@@ -14,12 +14,12 @@ describe("cameraOf", () => {
     expect(cameraOf({ groove: null, reactivity: 1, drive: 3 })).toBeNull();
     expect(at({ stamp: 1, loud: 1 }, { reactivity: 0 })).toBeNull();
     // (between the hits of quiet music the picture is as it was made)
-    expect(at({})).toMatchObject({ zoom: 1, light: 0, low: 0, high: 0, turn: [0, 0, 0] });
+    expect(at({})).toMatchObject({ zoom: 1, light: 0, beam: 0, hush: 0, low: 0, high: 0, sway: 0, turn: [0, 0, 0] });
   });
 
   it("hands every hit on to what is lit in the picture, as much of it as the designer and the operator let through", () => {
-    expect(at({ press: 0.8 })).toMatchObject({ low: 0.8, high: 0 });
-    expect(at({ knock: -0.6 })).toMatchObject({ low: 0, high: 0.6 });
+    expect(at({ press: 0.8 })).toMatchObject({ low: seen(0.8), high: 0 });
+    expect(at({ knock: -0.6 })).toMatchObject({ low: 0, high: seen(0.6) });
     expect(at({ press: 1, knock: 1 }, { level: "soft" })).toMatchObject({ low: LEVELS.soft, high: LEVELS.soft });
     expect(at({ press: 1 }, { reactivity: 0.1 })!.low).toBeCloseTo(0.61, 6);
     expect(at({ press: 7, knock: Number.NaN })).toMatchObject({ low: 1 });
@@ -40,10 +40,36 @@ describe("cameraOf", () => {
   it("opens its light from the other side with every pose, for a high hit as for a low one", () => {
     const sides = [1, 2, 3, 4].map((pose) => at({ pose, stamp: 1 })!.side);
     expect(sides).toEqual([1, -1, 1, -1]);
-    expect(at({ shove: -0.7 })!.light).toBeCloseTo(0.7, 6);
+    expect(at({ shove: -0.7 })!.light).toBeCloseTo(seen(0.7), 6);
     // it keeps off the words as far as it is told to
     expect(at({ stamp: 1 }, { words: { box: [0.1, 0.2, 0.6, 0.8], amount: 5 } })).toMatchObject({ box: [0.1, 0.2, 0.6, 0.8], boxAmount: 1 });
     expect(at({ stamp: 1 })!.boxAmount).toBe(0);
+  });
+
+  it("is as bright as the eye takes it: a hit of a fifth is seen, a full one is no more than full", () => {
+    expect([seen(0), seen(1), seen(7), seen(-1)]).toEqual([0, 1, 1, 0]);
+    expect(seen(0.2)).toBeGreaterThan(0.35);
+    // (the camera itself does not come nearer for it: that would pump)
+    expect(at({ stamp: 0.2 })!.zoom).toBeCloseTo(1 + 0.2 * NEAR.hit, 6);
+  });
+
+  it("lets its lamps strike with every hit, hardest with the one that begins a bar, and swing away as they fade", () => {
+    const [bar, kick, snare] = [at({ loud: 1, stamp: 1 })!, at({ loud: 1, press: 0.6 })!, at({ loud: 1, knock: -0.6 })!];
+    expect(bar.beam).toBe(1);
+    expect(kick.beam).toBeLessThan(bar.beam);
+    expect(snare.beam).toBeLessThan(kick.beam);
+    expect(snare.beam).toBeGreaterThan(0.35);
+    expect(at({ stamp: 1 })!.beam).toBeLessThan(0.7);
+    expect([bar.fan, at({ stamp: 0.25 })!.fan, kick.fan]).toEqual([0, 0.75, 1]);
+    expect(at({ stamp: 1, loud: 1 }, { level: "soft" })!.beam).toBeCloseTo(LEVELS.soft, 6);
+  });
+
+  it("sends what can swing over with the beat, further where the music is loud, and sinks before a louder section", () => {
+    expect(at({ sway: 1, loud: 1 })!.sway).toBe(1);
+    expect(at({ sway: -1 })!.sway).toBeCloseTo(-0.4, 9);
+    expect(at({ sway: 1, loud: 1 }, { level: "soft" })!.sway).toBeCloseTo(LEVELS.soft, 9);
+    expect(at({ hush: 1 })!.hush).toBe(1);
+    expect(at({ hush: 5 }, { level: "soft" })!.hush).toBeCloseTo(LEVELS.soft, 9);
   });
 
   it("turns the model with what has been struck, to and fro and never far", () => {
@@ -177,6 +203,60 @@ describe("the camera pass", () => {
         for (const c of prog.scene([u * W, v * H]).color) expect(c, `${side} ${u} ${v}`).toBeCloseTo(want, 4);
       }
     }
+  });
+
+  it("its lamps light the dark, never by a tenth, less where there is light already, and not at the words", () => {
+    const lum = (c: readonly number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    for (const colour of [[1, 1, 1], [0.1, 0.5, 0.9], [0.9, 0.1, 0.1], [0, 0, 1], [0, 0, 0], [Number.NaN, 2, -1]] as [number, number, number][]) {
+      const c = lampColour(colour);
+      for (const x of c) expect(x).toBeGreaterThanOrEqual(0);
+      expect(lum(c), `${colour}`).toBeLessThan(0.8 + 1e-6);
+      expect(lum(c), `${colour}`).toBeGreaterThan(0.45);
+    }
+    let most = 0;
+    let both = 0;
+    let middle = 0;
+    for (const aspect of [16 / 9, 9 / 16, 1, 4, 8])
+      for (const side of [1, -1] as const)
+        for (const fan of [0, 0.5, 1])
+          for (let u = 0.01; u < 1; u += 0.02)
+            for (let v = 0.02; v < 1; v += 0.04) {
+              const d = { beam: 1, side, fan };
+              const one = lampsAt(u, v, aspect, d);
+              expect(one).toBeLessThanOrEqual(1.05);
+              if (aspect === 16 / 9 && fan === 0 && v > 0.4 && v < 0.6) middle = Math.max(middle, 0.8 * lampLight(0.05, u, v, aspect, d));
+              for (const l of [0, 0.1, 0.2, 0.35, 0.5, 0.8, 1]) {
+                const by = 0.8 * lampLight(l, u, v, aspect, d);
+                most = Math.max(most, by);
+                // (with what the light does to the same pixel)
+                both = Math.max(both, by + linear(Math.min(1, l * lightGain(l, u, v, { light: 1, side }))) - linear(l));
+              }
+            }
+    expect(most).toBeLessThan(0.085);
+    expect(both).toBeLessThan(0.1);
+    // …and it is seen, also half way down the frame
+    expect(middle).toBeGreaterThan(0.045);
+    expect(lampLight(0.8, 0.6, 0.9, 16 / 9, { beam: 1, side: 1, fan: 0 })).toBeLessThan(0.2 * lampLight(0, 0.6, 0.9, 16 / 9, { beam: 1, side: 1, fan: 0 }));
+    // the other side is the same picture the other way round
+    for (const [u, v] of [[0.2, 0.8], [0.45, 0.4], [0.9, 0.1]]) expect(lampsAt(u, v, 2, { side: 1, fan: 0.3 })).toBeCloseTo(lampsAt(1 - u, v, 2, { side: -1, fan: 0.3 }), 9);
+  });
+
+  it("the shader's lamps are the mirror's", () => {
+    for (const side of [1, -1] as const)
+      for (const fan of [0, 0.6]) {
+        const code = [part(/float lamps\([\s\S]*?\n\}/), "vec3 scene(vec2 fc) { return vec3(0.5 * lamps(fc / uRes)); }"].join("\n").replace(/uFan/g, fan.toFixed(2)).replace(/uSide/g, side.toFixed(1));
+        const prog = compileForCpu(code, UNIFORMS);
+        for (const [u, v] of [[0.1, 0.1], [0.3, 0.9], [0.5, 0.5], [0.66, 0.35], [0.98, 0.97]])
+          for (const c of prog.scene([u * W, v * H]).color) expect(c, `${side} ${fan} ${u} ${v}`).toBeCloseTo(0.5 * lampsAt(u, v, W / H, { side, fan }), 3);
+      }
+  });
+
+  it("leaves enough of the picture to be seen before a louder section, and none of its own light where nothing is asked", () => {
+    expect(HUSH).toBeGreaterThan(0.4);
+    expect(HUSH).toBeLessThan(0.75);
+    expect(CAMERA_FRAGMENT).toContain(`c.rgb *= mix(1.0, ${HUSH.toFixed(3)}, uHush)`);
+    expect(lampLight(0, 0.5, 0.9, 16 / 9, { beam: 0, side: 1, fan: 0 })).toBe(0);
+    expect(LAMPS.most).toBeLessThanOrEqual(0.1);
   });
 
   it("enlarges a picture without changing it: what is even stays even, and a ramp a ramp", () => {

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { AudioAnalysis, DesignPlan } from "../types";
-import { ACCENT_GAP, accentsOf, FULL, grooveAt, LiveGroove, RELEASE, sectionGain, standing, STILL, SWELL, TURN_FREE, TURN_GAP } from "./groove";
+import { ACCENT_GAP, accentsFrom, accentsOf, FULL, grooveAt, grooveFrom, LiveGroove, RELEASE, sectionGain, standing, STILL, SWAY, SWELL, TURN_FREE, TURN_GAP } from "./groove";
 
 const RATE = 20;
 interface Stroke {
@@ -168,6 +168,56 @@ describe("grooveAt", () => {
     expect(at(a, 12, p).lift).toBe(0);
     // none before a quieter one
     expect(at(song(rock(1, 23), (t) => (t < 12 ? 0.9 : 0.3)), 11.9, plan([0, 12, "chorus", 0.9], [12, 24, "verse", 0.3])).lift).toBe(0);
+  });
+  it("the last beat before a louder section holds its breath, and its first one lets go", () => {
+    const a = song(rock(1, 23), (t) => (t < 12 ? 0.35 : 0.9));
+    const p = plan([0, 12, "pre-chorus", 0.4], [12, 24, "chorus", 0.95]);
+    // (the last beat is the one at 11.5)
+    expect([9.9, 11, 11.49, 12, 12.4].map((t) => at(a, t, p).hush)).toEqual([0, 0, 0, 0, 0]);
+    let last = 0;
+    for (let t = 11.5; t < 12; t += 1 / 60) {
+      const { hush } = at(a, t, p);
+      expect(hush).toBeGreaterThanOrEqual(last);
+      last = hush;
+    }
+    expect(at(a, 11.95, p).hush).toBe(1);
+    // whoever stops there is not left in the dark, and before a quieter section nothing sinks
+    expect(at(a, 11.95, p, false)).toMatchObject({ hush: 0, lift: 1 });
+    expect(at(song(rock(1, 23), (t) => (t < 12 ? 0.9 : 0.3)), 11.95, plan([0, 12, "chorus", 0.9], [12, 24, "verse", 0.3])).hush).toBe(0);
+  });
+  it("what can swing goes over to the other side with every beat, and comes to rest in the middle when the music stops", () => {
+    const a = song(rock(2, 14));
+    const over = Array.from({ length: 16 }, (_, i) => at(a, 4 + 0.5 * i + 0.3).sway);
+    over.forEach((x, i) => {
+      expect(Math.abs(x), `${i}`).toBeGreaterThan(0.4);
+      expect(Math.abs(x)).toBeLessThan(1.25);
+      if (i) expect(Math.sign(x), `${i}`).toBe(-Math.sign(over[i - 1]));
+    });
+    // it swings and never jumps, also when the last hit is forgotten
+    let last = at(a, 1).sway;
+    for (let t = 1; t < 20; t += 1 / 60) {
+      const x = at(a, t).sway;
+      expect(Math.abs(x - last), `${t}`).toBeLessThan(0.3);
+      last = x;
+    }
+    expect(at(a, 13.5 + SWAY.wait + SWAY.back + 0.01).sway).toBeCloseTo(0, 6);
+    expect(at(a, 18).sway).toBeCloseTo(0, 6);
+    expect(at(a, 1).sway).toBe(0);
+  });
+  it("in quick music it goes over with every second beat; what is struck between two beats, or softly, does not send it", () => {
+    const strikes = (every: number, weight = 0.8) => Array.from({ length: 40 }, (_, i) => ({ t: 2 + i * every, weight, low: 1, high: 0 }));
+    const bars = (beat: number) => ({ starts: Array.from({ length: 30 }, (_, i) => 2 + i * 4 * beat), length: 4 * beat, tracked: true }) as unknown as Parameters<typeof accentsFrom>[2];
+    const turns = (beat: number, every: number, weight?: number) => accentsFrom(strikes(every, weight), () => 1, bars(beat)).filter((x) => x.over).map((x) => +x.t.toFixed(3));
+    const gaps = (ts: number[]) => ts.slice(1).map((t, i) => +(t - ts[i]).toFixed(3));
+    expect(new Set(gaps(turns(0.5, 0.5)))).toEqual(new Set([0.5]));
+    expect(new Set(gaps(turns(0.33, 0.33)))).toEqual(new Set([0.66]));
+    // (eighths: only the ones on a beat)
+    expect(new Set(gaps(turns(0.6, 0.3)))).toEqual(new Set([0.6]));
+    expect(turns(0.5, 0.5, 0.2)).toEqual([]);
+    // where nobody counts, no sooner than people can nod
+    const free = accentsFrom(strikes(0.3), () => 1).filter((x) => x.over).map((x) => x.t);
+    for (const g of gaps(free)) expect(g).toBeGreaterThanOrEqual(SWAY.least);
+    expect(grooveFrom(accentsFrom(strikes(0.5), () => 1), 0).sway).toBe(0);
   });
   it("a song that stands still is pressed by nothing and keeps its pose", () => {
     const a = song(rock(2, 20));
@@ -354,6 +404,15 @@ describe("LiveGroove", () => {
     const at = turned(out);
     at.slice(1).forEach((t, i) => expect(t - at[i]).toBeLessThan(6.5));
     expect(at.length).toBeGreaterThan(3);
+  });
+  it("what can swing goes with a counted beat as with a song's own, and rests when nobody counts", () => {
+    const out = counting(120, 12, (t) => (t > 8 ? { clock: false, bar: undefined, beat: 1 } : {}));
+    const over = Array.from({ length: 8 }, (_, i) => out[Math.round((3 + 0.5 * i + 0.3) * 60)].g!.sway);
+    over.forEach((x, i) => {
+      expect(Math.abs(x), `${i}`).toBeGreaterThan(0.3);
+      if (i) expect(Math.sign(x), `${i}`).toBe(-Math.sign(over[i - 1]));
+    });
+    expect(out.at(-1)!.g!.sway).toBeCloseTo(0, 6);
   });
   it("whoever stops counting leaves a wall that stands still", () => {
     const out = counting(120, 8, (t) => (t > 4 ? { clock: false, bar: undefined, beat: 1 } : {}));

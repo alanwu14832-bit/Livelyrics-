@@ -26,6 +26,8 @@ export interface PoseInput {
   fill?: readonly [number, number] | null;
   /** 律動 (round 46): turned this far from where its camera has it — to the side, up, and leaning (degrees) */
   strike?: readonly [number, number, number] | null;
+  /** 律動: which way the beat has sent what can swing on it (-1…1), and how far the last low hit and the last high one still burn (0–1) */
+  dance?: { sway: number; low: number; high: number } | null;
 }
 
 export interface SculpturePose {
@@ -62,6 +64,16 @@ export const ease = (x: number) => {
 const RAD = Math.PI / 180;
 const REST = [0, 0, 0] as const;
 
+/**
+ * How far the beat swings a part that sways by `amount` degrees of its own: as far again, a slight one up to three times
+ * as far (a guitar that leans by a degree and a half in ten seconds would not be seen to answer).
+ */
+export const swingOf = (amount: number): number => amount * clamp(SWING / Math.max(0.01, Math.abs(amount)), 1, 3);
+const SWING = 6;
+
+/** What the hits do to the stage's lamps on it and to its own: a low one opens the key, a high one runs along its edge. */
+export const LIT = { key: 0.45, rimLow: 0.3, rimHigh: 1.5, own: 0.45 } as const;
+
 /** uParams.x 0.3 (a verse) – 0.85 (a chorus) → 0–1. */
 export const openOf = (x: number): number => ease((x - 0.3) / 0.5);
 
@@ -70,12 +82,12 @@ function moved(moves: readonly SculptureMove[], copy: number, p: PoseInput, open
   for (const v of moves) {
     let a: M4;
     if (v.kind === "spin") a = axisTurn(v.axis, (p.time / 60) * 360 * v.amount + copy * v.stagger * 360);
-    else if (v.kind === "sway") a = axisTurn(v.axis, v.amount * Math.sin((p.time / v.period + copy * v.stagger) * Math.PI * 2));
+    else if (v.kind === "sway") a = axisTurn(v.axis, v.amount * Math.sin((p.time / v.period + copy * v.stagger) * Math.PI * 2) + (p.dance ? swingOf(v.amount) * p.dance.sway * Math.cos(copy * v.stagger * Math.PI * 2) : 0));
     else if (v.kind === "bob") {
       const k = v.amount * Math.sin((p.time / v.period + copy * v.stagger) * Math.PI * 2);
       a = translate(v.at.map((x) => x * k));
     } else if (v.kind === "beat") {
-      const k = 1 + v.amount * p.pulse * (0.3 + 0.7 * open);
+      const k = 1 + v.amount * Math.max(p.pulse, p.dance?.low ?? 0) * (0.3 + 0.7 * open);
       a = scaling([k, k, k]);
     } else {
       // open: each move in its own stretch of the opening, later copies after the first ones; song: once through, evenly
@@ -114,20 +126,26 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   const turn = clamp(p.turn, 0, 1);
 
   // the scene graph: each group's motion about its own frame, then each node's about its part's
-  const groups: M4[] = [];
-  s.groups.forEach((g, i) => {
-    const a = moved(g.move, 0, p, open);
-    const f = mesh.groups[i];
-    const own = a ? mul(mul(f.rest, a), f.inverse) : identity();
-    const parent = g.parent ? groups[s.groups.findIndex((x) => x.id === g.parent)] : null;
-    groups.push(parent ? mul(parent, own) : own);
-  });
-  const nodes = mesh.nodes.map((n) => {
-    const a = n.moves.length ? moved(n.moves, n.copy, p, open) : null;
-    const own = a ? mul(mul(n.rest, a), n.inverse) : null;
-    const up = n.group >= 0 ? groups[n.group] : null;
-    return own && up ? mul(up, own) : (own ?? up ?? identity());
-  });
+  const placed = (q: PoseInput): { groups: M4[]; nodes: M4[] } => {
+    const groups: M4[] = [];
+    s.groups.forEach((g, i) => {
+      const a = moved(g.move, 0, q, open);
+      const f = mesh.groups[i];
+      const own = a ? mul(mul(f.rest, a), f.inverse) : identity();
+      const parent = g.parent ? groups[s.groups.findIndex((x) => x.id === g.parent)] : null;
+      groups.push(parent ? mul(parent, own) : own);
+    });
+    const nodes = mesh.nodes.map((n) => {
+      const a = n.moves.length ? moved(n.moves, n.copy, q, open) : null;
+      const own = a ? mul(mul(n.rest, a), n.inverse) : null;
+      const up = n.group >= 0 ? groups[n.group] : null;
+      return own && up ? mul(up, own) : (own ?? up ?? identity());
+    });
+    return { groups, nodes };
+  };
+  const { groups, nodes } = placed(p);
+  // (it is framed as it stands without the beat: a camera that followed every swing would take it back)
+  const framed = p.dance ? placed({ ...p, dance: null }).nodes : nodes;
 
   const centre: V3 = [(mesh.min[0] + mesh.max[0]) / 2, (mesh.min[1] + mesh.max[1]) / 2, (mesh.min[2] + mesh.max[2]) / 2];
   const radius = Math.max(0.05, Math.hypot(mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]) / 2);
@@ -165,7 +183,7 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
     if (n.aside && !alone) return;
     const still = n.moves.some((m) => m.kind === "spin" || m.kind === "beat") || (n.group >= 0 && s.groups[n.group].move.some((m) => m.kind === "spin"));
     for (const h of n.hull) {
-      const w = still ? h : point(nodes[i], h[0], h[1], h[2]);
+      const w = still ? h : point(framed[i], h[0], h[1], h[2]);
       const c = point(view, w[0], w[1], w[2]);
       const k = focal / Math.max(0.05, -c[2]);
       x0 = Math.min(x0, c[0] * k);
@@ -215,15 +233,17 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   const key = lampDir(from * lerp(1.15, 0.8, open), lerp(0.95, 1.05, open), lerp(0.25, 0.85, open) - 0.9 * turn);
   const rim = lampDir(-from * 0.95, 0.55, -0.9);
   const l = p.light;
+  const low = p.dance?.low ?? 0;
+  const high = p.dance?.high ?? 0;
   return {
     viewProj: mul(proj, view),
     eye,
     key,
     rim,
-    keyPower: lerp(0.8, 1.32, open) * (0.55 + 0.75 * l) * (1 - 0.55 * turn) * s.light.key,
-    rimPower: lerp(0.9, 1.5, open) * (0.6 + 0.6 * l) * (1 + 0.7 * turn) * s.light.rim,
+    keyPower: lerp(0.8, 1.32, open) * (0.55 + 0.75 * l) * (1 - 0.55 * turn) * s.light.key * (1 + LIT.key * low),
+    rimPower: lerp(0.9, 1.5, open) * (0.6 + 0.6 * l) * (1 + 0.7 * turn) * s.light.rim * (1 + LIT.rimLow * low + LIT.rimHigh * high),
     fill: lerp(0.09, 0.2, open) * (0.7 + 0.5 * l) * (1 - 0.3 * turn) * s.light.fill,
-    glow: lerp(0.5, 1, open) * (0.7 + 0.4 * l) * (1 + 0.06 * p.pulse),
+    glow: lerp(0.5, 1, open) * (0.7 + 0.4 * l) * (1 + 0.06 * p.pulse + LIT.own * Math.min(1, low + 0.6 * high)),
     nodes,
     lamps: s.lights.map((q) => {
       const g = q.group ? s.groups.findIndex((x) => x.id === q.group) : -1;

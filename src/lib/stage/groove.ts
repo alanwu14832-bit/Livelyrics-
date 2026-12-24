@@ -28,6 +28,11 @@ export interface Groove {
   shove: number;
   /** s since this pose was struck (NEVER = none has been) */
   since: number;
+  /**
+   * -1…1: what can swing (a lantern, a pair of wings, a guitar on its stand) is over on one side with one beat and on
+   * the other with the next; when the music stops it comes back to the middle
+   */
+  sway: number;
   /** everything struck so far, added up: goes on with each hit and stands still between them */
   drive: number;
   /** the time since each of them (s, REST at most), as much of it as the hit was worth, added up: what a hit has pushed on may rest for as long */
@@ -36,6 +41,8 @@ export interface Groove {
   loud: number;
   /** 0–1: the last bar before a louder section, a step nearer with every beat */
   lift: number;
+  /** 0–1: the last beat before it: everything holds its breath, and is let go of on the first one */
+  hush: number;
   /** the poses and the hits that are known, for a sheet that is up only a while (`standing`): all of a song's, the ones still to come as well; of a band on stage the last ones */
   poses: readonly Posed[];
   accents: readonly Accent[];
@@ -47,7 +54,7 @@ export interface Groove {
 export const NEVER = 1e6;
 
 /** A wall that hears nothing. */
-export const STILL: Groove = { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, drive: 0, rest: 0, loud: 0, lift: 0, poses: [], accents: [], recent: [] };
+export const STILL: Groove = { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, sway: 0, drive: 0, rest: 0, loud: 0, lift: 0, hush: 0, poses: [], accents: [], recent: [] };
 
 /** Two accents are never nearer than this (s): quicker ones would be a tremble, and the LED flash rules count them. */
 export const ACCENT_GAP = 0.24;
@@ -79,6 +86,12 @@ export const RECENT = 2.6;
 export const REST = 1;
 /** A hit at least this strong throws something of its own. */
 export const STRONG = 0.3;
+/**
+ * What swings is over on the other side a sixth of a second after the beat, waits there this long for the next one, and
+ * then takes this long back to the middle (s). It goes over with every beat, or with every second one where they come
+ * quicker than `quick`: as people nod. Where nobody counts them it never turns round sooner than `least`.
+ */
+export const SWAY = { wait: 0.9, back: 1.5, quick: 0.4, least: 0.42 } as const;
 
 export interface Accent {
   /** s, on the clock the accents are asked with */
@@ -96,6 +109,8 @@ export interface Accent {
   /** how many strong ones there have been, this one counted (0-based), and the beat of the bar it falls on (0–3; without bars, the fourth of them is the last) */
   n: number;
   beat: number;
+  /** the side what can swing goes over to with it (0 = it stays where it is) */
+  over: 1 | -1 | 0;
   /** what the wall has from here on */
   pose: number;
   swing: number;
@@ -326,17 +341,31 @@ function turnsOf(strikes: readonly Strike[], loudOf: (t: number) => number, bars
 /** How much a hit counts for where the song is this loud: a soft one is still a hit. */
 const heardAt = (loud: number) => 0.45 + 0.55 * Math.sqrt(clamp(loud, 0, 1));
 
-/** The beat of its bar a moment falls on (0–3; null = there are no bars). */
-function beatOf(bars: Bars | null, t: number): number | null {
+/** Where in its bar a moment falls, in beats (0–4, or a little before; null = there are no bars). */
+function placeOf(bars: Bars | null, t: number): number | null {
   if (!bars) return null;
   const b = barAt(bars, t);
   const long = (bars.starts[b + 1] ?? bars.starts[b] + bars.length) - bars.starts[b];
-  return ((Math.round((4 * (t - bars.starts[b])) / Math.max(0.1, long)) % 4) + 4) % 4;
+  return (4 * (t - bars.starts[b])) / Math.max(0.1, long);
 }
 
 /** (in eighths: a pose is drawn once, not with every frame) */
 const swingOf = (weight: number) => Math.max(1, Math.round(8 * clamp(0.25 + 0.95 * weight, 0, 1))) / 8;
 const attackOf = (loud: number) => SWELL * (1 - clamp(loud * 1.6, 0, 1));
+
+/** Where what swings was sent last, and when (s). */
+interface Swung {
+  over: 1 | -1;
+  at: number;
+}
+
+/** The side it goes over to with a hit at `t`: 0 = it stays. `beat`: how long one lasts (s), `on` whether this hit is on one; null = nobody counts them. */
+function overWith(s: Swung, t: number, weight: number, beat: number | null, on: boolean): 1 | -1 | 0 {
+  if (weight < STRONG || (beat != null && !on)) return 0;
+  const least = beat == null ? SWAY.least : 0.8 * beat * (beat < SWAY.quick ? 2 : 1);
+  if (t >= s.at && t - s.at < least) return 0;
+  return s.over === 1 ? -1 : 1;
+}
 
 /** The strikes with everything that goes on from one to the next. */
 export function accentsFrom(strikes: readonly Strike[], loudOf: (t: number) => number, bars: Bars | null = null, sections: readonly Section[] = NO_SECTIONS): Accent[] {
@@ -348,6 +377,7 @@ export function accentsFrom(strikes: readonly Strike[], loudOf: (t: number) => n
   let drive = 0;
   let rest = 0;
   let n = -1;
+  let swung: Swung = { over: 1, at: -Infinity };
   return strikes.map((s, i) => {
     const loud = loudOf(s.t);
     if (i) rest += restOf(strikes[i - 1], s.t);
@@ -361,7 +391,10 @@ export function accentsFrom(strikes: readonly Strike[], loudOf: (t: number) => n
     }
     if (s.weight >= STRONG) n++;
     drive += s.weight;
-    return { ...s, side, loud, attack, next: strikes[i + 1]?.t ?? Infinity, n: Math.max(0, n), beat: beatOf(bars, s.t) ?? Math.max(0, n) % 4, pose, swing, drive, rest, posed };
+    const place = placeOf(bars, s.t);
+    const over = overWith(swung, s.t, s.weight, bars ? bars.length / 4 : null, place != null && Math.abs(place - Math.round(place)) < 0.2);
+    if (over) swung = { over, at: s.t };
+    return { ...s, side, loud, attack, next: strikes[i + 1]?.t ?? Infinity, n: Math.max(0, n), beat: place == null ? Math.max(0, n) % 4 : ((Math.round(place) % 4) + 4) % 4, over, pose, swing, drive, rest, posed };
   });
 }
 
@@ -464,16 +497,37 @@ const aside = (h: { low: number; high: number }) => Math.max(0, h.high - 0.4 * h
 const stampOf = (p: Posed, t: number) => clamp(holding(p, t - p.t) * p.weight * p.low, 0, 1);
 const shoveOf = (p: Posed, t: number) => clamp(holding(p, t - p.t) * p.weight * aside(p), 0, 1) * p.side || 0;
 
+/** Where what swings is at `t` (-1…1): over to the other side with a little more way than it needs, and back to the middle when nothing sends it on. */
+function swayOf(recent: readonly Accent[], t: number): number {
+  let from = 0;
+  let to = 0;
+  let at = t - 60;
+  const where = (x: number) => {
+    const s = clamp(x - at, 0, 60);
+    const way = 1 - Math.exp(-9 * s) * Math.cos(8 * s);
+    const home = clamp((s - SWAY.wait) / SWAY.back, 0, 1);
+    return lerp(from, to, way) * (1 - home * home * (3 - 2 * home));
+  };
+  for (const a of recent) {
+    if (!a.over) continue;
+    from = where(a.t);
+    to = a.over * (0.4 + 0.6 * clamp(a.weight, 0, 1));
+    at = a.t;
+  }
+  return where(t);
+}
+
 /** The wall's motion at `t` from a run of accents (the song's, or the ones a microphone has heard). */
-export function grooveFrom(accents: readonly Accent[], t: number): Omit<Groove, "loud" | "lift" | "poses"> {
+export function grooveFrom(accents: readonly Accent[], t: number): Omit<Groove, "loud" | "lift" | "hush" | "poses"> {
   const i = lastAt(accents, t);
-  if (i < 0) return { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, drive: 0, rest: 0, accents, recent: [] };
+  if (i < 0) return { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, sway: 0, drive: 0, rest: 0, accents, recent: [] };
   let first = i;
   while (first > 0 && t - accents[first - 1].t < RECENT) first--;
   const a = accents[i];
   const k = left(a, t - a.t) * a.weight;
   const step = 1 - clamp((t - a.t) / 0.34, 0, 1);
   const p = a.posed;
+  const recent = t - a.t < RECENT ? accents.slice(first, i + 1) : [];
   return {
     press: clamp(k * a.low, 0, 1),
     knock: clamp(k * aside(a), 0, 1) * a.side || 0,
@@ -482,10 +536,11 @@ export function grooveFrom(accents: readonly Accent[], t: number): Omit<Groove, 
     stamp: p ? stampOf(p, t) : 0,
     shove: p ? shoveOf(p, t) : 0,
     since: p ? Math.max(0, t - p.t) : NEVER,
+    sway: swayOf(recent, t),
     drive: a.drive - a.weight * step * step * step,
     rest: a.rest + restOf(a, t),
     accents,
-    recent: t - a.t < RECENT ? accents.slice(first, i + 1) : [],
+    recent,
   };
 }
 
@@ -554,11 +609,16 @@ export function grooveAt(analysis: AudioAnalysis | null | undefined, plan: Pick<
   const song = songOf(analysis, plan?.sections ?? NO_SECTIONS);
   const g = grooveFrom(song.accents, t);
   let lift = 0;
+  let hush = 0;
   for (const l of song.lifts) {
     if (t < l.steps[0] || t >= l.end) continue;
     for (const s of l.steps) if (t >= s) lift += 1 / l.steps.length;
+    // (down before the beat is over, so that it is dark when the first one falls)
+    const last = l.steps[l.steps.length - 1];
+    const x = clamp((t - last) / clamp(0.75 * (l.end - last), 0.15, 0.45), 0, 1);
+    hush = x * x * (3 - 2 * x);
   }
-  return { ...g, ...(running ? {} : { press: 0, knock: 0, stamp: 0, shove: 0, recent: [] }), loud: loudAt(song.loudness, t), lift, poses: song.poses };
+  return { ...g, ...(running ? {} : { press: 0, knock: 0, stamp: 0, shove: 0, recent: [] }), loud: loudAt(song.loudness, t), lift, hush: running ? hush : 0, poses: song.poses };
 }
 
 const NO_SECTIONS: readonly Section[] = [];
@@ -604,6 +664,7 @@ export class LiveGroove {
   private drive = 0;
   private rest = 0;
   private n = -1;
+  private swung: Swung = { over: 1, at: -Infinity };
   /** the count: how many beats there have been, when the last one fell (s), how long one lasts (s; 0 = not known yet), and the one the wall has turned on */
   private lastBeat = 0;
   private beats = -1;
@@ -661,7 +722,7 @@ export class LiveGroove {
     const tick = counted && this.count(beat, bar, now) && clocked;
     if (deaf && !clocked) {
       this.low = [];
-      return this.accents.length ? { ...grooveFrom(this.accents, now), loud: 0, lift: 0, poses: this.poses } : null;
+      return this.accents.length ? { ...grooveFrom(this.accents, now), loud: 0, lift: 0, hush: 0, poses: this.poses } : null;
     }
     const here = deaf ? clamp(num(sound.expect ?? 0.8), 0, 1) : level;
     this.loud = this.accents.length || !deaf ? this.loud + (here - this.loud) * (1 - Math.exp(-dt / 0.8)) : here;
@@ -696,10 +757,12 @@ export class LiveGroove {
       if (weight >= STRONG) this.n++;
       const n = Math.max(0, this.n);
       if (last) last.next = now;
+      const over = overWith(this.swung, now, weight, counted ? this.period || 0.5 : null, Math.min(beat, 1 - beat) * (this.period || 0.5) <= ON_COUNT);
+      if (over) this.swung = { over, at: now };
       // (as many as fall on one sheet: what has fallen on it before that is not counted again)
-      this.accents = [...this.accents.slice(-63), { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, next: Infinity, n, beat: place ?? n % 4, pose: this.pose, swing: this.swing, drive: this.drive, rest: this.rest, posed: this.posed }];
+      this.accents = [...this.accents.slice(-63), { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, next: Infinity, n, beat: place ?? n % 4, over, pose: this.pose, swing: this.swing, drive: this.drive, rest: this.rest, posed: this.posed }];
       this.low = [];
     }
-    return { ...grooveFrom(this.accents, now), loud: this.loud, lift: 0, poses: this.poses };
+    return { ...grooveFrom(this.accents, now), loud: this.loud, lift: 0, hush: 0, poses: this.poses };
   }
 }

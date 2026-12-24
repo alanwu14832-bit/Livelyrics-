@@ -5,7 +5,11 @@
 //
 // An LED wall may not flash. The limiter counts a field of the wall as changed when its light (relative luminance)
 // moves by a tenth, so no pixel's light is ever moved that far here: a dark one is lifted by up to half, a bright one
-// by as much as is left of that tenth. Black stays black.
+// by as much as is left of that tenth.
+//
+// Half as much again of nearly nothing is still nothing, though, and most of these pictures are dark: there two lamps
+// above the frame strike down through the air on the same side, in the song's own colour, and swing away as they fade.
+// What they add stays under that tenth too (they burn at 0.8 of `most`), and is less the more light there is already.
 //
 // The picture is enlarged by a few hundredths at most, with a filter that keeps it as sharp as it was (Catmull–Rom in
 // five fetches). At rest the pass is not run at all.
@@ -16,8 +20,19 @@ export const LIGHT_UP = { most: 0.5, at: 0.032 } as const;
 export const LIGHT_DOWN = { most: 0.24, at: 0.026 } as const;
 /** The light keeps off the words within this far of their box (uv). */
 export const LIGHT_FEATHER = 0.08;
+/**
+ * The two lamps: where they hang (heights of the frame from its middle to the light's side, as a share of its width, and
+ * up), which way each looks (radians from straight down, toward the other side), how wide its beam is, how bright, how
+ * far it swings away as the light lets go; from where to where its light runs out; and the most light (linear) they add
+ * to black.
+ */
+export const LAMPS = { x: 0.4, y: 1.3, look: [0.26, 0.6], wide: [0.12, 0.07], power: [1, 0.7], away: [0.07, 0.2], near: 0.3, reach: 2.6, most: 0.1 } as const;
+/** What is left of the picture (display) at the end of the beat before a louder section. */
+export const HUSH = 0.55;
+/** How much of the lamps' light is kept off the words. */
+export const LAMPS_CLEAR = 0.55;
 
-export const CAMERA_UNIFORMS = ["uSrc", "uRes", "uZoom", "uLight", "uSide", "uBox", "uBoxAmt"] as const;
+export const CAMERA_UNIFORMS = ["uSrc", "uRes", "uZoom", "uLight", "uSide", "uBox", "uBoxAmt", "uBeam", "uFan", "uTint", "uHush"] as const;
 
 export const CAMERA_FRAGMENT = /* glsl */ `
 uniform sampler2D uSrc;
@@ -27,6 +42,10 @@ uniform float uLight;    // how far the light has opened
 uniform float uSide;     // from the left (-1) or from the right (1)
 uniform vec4 uBox;       // the words
 uniform float uBoxAmt;
+uniform float uBeam;     // how bright the lamps above the frame burn
+uniform float uFan;      // how far they have swung away
+uniform vec3 uTint;      // their colour (linear)
+uniform float uHush;     // how far the picture has sunk before a louder section
 
 vec4 sharp(vec2 uv) {
   vec2 p = uv * uRes - 0.5;
@@ -58,18 +77,32 @@ float lightGain(float l, vec2 uv, float clear) {
   return 1.0 + uLight * clear * (up - down);
 }
 
+float lamps(vec2 uv) {
+  float wide = uRes.x / uRes.y;
+  vec2 d = vec2(${LAMPS.x.toFixed(3)} * wide - uSide * (uv.x - 0.5) * wide, ${LAMPS.y.toFixed(3)} - uv.y);
+  float a = atan(d.x, d.y);
+  float one = (a - ${LAMPS.look[0].toFixed(3)} + ${LAMPS.away[0].toFixed(3)} * uFan) / ${LAMPS.wide[0].toFixed(3)};
+  float two = (a - ${LAMPS.look[1].toFixed(3)} - ${LAMPS.away[1].toFixed(3)} * uFan) / ${LAMPS.wide[1].toFixed(3)};
+  // (a beam in haze: brightest near its lamp, a firm middle and soft sides)
+  float fall = smoothstep(${LAMPS.reach.toFixed(2)}, ${LAMPS.near.toFixed(2)}, length(d));
+  return fall * (${LAMPS.power[0].toFixed(3)} * exp(-one * one) + ${LAMPS.power[1].toFixed(3)} * exp(-two * two));
+}
+
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
   vec4 c = uZoom > 1.0002 ? sharp((uv - 0.5) / uZoom + 0.5) : TEX(uSrc, uv);
-  if (uLight > 0.002) {
+  if (uLight > 0.002 || uBeam > 0.002) {
     vec2 out2 = max(uBox.xy - uv, uv - uBox.zw);
     float clear = 1.0 - uBoxAmt * (1.0 - smoothstep(0.0, ${LIGHT_FEATHER.toFixed(3)}, max(out2.x, out2.y)));
     float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
     c.rgb *= lightGain(l, uv, clear);
+    float air = uBeam * lamps(uv) * ${LAMPS.most.toFixed(3)} * ${LAMPS.most.toFixed(3)} / (l * l + ${LAMPS.most.toFixed(3)});
+    c.rgb = sqrt(c.rgb * c.rgb + uTint * air * mix(1.0, clear, ${LAMPS_CLEAR.toFixed(2)}));
     // (a dither: soft light in the dark would band)
     float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    c.rgb += (ign - 0.5) * (1.0 / 255.0) * step(0.003, l);
+    c.rgb += (ign - 0.5) * (1.0 / 255.0) * step(0.003, l + air);
   }
+  c.rgb *= mix(1.0, ${HUSH.toFixed(3)}, uHush);
   FRAG = clamp(c, 0.0, 1.0);
 }
 `;

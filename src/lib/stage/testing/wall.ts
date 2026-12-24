@@ -11,7 +11,7 @@ export function drum({ bpm, per = 2, seconds = 6, weight = 1, from = 0 }: { bpm:
   return Array.from({ length: Math.floor(seconds / step) }, (_, k): Accent => {
     const low = Math.floor(k / per) % 2 === 0;
     const t = from + k * step;
-    return { t, weight, low: low ? weight : 0, high: low ? 0 : weight, side: k % 2 ? -1 : 1, loud: 1, attack: 0.02, next: t + step, n: k, beat: Math.floor(k / per) % 4, pose: 0, swing: 0, drive: (k + 1) * weight, rest: k * weight * Math.min(REST, step), posed: null };
+    return { t, weight, low: low ? weight : 0, high: low ? 0 : weight, side: k % 2 ? -1 : 1, loud: 1, attack: 0.02, next: t + step, n: k, beat: Math.floor(k / per) % 4, over: k % per ? 0 : low ? -1 : 1, pose: 0, swing: 0, drive: (k + 1) * weight, rest: k * weight * Math.min(REST, step), posed: null };
   });
 }
 

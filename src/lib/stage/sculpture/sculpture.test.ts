@@ -18,7 +18,7 @@ import { scissorOf, toneKey } from "./gl";
 import { LIBRARY_IDS, MODELS, libraryModel } from "./library";
 import { invert, mul, placed, point } from "./math";
 import { sculptureMesh, triangulate, VERTEX_FLOATS } from "./mesh";
-import { openOf, poseSculpture, stageRoom, type PoseInput } from "./pose";
+import { LIT, openOf, poseSculpture, stageRoom, swingOf, type PoseInput } from "./pose";
 import { rasterSculpture } from "./raster";
 import { SETS, setSource } from "./sets";
 import { LIMITS, parseSculpture, type Sculpture } from "./spec";
@@ -235,6 +235,42 @@ describe("the pose", () => {
     });
     expect(Math.min(...drawn.map((q) => q[0]))).toBeCloseTo(p.box[0], 5);
     expect(Math.max(...drawn.map((q) => q[1]))).toBeCloseTo(p.box[3], 5);
+  });
+
+  it("律動: the beat swings what can sway to one side and to the other, and nothing else; it is framed as it hangs", () => {
+    const s = parse([{ shape: "box", group: "lantern" }, { shape: "box", at: [2, 0, 0] }], { groups: [{ id: "lantern", at: [0, 2, 0], move: { kind: "sway", axis: [0, 0, 1], amount: 2, period: 9 } }] });
+    const rest = pose();
+    const still = poseSculpture(s, { ...rest, dance: null });
+    expect(poseSculpture(s, rest)).toEqual(still);
+    const lean = (sway: number) => { const m = poseSculpture(s, { ...rest, dance: { sway, low: 0, high: 0 } }).nodes[0]; return (Math.atan2(m[1], m[0]) * 180) / Math.PI; };
+    // (as far as it sways by itself and up to three times that: a slight one would not be seen)
+    expect(swingOf(2)).toBe(6);
+    expect(swingOf(0.5)).toBe(1.5);
+    expect(swingOf(12)).toBe(12);
+    expect(lean(1) - lean(0)).toBeCloseTo(6, 6);
+    expect(lean(-0.5) - lean(0)).toBeCloseTo(-3, 6);
+    const over = poseSculpture(s, { ...rest, dance: { sway: 1, low: 0, high: 0 } });
+    expect(over.nodes[1]).toEqual(still.nodes[1]);
+    // the camera that frames it does not take the swing back
+    expect(over.viewProj).toEqual(still.viewProj);
+    expect(over.eye).toEqual(still.eye);
+    for (const id of LIBRARY_IDS) {
+      const m = libraryModel(id)!.sculpture;
+      for (const sway of [1, -1]) expect(poseSculpture(m, { ...rest, dance: { sway, low: 1, high: 1 } }).viewProj, id).toEqual(poseSculpture(m, rest).viewProj);
+    }
+  });
+
+  it("律動: a low hit opens the lamps on it, a high one runs along its edge, and what shines by itself burns with both", () => {
+    const s = libraryModel(LIBRARY_IDS[0])!.sculpture;
+    const by = (low: number, high: number) => poseSculpture(s, pose({ dance: { sway: 0, low, high } }));
+    const [none, kick, snare] = [by(0, 0), by(1, 0), by(0, 1)];
+    expect(none).toEqual(poseSculpture(s, pose()));
+    expect(kick.keyPower / none.keyPower).toBeCloseTo(1 + LIT.key, 6);
+    expect(snare.keyPower).toBe(none.keyPower);
+    expect(snare.rimPower / none.rimPower).toBeCloseTo(1 + LIT.rimHigh, 6);
+    expect(kick.rimPower / none.rimPower).toBeCloseTo(1 + LIT.rimLow, 6);
+    expect(kick.glow).toBeGreaterThan(1.3 * none.glow);
+    expect(by(1, 1).glow).toBe(kick.glow);
   });
 
   it("the model stands on the other side of the words, or over / under a wide or tall layout's band", () => {
