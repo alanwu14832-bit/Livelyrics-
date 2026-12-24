@@ -1,6 +1,6 @@
-// Tap tempo + beat clock for LIVE mode without a microphone: the operator taps T on the
-// beat; the median tap interval gives the tempo and the last tap anchors the phase. The first
-// tap of a run is the first beat of a bar (round 46), so the bar is known as well.
+// Tap tempo + beat clock for LIVE mode without a microphone: the operator taps T on the beat;
+// the steady beat under the taps gives the tempo and the phase, better the longer it is tapped.
+// The first tap of a run is the first beat of a bar (round 46), so the bar is known as well.
 // Pure (times in seconds are passed in).
 
 import { TapTempo, type Count } from "@/lib/audio/live-features";
@@ -12,7 +12,7 @@ export class TapClock {
   /** which beat of its bar the anchor is (null = nobody has counted) */
   private place: number | null = null;
 
-  constructor(resetAfter = 2, maxTaps = 8) {
+  constructor(resetAfter = 2, maxTaps = 32) {
     this.taps = new TapTempo(resetAfter, maxTaps);
   }
 
@@ -21,8 +21,10 @@ export class TapClock {
     const tapped = this.taps.tap(now);
     // (switch bounce is not a tap)
     if (this.taps.last !== now) return this.bpm;
-    if (tapped != null) this.period = 60 / tapped;
-    this.anchor = now;
+    // (two or three taps know a tempo to some percent: one that is known already, and nearly the same, is the better one)
+    const known = tapped != null && this.period != null && this.taps.count < 4 && Math.abs((this.period * tapped) / 60 - 1) < 0.08;
+    if (tapped != null && !known) this.period = 60 / tapped;
+    this.anchor = this.taps.on;
     this.place = this.taps.beat;
     return this.bpm;
   }

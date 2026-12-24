@@ -8,7 +8,7 @@
 // computer. BroadcastChannel only reaches windows of the same browser, so a phone drives a
 // projection window opened on the phone itself (e.g. over an HDMI adapter).
 
-import { useId, type RefObject } from "react";
+import { useCallback, useId, type RefObject } from "react";
 import { BackLink, Button, SegmentedControl, Switch, cx } from "@/components/ui";
 import { MoonIcon, PauseIcon, PlayIcon, ProjectorScreenIcon, SkipBackIcon, SkipForwardIcon, SpeakerHighIcon, SpeakerSlashIcon, SubtitlesIcon, SubtitlesSlashIcon } from "@/components/ui/Icon";
 import type { HudHandle } from "@/components/ui/HUD";
@@ -35,7 +35,12 @@ export function PhoneConsole({
   const lineIndex = useStageValue(controller.store, selectLineIndex);
   const lines = project.lyrics.lines;
   const current = lineIndex != null ? lines[lineIndex] : null;
-  const next = lines[(lineIndex ?? -1) + 1] ?? null;
+  // (as on the desk: a line that has left the wall is not sent again, and a loop goes back to its first one)
+  const upcoming = useStageValue(
+    controller.store,
+    useCallback(() => controller.upcomingLine(), [controller]),
+  );
+  const next = upcoming != null ? (lines[upcoming] ?? null) : null;
 
   return (
     <div className="flex min-h-dvh flex-col bg-bg text-label" data-testid="phone-console">

@@ -23,7 +23,7 @@ import { songTimeAt } from "@/lib/sync/chase";
 import { SyncEngine } from "@/lib/sync/engine";
 import { DEFAULT_START_TC, normalizeTcInput } from "@/lib/sync/timecode";
 import { barsOf, beatOfBar } from "@/lib/audio/bars";
-import { createMediaElementAnalyser, createMicAnalyser, listAudioInputs, outputDelay, resumeAudioContext, type AudioInputDevice, type LiveAnalyser } from "@/lib/audio/live";
+import { createMediaElementAnalyser, createMicAnalyser, forgetRooms, listAudioInputs, outputDelay, resumeAudioContext, type AudioInputDevice, type LiveAnalyser } from "@/lib/audio/live";
 import {
   DEFAULT_OVERRIDES,
   channelName,
@@ -563,6 +563,8 @@ export class ConsoleController {
     this.channelTarget = channel;
     this.pendingTransition = opts.transition ?? null;
     if (!this.attached) return;
+    // (armed while the song before it was on: the operator may have gone over to 手動切換 since)
+    if (this.snapshot.project) this.openingMode(this.snapshot.project);
     this.openLink(channel);
     this.updateFollow();
     this.broadcastProject(true);
@@ -687,17 +689,22 @@ export class ConsoleController {
     this.set({ sectionHold: hold, sectionLoop: loop });
   }
 
+  /**
+   * The mode of a song nothing has been chosen for yet. Lyrics without timing are cued by hand: 手動切換, and so are
+   * estimated times (spread over the song, not tapped) until 對拍; else the mode the operator last chose by hand on
+   * any song (手動切換 once → every new song starts that way).
+   */
+  private openingMode(project: Project): void {
+    if (this.settingsFromStorage) return;
+    const untimed = !!project.lyrics && project.lyrics.lines.length > 0 && (timedRatio(project.lyrics) < 0.5 || timingEstimated(project.lyrics));
+    const mode: PlaybackMode = untimed ? "live" : (loadPreferredMode() ?? "track");
+    this.settings = { ...this.settings, mode };
+    this.set({ mode });
+  }
+
   private onProjectReady(project: Project): void {
     if (!this.attached) return;
-    if (!this.settingsFromStorage) {
-      // lyrics without timing are cued by hand: start in LIVE mode; else the mode the operator last
-      // chose by hand on any song (手動切換 once → every new song starts that way)
-      // estimated times (spread over the song, not tapped) are a guess too: cue them by hand until 對拍
-      const untimed = !!project.lyrics && project.lyrics.lines.length > 0 && (timedRatio(project.lyrics) < 0.5 || timingEstimated(project.lyrics));
-      const mode: PlaybackMode = untimed ? "live" : (loadPreferredMode() ?? "track");
-      this.settings = { ...this.settings, mode };
-      this.set({ mode });
-    }
+    this.openingMode(project);
     this.setupAudio();
     this.seedTempo();
     this.clock.setLimit(this.duration());
@@ -1096,6 +1103,14 @@ export class ConsoleController {
     // the timecode keeps time while the monitor audio buffers
     const playing = this.following ? this.isPlaying() : this.isPlaying() && !buffering;
     const timed = this.isTimed();
+    // a timecode on its way to the song: its first frame waits, and the wall starts as much ahead of it as it runs ahead later
+    const before = this.following && playing ? this.tcSongTime(now) : null;
+    if (before != null && before < 0) {
+      this.runsFrom.read(0, now / 1000, false, 1);
+      this.stood = null;
+      const on = before + lead > 0;
+      return { t: on ? this.wallTime(before, lead) : 0, playing: on, heard: on, starting: false };
+    }
     const runs = playing && timed;
     const loads = buffering && !this.following;
     const song = this.songTime(now);
@@ -1860,7 +1875,7 @@ export class ConsoleController {
     this.releaseMic();
     this.set({ mic: { ...this.snapshot.mic, status: "starting", error: null, deviceId: id } });
     try {
-      const handle = await createMicAnalyser(id || undefined);
+      const handle: LiveAnalyser = await createMicAnalyser(id || undefined, () => this.micGone(handle));
       if (!this.attached) {
         handle.dispose();
         return;
@@ -1869,13 +1884,27 @@ export class ConsoleController {
       const bpm = this.tapClock.bpm ?? this.snapshot.project?.analysis?.bpm ?? 0;
       if (bpm > 0) handle.setBpm(bpm);
       if (this.tapClock.counted) handle.follow(this.tapClock.counted);
-      this.updateSettings({ micDeviceId: id });
+      // (an input the show hands on is not a choice made for this song: the mode it opens in is still to be chosen)
+      if (this.settingsFromStorage) this.updateSettings({ micDeviceId: id });
+      else this.settings = { ...this.settings, micDeviceId: id };
       this.set({ mic: { ...this.snapshot.mic, status: "on", error: null, deviceId: id } });
       void this.refreshDevices();
     } catch (err) {
       if (!this.attached) return;
       this.set({ mic: { ...this.snapshot.mic, status: "error", error: errorMessage(err, "無法開啟音訊輸入。") } });
     }
+    this.ensureTicking();
+  }
+
+  /** The input went away while it was on (a cable that was pulled out): the wall hears nothing any more, and somebody has to know. */
+  private micGone(handle: LiveAnalyser): void {
+    if (!this.attached || this.micAnalyser !== handle) return;
+    this.releaseMic();
+    const text = "現場音訊輸入已中斷，請檢查線材，或重新選擇裝置後再開啟。";
+    this.set({ mic: { ...this.snapshot.mic, status: "error", error: text } });
+    this.notify(text, "error");
+    void this.refreshDevices();
+    this.publish();
     this.ensureTicking();
   }
 
@@ -1888,6 +1917,7 @@ export class ConsoleController {
 
   disableMic(): void {
     this.releaseMic();
+    forgetRooms();
     this.set({ mic: { ...this.snapshot.mic, status: "off", error: null } });
     this.publish();
     this.ensureTicking();
@@ -2011,8 +2041,8 @@ export class ConsoleController {
     this.following = false;
     if (project && this.settings.mode === "live") {
       const lines = linesOf(project);
-      const d = this.duration();
-      const current = drovelines ? (project.lyrics ? lineIndexAt(project.lyrics, t, d) : null) : this.liveLine;
+      // (the one on the wall, which is a little ahead of the sound where 畫面對時 is set)
+      const current = drovelines ? this.lineIndex : this.liveLine;
       this.liveLine = current;
       this.lastCued = current ?? this.lastCued ?? lastStartedLine(lines, t);
       const next = nextTimedLineAfter(lines, t);

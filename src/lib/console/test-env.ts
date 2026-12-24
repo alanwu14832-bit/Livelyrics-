@@ -50,6 +50,31 @@ export class FakeAudio {
   }
 }
 
+/** An audio engine that hears nothing: enough to open a microphone on. */
+export class FakeContext {
+  state = "running";
+  sampleRate = 48000;
+  destination = {};
+  baseLatency = 0;
+  outputLatency = 0;
+  addEventListener() {}
+  resume() {
+    return Promise.resolve();
+  }
+  private node() {
+    return { connect: () => {}, disconnect: () => {}, context: this };
+  }
+  createAnalyser() {
+    return { ...this.node(), fftSize: 2048, frequencyBinCount: 1024, getFloatTimeDomainData: (a: Float32Array) => a.fill(0), getFloatFrequencyData: (a: Float32Array) => a.fill(-200) };
+  }
+  createMediaElementSource() {
+    return this.node();
+  }
+  createMediaStreamSource() {
+    return this.node();
+  }
+}
+
 export function memoryStorage() {
   const map = new Map<string, string>();
   return { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v), removeItem: (k: string) => void map.delete(k), map };

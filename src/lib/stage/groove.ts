@@ -859,7 +859,9 @@ export class LiveGroove {
     const onBeat = Math.min(own, 1 - own) * long <= ON_COUNT;
     // (with a clock every beat has been struck when it was told: the drum that plays it is the same hit)
     const had = clocked && !tick && onBeat;
-    if (!had && (!last || now - last.t >= ACCENT_GAP || now < last.t) && (tick || (up > 0.16 && onset > 0.24) || (boom > 0.22 && bass > 0.35))) {
+    // (and the beat that is coming is told as well: a hit so close before it that both cannot be shown leaves it the wall)
+    const soon = clocked && this.period > 0 && !tick && !onBeat && (1 - beat) * long < ACCENT_GAP;
+    if (!had && !soon && (!last || now - last.t >= ACCENT_GAP || now < last.t) && (tick || (up > 0.16 && onset > 0.24) || (boom > 0.22 && bass > 0.35))) {
       // (the beat it belongs to: one that is heard just before it is on it)
       const at = counted ? this.beats + Math.floor(x) + (own > 0.5 ? 1 : 0) : null;
       const place = at == null ? null : ((at % 4) + 4) % 4;
@@ -875,8 +877,8 @@ export class LiveGroove {
         this.turned = at;
         if (this.posed && now < this.posed.t) this.poses = [];
         this.posed = { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, swing: this.swing, next: Infinity };
-        // (a minute of them: no sheet without words stands longer in one pose than that)
-        this.poses = [...this.poses.slice(-40), this.posed];
+        // (as many as fall on one sheet: a long solo without a line turns on every bar, and what a sheet has been through is counted from its start)
+        this.poses = [...this.poses.slice(-600), this.posed];
         if (!counted) {
           this.opens(now, FREE_BAR);
           this.long = FREE_BAR;

@@ -596,6 +596,26 @@ describe("LiveGroove", () => {
     expect(g.counts!.at).toBe(poses.at(-1));
     expect(new LiveGroove().counts).toBeNull();
   });
+  it("with a clock every beat is struck, whatever the drums do just before it", () => {
+    for (const bpm of [96, 130, 136, 177]) {
+      const p = 60 / bpm;
+      // (a kick or a snare on every beat and something on the sixteenth before the next)
+      const drums = Array.from({ length: Math.floor(24 / p) }, (_, i) => [
+        { t: 0.02 + i * p, onset: 0.8, bass: i % 2 ? 0.1 : 0.8 },
+        { t: 0.02 + (i + 0.72) * p, onset: 0.9, bass: 0.6 },
+      ]).flat();
+      const out = play(drums, 24, (t) => ({ level: 0.9, clock: true, beat: (t / p) % 1, bar: Math.floor(t / p) % 4 }));
+      const struck = new Set(out.flatMap((o) => o.g!.accents.map((a) => a.t - 100)));
+      for (let i = 4; i * p < 23; i++) expect([...struck].some((t) => t >= i * p - 1e-6 && t < i * p + 0.03), `${bpm} bpm, beat ${i}`).toBe(true);
+    }
+  });
+  it("a sheet that has been up for minutes still knows every pose it has been through", () => {
+    const out = counting(120, 300, () => ({ expect: 1 }));
+    const g = out.at(-1)!.g!;
+    expect(g.poses.length).toBeGreaterThan(120);
+    expect(g.poses[0].t).toBeLessThan(54);
+    expect(standing(g, 350, 50, Infinity).n).toBe(standing(out.at(-60)!.g!, 349, 50, Infinity).n + (g.poses.at(-1)!.t > 349 ? 1 : 0));
+  });
   it("a sheet that has been up for a while counts its hits as far as it goes, and takes none of them back", () => {
     const out = play(Array.from({ length: 60 }, (_, i) => ({ t: 1 + i * 0.4, onset: 0.9, bass: 0.8 })), 26);
     let last = { n: 0, out: 0 };

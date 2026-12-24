@@ -11,7 +11,7 @@ import { framesToTc, tcToFrames } from "@/lib/sync/timecode";
 import { ConsoleController } from "./controller";
 import { ShowLiveController } from "./show-controller";
 import { AUTO_STANDBY_ID, loadShowLiveSession } from "./show-live";
-import { FakeAudio, flush, stubBrowser } from "./test-env";
+import { FakeAudio, FakeContext, flush, stubBrowser } from "./test-env";
 import { testLyrics, testPlan } from "./test-fixtures";
 
 const look = { scene: "gradient" as const, colorway: ["#000000", "#224488", "#ff5577"] as [string, string, string], media: null };
@@ -215,6 +215,53 @@ describe("ShowLiveController", () => {
     expect(opened).toHaveLength(2);
     ctl.detach();
     vi.restoreAllMocks();
+  });
+
+  it("手動切換 chosen on one song is how the next ones open, though the first of them was armed before that", async () => {
+    show = { ...makeShow(), items: makeShow().items.filter((it) => it.kind === "song") };
+    const ctl = await started();
+    const song = () => {
+      const on = ctl.getSnapshot().onAir;
+      if (on?.kind !== "song") throw new Error("no song on air");
+      return on.controller;
+    };
+    goLater(ctl);
+    await flush(60);
+    const armed = ctl.getSnapshot().next;
+    if (armed?.kind !== "song") throw new Error("no song armed");
+    expect(armed.controller.getSnapshot()).toMatchObject({ mode: "track", load: { status: "ready" } });
+    song().chooseMode("live", { announce: false });
+    goLater(ctl);
+    expect(song()).toBe(armed.controller);
+    expect(song().getSnapshot().mode).toBe("live");
+    await flush(60);
+    expect(lastState()).toMatchObject({ projectId: "p2", mode: "live" });
+    ctl.detach();
+  });
+
+  it("an input that is handed on before the song is there does not decide how it opens, and is not kept as its choice", async () => {
+    let answer: () => void = () => {};
+    const waits = new Promise<void>((r) => {
+      answer = r;
+    });
+    const { win } = stubBrowser(serve);
+    const plain = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (String(url) === "/api/projects/p1") await waits;
+      return plain(url, init);
+    });
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }] }), enumerateDevices: async () => [] } });
+    vi.stubGlobal("AudioContext", FakeContext);
+    win.localStorage.setItem("livelyrics:console:preferred-mode", "live");
+    const c = new ConsoleController("p1", { channel: showChannelName("show1"), resume: false });
+    c.attach();
+    await c.enableMic("line-in");
+    expect(c.getSnapshot().mic).toMatchObject({ status: "on", deviceId: "line-in" });
+    answer();
+    await flush();
+    expect(c.getSnapshot()).toMatchObject({ load: { status: "ready" }, mode: "live" });
+    expect(win.localStorage.getItem("livelyrics:console:p1")).toBeNull();
+    c.detach();
   });
 
   it("a blackout carries across GO (the show's master), and GO under black stays black", async () => {

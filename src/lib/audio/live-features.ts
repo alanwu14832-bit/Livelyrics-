@@ -54,61 +54,130 @@ export class AdaptiveRange {
   }
 }
 
+/** what lies this far (dB) below the loudest is the room, and from how far on a sound counts for less */
+const ROOM = 37;
+const QUIET = 22;
+
 /**
- * Tap tempo: median of the recent tap intervals; a gap longer than `resetAfter` starts over. Whoever taps begins on
- * the "one", so the taps count the bar as well (round 46): the first of a run is the first beat of a bar of four.
+ * The loudest an input has been for some minutes. An adaptive range makes a song of anything that goes on for long
+ * enough, the audience and the air conditioning between two songs as well: what lies far below the loudest is that.
+ * One of them is kept for an input while it is in use, so the next song's analyser goes on with it (live.ts).
+ */
+export class Loudest {
+  /** dBFS; nobody has played yet: everything is louder than this */
+  private db = -60;
+
+  /** How much a sound of `db` (dBFS) counts, `dt` s after the last one: 1 for a band that plays, 0 for the room it plays in. */
+  read(db: number, dt: number): number {
+    const x = Number.isFinite(db) ? db : -200;
+    // (a plug that is pushed in or a squeal is not a band: it takes a while to be loud. While it is quiet hardly
+    // anything is forgotten: a break of ten minutes does not make a band of the room)
+    if (x > this.db) this.db = Math.min(x, this.db + 3 * dt);
+    else this.db = Math.max(x, -60, this.db - (this.db - x < QUIET ? 0.05 : 0.002) * dt);
+    return clamp01((ROOM - (this.db - x)) / (ROOM - QUIET));
+  }
+}
+
+/** One tap of a run: when (s), and which beat of the run it is (a beat somebody left out is counted all the same). */
+interface Tap {
+  at: number;
+  n: number;
+}
+
+const middle = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1];
+const mean = (v: readonly number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+
+/** How long a beat lasts (s) by the line through some taps, at least two of them. */
+function beatOf(taps: readonly Tap[]): number {
+  const n = mean(taps.map((t) => t.n));
+  return taps.reduce((sum, t) => sum + (t.n - n) * t.at, 0) / taps.reduce((sum, t) => sum + (t.n - n) ** 2, 0);
+}
+
+/** The taps that lie on the beat most of them keep: without the ones a hand slipped at. */
+function steady(taps: readonly Tap[]): Tap[] {
+  const each: number[] = [];
+  for (let i = 0; i < taps.length; i++) for (let k = 0; k < i; k++) each.push((taps[i].at - taps[k].at) / (taps[i].n - taps[k].n));
+  const period = middle(each);
+  const from = middle(taps.map((t) => t.at - t.n * period));
+  return taps.filter((t) => Math.abs(t.at - t.n * period - from) <= Math.max(0.06, 0.1 * period));
+}
+
+/**
+ * The beat under a run of taps, at least two of them: how long one lasts by all that keep it, and when the last one
+ * falls (s) by the last four, so that it goes along with a band that gets faster. (A hand wavers by 10 to 20 ms: that
+ * leaves a third of a percent of the tempo after eight taps, and a third of that after sixteen.)
+ */
+function beatUnder(taps: readonly Tap[]): { period: number; at: number } {
+  const last = taps[taps.length - 1];
+  const period = beatOf(taps);
+  return { period, at: mean(taps.slice(-4).map((t) => t.at + (last.n - t.n) * period)) };
+}
+
+/**
+ * Tap tempo: the steady beat under the last taps; a gap longer than `resetAfter` starts over. The longer somebody taps,
+ * the better it is known. Whoever taps begins on the "one", so the taps count the bar as well (round 46): the first of
+ * a run is the first beat of a bar of four.
  */
 export class TapTempo {
-  private taps: number[] = [];
-  private place = 0;
+  private taps: Tap[] = [];
+  private line: { period: number; at: number } | null = null;
   constructor(
     private readonly resetAfter = 2,
-    private readonly maxTaps = 8,
+    private readonly maxTaps = 32,
   ) {}
 
   /** Register a tap at time `now` (seconds). Returns the tapped BPM once two taps exist, else null. */
   tap(now: number): number | null {
-    const last = this.taps[this.taps.length - 1];
-    if (last != null && (now - last > this.resetAfter || now < last)) this.taps = [];
+    let last: Tap | undefined = this.taps[this.taps.length - 1];
     // ignore bounces (> 300 BPM)
-    if (last != null && now - last < 0.2 && now >= last) return this.bpm();
-    // (a beat somebody left out is counted all the same)
-    const bpm = this.bpm();
-    this.place = this.taps.length ? (this.place + Math.max(1, bpm ? Math.round(((now - this.taps[this.taps.length - 1]) * bpm) / 60) : 1)) % 4 : 0;
-    this.taps.push(now);
+    if (last && now >= last.at && now - last.at < 0.2) return this.bpm;
+    if (last && (now - last.at > this.resetAfter || now < last.at)) {
+      this.taps = [];
+      this.line = null;
+      last = undefined;
+    }
+    const bpm = this.bpm;
+    this.taps.push({ at: now, n: last ? last.n + Math.max(1, bpm ? Math.round(((now - last.at) * bpm) / 60) : 1) : 0 });
     if (this.taps.length > this.maxTaps) this.taps.shift();
-    return this.bpm();
+    if (this.taps.length < 2) return null;
+    const on = this.taps.length < 4 ? this.taps : steady(this.taps);
+    // (three in a row beside the beat: the band has gone over to another tempo, and what was tapped before says nothing about it)
+    const moved = this.taps.slice(-3).every((t) => !on.includes(t));
+    if (moved) this.taps = this.taps.slice(-4);
+    const line = beatUnder(moved ? this.taps : on);
+    const lastOn = moved ? this.taps[this.taps.length - 1] : on[on.length - 1];
+    this.line = { ...line, at: line.at + (this.taps[this.taps.length - 1].n - lastOn.n) * line.period };
+    return this.bpm;
   }
 
   reset(): void {
     this.taps = [];
-    this.place = 0;
+    this.line = null;
   }
 
-  /** taps in the current run (the last `maxTaps` of them) */
+  /** taps in the current run (the last `maxTaps` of them, since the tempo last changed) */
   get count(): number {
     return this.taps.length;
   }
 
   /** when the last tap was that counted (s; null = none) */
   get last(): number | null {
-    return this.taps[this.taps.length - 1] ?? null;
+    return this.taps[this.taps.length - 1]?.at ?? null;
+  }
+
+  /** when the beat of that tap falls (s): the hand is a little early or late, the beat under all of the taps is not */
+  get on(): number | null {
+    return this.line?.at ?? this.last;
   }
 
   /** which beat of its bar that tap was: 0–3, the first of a run the "one" */
   get beat(): number {
-    return this.place;
+    return (this.taps[this.taps.length - 1]?.n ?? 0) % 4;
   }
 
-  private bpm(): number | null {
-    if (this.taps.length < 2) return null;
-    const intervals: number[] = [];
-    for (let i = 1; i < this.taps.length; i++) intervals.push(this.taps[i] - this.taps[i - 1]);
-    intervals.sort((a, b) => a - b);
-    const mid = intervals.length >> 1;
-    const median = intervals.length % 2 ? intervals[mid] : (intervals[mid - 1] + intervals[mid]) / 2;
-    if (!(median > 0)) return null;
-    const bpm = 60 / median;
+  /** the tempo that is tapped, null before two taps (or for what is none) */
+  get bpm(): number | null {
+    const bpm = this.line && this.line.period > 0 ? 60 / this.line.period : 0;
     return bpm >= 30 && bpm <= 300 ? bpm : null;
   }
 }
@@ -125,7 +194,14 @@ export interface ExtractorOptions {
   fftSize: number;
   /** nudge the beat grid towards detected onsets (default true) */
   phaseLock?: boolean;
+  /** an input that hears a room (a microphone, a line from the desk) and how loud that has been: what the room does on its own is no music */
+  room?: Loudest;
 }
+
+/** The change in a steady noise stays below two fifths of what it changes by all the time; a hit is one and a half times that and more. */
+const STEADY = 1.5;
+/** A hit is known this long after it has sounded (s): it has to stand out in the analyser's window, and to be read. */
+const HEARD = 0.02;
 
 /**
  * Turns analyser snapshots (time-domain samples + dB spectrum) into smoothed 0..1 features and
@@ -147,11 +223,14 @@ export class LiveFeatureExtractor {
   private prevOnsetRaw = 0;
   private lastOnsetAt = -Infinity;
   private period: number | null = null;
+  /** the tempo somebody has given (s a beat): what is heard corrects it, and does not run away with it */
+  private told: number | null = null;
   private anchor: number | null = null;
   private readonly taps = new TapTempo();
   /** which beat of its bar the anchor is (null = nobody has counted) */
   private place: number | null = null;
   private readonly phaseLock: boolean;
+  private readonly room: Loudest | null;
 
   constructor(opts: ExtractorOptions) {
     this.binHz = opts.sampleRate / opts.fftSize;
@@ -159,6 +238,7 @@ export class LiveFeatureExtractor {
     this.bassBins = Math.max(1, Math.min(nBins, Math.round(150 / this.binHz)));
     this.fluxBins = Math.max(2, Math.min(nBins, Math.round(8000 / this.binHz)));
     this.phaseLock = opts.phaseLock ?? true;
+    this.room = opts.room ?? null;
   }
 
   /** current tempo in BPM (0 when none is set) */
@@ -168,19 +248,19 @@ export class LiveFeatureExtractor {
 
   setBpm(bpm: number, now: number): void {
     if (!Number.isFinite(bpm) || bpm <= 0) {
-      this.period = null;
+      this.period = this.told = null;
       return;
     }
-    this.period = 60 / Math.min(300, Math.max(20, bpm));
+    this.period = this.told = 60 / Math.min(300, Math.max(20, bpm));
     if (this.anchor == null) this.anchor = now;
   }
 
-  /** Manual beat: re-anchors the phase to `now` and updates the tapped tempo. */
+  /** Manual beat: re-anchors the phase to the beat that is tapped and updates the tapped tempo. */
   tap(now: number): void {
     const bpm = this.taps.tap(now);
     if (this.taps.last !== now) return; // a bounce
-    if (bpm != null) this.period = 60 / bpm;
-    this.anchor = now;
+    if (bpm != null) this.period = this.told = 60 / bpm;
+    this.anchor = this.taps.on;
     this.place = this.taps.beat;
   }
 
@@ -189,7 +269,8 @@ export class LiveFeatureExtractor {
     this.taps.reset();
     this.place = count?.place ?? null;
     if (!count) return;
-    if (count.period) this.period = count.period;
+    // (the tempo that was given before, told again with a new "one": what has been heard since knows it better)
+    if (count.period && count.period !== this.told) this.period = this.told = count.period;
     this.anchor = count.anchor;
   }
 
@@ -258,8 +339,10 @@ export class LiveFeatureExtractor {
       this.prevSpectrum = Float32Array.from(spectrumDb);
     }
 
-    const level01 = this.levelRange.update(levelDb, dt);
-    const bass01 = this.bassRange.update(bassDb, dt);
+    // (a range that adapts makes a song of whatever goes on for long enough: how much of this one is the band's)
+    const near = this.room ? this.room.read(levelDb, dt) : 1;
+    const level01 = this.levelRange.update(levelDb, dt) * near;
+    const bass01 = this.bassRange.update(bassDb, dt) * near;
     this.level = follow(this.level, level01, dt, 0.03, 0.25);
     this.bass = follow(this.bass, bass01, dt, 0.025, 0.2);
 
@@ -267,7 +350,8 @@ export class LiveFeatureExtractor {
     this.fluxMean = follow(this.fluxMean, flux, dt, 0.6, 0.6);
     const excess = Math.max(0, flux - this.fluxMean);
     this.fluxPeak = Math.max(0.5, excess > this.fluxPeak ? excess : follow(this.fluxPeak, excess, dt, 0, 4));
-    const onsetRaw = level01 > 0 ? clamp01(excess / this.fluxPeak) : 0;
+    const full = this.room ? Math.max(this.fluxPeak, STEADY * this.fluxMean) : this.fluxPeak;
+    const onsetRaw = level01 > 0 ? clamp01(excess / full) * near : 0;
     this.onset = Math.max(onsetRaw, this.onset * Math.exp(-dt / 0.12));
 
     if (onsetRaw >= 0.5 && onsetRaw > this.prevOnsetRaw && now - this.lastOnsetAt >= 0.1) this.onOnset(now);
@@ -279,9 +363,16 @@ export class LiveFeatureExtractor {
   private onOnset(now: number): void {
     this.lastOnsetAt = now;
     if (!this.phaseLock || !this.period || this.anchor == null) return;
-    // pull the grid a little towards onsets that land near a predicted beat
-    const x = (now - this.anchor) / this.period;
-    const err = x - Math.round(x);
-    if (Math.abs(err) <= 0.2) this.anchor += err * this.period * 0.15;
+    // pull the grid a little towards onsets that land near a predicted beat, and its tempo a little less
+    const x = (now - HEARD - this.anchor) / this.period;
+    const beats = Math.round(x);
+    const err = x - beats;
+    if (Math.abs(err) > 0.2) return;
+    // (counted on from this beat: a corrected tempo must not move the ones that are long over)
+    this.anchor += (beats + 0.2 * err) * this.period;
+    if (this.place != null) this.place = (((this.place + beats) % 4) + 4) % 4;
+    if (this.told == null) return;
+    const period = this.period * (1 + (0.02 * err) / Math.max(1, beats));
+    this.period = Math.min(this.told * 1.06, Math.max(this.told * 0.94, period));
   }
 }

@@ -10,7 +10,7 @@
 //    silent, so we resume on the first gesture and whenever the element starts playing
 
 import type { LiveAudioFeatures } from "../stage/protocol";
-import { LiveFeatureExtractor, type Count } from "./live-features";
+import { LiveFeatureExtractor, Loudest, type Count } from "./live-features";
 
 export { TapTempo, LiveFeatureExtractor, AdaptiveRange } from "./live-features";
 
@@ -132,9 +132,9 @@ function createAnalyserNode(ctx: BaseAudioContext): AnalyserNode {
   return analyser;
 }
 
-/** Wrap an analyser node into a LiveAnalyser handle. `release` runs once on dispose. */
-function createHandle(analyser: AnalyserNode, release: () => void): LiveAnalyser {
-  const extractor = new LiveFeatureExtractor({ sampleRate: analyser.context.sampleRate, fftSize: analyser.fftSize });
+/** Wrap an analyser node into a LiveAnalyser handle. `release` runs once on dispose. `room`: it hears one (ExtractorOptions). */
+function createHandle(analyser: AnalyserNode, release: () => void, room?: Loudest): LiveAnalyser {
+  const extractor = new LiveFeatureExtractor({ sampleRate: analyser.context.sampleRate, fftSize: analyser.fftSize, room });
   const timeDomain = new Float32Array(analyser.fftSize);
   const spectrum = new Float32Array(analyser.frequencyBinCount);
   let disposed = false;
@@ -280,8 +280,22 @@ function micError(err: unknown): LiveAudioError {
   }
 }
 
-/** Analyse the microphone / line-in (live band mode). Rejects if permission is denied. */
-export async function createMicAnalyser(deviceId?: string): Promise<LiveAnalyser> {
+/**
+ * How loud each input has been while it was in use. A show opens its input again for every song, and the room between
+ * two songs is the same room: without this the next song would begin by taking the audience for a band.
+ */
+const rooms = new Map<string, Loudest>();
+
+/** An input that is switched off is started afresh the next time: another gain, another room. */
+export function forgetRooms(): void {
+  rooms.clear();
+}
+
+/**
+ * Analyse the microphone / line-in (live band mode). Rejects if permission is denied. `onEnded`: the input went away
+ * while it was on (it was unplugged, or its permission taken back); not called for a handle that was disposed.
+ */
+export async function createMicAnalyser(deviceId?: string, onEnded?: () => void): Promise<LiveAnalyser> {
   if (typeof window !== "undefined" && window.isSecureContext === false) {
     throw new LiveAudioError("insecure", "瀏覽器只允許在 localhost 或 HTTPS 下使用麥克風，請改用 http://localhost 開啟。");
   }
@@ -321,14 +335,20 @@ export async function createMicAnalyser(deviceId?: string): Promise<LiveAnalyser
     for (const track of stream.getTracks()) track.stop();
     throw micError(err);
   }
-  return createHandle(analyser, () => {
+  // (a track that is stopped from here does not say so)
+  if (onEnded) for (const track of stream.getTracks()) track.addEventListener?.("ended", onEnded, { once: true });
+  const room = rooms.get(deviceId ?? "") ?? new Loudest();
+  rooms.set(deviceId ?? "", room);
+  const release = () => {
     try {
       source.disconnect();
       analyser.disconnect();
     } finally {
+      if (onEnded) for (const track of stream.getTracks()) track.removeEventListener?.("ended", onEnded);
       for (const track of stream.getTracks()) track.stop();
     }
-  });
+  };
+  return createHandle(analyser, release, room);
 }
 
 export interface AudioInputDevice {

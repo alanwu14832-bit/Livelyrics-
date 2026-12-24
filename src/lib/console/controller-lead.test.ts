@@ -2,8 +2,11 @@
 // analysed by a fake audio engine whose loudspeaker comes late.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { quarterFrames } from "@/lib/midi/mtc";
 import { defaultOutput } from "@/lib/output";
-import type { StageState } from "@/lib/stage/protocol";
+import { stageTime, type StageState } from "@/lib/stage/protocol";
+import type { SyncEngine } from "@/lib/sync/engine";
+import { framesToTc, tcToFrames } from "@/lib/sync/timecode";
 import type { AudioAnalysis, Project } from "@/lib/types";
 import { testLyrics, testPlan } from "./test-fixtures";
 
@@ -368,6 +371,32 @@ describe("the moment the wall is drawn for", () => {
     }
   });
 
+  it("an input that is pulled out is said at once, and the wall stops waiting for it", async () => {
+    const gone = new Set<() => void>();
+    const track = { stop: () => {}, addEventListener: (type: string, fn: () => void) => void (type === "ended" && gone.add(fn)), removeEventListener: (_: string, fn: () => void) => void gone.delete(fn) };
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track] }), enumerateDevices: async () => [] } });
+    const { c } = await console_();
+    c.setMode("live");
+    await c.enableMic("line-in");
+    expect(c.getSnapshot().mic.status).toBe("on");
+    for (const fn of [...gone]) fn();
+    expect(c.getSnapshot().mic).toMatchObject({ status: "error", deviceId: "line-in" });
+    expect(c.getSnapshot().mic.error).toMatch(/已中斷/);
+    expect(c.getSnapshot().notices.at(-1)).toMatchObject({ tone: "error" });
+    expect(c.store.get().audio).toMatchObject({ level: 0, bass: 0, onset: 0 });
+    const sent = c.store.get().sentAt;
+    await flush(120);
+    expect(c.store.get().sentAt).toBe(sent); // nothing left to be told about
+    // switched on again, and off by hand: no word about that
+    await c.enableMic("line-in");
+    const said = c.getSnapshot().notices.length;
+    c.disableMic();
+    for (const fn of [...gone]) fn();
+    expect(c.getSnapshot().mic.status).toBe("off");
+    expect(c.getSnapshot().notices.length).toBe(said);
+    c.detach();
+  });
+
   it("goes round a looped section without a glimpse of the next", async () => {
     const { c, lead, at } = await console_();
     lead.setScreenDelay(0.2);
@@ -399,6 +428,91 @@ describe("the moment the wall is drawn for", () => {
     } finally {
       now.mockRestore();
       c.detach();
+    }
+  });
+});
+
+describe("a timecode that brings the song", () => {
+  /** MTC, 25 fps, from so many seconds before (or in) the song on, on the clock of the test. */
+  function runMtc(engine: SyncEngine, at: number): () => void {
+    const first = tcToFrames({ hours: 1, minutes: 0, seconds: 0, frames: 0 }, 25) + Math.round(at * 25);
+    const t0 = Date.now();
+    const send = () => {
+      const now = Date.now();
+      const frame = first + Math.max(0, Math.floor((((now - t0) / 1000) * 25 - 1.75) / 2) * 2);
+      quarterFrames(framesToTc(frame, 25), 25).forEach((b, k) => engine.handle({ type: "mtcQuarterFrame", piece: b >> 4, value: b & 0x0f }, now - (7 - k) * 10));
+    };
+    send();
+    const timer = setInterval(send, 80);
+    return () => clearInterval(timer);
+  }
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  async function chased(screen: number) {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "Date", "performance"], now: 1_800_000_000_000 });
+    const { ConsoleController } = await import("./controller");
+    const lead = await import("./lead");
+    lead.setScreenDelay(screen);
+    const c = new ConsoleController("leadtest");
+    c.attach();
+    await pass(50);
+    expect(c.getSnapshot().load.status).toBe("ready");
+    c.sync.setSource("mtc");
+    return { c, ahead: lead.DRAW_DELAY + screen };
+  }
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is waited for on the song's first frame, and starts it once, as far ahead as it is drawn later", async () => {
+    for (const screen of [0, 0.1]) {
+      const { c, ahead } = await chased(screen);
+      const stop = runMtc(c.sync, -2);
+      await pass(500);
+      expect(c.isFollowingTimecode()).toBe(true);
+      let back = 0;
+      let last = -1;
+      let ran: number | null = null;
+      for (let k = 0; k < 150; k++) {
+        await pass(1000 / 60);
+        const state = c.store.get();
+        const t = stageTime(state, Date.now());
+        const song = (c.sync.timecode(Date.now())?.position ?? 0) - 3600;
+        if (t < last - 0.004) back++;
+        last = t;
+        if (state.playing) {
+          ran ??= song;
+          expect(Math.abs(t - (song + ahead))).toBeLessThan(0.03);
+        } else expect(t).toBe(0);
+      }
+      expect(back).toBe(0);
+      // (a console tells it 30 times a second)
+      expect(ran).toBeGreaterThan(-ahead - 0.001);
+      expect(ran).toBeLessThan(-ahead + 0.05);
+      stop();
+      c.detach();
+      vi.useRealTimers();
+    }
+  });
+
+  it("the line that is on the wall stays when it breaks off, also one the wall showed ahead of the sound", async () => {
+    // (the line at 12 s; the wall has it 0.23 s before that, and nothing from 11 s on until then)
+    for (const at of [11.7, 11.85, 11.95, 12.05]) {
+      const { c } = await chased(0.2);
+      c.setMode("live");
+      const stop = runMtc(c.sync, at - 1);
+      await pass(1000);
+      expect(c.isFollowingTimecode()).toBe(true);
+      const shown = c.store.get().lineIndex;
+      expect(shown).toBe(at > 12 - 0.23 ? 1 : null);
+      stop();
+      c.sync.setSource("manual");
+      await pass(50);
+      expect(c.isFollowingTimecode()).toBe(false);
+      expect(c.store.get().lineIndex).toBe(shown);
+      expect(c.upcomingLine()).toBe(shown == null ? 1 : 2);
+      c.detach();
+      vi.useRealTimers();
     }
   });
 });
