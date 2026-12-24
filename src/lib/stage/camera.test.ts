@@ -1,8 +1,8 @@
 // 律動 for the cinema look: what the music does to a finished picture, and that no light moves far enough to flash.
 
 import { describe, expect, it } from "vitest";
-import { cameraOf, driven, lightGain, NEAR, SURGE, surged, TURN, type CameraInput } from "./camera";
-import { LEVELS, STILL, type Groove } from "./groove";
+import { cameraOf, driven, lightGain, LULL, NEAR, struckBy, SURGE, surged, TURN, UNSTRUCK, type CameraInput } from "./camera";
+import { accentsFrom, grooveFrom, LEVELS, REST, STILL, type Groove } from "./groove";
 import { compileForCpu, type Uniforms } from "./program/glsl-eval";
 import { CAMERA_FRAGMENT, CAMERA_UNIFORMS } from "./scenes/camera";
 
@@ -14,7 +14,15 @@ describe("cameraOf", () => {
     expect(cameraOf({ groove: null, reactivity: 1, drive: 3 })).toBeNull();
     expect(at({ stamp: 1, loud: 1 }, { reactivity: 0 })).toBeNull();
     // (between the hits of quiet music the picture is as it was made)
-    expect(at({})).toMatchObject({ zoom: 1, light: 0, turn: [0, 0, 0] });
+    expect(at({})).toMatchObject({ zoom: 1, light: 0, low: 0, high: 0, turn: [0, 0, 0] });
+  });
+
+  it("hands every hit on to what is lit in the picture, as much of it as the designer and the operator let through", () => {
+    expect(at({ press: 0.8 })).toMatchObject({ low: 0.8, high: 0 });
+    expect(at({ knock: -0.6 })).toMatchObject({ low: 0, high: 0.6 });
+    expect(at({ press: 1, knock: 1 }, { level: "soft" })).toMatchObject({ low: LEVELS.soft, high: LEVELS.soft });
+    expect(at({ press: 1 }, { reactivity: 0.1 })!.low).toBeCloseTo(0.61, 6);
+    expect(at({ press: 7, knock: Number.NaN })).toMatchObject({ low: 1 });
   });
 
   it("comes a little nearer where the music is loud, on a hit and before a louder section, and never further than that", () => {
@@ -57,30 +65,69 @@ describe("cameraOf", () => {
 });
 
 describe("a scene's clock with the hits in it", () => {
-  it("goes on with every hit, and by itself where the music does nothing", () => {
-    expect(surged(10, 4, 1)).toBeCloseTo(10 + 4 * SURGE, 9);
+  /** a drum of this weight every `every` seconds, and the clock of a scene it moves */
+  const drummed = (every: number, weight: number) => {
+    const accents = accentsFrom(Array.from({ length: 80 }, (_, i) => ({ t: 1 + i * every, weight, low: 1, high: 0 })), () => 1);
+    return (t: number) => surged(t, struckBy(grooveFrom(accents, t) as Groove).ahead, 1);
+  };
+
+  it("goes on by itself where the music does nothing, and as far as the operator lets it", () => {
+    expect(surged(10, 4, 1)).toBeCloseTo(14, 9);
     expect(surged(10, 4, 0)).toBe(10);
     expect(surged(10, Number.NaN, 1)).toBe(10);
     // (跟著節奏動: less of it, or none)
-    expect(surged(10, 4, 1, "soft")).toBeCloseTo(10 + 4 * SURGE * LEVELS.soft, 9);
+    expect(surged(10, 4, 1, "soft")).toBeCloseTo(10 + 4 * LEVELS.soft, 9);
     expect(surged(10, 4, 1, "off")).toBe(10);
     expect(at({ stamp: 1, loud: 1 }, { level: "off" })).toBeNull();
-    for (const [clock, drive] of [[3599, 40], [0, 9000], [3000, 7000.5]]) {
-      const t = surged(clock, drive, 0.6);
+    expect(struckBy(null)).toEqual(UNSTRUCK);
+    for (const [clock, ahead] of [[3599, 40], [0, 9000], [3000, 7000.5], [10, -40]]) {
+      const t = surged(clock, ahead, 0.6);
       expect(t).toBeGreaterThanOrEqual(0);
       expect(t).toBeLessThan(3600);
     }
   });
 
+  it("gathers the movement on the hits: most of it falls in the tenth of a second after one, little just before", () => {
+    for (const [every, weight] of [[0.5, 0.7], [0.34, 0.7], [0.75, 1], [0.5, 0.4]]) {
+      const clock = drummed(every, weight);
+      const hit = 1 + 20 * every;
+      const after = clock(hit + 0.1) - clock(hit);
+      const before = clock(hit - 0.001) - clock(hit - 0.101);
+      expect(after / before, `${every} ${weight}`).toBeGreaterThan(weight > 0.5 ? 4.5 : 2.5);
+      // it never stands still, and never runs back
+      for (let t = hit; t < hit + every; t += 1 / 120) expect(clock(t + 1 / 120) - clock(t)).toBeGreaterThan((1 - LULL * weight) / 120 - 1e-9);
+    }
+  });
+
+  it("is no quicker in slow music, up to twice as quick in fast music, and itself again when the drums stop", () => {
+    const pace = (every: number, weight: number) => {
+      const clock = drummed(every, weight);
+      return (clock(1 + 40 * every) - clock(1 + 10 * every)) / (30 * every);
+    };
+    expect(pace(1, 1)).toBeCloseTo(1 + SURGE - LULL, 2);
+    expect(pace(1.5, 1)).toBeLessThan(1.05);
+    expect(pace(0.5, 0.7)).toBeGreaterThan(1.3);
+    expect(pace(0.34, 0.8)).toBeLessThan(2.3);
+    const clock = drummed(0.5, 1);
+    const end = 1 + 79 * 0.5 + REST;
+    expect(clock(end + 3) - clock(end + 1)).toBeCloseTo(2, 6);
+  });
+
   it("does not leap when the song is moved, another one is loaded or a microphone takes over", () => {
-    let sum = 0;
-    sum = driven(sum, null, 40);
-    expect(sum).toBe(0);
-    sum = driven(sum, 40, 40.8);
-    expect(sum).toBeCloseTo(0.8, 9);
+    let sum = UNSTRUCK;
+    sum = driven(sum, null, { drive: 40, ahead: 12 });
+    expect(sum).toBe(UNSTRUCK);
+    sum = driven(sum, { drive: 40, ahead: 12 }, { drive: 40.8, ahead: 12.4 });
+    expect(sum.drive).toBeCloseTo(0.8, 9);
+    expect(sum.ahead).toBeCloseTo(0.4, 9);
+    // between two hits it rests
+    sum = driven(sum, { drive: 40.8, ahead: 12.4 }, { drive: 40.8, ahead: 12.3 });
+    expect(sum.ahead).toBeCloseTo(0.3, 9);
     // (back, far ahead, nothing heard)
-    for (const [before, now] of [[40.8, 3], [3, 90], [90, null]] as const) sum = driven(sum, before, now);
-    expect(sum).toBeCloseTo(0.8, 9);
+    const far = { drive: 90, ahead: 30 };
+    for (const [before, now] of [[{ drive: 40.8, ahead: 12.3 }, { drive: 3, ahead: 1 }], [{ drive: 3, ahead: 1 }, far], [far, null]] as const) sum = driven(sum, before, now);
+    expect(sum.drive).toBeCloseTo(0.8, 9);
+    expect(sum.ahead).toBeCloseTo(0.3, 9);
   });
 });
 

@@ -11,7 +11,7 @@ import { parseHex, rgba, type RGB } from "@/lib/stage/color";
 import { SceneDirector, TRANSITION_SECONDS, type SceneSlot, type SceneTarget } from "@/lib/stage/director";
 import { TRANSITION_CODE } from "@/lib/stage/scenes/composite";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
-import { cameraOf, driven, surged } from "@/lib/stage/camera";
+import { cameraOf, driven, struckBy, surged, UNSTRUCK, type Struck } from "@/lib/stage/camera";
 import { grooveAt, LiveGroove, type Groove } from "@/lib/stage/groove";
 import { StageRenderer, type BackgroundDraw, type GridReadback, type MediaDraw, type MediaLayerDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
@@ -179,8 +179,8 @@ export class StageEngine {
   private groove: Groove | null = null;
   private ear = new LiveGroove();
   /** …and everything struck since the page opened: a scene's movement goes on with it (camera.ts) */
-  private struck = 0;
-  private heardDrive: number | null = null;
+  private struck: Struck = UNSTRUCK;
+  private heardStruck: Struck | null = null;
   /** …and, for a band, since when what is on the wall has been there, on the ear's clock (s): a pose waits until a sheet has been up a while */
   private sheetUp = { key: "", at: 0, now: 0 };
   private beatN = 0;
@@ -360,7 +360,7 @@ export class StageEngine {
     this.textBox = null;
     this.audio = null;
     this.groove = null;
-    this.heardDrive = null;
+    this.heardStruck = null;
     this.ear.reset();
     this.bg = initialLiveBackground();
     this.bgLegacyBox = null;
@@ -781,7 +781,7 @@ export class StageEngine {
       scene: t.scene,
       lookKey: t.lookKey,
       uniforms: {
-        time: surged(slot.clock, this.struck, t.params.reactivity, this.project?.output?.groove),
+        time: surged(slot.clock, this.struck.ahead, t.params.reactivity, this.project?.output?.groove),
         clock: this.clock,
         bg: this.color(t.colorway[0]),
         primary: this.color(t.colorway[1]),
@@ -1003,9 +1003,9 @@ export class StageEngine {
     const heard = state.mode === "live" ? this.ear.update({ level, bass, onset, beat: beatPhase, clock, bar, expect: look.section?.energy }, now / 1000) : grooveAt(project.analysis, project.plan, t, state.playing);
     if (!frozen && !limiter?.damping) {
       this.groove = heard;
-      this.struck = driven(this.struck, this.heardDrive, heard?.drive ?? null);
+      this.struck = driven(this.struck, this.heardStruck, heard && struckBy(heard));
     }
-    this.heardDrive = heard?.drive ?? null;
+    this.heardStruck = heard && struckBy(heard);
     if (audio.beat < this.lastBeat - 0.5) this.beatN++;
     this.lastBeat = audio.beat;
     const targetIntensity = clamp(ov?.intensity ?? 1, 0, 1.5, 1);
@@ -1174,7 +1174,7 @@ export class StageEngine {
           safety: safety.on ? { soften: safety.soften, gain: safety.gain, alpha, measure: limiter ? { ...grid, sync: false } : null } : null,
           type: typeDraw ? { ...typeDraw, relation: pd ? pd.relation : 0 } : null,
           finish: finishEnabled(project.output) ? finish : null,
-          camera: cameraOf({ groove: this.groove, reactivity: look.params.reactivity, level: project.output?.groove, drive: this.struck, words: { box: finish.lyricBox, amount: finish.lyricAmount } }),
+          camera: cameraOf({ groove: this.groove, reactivity: look.params.reactivity, level: project.output?.groove, drive: this.struck.drive, words: { box: finish.lyricBox, amount: finish.lyricAmount } }),
         });
         this.checkProgram(project, look, pd, dt);
         if (!ok) backend = "lost";

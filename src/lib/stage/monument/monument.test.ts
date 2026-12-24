@@ -178,6 +178,22 @@ describe("雕塑畫面: the stage", () => {
     expect(st(-3, -1).phase).toBeGreaterThanOrEqual(0);
   });
 
+  it("律動: a hit lights the air, swells the folds and swings the lamps on, and opens nothing", () => {
+    const of = (hits?: { low: number; high: number; turn: [number, number, number] } | null) => monumentState(settledPose("verse", 0.4), { clock: 9, beats: 3, energy: 0.4, bass: 0.2, seed: 1, hits });
+    const rest = of(null);
+    const kick = of({ low: 1, high: 0, turn: [8, 1, 0] });
+    const snare = of({ low: 0, high: 1, turn: [-8, 0, 0] });
+    expect(of()).toEqual(rest);
+    expect(kick.surge).toBeGreaterThan(rest.surge + 0.15);
+    expect(snare.surge).toBeGreaterThan(rest.surge);
+    expect(kick.kick).toBeGreaterThan(rest.kick);
+    // (the lamps go to and fro: a tenth of a turn's radian each way)
+    expect(kick.swing - rest.swing).toBeCloseTo(0.096, 3);
+    expect(snare.swing - rest.swing).toBeCloseTo(-0.096, 3);
+    for (const s of [kick, snare]) expect([s.open, s.lit, s.back, s.phase, s.wave]).toEqual([rest.open, rest.lit, rest.back, rest.phase, rest.wave]);
+    expect(of({ low: 9, high: 9, turn: [0, 0, 0] }).surge).toBeLessThanOrEqual(1);
+  });
+
   it("the tall canvas seats the piece in the half the words leave", () => {
     const y = (mirror: boolean) => {
       const { vp } = camera({ phase: 0, open: 1 }, 9 / 16, mirror);

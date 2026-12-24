@@ -31,7 +31,7 @@ import {
 import { TYPE_FRAGMENT, TYPE_TARGETS, TYPE_UNIFORMS } from "../scenes/type";
 import { afterSafety, contrastRatio } from "../scenes/legibility";
 import { FINISH_BLUR_FRAGMENT, FINISH_BLUR_UNIFORMS, FINISH_CENTER_FRAGMENT, FINISH_CENTER_UNIFORMS, FINISH_SHAFT_FRAGMENT, FINISH_SHAFT_UNIFORMS, FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DOWN_FRAGMENT, FINISH_DOWN_UNIFORMS } from "../scenes/finish";
-import type { FinishDraw } from "../finish";
+import { litBy, type FinishDraw } from "../finish";
 import { UNIFORM_NAMES, buildFragmentWithHeader, buildSceneFragment, buildVertex } from "../scenes/common";
 import { SCENE_SHADERS } from "../scenes";
 import { PROGRAM_UNIFORMS, buildProgramFragment, tidyCompileLog } from "../program/contract";
@@ -737,7 +737,7 @@ export class StageRenderer {
     try {
       ok = pass.render(
         {
-          draw: { form: m.piece.form, material: m.piece.material, tone: m.piece.tone, vary: m.piece.vary, mirror: m.piece.mirror, state: m.state ?? monumentState(m.pose, { clock: u.time, beats: m.beats, energy: u.energy, bass: u.bass, seed: m.seed }) },
+          draw: { form: m.piece.form, material: m.piece.material, tone: m.piece.tone, vary: m.piece.vary, mirror: m.piece.mirror, state: m.state ?? monumentState(m.pose, { clock: u.time, beats: m.beats, energy: u.energy, bass: u.bass, seed: m.seed, hits: this.music }) },
           colors: { bg: u.bg, primary: u.primary, accent: u.accent },
           master: Math.min(1.5, Math.max(0, pd.master)) * up * up * (3 - 2 * up),
           typeBox: pd.typeBox,
@@ -1332,7 +1332,7 @@ export class StageRenderer {
             pulse: u.pulse,
             zone: pd.zone,
             aspect: this.width / Math.max(1, this.height),
-            strike: this.turned,
+            strike: this.music?.turn,
           },
           colors: { bg: u.bg, pri: u.primary, acc: u.accent, ink: pd.ink, palette: pd.palette },
         },
@@ -1666,8 +1666,8 @@ export class StageRenderer {
     }
   }
 
-  /** 律動: how far the model stands turned in this frame (degrees), or null; and the bands under a poster's words */
-  private turned: [number, number, number] | null = null;
+  /** 律動: what the music does to a finished picture in this frame (camera.ts), or null; and the bands under a poster's words */
+  private music: CameraDraw | null = null;
   private bars: StripsDraw | null = null;
   private barAt = new Float32Array(4 * MOST_STRIPS);
   private barTurn = new Float32Array(4 * MOST_STRIPS);
@@ -1693,7 +1693,7 @@ export class StageRenderer {
     // 律動: the finished picture goes into its own target first, and the camera lays it into `shown`. A poster has the
     // music in its own drawing; the lit piece is never enlarged (its slow gesture is the movement), it takes the light.
     const camera = !poster && req.camera ? (piece ? { ...req.camera, zoom: 1 } : req.camera) : null;
-    this.turned = camera ? camera.turn : null;
+    this.music = camera;
     this.bars = (poster && type?.poster?.bars) || null;
     const lens = camera && (camera.zoom > 1.0005 || camera.light > 0.003) ? this.cameraProgram() : null;
     const seen = lens?.program ? this.target(11) : null;
@@ -1853,9 +1853,11 @@ export class StageRenderer {
       const l = L.get(name);
       if (l) gl.uniform1i(l, unit);
     }
-    f1("uGlow", f.glow);
-    f1("uMist", f.mist);
-    f1("uShaft", f.shaft);
+    const lit = litBy(f, this.music);
+    f1("uGlow", lit.glow);
+    f1("uMist", lit.mist);
+    f1("uShaft", lit.shaft);
+    f1("uHit", lit.hit);
     f1("uGrade", f.grade);
     const ut = L.get("uTint");
     if (ut) gl.uniform3f(ut, f.tint[0], f.tint[1], f.tint[2]);

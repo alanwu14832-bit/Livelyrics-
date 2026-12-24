@@ -30,6 +30,8 @@ export interface Groove {
   since: number;
   /** everything struck so far, added up: goes on with each hit and stands still between them */
   drive: number;
+  /** the time since each of them (s, REST at most), as much of it as the hit was worth, added up: what a hit has pushed on may rest for as long */
+  rest: number;
   /** 0–1: how loud the music is here, between this song's own quiet and its own loud */
   loud: number;
   /** 0–1: the last bar before a louder section, a step nearer with every beat */
@@ -45,7 +47,7 @@ export interface Groove {
 export const NEVER = 1e6;
 
 /** A wall that hears nothing. */
-export const STILL: Groove = { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, drive: 0, loud: 0, lift: 0, poses: [], accents: [], recent: [] };
+export const STILL: Groove = { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, drive: 0, rest: 0, loud: 0, lift: 0, poses: [], accents: [], recent: [] };
 
 /** Two accents are never nearer than this (s): quicker ones would be a tremble, and the LED flash rules count them. */
 export const ACCENT_GAP = 0.24;
@@ -73,6 +75,8 @@ export const HOLD = { loud: 0.62, calm: 1.2 } as const;
 export const SWELL = 0.07;
 /** For this long a hit is still to be seen somewhere (s): a bar of a slow song. */
 export const RECENT = 2.6;
+/** What a hit has pushed on rests for this long at most (s; `rest`). */
+export const REST = 1;
 /** A hit at least this strong throws something of its own. */
 export const STRONG = 0.3;
 
@@ -96,6 +100,8 @@ export interface Accent {
   pose: number;
   swing: number;
   drive: number;
+  /** …and what it has rested before this one */
+  rest: number;
   /** the hit that struck this pose */
   posed: Posed | null;
 }
@@ -340,9 +346,11 @@ export function accentsFrom(strikes: readonly Strike[], loudOf: (t: number) => n
   let swing = 0;
   let posed: Posed | null = null;
   let drive = 0;
+  let rest = 0;
   let n = -1;
   return strikes.map((s, i) => {
     const loud = loudOf(s.t);
+    if (i) rest += restOf(strikes[i - 1], s.t);
     const attack = attackOf(loud);
     if (s.high > 0.5) side = side === 1 ? -1 : 1;
     if (poses[i]) {
@@ -353,9 +361,12 @@ export function accentsFrom(strikes: readonly Strike[], loudOf: (t: number) => n
     }
     if (s.weight >= STRONG) n++;
     drive += s.weight;
-    return { ...s, side, loud, attack, next: strikes[i + 1]?.t ?? Infinity, n: Math.max(0, n), beat: beatOf(bars, s.t) ?? Math.max(0, n) % 4, pose, swing, drive, posed };
+    return { ...s, side, loud, attack, next: strikes[i + 1]?.t ?? Infinity, n: Math.max(0, n), beat: beatOf(bars, s.t) ?? Math.max(0, n) % 4, pose, swing, drive, rest, posed };
   });
 }
+
+/** How long it has rested on a hit by `t`, as much of it as the hit was worth. */
+const restOf = (a: { t: number; weight: number }, t: number) => a.weight * clamp(t - a.t, 0, REST);
 
 // ---- one song, worked out once
 
@@ -456,7 +467,7 @@ const shoveOf = (p: Posed, t: number) => clamp(holding(p, t - p.t) * p.weight * 
 /** The wall's motion at `t` from a run of accents (the song's, or the ones a microphone has heard). */
 export function grooveFrom(accents: readonly Accent[], t: number): Omit<Groove, "loud" | "lift" | "poses"> {
   const i = lastAt(accents, t);
-  if (i < 0) return { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, drive: 0, accents, recent: [] };
+  if (i < 0) return { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, drive: 0, rest: 0, accents, recent: [] };
   let first = i;
   while (first > 0 && t - accents[first - 1].t < RECENT) first--;
   const a = accents[i];
@@ -472,6 +483,7 @@ export function grooveFrom(accents: readonly Accent[], t: number): Omit<Groove, 
     shove: p ? shoveOf(p, t) : 0,
     since: p ? Math.max(0, t - p.t) : NEVER,
     drive: a.drive - a.weight * step * step * step,
+    rest: a.rest + restOf(a, t),
     accents,
     recent: t - a.t < RECENT ? accents.slice(first, i + 1) : [],
   };
@@ -590,6 +602,7 @@ export class LiveGroove {
   private posed: Posed | null = null;
   private poses: readonly Posed[] = [];
   private drive = 0;
+  private rest = 0;
   private n = -1;
   /** the count: how many beats there have been, when the last one fell (s), how long one lasts (s; 0 = not known yet), and the one the wall has turned on */
   private lastBeat = 0;
@@ -679,11 +692,12 @@ export class LiveGroove {
         this.poses = [...this.poses.slice(-40), this.posed];
       }
       this.drive += weight;
+      if (last) this.rest += restOf(last, now);
       if (weight >= STRONG) this.n++;
       const n = Math.max(0, this.n);
       if (last) last.next = now;
       // (as many as fall on one sheet: what has fallen on it before that is not counted again)
-      this.accents = [...this.accents.slice(-63), { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, next: Infinity, n, beat: place ?? n % 4, pose: this.pose, swing: this.swing, drive: this.drive, posed: this.posed }];
+      this.accents = [...this.accents.slice(-63), { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, next: Infinity, n, beat: place ?? n % 4, pose: this.pose, swing: this.swing, drive: this.drive, rest: this.rest, posed: this.posed }];
       this.low = [];
     }
     return { ...grooveFrom(this.accents, now), loud: this.loud, lift: 0, poses: this.poses };

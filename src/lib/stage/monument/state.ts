@@ -1,8 +1,10 @@
 // 雕塑畫面: how the piece follows the song. One scene in four states — it rests (verse), it gathers (the
 // way to a chorus), it opens in one gesture (the chorus, once), it comes back down — as one continuous
 // curve over the whole song, so any moment looks the same however it was reached (playing, seeking, the
-// export). The music's own signals only stir the reflections: the big moves belong to the sections.
+// export). The big moves belong to the sections; the music's own signals stir the reflections, and with every hit the
+// lamps swing on, the folds swell a little and the air around the piece lights up (律動, camera.ts).
 
+import type { CameraDraw } from "../camera";
 import { hashString } from "../motif";
 import type { DesignPlan, SectionDesign, SectionKind } from "../../types";
 
@@ -180,8 +182,10 @@ export function monumentPose(plan: Pick<DesignPlan, "sections">, index: number |
   return track.at(t);
 }
 
-/** The whole state of a frame: the pose, the scene clock, the beats, and what the music stirs. */
-export function monumentState(pose: MonumentPose, c: { clock: number; beats: number; energy: number; bass: number; seed: number }): MonumentState {
+/** The whole state of a frame: the pose, the scene clock, the beats, and what the music stirs. `hits`: how hard the last ones still press, and how far they have turned the light. */
+export function monumentState(pose: MonumentPose, c: { clock: number; beats: number; energy: number; bass: number; seed: number; hits?: Pick<CameraDraw, "low" | "high" | "turn"> | null }): MonumentState {
+  const low = clamp01(c.hits?.low ?? 0);
+  const high = clamp01(c.hits?.high ?? 0);
   const phase = (c.clock / PHASE_SECONDS) % 1;
   const now = clamp01(pose.open);
   // the far piece is there now and then: it comes and goes over about a minute
@@ -193,9 +197,9 @@ export function monumentState(pose: MonumentPose, c: { clock: number; beats: num
     wave: (((c.beats / 8) % 1) + 1) % 1,
     lit: pose.lit,
     back: pose.back,
-    surge: pose.surge,
-    kick: clamp01(0.55 * c.energy + 0.45 * c.bass) * 0.8,
-    swing: lerp(-0.13, 0.13, now),
+    surge: clamp01(pose.surge + 0.22 * low + 0.12 * high),
+    kick: clamp01(clamp01(0.55 * c.energy + 0.45 * c.bass) * 0.8 + 0.3 * low),
+    swing: lerp(-0.13, 0.13, now) + 0.012 * (c.hits?.turn[0] ?? 0),
     far: (0.18 + 0.62 * now) * (0.35 + 0.65 * drift),
   };
 }

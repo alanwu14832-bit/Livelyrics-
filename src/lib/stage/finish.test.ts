@@ -4,8 +4,8 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_OUTPUT, normalizeOutput, outputPatchOf, patchOutput } from "@/lib/output";
 import { applyOutputPatch } from "@/lib/server/validate";
-import { brightShare, clearanceAt, finishBetween, finishEnabled, finishFor, finishPixel, leanOf, type FinishDraw } from "./finish";
-import { FINISH_CENTER_FRAGMENT, FINISH_SHAFT_FRAGMENT, FINISH_SHAFT_SPREAD, FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DENSITY, FINISH_DOWN_FRAGMENT, FINISH_FEATHER, FINISH_FLOOR, FINISH_KNEE } from "./scenes/finish";
+import { brightShare, clearanceAt, finishBetween, finishEnabled, finishFor, finishPixel, leanOf, litBy, type FinishDraw } from "./finish";
+import { FINISH_CENTER_FRAGMENT, FINISH_SHAFT_FRAGMENT, FINISH_SHAFT_SPREAD, FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DENSITY, FINISH_DOWN_FRAGMENT, FINISH_FEATHER, FINISH_FLOOR, FINISH_HIT, FINISH_KNEE } from "./scenes/finish";
 
 type RGB = readonly [number, number, number];
 const luma = (c: RGB) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -166,7 +166,8 @@ describe("the compose pass", () => {
     // and the lift never runs away with the light around it: ten times the wide light, far less than ten times the lift
     const base = luma(finishPixel(dark, NONE, NONE, f));
     expect(luma(finishPixel(dark, NONE, [0.5, 0.5, 0.5], f)) - base).toBeLessThan(5 * (luma(finishPixel(dark, NONE, [0.05, 0.05, 0.05], f)) - base));
-    expect(FINISH_COMPOSE_FRAGMENT).toContain(`spread /= 1.0 + ${FINISH_DENSITY.toFixed(1)} * dot(b * b, W);`);
+    expect(FINISH_COMPOSE_FRAGMENT).toContain(`spread /= 1.0 + ${FINISH_DENSITY.toFixed(1)} * around;`);
+    expect(FINISH_COMPOSE_FRAGMENT).toContain("float around = dot(b * b, W);");
   });
 
   it("a faint tail of the wide blur does not lift black: the spread fades out under its floor", () => {
@@ -204,6 +205,54 @@ describe("the compose pass", () => {
     expect(clearanceAt({ lyricBox: BOX, lyricAmount: 0 }, 0.45, 0.45)).toBe(1);
     // the type pass keeps its own contrast: its words take out most, not all
     expect(clearanceAt(finish({ typeLayer: true }), 0.45, 0.45)).toBeCloseTo(0.3, 9);
+  });
+});
+
+describe("律動: the light takes the hits", () => {
+  const f = finish();
+  const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const light = (c: RGB) => luma(c.map(linear) as unknown as RGB);
+
+  it("a kick swells wide and soft, a snare flares close and down the shafts, and without a hit the light is as it was", () => {
+    expect(litBy(f, null)).toEqual({ glow: f.glow, mist: f.mist, shaft: f.shaft, hit: 0 });
+    expect(litBy(f, { low: 0, high: 0 })).toEqual(litBy(f, null));
+    const kick = litBy(f, { low: 1, high: 0 });
+    const snare = litBy(f, { low: 0, high: 1 });
+    expect(kick.mist / f.mist).toBeGreaterThan(2);
+    expect(kick.mist).toBeGreaterThan(snare.mist);
+    expect(snare.shaft).toBeGreaterThan(kick.shaft);
+    expect(snare.glow).toBeGreaterThan(1.7 * f.glow);
+    expect([kick.hit, snare.hit]).toEqual([1, 1]);
+    expect(litBy(f, { low: 9, high: 9 })).toEqual(litBy(f, { low: 1, high: 1 }));
+    expect(litBy(f, { low: Number.NaN, high: -1 }).hit).toBe(0);
+  });
+
+  it("a line in the dark burns clearly brighter, and no field of the wall by a tenth, however bright it is: nothing it does counts as a flash", () => {
+    const thin = (v: number, hit: number) => light(finishPixel([v, v, v], NONE, NONE, { ...f, grade: 0, hit }));
+    for (const v of [0.35, 0.5, 0.7]) expect(thin(v, 1) / thin(v, 0)).toBeGreaterThan(1.3);
+    expect(thin(0.5, 0.5)).toBeGreaterThan(thin(0.5, 0));
+    let most = 0;
+    for (let v = 0; v <= 1.0001; v += 1 / 128) {
+      const own = v * v;
+      const around = own * brightShare(own);
+      const field = (hit: number) => light(finishPixel([v, v, v], NONE, [around, around, around], { ...f, hit }));
+      const by = field(1) - field(0);
+      expect(by).toBeGreaterThanOrEqual(-1e-9);
+      most = Math.max(most, by);
+    }
+    // (with the camera's side light on top of it: under a tenth)
+    expect(most).toBeLessThan(0.065);
+  });
+
+  it("leaves black black, and the words alone", () => {
+    expect(finishPixel([0, 0, 0], NONE, NONE, { ...f, hit: 1 })).toEqual([0, 0, 0]);
+    expect(finishPixel([0.5, 0.4, 0.2], NONE, NONE, { ...f, hit: 1 }, 0)).toEqual(finishPixel([0.5, 0.4, 0.2], NONE, NONE, f, 0));
+    for (const c of finishPixel([1, 0.9, 0.2], [1, 1, 1], [1, 1, 1], { ...f, hit: 1 })) expect(c).toBeLessThanOrEqual(1);
+  });
+
+  it("is the same in the shader", () => {
+    expect(FINISH_COMPOSE_FRAGMENT).toContain(`uHit * clear * ${FINISH_HIT.most.toFixed(3)} * min(1.0, ${FINISH_HIT.room.toFixed(4)} / (around + 0.0005)) * smoothstep(0.003, 0.05, dot(lin, W))`);
+    expect(FINISH_COMPOSE_UNIFORMS).toContain("uHit");
   });
 });
 

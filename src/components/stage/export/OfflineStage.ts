@@ -26,7 +26,7 @@ import { SCENE_IDS } from "@/lib/schema";
 import { parseHex, type RGB } from "@/lib/stage/color";
 import type { SceneSlot } from "@/lib/stage/director";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
-import { cameraOf, surged } from "@/lib/stage/camera";
+import { cameraOf, struckBy, surged } from "@/lib/stage/camera";
 import { grooveAt, type Groove } from "@/lib/stage/groove";
 import { StageRenderer, type MediaDraw, type MediaLayerDraw, type ProgramDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
@@ -732,7 +732,7 @@ export class OfflineStage {
       scene: target.scene,
       lookKey: target.lookKey,
       uniforms: {
-        time: surged(slot.clock, this.groove?.drive ?? 0, target.params.reactivity, this.project.output?.groove),
+        time: surged(slot.clock, struckBy(this.groove).ahead, target.params.reactivity, this.project.output?.groove),
         clock: t % 3600,
         bg: this.color(target.colorway[0]),
         primary: this.color(target.colorway[1]),

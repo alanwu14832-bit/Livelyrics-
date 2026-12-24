@@ -18,6 +18,8 @@
 //             shape into the dark beside it, nothing on a flat field, so an evenly lit frame is
 //             left as it was. Where light is already dense the spread backs off (FINISH_DENSITY).
 //             A thin bright thing (a tube, a rim) gets a hotter core, a wide field does not.
+//             律動 (round 46): on every hit what is lit burns brighter, the more the less light there
+//             is around it (a neon line by half, a bright field hardly), and throws more of it.
 //             The spread light leans to the look's accent; then the grade: a toe that
 //             deepens the low tones, the shadows leaning to the look's ground colour, a little
 //             more saturation in the mids, and a dither against banding in the soft light
@@ -56,6 +58,14 @@ export const FINISH_SHAFT_DECAY = 0.93;
 export const FINISH_SHAFT_SPREAD: readonly [number, number] = [0.14, 0.38];
 /** How far a thin light's core goes toward its own white. */
 export const FINISH_CORE = 0.28;
+/**
+ * 律動: how much brighter what is lit burns on a full hit (of its own linear light), and how much light there may be
+ * around it for that (the wide blur's luma; beyond it less, in the same measure). An LED wall may not flash: a field
+ * of the wall counts as changed when its light moves by a tenth, and this moves none by more than about 0.055, the
+ * camera's side light (scenes/camera.ts) by 0.032 on top. A lone line in the dark is hardly any light for its field,
+ * and takes all of it.
+ */
+export const FINISH_HIT = { most: 0.42, room: 0.04 } as const;
 
 export const FINISH_DOWN_UNIFORMS = ["uSrc", "uDst", "uTexel", "uBright"] as const;
 
@@ -162,7 +172,7 @@ void main() {
 }
 `;
 
-export const FINISH_COMPOSE_UNIFORMS = ["uRes", "uSrc", "uGlowTex", "uMistTex", "uShaftTex", "uShaft", "uGlow", "uMist", "uGrade", "uTint", "uShadow", "uBox", "uBoxAmt"] as const;
+export const FINISH_COMPOSE_UNIFORMS = ["uRes", "uSrc", "uGlowTex", "uMistTex", "uShaftTex", "uShaft", "uGlow", "uMist", "uHit", "uGrade", "uTint", "uShadow", "uBox", "uBoxAmt"] as const;
 
 export const FINISH_COMPOSE_FRAGMENT = /* glsl */ `
 uniform vec2 uRes;
@@ -173,6 +183,7 @@ uniform sampler2D uShaftTex;
 uniform float uShaft;
 uniform float uGlow;
 uniform float uMist;
+uniform float uHit;    // 0..1 how hard the last hit still presses
 uniform float uGrade;
 uniform vec3 uTint;    // the spread light's lean, luma 1
 uniform vec3 uShadow;  // the shadows' lean, luma 1
@@ -186,19 +197,22 @@ void main() {
   vec3 b = TEX(uMistTex, uv).rgb;
   vec3 s = TEX(uShaftTex, uv).rgb;
   vec3 lin = base * base;
+  // the words' clearance: nothing gets brighter inside their box, feathered outside it
+  vec2 d = max(uBox.xy - uv, uv - uBox.zw);
+  float clear = mix(1.0, smoothstep(0.0, ${FINISH_FEATHER.toFixed(3)}, max(d.x, d.y)), uBoxAmt);
+  // the hit: what is lit burns brighter, the more the less light there is around it
+  float around = dot(b * b, W);
+  lin = min(lin * (1.0 + uHit * clear * ${FINISH_HIT.most.toFixed(3)} * min(1.0, ${FINISH_HIT.room.toFixed(4)} / (around + 0.0005)) * smoothstep(0.003, 0.05, dot(lin, W))), 1.0);
   // a thin light (much brighter than what surrounds it) burns hotter in its core
-  float core = smoothstep(0.08, 0.5, dot(lin, W) - 1.6 * dot(b * b, W));
+  float core = smoothstep(0.08, 0.5, dot(lin, W) - 1.6 * around);
   lin = mix(lin, vec3(max(lin.r, max(lin.g, lin.b))), ${FINISH_CORE.toFixed(2)} * uGrade * core);
   // only the light this pixel does not already have: a flat field gains nothing
   vec3 spread = max(a * a - lin, 0.0) * uGlow + max(b * b - lin, 0.0) * uMist + max(s * s - lin, 0.0) * uShaft;
   // busy light backs off: with a lot of light around, the spread lifts the dark less
-  spread /= 1.0 + ${FINISH_DENSITY.toFixed(1)} * dot(b * b, W);
+  spread /= 1.0 + ${FINISH_DENSITY.toFixed(1)} * around;
   // faint tails fade to nothing: black stays black away from the lit shapes
   spread *= smoothstep(0.0, ${FINISH_FLOOR.toFixed(3)}, dot(spread, W));
-  // the words' clearance: no added light inside their box, feathered outside it
-  vec2 d = max(uBox.xy - uv, uv - uBox.zw);
-  float outside = smoothstep(0.0, ${FINISH_FEATHER.toFixed(3)}, max(d.x, d.y));
-  spread *= mix(1.0, outside, uBoxAmt);
+  spread *= clear;
   spread = mix(spread, dot(spread, W) * uTint, ${FINISH_TINT_MIX.toFixed(2)});
   lin += spread * (1.0 - lin);
   vec3 col = sqrt(clamp(lin, 0.0, 1.0));

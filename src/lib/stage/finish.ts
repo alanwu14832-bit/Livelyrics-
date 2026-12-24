@@ -3,7 +3,8 @@
 // src/lib/stage/scenes/finish.ts.
 
 import type { ProjectOutput } from "@/lib/types";
-import { FINISH_CORE, FINISH_DENSITY, FINISH_FEATHER, FINISH_FLOOR, FINISH_KNEE, FINISH_TINT_MIX } from "./scenes/finish";
+import type { CameraDraw } from "./camera";
+import { FINISH_CORE, FINISH_DENSITY, FINISH_FEATHER, FINISH_FLOOR, FINISH_HIT, FINISH_KNEE, FINISH_TINT_MIX } from "./scenes/finish";
 
 type RGB = readonly [number, number, number];
 
@@ -94,6 +95,28 @@ export function finishFor(opts: {
   };
 }
 
+/** What the light does in this moment. */
+export interface FinishLight extends Pick<FinishDraw, "glow" | "mist" | "shaft"> {
+  /** 0..1 how much brighter what is lit burns */
+  hit: number;
+}
+
+/**
+ * 律動: the finish's light with the hits in it. A low one (a kick) swells wide and soft through the air, a high one (a
+ * snare) flares close to the lit shapes and down the shafts.
+ */
+export function litBy(f: Pick<FinishDraw, "glow" | "mist" | "shaft">, music: Pick<CameraDraw, "low" | "high"> | null | undefined): FinishLight {
+  const of = (x: number | undefined) => (typeof x === "number" && Number.isFinite(x) ? clamp01(x) : 0);
+  const low = of(music?.low);
+  const high = of(music?.high);
+  return {
+    glow: f.glow * (1 + 0.8 * low + 0.9 * high),
+    mist: f.mist * (1 + 1.6 * low + 0.3 * high),
+    shaft: f.shaft * (1 + 0.8 * low + 1.2 * high),
+    hit: clamp01(low + high),
+  };
+}
+
 /** The share of a picture pixel's linear light that goes into the glow (the down pass's knee). */
 export function brightShare(linearLuma: number): number {
   return smoothstep(FINISH_KNEE[0], FINISH_KNEE[1], linearLuma);
@@ -111,9 +134,12 @@ export function clearanceAt(f: Pick<FinishDraw, "lyricBox" | "lyricAmount">, u: 
  * The compose pass for one pixel (without the dither): `base` is the picture (display sRGB),
  * `glow`, `mist` and `shaft` the blurred and carried light there (linear), `clear` the words' clearance (clearanceAt).
  */
-export function finishPixel(base: RGB, glow: RGB, mist: RGB, f: Pick<FinishDraw, "glow" | "mist" | "shaft" | "grade" | "tint" | "shadow">, clear = 1, shaft: RGB = [0, 0, 0]): [number, number, number] {
+export function finishPixel(base: RGB, glow: RGB, mist: RGB, f: Pick<FinishDraw, "glow" | "mist" | "shaft" | "grade" | "tint" | "shadow"> & { hit?: number }, clear = 1, shaft: RGB = [0, 0, 0]): [number, number, number] {
+  // the hit: what is lit burns brighter, the more the less light there is around it
+  const still = base.map((v) => v * v) as [number, number, number];
+  const burn = 1 + (f.hit ?? 0) * clear * FINISH_HIT.most * Math.min(1, FINISH_HIT.room / (luma(mist) + 0.0005)) * smoothstep(0.003, 0.05, luma(still));
+  const own0 = still.map((v) => Math.min(1, v * burn)) as [number, number, number];
   // a thin light burns hotter in its core
-  const own0 = base.map((v) => v * v) as [number, number, number];
   const core = smoothstep(0.08, 0.5, luma(own0) - 1.6 * luma(mist)) * FINISH_CORE * f.grade;
   const top = Math.max(...own0);
   const lin0 = own0.map((v) => v + (top - v) * core);
