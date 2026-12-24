@@ -267,7 +267,7 @@ export function SafetyCheck({
   const byKind = new Map<string, number>();
   for (const sec of report.sections) for (const c of sec.changes) byKind.set(c.kind, (byKind.get(c.kind) ?? 0) + 1);
   const summary = [
-    byKind.get("transition") && `${byKind.get("transition")} 段閃白或光暈轉場改為淡入`,
+    byKind.get("transition") && `${byKind.get("transition")} 段閃白或光暈轉場不加光`,
     byKind.get("reactivity") && `${byKind.get("reactivity")} 段降低音樂反應`,
     byKind.get("red") && `${byKind.get("red")} 段大面積紅色`,
     byKind.get("impact") && `${byKind.get("impact")} 段巨字衝擊放慢`,

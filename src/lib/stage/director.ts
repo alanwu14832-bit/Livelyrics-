@@ -3,7 +3,10 @@
 // so it is unit-testable and deterministic.
 
 import type { SceneId } from "../types";
+import { changeProgress, TRANSITION_SECONDS, type SectionChange } from "./change";
 import type { SceneParams, TransitionKind } from "./resolve";
+
+export { TRANSITION_SECONDS };
 
 export interface SceneTarget {
   scene: SceneId;
@@ -37,6 +40,8 @@ export interface DirectorInput {
   /** identifies the plan section (changes trigger `transitionIn`) */
   sectionKey: string | null;
   transitionIn: TransitionKind;
+  /** round 46: how long the change into this section takes and whether it arrives with the first beat (change.ts); absent = the kind's full time, evenly */
+  change?: SectionChange | null;
   /** wall clock, ms (performance.now()) */
   now: number;
   /** seconds since the previous update (already clamped by the caller) */
@@ -67,14 +72,6 @@ export interface DirectorInput {
   hold?: boolean;
 }
 
-export const TRANSITION_SECONDS: Record<TransitionKind, number> = {
-  cut: 0,
-  fade: 1.0,
-  flash: 0.8,
-  wipe: 0.95,
-  bloom: 1.35,
-};
-
 /** Operator-driven look changes (scene override, colour edits) use a short fade. */
 export const OVERRIDE_FADE_SECONDS = 0.6;
 
@@ -95,7 +92,7 @@ function sameLookIgnoringParams(a: SceneTarget, b: SceneTarget): boolean {
 export class SceneDirector {
   private current: SceneSlot | null = null;
   private previous: SceneSlot | null = null;
-  private transition: { kind: ActiveTransitionKind; start: number; duration: number; anchored: boolean } | null = null;
+  private transition: { kind: ActiveTransitionKind; start: number; duration: number; anchored: boolean; arrives: boolean } | null = null;
   private sectionKey: string | null = null;
 
   constructor(private readonly initialClock = 0) {}
@@ -116,9 +113,11 @@ export class SceneDirector {
     const { target, now } = input;
     const scale = input.durationScale && input.durationScale > 0 ? input.durationScale : 1;
     const anchorMs = input.anchor != null && Number.isFinite(input.anchor) && input.anchor >= 0 ? input.anchor * 1000 : 0;
+    const change = input.change ?? { seconds: TRANSITION_SECONDS[input.transitionIn], arrives: false };
+    const atOnce = input.transitionIn === "cut" || change.seconds <= 0;
     if (!this.current) {
       // opened inside a transition window: the previous section stands in as the outgoing slot
-      const synth = !!input.previousTarget && input.anchor != null && input.transitionIn !== "cut" && input.sectionKey != null;
+      const synth = !!input.previousTarget && input.anchor != null && !atOnce && input.sectionKey != null;
       this.current = { target: synth ? input.previousTarget! : target, clock: this.initialClock };
       this.sectionKey = synth ? `${input.sectionKey}:previous` : input.sectionKey;
     }
@@ -128,14 +127,14 @@ export class SceneDirector {
       this.sectionKey = input.sectionKey;
       if (sectionChanged) {
         const kind = input.transitionIn;
-        if (kind === "cut") {
+        if (kind === "cut" || atOnce) {
           this.previous = null;
           this.transition = null;
           this.current = { target, clock: this.current.clock };
         } else if (!lookChanged && kind !== "flash") {
           this.current.target = target;
         } else {
-          this.begin(kind, TRANSITION_SECONDS[kind] * scale, target, now - anchorMs, input.anchor != null);
+          this.begin(kind, change.seconds * scale, target, now - anchorMs, input.anchor != null, change.arrives);
         }
       } else if (lookChanged) {
         if (sameLookIgnoringParams(target, this.current.target)) this.current.target = target;
@@ -161,7 +160,7 @@ export class SceneDirector {
         this.transition = null;
         this.previous = null;
       } else {
-        transition = { kind: this.transition.kind, progress: Math.max(0, p) };
+        transition = { kind: this.transition.kind, progress: changeProgress(Math.max(0, p), this.transition.arrives) };
       }
     } else {
       this.transition = null;
@@ -171,11 +170,11 @@ export class SceneDirector {
     return { current: this.current, previous: this.previous, transition };
   }
 
-  private begin(kind: ActiveTransitionKind, duration: number, target: SceneTarget, now: number, anchored = false) {
+  private begin(kind: ActiveTransitionKind, duration: number, target: SceneTarget, now: number, anchored = false, arrives = false) {
     const outgoing = this.current!;
     this.previous = { target: outgoing.target, clock: outgoing.clock };
     this.current = { target, clock: outgoing.clock };
-    this.transition = { kind, start: now, duration: Math.max(0.05, duration), anchored };
+    this.transition = { kind, start: now, duration: Math.max(0.05, duration), anchored, arrives };
   }
 }
 

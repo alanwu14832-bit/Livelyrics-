@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SCENE_CLOCK_STEP, beatIndexAt, buildSceneClock, offlineSceneFrame, trackStateAt } from "./offline";
-import { TRANSITION_SECONDS, clockRate } from "./director";
+import { changeProgress, sectionChange } from "./change";
+import { clockRate } from "./director";
 import { section, testLyrics, testPlan } from "../console/test-fixtures";
 import type { AudioAnalysis, Project } from "../types";
 
@@ -104,11 +105,13 @@ describe("offlineSceneFrame", () => {
   it("runs the section transition from the boundary by song time", () => {
     const p = project();
     const c = buildSceneClock(p);
-    const d = TRANSITION_SECONDS.bloom;
+    const change = sectionChange(p.plan, 1, true);
+    const d = change.seconds;
+    expect(d).toBeGreaterThan(0.3);
     expect(offlineSceneFrame(p, 7.9, c).transition).toBeNull();
     const f = offlineSceneFrame(p, 8 + d / 2, c);
     expect(f.transition?.kind).toBe("bloom");
-    expect(f.transition?.progress).toBeCloseTo(0.5, 9);
+    expect(f.transition?.progress).toBeCloseTo(changeProgress(0.5, change.arrives), 9);
     expect(f.previous?.target.scene).toBe("nebula");
     expect(f.current.target.scene).toBe("tunnel");
     expect(offlineSceneFrame(p, 8 + d + 0.01, c).transition).toBeNull();
@@ -136,7 +139,7 @@ describe("offlineSceneFrame in LED 安全模式", () => {
     const p = project();
     const safe = { ...p, output: { ...p.output, safety: { ...p.output.safety, enabled: true } } } as Project;
     const c = buildSceneClock(safe);
-    const f = offlineSceneFrame(safe, 8 + TRANSITION_SECONDS.fade / 2, c);
+    const f = offlineSceneFrame(safe, 8 + sectionChange(safe.plan, 1).seconds / 2, c);
     expect(f.transition?.kind).toBe("fade");
     expect(f.current.target.params.reactivity).toBeLessThanOrEqual(0.5);
     // an old project file without the field is safe too

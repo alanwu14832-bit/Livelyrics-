@@ -118,13 +118,13 @@ describe("M2 · evidence-gated cues", () => {
     expect(text("punk")).toContain("推到 1.2");
   });
 
-  it("names the section's actual transition: 淡入 when LED 安全模式 converts a flash", () => {
-    expect(transitionWording("flash")).toContain("淡入");
-    expect(transitionWording("flash")).toContain("閃白");
+  it("says how the wall really goes into the section: on the first beat, and 閃白 only with LED 安全模式 off", () => {
+    expect(transitionWording("flash")).toBe("第一拍切");
     expect(transitionWording("flash", false)).toBe("閃白");
-    expect(transitionWording("wipe")).toBe("擦除");
+    expect(transitionWording("wipe")).toBe("第一拍切");
+    expect(transitionWording("bloom")).toBe("從第一拍展開，");
     const drop = cues("demo").find((c) => c.kind === "drop")!;
-    expect(drop.detail).toMatch(/^淡入/);
+    expect(drop.detail).toMatch(/^(第一拍切|從第一拍展開，)進/);
     // round 24 (N4): the cue says what the program does on the wall, not the built-in scene it never shows
     const into = plan("demo").sections.find((s) => s.label === drop.title.replace("爆點", ""))!;
     expect(drop.detail).toContain(`進${into.label}：${plan("demo").sceneProgram!.title}`);

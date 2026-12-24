@@ -8,7 +8,7 @@ import { stageAssets } from "@/lib/asset-scope";
 import { transitionLook } from "@/lib/stage/transition-look";
 import { SCENE_IDS } from "@/lib/schema";
 import { parseHex, rgba, type RGB } from "@/lib/stage/color";
-import { SceneDirector, TRANSITION_SECONDS, type SceneSlot, type SceneTarget } from "@/lib/stage/director";
+import { SceneDirector, type SceneSlot, type SceneTarget } from "@/lib/stage/director";
 import { TRANSITION_CODE } from "@/lib/stage/scenes/composite";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
 import { cameraOf, driven, struckBy, surged, UNSTRUCK, type Struck } from "@/lib/stage/camera";
@@ -1051,9 +1051,9 @@ export class StageEngine {
     let anchor: number | null = null;
     let previousTarget: SceneTarget | null = null;
     const sec = look.section;
-    if (state.mode === "track" && sec && look.sectionIndex != null && look.sectionIndex > 0 && look.transitionIn !== "cut") {
+    if (state.mode === "track" && sec && look.sectionIndex != null && look.sectionIndex > 0 && look.change.seconds > 0) {
       const elapsed = t - sec.start;
-      if (elapsed >= 0 && elapsed < TRANSITION_SECONDS[look.transitionIn] * this.transitionScale + 0.05) {
+      if (elapsed >= 0 && elapsed < look.change.seconds * this.transitionScale + 0.05) {
         anchor = elapsed;
         if (!this.director.started) {
           const prevLook = resolveLook(project, { ...state, sectionIndex: look.sectionIndex - 1 }, t);
@@ -1066,6 +1066,7 @@ export class StageEngine {
       target: { scene: look.scene, params: look.params, colorway: look.colorway, lookKey: programLookKey(look.lookKey, pd), program: pd },
       sectionKey: look.sectionIndex == null ? null : String(look.sectionIndex),
       transitionIn: look.transitionIn,
+      change: look.change,
       now,
       dt,
       frozen,
@@ -1119,7 +1120,7 @@ export class StageEngine {
         groove: this.groove,
         whole: this.settled && !state.playing,
         // the section transition reaches the words that enter with it
-        transition: df.transition && sec ? { kind: TRANSITION_CODE[df.transition.kind], progress: df.transition.progress, sectionStart: sec.start, seconds: TRANSITION_SECONDS[df.transition.kind] * this.transitionScale } : null,
+        transition: df.transition && sec ? { kind: TRANSITION_CODE[df.transition.kind], progress: df.transition.progress, sectionStart: sec.start, seconds: look.change.seconds * this.transitionScale, arrives: look.change.arrives } : null,
       });
     }
     // 字卡質感: while the title card is the type on screen and the song's material was made for this

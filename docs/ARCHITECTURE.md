@@ -538,8 +538,8 @@ remain available.
   (`DROP_RISE`), 合唱 needs ≥ 2 choruses and lyrics, 開場 / 中段檢查 (the `normalizePlan` top-up,
   `genericCues`) a song ≥ 60 s, 結束 ≥ 20 s, the genre's 「X 的現場」 cue lyrics when its text mentions a
   singer; nothing mentions a singer for an instrumental. A calm song's drop is 「X 亮起」 (no 閃白, no
-  推到 1.2); the wording names the section's actual transition through `transitionWording` — 「淡入
-  （LED 安全模式把閃白改成淡入）」 when the wall will fade, since LED 安全模式 is on by default.
+  推到 1.2); the wording says how the wall goes into the section through `transitionWording` — 「第一拍切進…」,
+  「從第一拍展開，進…」, 「閃白進…」 only with LED 安全模式 off (round 46, `stage/change.ts`).
 - **Labels and 強調** (round 11). `src/lib/stage/scenes/labels.ts` is the one scene-name source: the
   console (`src/lib/console/labels.ts`), the design summary (`src/components/process/labels.ts`), the
   stage lab and the designer's catalogue (`SCENES[id].label`, so the rationale sentences and the Claude

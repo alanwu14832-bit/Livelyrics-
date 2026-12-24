@@ -11,7 +11,8 @@
 //   transition) computed from the section boundaries instead of the moment a change arrived.
 
 import { beatAt } from "./media/model";
-import { TRANSITION_SECONDS, clockRate, type DirectorFrame, type SceneSlot, type SceneTarget } from "./director";
+import { changeProgress } from "./change";
+import { clockRate, type DirectorFrame, type SceneSlot, type SceneTarget } from "./director";
 import { follow, rawFeatures } from "./features";
 import { DEFAULT_OVERRIDES, type StageState } from "./protocol";
 import { clamp, lyricLookAt, resolveLook, type StageLook } from "./resolve";
@@ -114,9 +115,9 @@ function targetOf(look: StageLook): SceneTarget {
 
 /**
  * The director's frame at song time t during continuous playback: the section's look, and
- * while inside the first TRANSITION_SECONDS of a section, the previous section as the outgoing
- * slot with progress (t − start) / duration. Same rules as SceneDirector: a cut never
- * transitions, an unchanged look only transitions for "flash", the first section never does.
+ * while its change (look.change, change.ts) still runs, the previous section as the outgoing
+ * slot. Same rules as SceneDirector: a cut never transitions, an unchanged look only
+ * transitions for "flash", the first section never does.
  */
 export function offlineSceneFrame(project: Project, t: number, clock: SceneClock): OfflineSceneFrame {
   const state = posterState(project, trackStateAt(project, t), t);
@@ -131,7 +132,7 @@ export function offlineSceneFrame(project: Project, t: number, clock: SceneClock
   const kind = look.transitionIn;
   if (idx != null && idx > 0 && sections[idx] && kind !== "cut") {
     const start = sections[idx].start;
-    const duration = TRANSITION_SECONDS[kind];
+    const duration = look.change.seconds;
     const elapsed = t - start;
     if (elapsed >= 0 && elapsed < duration) {
       const prevLook = resolveLook(project, { ...state, sectionIndex: idx - 1 }, t);
@@ -140,7 +141,7 @@ export function offlineSceneFrame(project: Project, t: number, clock: SceneClock
         const prevClock = clock.raw(start) + elapsed * clockRate(prevLook.params.speed, clock.energyAt(t));
         previous = { target: targetOf(prevLook), clock: ((prevClock % CLOCK_WRAP) + CLOCK_WRAP) % CLOCK_WRAP };
         previousLook = prevLook;
-        transition = { kind, progress: elapsed / duration };
+        transition = { kind, progress: changeProgress(elapsed / duration, look.change.arrives) };
       }
     }
   }

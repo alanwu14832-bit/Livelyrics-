@@ -2315,16 +2315,9 @@ export class StageRenderer {
     const gl = this.gl;
     const tr = req.transition;
     const prev = req.previous;
-    const composite = tr && prev ? this.compositeProgram() : null;
-    const a = composite ? this.target(0) : null;
-    const b = composite ? this.target(1) : null;
-    if (!tr || !prev || !composite || !composite.program || !a || !b) {
-      this.drawScene(req.current, out, !defer);
-      return defer ? req.current : null;
-    }
     // round 18: two states of one program are one render with its uniforms tweened (a cross-fade
-    // of two renders showed the subject twice); the compositor still draws its sweep over it
-    const merged = sameProgram(prev, req.current) && this.programEntry(req.current.program!.key)?.program;
+    // of two renders showed the subject twice)
+    const merged = !!tr && !!prev && sameProgram(prev, req.current) && !!this.programEntry(req.current.program!.key)?.program;
     const cur: SceneDraw = merged
       ? {
           ...req.current,
@@ -2332,14 +2325,23 @@ export class StageRenderer {
           program: blendProgramDraw(prev.program!, req.current.program!, tr.progress, MODE_CUT[TRANSITION_CODE[tr.kind]]),
         }
       : req.current;
-    // one object in one room: a section change moves it, nothing sweeps over it
+    // one thing in one room: a section change moves it, and (round 46) nothing sweeps over it. The band of light the
+    // compositor used to draw there crossed the picture after the beat, and lit and left so much of it that the flash
+    // limiter took hold in the first second of a chorus. (A designed flash, LED 安全模式 off, is still drawn over it.)
     if (merged && this.monumentReady(cur)) {
       this.drawScene(cur, out, true);
       return null;
     }
-    const later = defer && !!merged;
+    const composite = tr && prev && !(merged && tr.kind !== "flash") ? this.compositeProgram() : null;
+    const a = composite ? this.target(0) : null;
+    const b = composite ? this.target(1) : null;
+    if (!tr || !prev || !composite || !composite.program || !a || !b) {
+      this.drawScene(cur, out, !defer);
+      return defer ? cur : null;
+    }
+    const later = defer && merged;
     this.drawScene(cur, a, !later);
-    const sameLook = !!merged || (prev.lookKey === req.current.lookKey && prev.scene === req.current.scene);
+    const sameLook = merged || (prev.lookKey === req.current.lookKey && prev.scene === req.current.scene);
     if (!sameLook) this.drawScene(prev, b);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, out ? out.fbo : null);

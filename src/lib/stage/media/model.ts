@@ -3,8 +3,8 @@
 // sections. Everything is a function of (project, song time t) plus the beat grid, so the
 // output window, the console preview and a future offline video export render the same frame.
 
-import { clamp, type TransitionKind } from "../resolve";
-import { TRANSITION_SECONDS } from "../director";
+import { clamp } from "../resolve";
+import { changeAt, sectionChange } from "../change";
 import type { AudioAnalysis, Asset, DesignPlan, MediaTreatment, SectionDesign, SectionMedia } from "../../types";
 import { MEDIA_BLENDS, MEDIA_TREATMENTS } from "../../schema";
 
@@ -237,19 +237,14 @@ export interface MediaFrame {
   previous: MediaLayerState | null;
 }
 
-/** Cross-fade length for a section's transitionIn (cut = instant). */
-export function mediaFadeSeconds(kind: TransitionKind): number {
-  return kind === "cut" ? 0 : Math.max(0.3, TRANSITION_SECONDS[kind] ?? 1);
-}
-
 function colorwayOf(s: SectionDesign, fallback: [string, string, string]): [string, string, string] {
   const cw = Array.isArray(s.colorway) ? s.colorway : [];
   return [cw[0] ?? fallback[0], cw[1] ?? fallback[1], cw[2] ?? fallback[2]];
 }
 
 /**
- * Media for the section on stage at time t, cross-faded from the previous section's media over
- * the first `mediaFadeSeconds(transitionIn)` of the section. Same asset on both sides: no fade.
+ * Media for the section on stage at time t, cross-faded from the previous section's media as the
+ * rest of the picture changes (change.ts). Same asset on both sides: no fade.
  */
 export function resolveMediaFrame(
   plan: DesignPlan | null | undefined,
@@ -267,9 +262,8 @@ export function resolveMediaFrame(
   const start = Number.isFinite(s.start) ? s.start : 0;
   const end = Number.isFinite(s.end) ? s.end : start;
   // the song's first section has nothing to fade from
-  const fadeSeconds = fade && sectionIndex > 0 ? mediaFadeSeconds(s.transitionIn) : 0;
-  const p = fadeSeconds > 0 ? clamp((t - start) / fadeSeconds, 0, 1, 1) : 1;
-  const k = p * p * (3 - 2 * p);
+  const change = sectionChange(plan, sectionIndex);
+  const k = fade && sectionIndex > 0 && change.seconds > 0 ? changeAt((t - start) / change.seconds, change.arrives) : 1;
   const current: MediaLayerState | null = cur
     ? { ...cur, sectionIndex, sectionStart: start, sectionEnd: end, weight: 1, colorway: colorwayOf(s, fallbackColorway) }
     : null;

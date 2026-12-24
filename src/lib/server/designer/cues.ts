@@ -2,13 +2,13 @@
 // to top up a Claude plan that came back with too few cues). Every cue is gated on evidence:
 // a 爆點 needs a real energy rise, a 合唱 needs more than one chorus and lyrics to sing, a
 // 中段檢查 needs a song long enough to drift, and nothing mentions a singer when the song has no
-// lyrics. The wording names the section's actual transition (「淡入」 when LED 安全模式 converts a
-// flash) and never asks a calm song to flash.
+// lyrics. The wording says how the wall goes into the section (stage/change.ts; 「閃白」 only with LED
+// 安全模式 off) and never asks a calm song to flash.
 
 import type { CueNote, LyricLine, SectionDesign } from "@/lib/types";
 import type { MotionEnergy } from "./lexicon/genres";
 import { hasDarkWord } from "@/lib/type/sensitive";
-import { LYRIC_STYLES, SCENES, TRANSITIONS } from "./catalog";
+import { LYRIC_STYLES, SCENES } from "./catalog";
 
 export const MAX_CUES = 12;
 export const MIN_CUES = 3;
@@ -48,11 +48,10 @@ const PRIORITY: Record<CueNote["kind"], number> = {
 
 const round2 = (t: number) => Math.round(t * 100) / 100;
 
-/** The transition as the wall will show it: 「淡入」 when LED 安全模式 turns a flash or bloom into a fade. */
+/** How the wall goes into a section that rises (stage/change.ts), as a cue says it before 「進副歌」: it lands on the first beat, hard or softly. */
 export function transitionWording(t: SectionDesign["transitionIn"], ledSafe = true): string {
-  const name = TRANSITIONS[t].split("：")[0];
-  if (ledSafe && (t === "flash" || t === "bloom")) return `淡入（LED 安全模式把${name}改成淡入）`;
-  return name;
+  if (t === "flash" && !ledSafe) return "閃白";
+  return t === "fade" || t === "bloom" ? "從第一拍展開，" : "第一拍切";
 }
 
 /** Suggested cues for a plan, sorted by time, at most MAX_CUES. */

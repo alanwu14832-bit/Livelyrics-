@@ -21,6 +21,7 @@
 //    source calms down. Given the same frames it always produces the same α sequence.
 
 import type { DesignPlan, OutputSafety, SafetyPresetId, SectionDesign } from "../types";
+import { changeName, sectionChange } from "./change";
 import { parseHex, toHex, type RGB } from "./color";
 
 // ---------------------------------------------------------------------------
@@ -275,7 +276,7 @@ export const SAFE_PULSE_HZ = 3;
 
 export type TransitionKind = SectionDesign["transitionIn"];
 
-/** flash and bloom (full-field white / bloom peaks) become fades in safe mode. */
+/** flash and bloom (full-field white / bloom peaks) add no light in safe mode; when the new picture is there is change.ts's. */
 export function safeTransition(kind: TransitionKind, safety: ActiveSafety): TransitionKind {
   if (!safety.on) return kind;
   return kind === "flash" || kind === "bloom" ? "fade" : kind;
@@ -324,7 +325,7 @@ export function safetyReport(plan: DesignPlan | null | undefined, safety: Active
     if (!s) return;
     const changes: SafetyChange[] = [];
     const t = safeTransition(s.transitionIn, safety);
-    if (t !== s.transitionIn && index > 0) changes.push({ kind: "transition", text: `${TRANSITION_NAMES[s.transitionIn]}轉場改為${TRANSITION_NAMES[t]}` });
+    if (t !== s.transitionIn && index > 0) changes.push({ kind: "transition", text: `${TRANSITION_NAMES[s.transitionIn]}轉場不加光：改為${changeName(sectionChange(plan, index))}` });
     const react = Number.isFinite(s.sceneParams?.audioReactivity) ? s.sceneParams.audioReactivity : 0.4;
     const colorway = Array.isArray(s.colorway) ? s.colorway : [];
     const safe = safeReactivity(react, colorway, safety);

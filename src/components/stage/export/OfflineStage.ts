@@ -39,7 +39,6 @@ import { MotionBlend } from "../MotionBlend";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo } from "@/lib/stage/media/model";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
 import { beatIndexAt, buildSceneClock, offlineSceneFrame, type OfflineSceneFrame, type SceneClock } from "@/lib/stage/offline";
-import { TRANSITION_SECONDS } from "@/lib/stage/director";
 import { TRANSITION_CODE } from "@/lib/stage/scenes/composite";
 import { clampWeight } from "@/lib/stage/lyrics/layout";
 import { resolveLineDesign } from "@/lib/stage/resolve";
@@ -483,7 +482,7 @@ export class OfflineStage {
         output: this.output,
         whole: this.whole,
         groove: this.groove,
-        transition: frame.transition && sec ? { kind: TRANSITION_CODE[frame.transition.kind], progress: frame.transition.progress, sectionStart: sec.start, seconds: TRANSITION_SECONDS[frame.transition.kind] } : null,
+        transition: frame.transition && sec ? { kind: TRANSITION_CODE[frame.transition.kind], progress: frame.transition.progress, sectionStart: sec.start, seconds: frame.look.change.seconds, arrives: frame.look.change.arrives } : null,
       });
       // type mode: the type layer's words of this frame (as live)
       this.stepBackground(frame, showing, dt, this.type.clearBounds(this.output));

@@ -221,7 +221,7 @@ export function createDemoPlan(): DesignPlan {
         lyricColor: P.moon,
         transitionIn: "flash",
         media: null,
-        rationale: "第一次爆點：閃白進場，光點隨大鼓脈動，歌詞逐字跳出帶動合唱。",
+        rationale: "第一次爆點：第一拍直接切入，光點隨大鼓脈動，歌詞逐字跳出帶動合唱。",
       },
       {
         id: "s3",
@@ -288,11 +288,11 @@ export function createDemoPlan(): DesignPlan {
       { lineId: "l13", emphasis: ["天亮"], styleOverride: null, note: "最後一句，放慢淡出" },
     ],
     cues: [
-      { time: 7.5, title: "主歌進場", detail: "Bloom 轉場進星雲，歌詞在下三分之一出現。", kind: "transition" },
-      { time: 23.8, title: "副歌爆點", detail: "閃白轉場，粒子跟著大鼓脈動；可把強度推到 1.2。", kind: "drop" },
+      { time: 7.5, title: "主歌進場", detail: "慢慢展開進星雲，歌詞在下三分之一出現。", kind: "transition" },
+      { time: 23.8, title: "副歌爆點", detail: "第一拍切進粒子，跟著大鼓脈動；可把強度推到 1.2。", kind: "drop" },
       { time: 24, title: "合唱口號", detail: "「Hey 跟著我唱」以大字呈現，邀請觀眾一起唱。", kind: "singalong" },
       { time: 40, title: "安靜段", detail: "水墨直排；若主唱延長，改用手動 cue。", kind: "quiet" },
-      { time: 47.8, title: "第二次副歌", detail: "擦除轉場進網格，歌詞改為堆疊。", kind: "transition" },
+      { time: 47.8, title: "第二次副歌", detail: "第一拍切進網格，歌詞改為堆疊。", kind: "transition" },
       { time: 72.5, title: "結束", detail: "最後一拍後按 B 全黑。", kind: "warning" },
     ],
     designerNotes:

@@ -16,11 +16,12 @@ import { Markdown } from "@/components/ui/Markdown";
 import type { ConsoleController } from "@/lib/console/controller";
 import { motifDataUrl, readableTextOn, withAlpha } from "@/lib/console/format";
 import { selectSectionIndex, useStageValue } from "@/lib/console/hooks";
-import { LYRIC_STYLE_HINTS, LYRIC_STYLE_LABELS, MEDIA_TREATMENT_HINTS, MEDIA_TREATMENT_LABELS, PLACEMENT_LABELS, SCENE_HINTS, SCENE_LABELS, TRANSITION_LABELS } from "@/lib/console/labels";
+import { LYRIC_STYLE_HINTS, LYRIC_STYLE_LABELS, MEDIA_TREATMENT_HINTS, MEDIA_TREATMENT_LABELS, PLACEMENT_LABELS, SCENE_HINTS, SCENE_LABELS, changeLabel } from "@/lib/console/labels";
 import { LYRIC_SCALE_MAX, LYRIC_SCALE_MIN, offeredLyricStyles } from "@/lib/console/plan-edit";
 import { FONTS, fontStack } from "@/lib/fonts";
 import { sectionColors } from "@/lib/poster/colors";
 import { INK_STATES, swatch } from "@/lib/poster/inks";
+import { projectSafety } from "@/lib/stage/safety";
 import { LYRIC_PLACEMENTS, LYRIC_STYLE_IDS, MEDIA_TREATMENTS, SCENE_IDS } from "@/lib/schema";
 import { formatTimeShort } from "@/lib/timeline";
 import type { Asset, DesignPlan, LyricPlacement, LyricStyleId, MediaTreatment, Project, SceneId, SectionDesign, SectionMedia } from "@/lib/types";
@@ -320,6 +321,7 @@ function SectionGroup({
   typeMode = false,
   wall,
   colors,
+  change,
   poster = false,
   styles = LYRIC_STYLE_IDS,
 }: {
@@ -335,6 +337,8 @@ function SectionGroup({
   wall: SectionWall;
   /** [ground, main colour, accent] on the wall */
   colors: readonly string[];
+  /** how the wall goes into this section, in words */
+  change: string;
   /** a 音樂祭看板 is on: it sets the words and prints a 素材 its own way, and the design's reasons are not about it */
   poster?: boolean;
   /** round 25 (m8): the lyric styles the engine renders for this section's lines */
@@ -376,7 +380,7 @@ function SectionGroup({
           className="mt-1.5"
           items={[
             { key: "能量", value: `${Math.round(section.energy * 100)}%` },
-            { key: "轉場", value: poster ? "直接切換" : (TRANSITION_LABELS[section.transitionIn] ?? section.transitionIn) },
+            { key: "轉場", value: poster ? "直接切換" : change },
           ]}
         />
         <div className="mt-2.5 grid grid-cols-2 gap-x-2 gap-y-2.5">
@@ -511,7 +515,7 @@ function DesignTabImpl({ controller, project, redesigning, onRedesign }: { contr
         {plan.sections.some((s) => s.rationale.includes("IMAG")) && <Footnote className="mt-0 mb-1.5">IMAG＝大螢幕上主唱的即時特寫畫面；歌詞會避開它所在的位置（畫面中央偏下）。</Footnote>}
         <div className="flex flex-col gap-2">
           {plan.sections.map((s, i) => (
-            <SectionGroup key={s.id || i} controller={controller} section={s} index={i} wall={sectionWall(plan, i)} colors={sectionColors(plan, s)} poster={poster != null} active={i === sectionIndex} disabled={redesigning} assets={pickable} typeMode={hasTypeSystem(plan)} styles={offeredLyricStyles(project, { sectionIndex: i, current: s.lyricStyle })} />
+            <SectionGroup key={s.id || i} controller={controller} section={s} index={i} wall={sectionWall(plan, i)} colors={sectionColors(plan, s)} change={changeLabel(plan, i, projectSafety(project).on)} poster={poster != null} active={i === sectionIndex} disabled={redesigning} assets={pickable} typeMode={hasTypeSystem(plan)} styles={offeredLyricStyles(project, { sectionIndex: i, current: s.lyricStyle })} />
           ))}
         </div>
       </section>

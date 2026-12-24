@@ -68,9 +68,10 @@ export interface TypeLayerFrame {
   /**
    * Round 12: the section transition running this frame (the shaders' code, progress 0–1, the
    * section's start in song time and the transition's length), so the words that enter with the
-   * section are revealed by the same event; null = none.
+   * section are revealed by the same event; null = none. `arrives` (round 46, change.ts): the new
+   * picture lands on the first beat, and the old words go with the old one.
    */
-  transition?: { kind: number; progress: number; sectionStart: number; seconds: number } | null;
+  transition?: { kind: number; progress: number; sectionStart: number; seconds: number; arrives: boolean } | null;
 }
 
 /**
@@ -91,8 +92,12 @@ interface Active {
   enterAt: number | null;
   cueAt: number;
   exitAt: number | null;
+  /** seconds its exit takes (a line in the way of the next one hurries, handOver) */
+  exitDur: number;
   /** seconds the entrance waits for an outgoing line it would overlap (M6: no line drawn over another) */
   delay: number;
+  /** it came up inside a section change with nothing else on the wall: the change reveals it */
+  revealed: boolean;
   /** 音樂祭看板: the sheet that is up (a long line has two) */
   sheet?: SheetHeld;
 }
@@ -111,15 +116,30 @@ export function boundsOverlap(a: Composition, b: Composition): boolean {
   return w * h > 0.04 * Math.min(p.w * p.h, q.w * q.h);
 }
 
+/** A line in the way of the next one is off the wall within this many seconds, whatever its exit takes on its own… */
+const HURRY = 0.3;
+/** …and the next one starts when this much of that is over. */
+const HAND_OVER = 0.6;
+
 /**
- * How long an incoming line waits when the line it replaces is still leaving over the same part
- * of the frame: the rest of that exit (at most 0.6 s), nothing when the exit is a cut or the two
- * do not meet.
+ * One line takes the place of another. Where the two would be drawn over each other the old one hurries off, and the
+ * new one, which is being sung now, starts when it is all but gone; lines that do not meet do not wait. (Until round 46
+ * the new one waited for the rest of the old one's exit, up to 0.6 s: the words of a chorus came well after the voice.)
+ * `gone`: how much of the old line's exit is over, 0–1.
  */
-export function entranceDelay(incoming: Composition, leaving: Composition, exitElapsed: number): number {
-  if (!boundsOverlap(incoming, leaving)) return 0;
-  const left = leaving.exitDur - exitElapsed;
-  return left > 0.08 ? Math.min(0.6, left) : 0;
+export function handOver(incoming: Composition, leaving: Composition, gone: number): { exitDur: number; wait: number } {
+  if (!boundsOverlap(incoming, leaving)) return { exitDur: leaving.exitDur, wait: 0 };
+  const exitDur = Math.min(leaving.exitDur, HURRY);
+  const left = (1 - clamp01(gone)) * exitDur;
+  return { exitDur, wait: left > 0.06 ? left * HAND_OVER : 0 };
+}
+
+/** The picture of a new section is arriving, or has just been cut to: the words of the one before are not kept over it. */
+function arriving(f: TypeLayerFrame): boolean {
+  if (f.transition) return f.transition.arrives;
+  const { change, section, sectionIndex } = f.look;
+  const since = f.state.mode === "track" && section && sectionIndex ? f.t - section.start : -1;
+  return change.seconds === 0 && since >= 0 && since < HURRY;
 }
 
 export { beatStarts };
@@ -580,18 +600,33 @@ export class TypeLayer {
         this.leaving.push(cur);
       }
       this.current = null;
+      if (arriving(f)) this.leaving = [];
       if (next && nextIndex != null) {
         const span = valid != null ? lineSpan(lines, valid, project.meta?.duration || project.analysis?.duration || 0) : (card?.window ?? null);
         const enterAt = span ? (next.comp.snap ? snapToBeat(project.analysis, span[0]) : span[0]) : null;
-        // the incoming line waits for an outgoing one it would be drawn over
+        const cueAt = Number.isFinite(state.lineStartedAt) ? state.lineStartedAt : f.nowEpoch;
+        // the incoming line waits for an outgoing one it would be drawn over, and that one hurries
         let delay = 0;
-        for (const a of this.leaving) if (a.exitAt != null) delay = Math.max(delay, entranceDelay(next.comp, a.comp, (now - a.exitAt) / 1000));
-        this.current = { index: nextIndex, key: next.key, comp: next.comp, enterAt, cueAt: Number.isFinite(state.lineStartedAt) ? state.lineStartedAt : f.nowEpoch, exitAt: null, delay };
+        for (const a of this.leaving) {
+          if (a.exitAt == null) continue;
+          const gone = clamp01((now - a.exitAt) / 1000 / Math.max(0.05, a.exitDur));
+          const h = handOver(next.comp, a.comp, gone);
+          delay = Math.max(delay, h.wait);
+          if (h.exitDur < a.exitDur) {
+            a.exitDur = h.exitDur;
+            a.exitAt = now - gone * h.exitDur * 1000;
+          }
+        }
+        // (a change that would reveal both would take the old words away and bring them back: it reveals a line that has the wall to itself)
+        const revealed = !!f.transition && this.leaving.length === 0 && entersWithSection({ enterAt, cueAt }, f.transition, f.nowEpoch);
+        this.current = { index: nextIndex, key: next.key, comp: next.comp, enterAt, cueAt, exitAt: null, exitDur: next.comp.exitDur, delay, revealed };
       }
     } else if (cur.key !== next.key) {
       cur.key = next.key;
       cur.comp = next.comp;
+      cur.exitDur = next.comp.exitDur;
     }
+    if (this.leaving.length && arriving(f)) this.leaving = [];
     this.shown = this.current ? partAt(this.current.comp, this.sinceOf(this.current, f)).comp : null;
     // at most three lines leaving (fast cueing)
     while (this.leaving.length > 3) this.leaving.shift();
@@ -613,10 +648,10 @@ export class TypeLayer {
       let since = this.sinceOf(a, f);
       // a leaving line has entered, whatever the clock did since (a seek back must not hide it)
       if (leaving) since = Math.max(since, a.comp.enterDur + 0.6);
-      const exit = a.exitAt != null ? clamp01((now - a.exitAt) / 1000 / Math.max(0.05, a.comp.exitDur)) : null;
+      const exit = a.exitAt != null ? clamp01((now - a.exitAt) / 1000 / Math.max(0.05, a.exitDur)) : null;
       return { since, exit, t: f.t, beat, safe: f.safety.on, intensity: a.comp.motionAmount, speed: sys.params.motionSpeed };
     };
-    this.leaving = this.leaving.filter((a) => a.exitAt == null || (now - a.exitAt) / 1000 < a.comp.exitDur + 0.02);
+    this.leaving = this.leaving.filter((a) => a.exitAt == null || (now - a.exitAt) / 1000 < a.exitDur + 0.02);
     for (const a of this.leaving) {
       const clock = clockOf(a, true);
       items.push({ comp: a.comp, clock, alpha: ease(this.visibleAmt) });
@@ -762,7 +797,7 @@ export class TypeLayer {
     const display: [number, number, number, number] | null = db ? [db.x / canvas.width - dpad, 1 - (db.y + db.h) / canvas.height - dpad * (W / H), (db.x + db.w) / canvas.width + dpad, 1 - db.y / canvas.height + dpad * (W / H)] : null;
     // the section transition reaches the words only when the line on screen entered with the section
     const tr = f.transition;
-    const transition = tr && this.current && entersWithSection(this.current, tr, f.nowEpoch) ? { kind: tr.kind, progress: tr.progress } : null;
+    const transition = tr && this.current?.revealed && entersWithSection(this.current, tr, f.nowEpoch) ? { kind: tr.kind, progress: tr.progress } : null;
     // 字卡質感: the card's layout key while the card is all the type on screen (entering, held or leaving)
     const actives = [...this.leaving, ...(this.current ? [this.current] : [])];
     const cardKey = actives.length > 0 && actives.every((a) => a.index === TITLE_CARD_INDEX && a.key === actives[0].key) && this.cardLayout?.key === actives[0].key ? this.cardLayout.layout : null;

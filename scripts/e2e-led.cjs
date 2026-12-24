@@ -443,7 +443,7 @@ async function measure(popup, seconds) {
     await page.getByRole("tab", { name: "設計" }).click();
     await page.waitForTimeout(600);
     const checkText = await page.locator("[data-safety-check]").innerText();
-    check("the pre-show check summarizes what safe mode changes", /60 段閃白或光暈轉場改為淡入/.test(checkText) && /閃白轉場改為淡入/.test(checkText), checkText.replace(/\s+/g, " ").slice(0, 90));
+    check("the pre-show check summarizes what safe mode changes", /60 段閃白或光暈轉場不加光/.test(checkText) && /閃白轉場不加光/.test(checkText), checkText.replace(/\s+/g, " ").slice(0, 90));
     // scroll only the side panel (scrollIntoView would also shift the pane under its tab bar)
     await page.locator("[data-safety-check]").evaluate((el) => {
       let p = el.parentElement;

@@ -299,11 +299,11 @@ describe("clear errors and the fix prompt", () => {
     expect(r.notes.some((n) => n.includes("段落時間已對齊"))).toBe(true);
     expect(r.plan!.sections.at(-1)!.end).toBe(73);
     // LED 安全模式 says what changes on the wall: nothing of a poster (it has no flash); of the design itself, in a
-    // song that shows it, flash transitions become fades
+    // song that shows it, a flash adds no light and the new picture simply comes with the first beat
     expect(r.safety).toEqual([expect.stringContaining("音樂祭看板沒有閃白與光暈")]);
     const previous = offlineDesign(req());
     const cinema = readManualReply(`\`\`\`json\n${JSON.stringify(plan)}\n\`\`\``, "plan", req({ previous: { ...previous, poster: { ...previous.poster!, on: false } } }), SAFE);
-    expect(cinema.ok && cinema.safety.some((s) => s.includes("閃白轉場改為淡入"))).toBe(true);
+    expect(cinema.ok && cinema.safety.some((s) => /閃白轉場不加光：改為(第一拍切入|慢慢溶接)/.test(s))).toBe(true);
   });
 
   it("caps the size of what is pasted, and refuses empty text", () => {

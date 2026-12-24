@@ -106,11 +106,11 @@ export function isCjkFont(id: FontId): boolean {
 }
 
 export const TRANSITIONS: Record<"cut" | "fade" | "flash" | "wipe" | "bloom", string> = {
-  cut: "硬切：精準落在重拍上的瞬間切換。",
-  fade: "淡入淡出：平順、安靜段落的預設。",
-  flash: "閃白：爆點、drop、副歌第一拍。",
-  wipe: "擦除：有方向感的推進，段落換場。",
-  bloom: "光暈綻放：溫柔地亮起來，適合進入抒情段落。",
+  cut: "硬切：第一拍瞬間換上新畫面。",
+  fade: "淡入淡出：平順，安靜段落的預設。",
+  flash: "閃白：爆點、drop、副歌第一拍（LED 安全模式下不閃白，直接切入）。",
+  wipe: "擦除：有方向感的推進，三分之一秒內到位，段落換場。",
+  bloom: "光暈綻放：溫柔地展開，適合進入抒情段落。",
 };
 
 export const MEDIA_TREATMENT_INFO: Record<MediaTreatment, { label: string; description: string }> = {
