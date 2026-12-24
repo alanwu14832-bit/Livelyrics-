@@ -19,6 +19,7 @@
 // <StageView project store /> component, so the preview is exactly the output.
 
 import { normalizeOutput } from "../output";
+import { OFFSET_LIMIT } from "../shift";
 import type { DesignPlan, LyricStyleId, Project, SceneId } from "../types";
 
 export type PlaybackMode = "track" | "live";
@@ -78,8 +79,23 @@ export interface LiveAudioFeatures {
 export interface StageState {
   projectId: string;
   mode: PlaybackMode;
-  /** song time in seconds at `sentAt` (offset already applied by the console) */
+  /**
+   * Song time in seconds at `sentAt`. In 跟音檔 it is the words' clock: the song's own time with `offset` added, as
+   * every window has read it from the start. What the song itself does (its beats, bars and sections) is asked at
+   * `songState(state).t`.
+   */
   t: number;
+  /**
+   * 歌詞偏移 (round 46): how much of `t` is the operator's offset (s, positive = the words come earlier). Until then the
+   * drums, the bars and the sections were moved against the music with the words. Absent = none (older consoles never
+   * send it: their offset moves everything).
+   */
+  offset?: number;
+  /**
+   * 手動切換 while a timecode runs the song and brings its lines (round 46): `t` is the song's own time as in 跟音檔, and
+   * nobody cues by hand. Optional (older consoles never send it).
+   */
+  timed?: boolean;
   playing: boolean;
   /**
    * TRACK: the song is on, but nothing is heard of it yet (it loads the part that was gone to, or its loudspeaker comes
@@ -129,6 +145,16 @@ export function initialStageState(projectId: string): StageState {
 export function stageTime(state: StageState, now: number = Date.now()): number {
   if (!state.playing) return state.t;
   return state.t + Math.max(0, now - state.sentAt) / 1000;
+}
+
+/** The same state on the song's own clock: `t` without the operator's 歌詞偏移 (the very same one when there is none). */
+export function songState(state: StageState): StageState {
+  return state.offset ? { ...state, t: state.t - state.offset } : state;
+}
+
+/** The song's clock brings the lines (跟音檔, or a timecode does in 手動切換); false while they wait for somebody's cue. */
+export function isTimed(state: Pick<StageState, "mode" | "timed">): boolean {
+  return state.mode === "track" || state.timed === true;
 }
 
 // ---------------------------------------------------------------------------
@@ -265,10 +291,14 @@ export function sanitizeStageState(raw: unknown, projectId?: string, now: number
   const id = projectId ?? (typeof raw.projectId === "string" && raw.projectId ? raw.projectId : null);
   if (!id) return null;
   const audio = isRecord(raw.audio) ? raw.audio : {};
+  const mode = raw.mode === "live" ? "live" : "track";
+  // (only 跟音檔 has one: what is cued by hand has its own time)
+  const offset = mode === "track" && finite(raw.offset) ? Math.min(OFFSET_LIMIT, Math.max(-OFFSET_LIMIT, raw.offset)) : 0;
   const state: StageState = {
     projectId: id,
-    mode: raw.mode === "live" ? "live" : "track",
-    t: finite(raw.t) ? Math.max(0, raw.t) : 0,
+    mode,
+    // (words that come later than the song's first second have not begun their clock there)
+    t: finite(raw.t) ? Math.max(Math.min(0, offset), raw.t) : 0,
     playing: raw.playing === true,
     sentAt: finite(raw.sentAt) ? raw.sentAt : now,
     lineIndex: index(raw.lineIndex),
@@ -277,7 +307,10 @@ export function sanitizeStageState(raw: unknown, projectId?: string, now: number
     overrides: sanitizeOverrides(raw.overrides),
     audio: { level: unit(audio.level, 0), bass: unit(audio.bass, 0), onset: unit(audio.onset, 0), beatPhase: unit(audio.beatPhase, 0), ...(audio.clock === true ? { clock: true } : {}), ...(typeof audio.bar === "number" && [0, 1, 2, 3].includes(audio.bar) ? { bar: audio.bar } : {}), ...(finite(audio.ahead) && audio.ahead > 0 ? { ahead: Math.min(BEAT_AHEAD_MAX, audio.ahead) } : {}) },
   };
+  if (offset !== 0) state.offset = offset;
+  if (raw.timed === true && mode === "live") state.timed = true;
   if (raw.sectionHeld === true) state.sectionHeld = true;
+  if (raw.looping === true) state.looping = true;
   if (raw.starting === true && !state.playing) state.starting = true;
   return state;
 }

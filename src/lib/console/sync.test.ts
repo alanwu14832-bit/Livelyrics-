@@ -8,7 +8,7 @@ import { defaultOutput } from "@/lib/output";
 import { channelName, type StageMessage, type StageState } from "@/lib/stage/protocol";
 import { SyncEngine } from "@/lib/sync/engine";
 import { framesToTc, tcToFrames, type FrameRate, type Timecode } from "@/lib/sync/timecode";
-import type { Project } from "@/lib/types";
+import type { AudioAnalysis, Project } from "@/lib/types";
 import { ConsoleController } from "./controller";
 import { FakeAudio, flush, stubBrowser } from "./test-env";
 import { testLyrics, testPlan } from "./test-fixtures";
@@ -179,7 +179,8 @@ describe("ConsoleController × timecode (phase 5a)", () => {
     c.sync.setSource("mtc");
     const stop = runMtc(c.sync, { hours: 1, minutes: 0, seconds: 16, frames: 5 });
     await flush(400);
-    expect(lastState()).toMatchObject({ mode: "live", lineIndex: 3, playing: true });
+    // (nobody cues: the windows are told that the song brings its lines)
+    expect(lastState()).toMatchObject({ mode: "live", timed: true, lineIndex: 3, playing: true });
     expect(FakeAudio.last!.paused).toBe(true); // LIVE never plays the audio
     expect(c.backToManual()).toBe(true);
     stop();
@@ -187,12 +188,49 @@ describe("ConsoleController × timecode (phase 5a)", () => {
     expect(c.isFollowingTimecode()).toBe(false);
     await flush(60);
     expect(lastState()).toMatchObject({ lineIndex: 3 });
+    expect(lastState()).not.toHaveProperty("timed");
     // LIVE manual: the clock runs to the next line's start (26 s) and holds there
     expect(c.songTime(Date.now() + 60000)).toBeCloseTo(26, 1);
     c.next();
     await flush();
     expect(lastState().lineIndex).toBe(4);
     c.detach();
+  });
+
+  it("LIVE under a timecode: the song's own beats and loudness, unless the lines still wait for a hand", async () => {
+    const beats = Array.from({ length: 80 }, (_, i) => i * 0.5);
+    const energy = Array.from({ length: 800 }, (_, i) => (i < 320 ? 0.2 : 0.8)); // quiet up to 16 s
+    const analysis: AudioAnalysis = { duration: 40, sampleRate: 44100, bpm: 120, bpmConfidence: 0.9, beats, envelopeRate: 20, energy, onset: energy, brightness: energy, bass: energy, peaks: [], sections: [] };
+    serve = () => project({ analysis });
+    const c = await ready();
+    c.setMode("live");
+    c.sync.setSource("mtc");
+    const stop = runMtc(c.sync, { hours: 1, minutes: 0, seconds: 17, frames: 0 });
+    await flush(400);
+    let s = lastState();
+    expect(s).toMatchObject({ mode: "live", timed: true, playing: true });
+    expect(s.audio.beatPhase).toBeCloseTo((s.t % 0.5) / 0.5, 2);
+    expect(s.audio.bar).toBeDefined();
+    expect(s.audio.level).toBeCloseTo(0.8, 5);
+    expect(s.audio.bass).toBeCloseTo(0.8, 5);
+    c.detach();
+    // words that nobody has timed: the timecode runs the song, a hand brings the lines
+    const lyrics = testLyrics();
+    serve = () => project({ analysis, lyrics: { ...lyrics, lines: lyrics.lines.map((l) => ({ ...l, start: null, end: null })) } });
+    const by = await ready();
+    expect(by.getSnapshot().mode).toBe("live");
+    by.sync.setSource("mtc");
+    await flush(400);
+    expect(by.isFollowingTimecode()).toBe(false); // (its own engine hears nothing yet)
+    const again = runMtc(by.sync, { hours: 1, minutes: 0, seconds: 17, frames: 0 });
+    await flush(400);
+    expect(by.isFollowingTimecode()).toBe(true);
+    s = lastState();
+    expect(s.mode).toBe("live");
+    expect(s).not.toHaveProperty("timed");
+    stop();
+    again();
+    by.detach();
   });
 
   it("relocates after three consistent frames, never on a single glitch", async () => {

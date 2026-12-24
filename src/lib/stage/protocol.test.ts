@@ -5,10 +5,12 @@ import {
   MAX_TRANSITION_MS,
   TAKE_FADE_MS,
   channelName,
+  isTimed,
   parseStageMessage,
   sanitizeStageState,
   sanitizeTransition,
   showChannelName,
+  songState,
 } from "./protocol";
 
 const project = { id: "p1", meta: { title: "歌" }, plan: null, lyrics: { source: "none", synced: false, lines: [] } };
@@ -69,6 +71,39 @@ describe("sanitizeStageState", () => {
     expect(sanitizeStageState({ projectId: "p1", starting: true })!.starting).toBe(true);
     expect(sanitizeStageState({ projectId: "p1", starting: true, playing: true })).not.toHaveProperty("starting");
     expect(sanitizeStageState({ projectId: "p1", starting: 1 })).not.toHaveProperty("starting");
+    // (a loop's window waits for the song to go round: it has to be told)
+    expect(sanitizeStageState({ projectId: "p1", looping: true })!.looping).toBe(true);
+    for (const looping of [false, 1, "true", null]) expect(sanitizeStageState({ projectId: "p1", looping })).not.toHaveProperty("looping");
+  });
+
+  it("the operator's offset says how much of the time is the words' (older consoles never send it)", () => {
+    const of = (raw: object) => sanitizeStageState({ projectId: "p1", mode: "track", ...raw })!;
+    expect(of({ t: 13, offset: 0.5 })).toMatchObject({ t: 13, offset: 0.5 });
+    expect(songState(of({ t: 13, offset: 0.5 })).t).toBe(12.5);
+    // no offset: the very same state, on every frame
+    const plain = of({ t: 13 });
+    expect(plain).not.toHaveProperty("offset");
+    expect(songState(plain)).toBe(plain);
+    for (const offset of [0, "0.5", null, NaN]) expect(of({ t: 13, offset })).not.toHaveProperty("offset");
+    // words that come later: before the song's first second their clock has not reached nought
+    expect(of({ t: -0.8, offset: -1 }).t).toBe(-0.8);
+    expect(songState(of({ t: -3, offset: -1 })).t).toBe(0);
+    expect(of({ t: -0.8 }).t).toBe(0);
+    expect(of({ t: -0.8, offset: 1 }).t).toBe(0);
+    // no more than a console can ask for, and none where the lines are cued by hand
+    expect(of({ t: 40, offset: 99 }).offset).toBe(10);
+    expect(of({ t: 40, offset: -99 }).offset).toBe(-10);
+    expect(of({ t: 40, offset: 2, mode: "live" })).not.toHaveProperty("offset");
+  });
+
+  it("a timecode that brings the lines in 手動切換 is told apart from somebody who cues them", () => {
+    const of = (raw: object) => sanitizeStageState({ projectId: "p1", ...raw })!;
+    expect(isTimed(of({ mode: "track" }))).toBe(true);
+    expect(isTimed(of({ mode: "live" }))).toBe(false);
+    expect(of({ mode: "live", timed: true })).toMatchObject({ mode: "live", timed: true });
+    expect(isTimed(of({ mode: "live", timed: true }))).toBe(true);
+    expect(of({ mode: "live", timed: "yes" })).not.toHaveProperty("timed");
+    expect(of({ mode: "track", timed: true })).not.toHaveProperty("timed");
   });
 
   it("needs a project id, or takes the fixed one", () => {

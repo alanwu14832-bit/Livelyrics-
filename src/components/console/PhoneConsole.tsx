@@ -14,7 +14,7 @@ import { MoonIcon, PauseIcon, PlayIcon, ProjectorScreenIcon, SkipBackIcon, SkipF
 import type { HudHandle } from "@/components/ui/HUD";
 import type { ConsoleController, ConsoleSnapshot } from "@/lib/console/controller";
 import { aiStills, anyStillOn, stillsCanShow, stillsTileSub } from "@/lib/console/ai-backgrounds";
-import { selectLineIndex, selectOverrides, useStageValue } from "@/lib/console/hooks";
+import { projectInTime, selectLineIndex, selectOverrides, useStageValue } from "@/lib/console/hooks";
 import type { Project } from "@/lib/types";
 import { LyricsList } from "./LyricsList";
 import { PreviewPanel } from "./Preview";
@@ -116,7 +116,7 @@ export function PhoneConsole({
         )}
 
         <div className={cx("flex min-h-[360px] flex-col")}>
-          <LyricsList controller={controller} project={project} mode={snap.mode} selectedIndex={snap.selectedIndex} duration={snap.duration} />
+          <LyricsList controller={controller} project={projectInTime(snap, project)} mode={snap.mode} selectedIndex={snap.selectedIndex} duration={snap.duration} />
         </div>
 
         <p className="px-1 pb-4 text-[12px] leading-4 text-label-2">

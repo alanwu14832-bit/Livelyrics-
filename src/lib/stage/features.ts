@@ -4,7 +4,7 @@
 
 import { beatPhaseAt, envelopeAt } from "../timeline";
 import type { AudioAnalysis } from "../types";
-import type { StageState } from "./protocol";
+import { isTimed, type StageState } from "./protocol";
 import { PulseGate } from "./safety";
 
 export interface StageAudioFrame {
@@ -57,7 +57,7 @@ export function rawFeatures(analysis: AudioAnalysis | null, state: StageState, t
   const hasGrid = !!analysis && ((analysis.beats?.length ?? 0) > 1 || analysis.bpm > 0);
   const liveSignal = lv.level > 0.005 || lv.beat > 0;
 
-  if (state.mode === "live") {
+  if (!isTimed(state)) {
     return {
       energy: Math.max(lv.level, a.energy * 0.45, hasAnalysis || liveSignal ? 0 : 0.35),
       level: lv.level,

@@ -3,9 +3,10 @@
 
 import { defaultOutput } from "@/lib/output";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { channelName, showChannelName, type StageMessage, type StageState } from "@/lib/stage/protocol";
-import type { DesignPlan, Project } from "@/lib/types";
+import { channelName, showChannelName, songState, type StageMessage, type StageState } from "@/lib/stage/protocol";
+import type { AudioAnalysis, DesignPlan, Project } from "@/lib/types";
 import { ConsoleController } from "./controller";
+import { LOOP_LOOKAHEAD } from "./navigation";
 import { section, testLyrics, testPlan } from "./test-fixtures";
 
 class FakeAudio {
@@ -169,14 +170,18 @@ describe("ConsoleController", () => {
     c.detach();
   });
 
-  it("TRACK: seeking maps song time (with offset) to the active line and section", async () => {
+  it("TRACK: seeking maps song time to the active line and section, with the words moved by the offset", async () => {
     const c = await ready();
     c.seek(12.5);
     await flush();
     expect(FakeAudio.last!.currentTime).toBeCloseTo(12.5);
     expect(lastState()).toMatchObject({ lineIndex: 1, sectionIndex: 1, mode: "track" });
     c.setOffset(0.5);
-    expect(c.songTime()).toBeCloseTo(13);
+    // the song stays where it is heard; on the wire the words' clock says so, and how much of it is the offset
+    expect(c.songTime()).toBeCloseTo(12.5);
+    await flush();
+    expect(lastState()).toMatchObject({ t: 13, offset: 0.5 });
+    expect(songState(lastState()).t).toBeCloseTo(12.5);
     c.jumpToLine(3);
     await flush();
     expect(FakeAudio.last!.currentTime).toBeCloseTo(15.501, 2); // line start 16 minus offset
@@ -189,6 +194,90 @@ describe("ConsoleController", () => {
     expect(lastState().lineIndex).toBe(3);
     // the offset is remembered for this project
     expect(window.localStorage.getItem("livelyrics:console:ctrltest")).toContain('"offset":0.5');
+    c.detach();
+  });
+
+  it("歌詞偏移 moves the words and leaves the drums: the beat is the song's at the moment that is heard", async () => {
+    const beats = Array.from({ length: 80 }, (_, i) => i * 0.5);
+    const flat = new Array<number>(800).fill(0.4);
+    const analysis: AudioAnalysis = { duration: 40, sampleRate: 44100, bpm: 120, bpmConfidence: 0.9, beats, envelopeRate: 20, energy: flat, onset: flat, brightness: flat, bass: flat, peaks: [], sections: [] };
+    serve = () => ({ ...makeProject(), analysis });
+    const c = await ready();
+    const el = FakeAudio.last!;
+    const wall = (at: number) => {
+      el.currentTime = at;
+      el.emit("seeked");
+      return c.store.get();
+    };
+    const plain = [10.1, 12.35, 23.9].map((at) => wall(at));
+    void c.play();
+    const playing = [10.1, 12.35, 23.9].map((at) => wall(at));
+    for (const offset of [0.3, -0.7, 4]) {
+      c.setOffset(offset);
+      void c.play();
+      [10.1, 12.35, 23.9].forEach((at, i) => {
+        const state = wall(at);
+        expect(state.offset).toBe(offset);
+        expect(songState(state).t).toBeCloseTo(songState(playing[i]).t, 2);
+        expect(state.audio.beatPhase).toBeCloseTo(playing[i].audio.beatPhase, 1);
+        expect(state.audio.bar).toBe(playing[i].audio.bar);
+      });
+      c.pause();
+      [10.1, 12.35, 23.9].forEach((at, i) => expect(songState(wall(at)).t).toBeCloseTo(plain[i].t, 6));
+    }
+    c.detach();
+  });
+
+  it("with a long offset the sections go with their words: jumps, a loop and 下一句 find them there", async () => {
+    // (the file was timed to a recording whose intro is four seconds longer)
+    const c = await ready();
+    const el = FakeAudio.last!;
+    c.setOffset(4);
+    c.jumpToSection(1);
+    await flush();
+    expect(el.currentTime).toBeCloseTo(4.001, 3);
+    expect(lastState()).toMatchObject({ sectionIndex: 1, lineIndex: 0 });
+    c.next();
+    await flush();
+    expect(el.currentTime).toBeCloseTo(8.001, 3);
+    expect(lastState().lineIndex).toBe(1);
+    c.toggleLoop();
+    expect(c.getSnapshot().sectionLoop).toBe(1);
+    await c.play();
+    el.currentTime = 20 - LOOP_LOOKAHEAD / 2; // section 1 is over at 24 on the file's clock, at 20 in this recording
+    await flush(120);
+    expect(el.currentTime).toBeLessThan(5);
+    c.pause();
+    // a click on the timeline outside the section ends the loop, one inside it does not
+    c.seek(19.5);
+    expect(c.getSnapshot().sectionLoop).toBe(1);
+    c.seek(20.5);
+    expect(c.getSnapshot().sectionLoop).toBeNull();
+    await flush();
+    expect(lastState().sectionIndex).toBe(2);
+    c.stepSection(-1);
+    expect(el.currentTime).toBeCloseTo(4.001, 3);
+    c.detach();
+  });
+
+  it("there and back to 手動切換 with an offset: the line on the wall stays, and so does the song's place", async () => {
+    const c = await ready();
+    const el = FakeAudio.last!;
+    c.setOffset(0.5);
+    c.seek(11.8); // l1 is timed to 12
+    await flush();
+    expect(lastState().lineIndex).toBe(1);
+    c.setMode("live");
+    await flush();
+    expect(lastState()).toMatchObject({ mode: "live", lineIndex: 1 });
+    expect(lastState()).not.toHaveProperty("offset");
+    // by hand the clock is the lines' own
+    expect(lastState().t).toBeCloseTo(12.3, 2);
+    c.setMode("track");
+    await flush();
+    expect(el.currentTime).toBeCloseTo(11.8, 2);
+    expect(lastState()).toMatchObject({ mode: "track", lineIndex: 1, offset: 0.5 });
+    expect(songState(lastState()).t).toBeCloseTo(11.8, 2);
     c.detach();
   });
 

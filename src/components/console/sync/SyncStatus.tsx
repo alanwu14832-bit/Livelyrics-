@@ -283,7 +283,7 @@ export function LockTile({
   /** the song position (a song console) */
   songTime?: () => number;
   showTimecode: boolean;
-  /** the lyric offset (TRACK: it applies to the timecode too); null / undefined: not shown */
+  /** 歌詞偏移 (TRACK: the words are moved under a timecode too); null / undefined: not shown */
   offset?: number | null;
 }) {
   const snap = useSyncSnapshot(engine);
@@ -329,7 +329,7 @@ export function LockTile({
         )}
         {showTimecode && offset != null && (
           <div className="flex items-baseline gap-1.5">
-            <dt className="text-c-footnote text-label-2">偏移</dt>
+            <dt className="text-c-footnote text-label-2">歌詞偏移</dt>
             <dd className="text-c-body text-label tabular">{formatOffsetSeconds(offset)}</dd>
           </div>
         )}

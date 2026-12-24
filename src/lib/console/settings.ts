@@ -3,10 +3,11 @@
 
 import type { PlaybackMode } from "@/lib/stage/protocol";
 import { DEFAULT_SYNC_SETTINGS, parseSyncSettings, type SyncSettings } from "@/lib/sync/settings";
+import { OFFSET_LIMIT } from "@/lib/shift";
 
 export interface ConsoleSettings {
   mode: PlaybackMode;
-  /** seconds added to the audio time (positive = lyrics earlier) */
+  /** 歌詞偏移: how much earlier the words come than their file says (s; negative: later). The song's drums and bars stay with the music (shift.ts). */
   offset: number;
   playbackRate: number;
   /** monitor volume 0..1 */
@@ -20,7 +21,7 @@ export interface ConsoleSettings {
   liveAudio: boolean;
 }
 
-export const OFFSET_LIMIT = 10;
+export { OFFSET_LIMIT };
 export const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25] as const;
 
 export function defaultSettings(mode: PlaybackMode = "track"): ConsoleSettings {

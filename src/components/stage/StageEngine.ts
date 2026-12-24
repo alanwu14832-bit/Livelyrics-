@@ -17,6 +17,7 @@ import { StageRenderer, type BackgroundDraw, type GridReadback, type MediaDraw, 
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { placementBox, writingModeFor } from "@/lib/stage/lyrics/layout";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo, type MediaLayerState } from "@/lib/stage/media/model";
+import { movedBy } from "@/lib/shift";
 import { titleMaterialOf } from "@/lib/title-material";
 import { backgroundDraw, backgroundsCanShow, heldBackgrounds, initialLiveBackground, motionDuration, motionSeam, motionTime, shouldMeasure, stageBackgrounds, stepLiveBackground, stepPlate, type Box, type LiveBackground } from "@/lib/stage/media/background";
 import { stageMotionOf } from "@/lib/ai-background";
@@ -28,7 +29,7 @@ import { backdropIsPlate, DEFAULT_OUTPUT, outputAspect, renderSize } from "@/lib
 import { titleCardShowing } from "@/lib/type/title-card";
 import { NO_PLACE, stepPlace, uvBox, type WordsPlace } from "@/lib/stage/words-place";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
-import { stageTime, type StageState, type StageStore } from "@/lib/stage/protocol";
+import { isTimed, songState, stageTime, type StageState, type StageStore } from "@/lib/stage/protocol";
 import { clamp, lyricLookAt, resolveLineDesign, resolveLook, type StageLook } from "@/lib/stage/resolve";
 import { resolveTypography, type StageTypography } from "@/lib/stage/typography";
 import { hasTypeSystem, typeModeActive } from "@/lib/type/resolve";
@@ -187,16 +188,17 @@ export class StageEngine {
   private share: number | null = null;
   private heardStruck: Struck | null = null;
   /** where the music was heard in the last frame: the picture goes on from there where its clock is cut (camera.ts) */
-  private heardIn: { t: number; mode: StageState["mode"]; looping: boolean; section: number | null; held: boolean } | null = null;
+  private heardIn: { t: number; byEar: boolean; looping: boolean; offset: number; section: number | null; held: boolean } | null = null;
   private shot = new OneShot();
   /** the reactivity the camera goes by: a held picture keeps the one it was held with */
   private react: number | null = null;
   /** …and, for a band, since when what is on the wall has been there, on the ear's clock (s): a pose waits until a sheet has been up a while */
   private sheetUp: { key: string; at: number; now: number; count: LiveCount | null } = { key: "", at: 0, now: 0, count: null };
   private beatN = 0;
-  /** the project as the page gave it, and whether an operator's override takes its poster off the wall */
+  /** the project as the page gave it, whether an operator's override takes its poster off the wall, and how far 歌詞偏移 moves its words (s) */
   private given: Project | null = null;
   private forced = false;
+  private offset = 0;
   /** 音樂祭看板: where the song was in the last frame, whether it played into the section it is in, and the beat of its own grid */
   private posterRun: SectionRun & { at: number | null } = { section: null, t: 0, crossed: false, at: null };
   /** …and when it last ran, on the page's clock (ms) */
@@ -327,9 +329,13 @@ export class StageEngine {
     this.lay();
   }
 
-  /** 音樂祭看板: the stage draws the poster over the design (the stored plan never changes); a scene or a lyric style that the operator forces stands over the design itself. */
+  /**
+   * 音樂祭看板: the stage draws the poster over the design (the stored plan never changes); a scene or a lyric style that
+   * the operator forces stands over the design itself. Either has its words where 歌詞偏移 puts them (shift.ts).
+   */
   private lay() {
-    const project = this.forced ? this.given : posterProject(this.given);
+    const given = movedBy(this.given, this.offset);
+    const project = this.forced ? given : posterProject(given);
     const previousId = this.project?.id ?? null;
     this.project = project;
     if (!project) return;
@@ -959,10 +965,12 @@ export class StageEngine {
 
   private frame(now: number) {
     const store = this.store;
-    const overrides = store?.get().overrides;
-    const forced = overrides?.scene != null || overrides?.lyricStyle != null;
-    if (forced !== this.forced) {
+    const sent = store?.get();
+    const forced = sent?.overrides?.scene != null || sent?.overrides?.lyricStyle != null;
+    const offset = sent?.offset ?? 0;
+    if (forced !== this.forced || offset !== this.offset) {
       this.forced = forced;
+      this.offset = offset;
       this.lay();
     }
     const project = this.project;
@@ -979,7 +987,8 @@ export class StageEngine {
     if (this.sizeDirty) this.resize();
     this.prewarm(project);
 
-    const told: StageState = store.get();
+    // (the song's own time: its words are where the project above has them)
+    const told: StageState = songState(store.get());
     const nowEpoch = Date.now();
     let t = stageTime(told, nowEpoch);
     if (!Number.isFinite(t)) t = 0;
@@ -1019,14 +1028,19 @@ export class StageEngine {
     const way = share - (this.share ?? share);
     this.share = share - Math.sign(way) * Math.max(0, Math.abs(way) - dt / 0.3);
     const { level, bass, onset, beatPhase, clock, bar, ahead } = state.audio;
-    const heard = state.mode === "live" ? this.ear.update({ level, bass, onset, beat: beatPhase, clock, bar, ahead, expect: look.section?.energy }, now / 1000) : grooveAt(project.analysis, project.plan, t, state.playing, state.looping === true);
+    // (…and while a song stands still under a band's MIDI clock it is the band that plays)
+    const live = !isTimed(state);
+    const byEar = live || (clock === true && !state.playing && !state.starting);
+    const heard = byEar
+      ? this.ear.update({ level, bass, onset, beat: beatPhase, clock, bar, ahead, expect: look.section?.energy }, now / 1000)
+      : grooveAt(project.analysis, project.plan, t, state.playing || state.starting === true, state.looping === true);
     const holds = frozen || !!limiter?.damping;
     const before = this.heardIn;
     const looping = state.looping === true;
-    const cut = before != null && !holds && (before.held || before.mode !== state.mode || before.looping !== looping || (state.mode === "track" && Math.abs(t - before.t - (state.playing ? elapsed : 0)) > CLOCK_CUT));
+    const cut = before != null && !holds && (before.held || before.byEar !== byEar || before.looping !== looping || before.offset !== this.offset || (!byEar && Math.abs(t - before.t - (state.playing ? elapsed : 0)) > CLOCK_CUT));
     // (…and into a section that dissolves in slowly it goes as slowly, where one that arrives brings its own)
     const dissolves = before != null && !holds && before.section !== look.sectionIndex && !look.change.arrives;
-    this.heardIn = { t, mode: state.mode, looping, section: look.sectionIndex, held: holds };
+    this.heardIn = { t, byEar, looping, offset: this.offset, section: look.sectionIndex, held: holds };
     if (!holds || this.react == null) this.react = look.params.reactivity;
     if (!holds) {
       this.groove = heard;
@@ -1044,24 +1058,23 @@ export class StageEngine {
     // 音樂祭看板: the picture is printed on the song's clock, or on the stage's own while a song waits for its
     // cue; a frozen stage stops both. Whether a line is seen is asked before the picture is made, not taken
     // from the last frame: the first frame of a line would show the picture without its words
-    if (!frozen) this.printClock = state.mode === "track" || this.inspect ? t : this.printClock + dt;
+    if (!frozen) this.printClock = !live || this.inspect ? t : this.printClock + dt;
     const line = this.seenLine(project, state, lyricLook, typeModeActive(project.plan, ov));
     const run = this.posterRun;
-    const live = state.mode === "live";
     // (a song that loads the part it was sent to is about to run on: what the wall shows is not a pause)
     if (state.playing || state.starting) this.playedAt = now;
     // (where lines are cued by hand the clock waits at the next line's start, which may lie within a section's strips:
     // they would tremble there until the cue)
     stepRun(run, look.sectionIndex ?? null, t, state.playing && !live);
     // (…and its plates are cut on the song's bars wherever the song's clock is what runs, playing or paused)
-    if (!frozen) run.at = state.mode === "track" ? t : null;
-    if (live && !frozen) {
+    if (!frozen) run.at = live ? null : t;
+    if (byEar && !frozen) {
       const key = `${look.sectionIndex ?? -1}|${line ?? -1}|${ov?.lyricsVisible !== false}`;
       this.sheetUp = { key, at: key === this.sheetUp.key ? this.sheetUp.at : now / 1000, now: now / 1000, count: this.ear.counts };
     }
     const words = {
       line,
-      up: live ? this.sheetUp : null,
+      up: byEar ? this.sheetUp : null,
       title: line == null && ov?.lyricsVisible !== false && titleCardShowing(project, read, state.lineIndex),
       held: state.sectionHeld === true,
       muted: ov?.lyricsVisible === false,
@@ -1079,7 +1092,7 @@ export class StageEngine {
     let anchor: number | null = null;
     let previousTarget: SceneTarget | null = null;
     const sec = look.section;
-    if (state.mode === "track" && sec && look.sectionIndex != null && look.sectionIndex > 0 && look.change.seconds > 0) {
+    if (!live && sec && look.sectionIndex != null && look.sectionIndex > 0 && look.change.seconds > 0) {
       const elapsed = t - sec.start;
       if (elapsed >= 0 && elapsed < look.change.seconds * this.transitionScale + 0.05) {
         anchor = elapsed;
@@ -1146,6 +1159,7 @@ export class StageEngine {
         height: bh,
         output: this.output,
         groove: this.groove,
+        heardAt: byEar ? now / 1000 : undefined,
         whole: this.settled && !state.playing,
         // the section transition reaches the words that enter with it
         transition: df.transition && sec ? { kind: TRANSITION_CODE[df.transition.kind], progress: df.transition.progress, sectionStart: sec.start, seconds: look.change.seconds * this.transitionScale, arrives: look.change.arrives } : null,

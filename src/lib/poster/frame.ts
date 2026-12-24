@@ -303,7 +303,11 @@ export interface PosterFrameInput {
   /** what the music does at this moment (stage/groove.ts; null = nothing is heard), and how much of it the operator left */
   groove?: Groove | null;
   level?: GrooveLevel | null;
-  /** a live stage, where no sheet's time is known in advance: since when this one has been up, and the time now, on the clock the groove is heard with (s); and the bars that have been counted there (null = none) */
+  /**
+   * A live stage, where no sheet's time is known in advance: since when this one has been up, and the time now, on the
+   * clock the groove is heard with (s); and the bars that have been counted there (null = none). With `bars`, a song
+   * that stands still while a band plays: its picture stays on the plate where it stopped, and the band moves that one.
+   */
   up?: { at: number; now: number; count?: LiveCount | null } | null;
   master: number;
   /** the song's title card is what is on the wall */
@@ -437,7 +441,7 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const coming = view.lines.findIndex((l, i) => l?.start != null && !!view.table.lines[i] && l.start > (f.read ?? t));
   // 律動: what the music does to it. This sheet, or this plate, takes the poses that are struck well inside its own time
   const up: readonly [number, number] = f.up
-    ? counted
+    ? counted && !f.bars
       ? print.up
       : [f.up.at, Infinity]
     : carded

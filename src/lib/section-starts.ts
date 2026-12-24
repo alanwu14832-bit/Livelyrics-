@@ -38,15 +38,22 @@ function placesFor(t: number, bars: Bars, beats: readonly number[]): number[] {
 
 /**
  * The same sections, each after the first on its bar (or, in the middle of one, on its beat). The very same array when
- * nothing has to move, when the song has no beats to go by, or when no answer holds good.
+ * nothing has to move, when the song has no beats to go by, or when no answer holds good. `known`: the song's bars when
+ * they are counted already and these sections have no say in them (shift.ts).
  */
-export function onBars<T extends Span>(sections: readonly T[], analysis: AudioAnalysis | null | undefined, lines: readonly LyricLine[], duration: number): readonly T[] {
+export function onBars<T extends Span>(
+  sections: readonly T[],
+  analysis: AudioAnalysis | null | undefined,
+  lines: readonly LyricLine[],
+  duration: number,
+  known: Bars | null = null,
+): readonly T[] {
   const beats = Array.isArray(analysis?.beats) ? analysis.beats.filter((b) => Number.isFinite(b)) : [];
   if (!analysis || sections.length < 2 || beats.length < SURE.beats || !(analysis.bpmConfidence >= SURE.confidence)) return sections;
   const anchors = lines.map((_, i) => lineAnchor(lines as LyricLine[], i, duration)).filter((a): a is number => a != null);
   let now: readonly T[] = sections;
   for (let round = 0; round < ROUNDS; round++) {
-    const bars = barsOf(analysis, now);
+    const bars = known ?? barsOf(analysis, now);
     if (!bars) return sections;
     const next = sections.map((s) => ({ ...s }));
     for (let i = 1; i < next.length; i++) {

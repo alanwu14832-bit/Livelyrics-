@@ -42,6 +42,7 @@ import {
 import { beatPhaseAt, envelopeAt, lineIndexAt, sectionIndexAt } from "@/lib/timeline";
 import { timingEstimated } from "@/lib/lyrics/lrc";
 import { outputPatchOf, patchOutput, type OutputPatch } from "@/lib/output";
+import { movedBy, offsetIn } from "@/lib/shift";
 import { MANUAL_KEY } from "./hotkeys";
 import { aiStills, errorText, withStillsOnStage } from "./ai-backgrounds";
 import type { SafetyPatch } from "@/lib/stage/safety";
@@ -788,7 +789,7 @@ export class ConsoleController {
         "ended",
         () => {
           // a loop on the song's last section: back to its start and keep playing
-          const s = this.settings.mode === "track" && this.loop != null ? this.snapshot.project?.plan?.sections[this.loop] : undefined;
+          const s = this.settings.mode === "track" && this.loop != null ? this.inTime()?.plan?.sections[this.loop] : undefined;
           if (s) {
             this.seekTo(s.start + 0.001);
             void el.play().catch(() => {});
@@ -923,24 +924,35 @@ export class ConsoleController {
   // Clock + stage state
   // -------------------------------------------------------------------------
 
-  /** Current song time (offset applied in TRACK mode). */
+  /** The song's own time now. 歌詞偏移 is not in it: the words are moved instead (`inTime`), and the drums stay where they are heard. */
   songTime(now = Date.now()): number {
     if (this.following) {
       const tc = this.tcSongTime(now);
       if (tc != null) {
         const d = this.duration();
-        const t = this.settings.mode === "live" ? tc : tc + this.settings.offset;
-        return Math.max(0, d > 0 ? Math.min(t, d) : t);
+        return Math.max(0, d > 0 ? Math.min(tc, d) : tc);
       }
     }
     if (this.settings.mode === "live") return this.clock.time(now);
     const el = this.audio;
     const audioT = el && el.readyState > 0 && Number.isFinite(el.currentTime) ? el.currentTime : this.resumeAt;
-    return Math.max(0, audioT + this.settings.offset);
+    return Math.max(0, audioT);
+  }
+
+  private get wordsEarly(): number {
+    return offsetIn(this.settings.mode, this.settings.offset);
+  }
+
+  /**
+   * The song with its words where they are on `songTime` (shift.ts). Whatever asks when a line or a section comes asks
+   * this one; the project itself is what is listed, edited and saved, and what the windows are sent (they move it too).
+   */
+  private inTime(): Project | null {
+    return movedBy(this.snapshot.project, this.wordsEarly);
   }
 
   private computeIndices(t: number, now: number): void {
-    const project = this.snapshot.project;
+    const project = this.inTime();
     if (!project) return;
     let line: number | null;
     if (this.settings.mode === "live" && !this.tcDrivesLines()) line = this.liveLine;
@@ -961,7 +973,7 @@ export class ConsoleController {
 
   /** The section playback is in (ignores a hold): a LIVE section jump's pin, else the section at t. */
   private timeSection(t: number): number | null {
-    const plan = this.snapshot.project?.plan ?? null;
+    const plan = this.inTime()?.plan ?? null;
     const pin = this.sectionPin;
     if (pin && plan && pin.index < plan.sections.length && t < pin.until - 1e-6) return pin.index;
     this.sectionPin = null;
@@ -987,7 +999,7 @@ export class ConsoleController {
 
   /** The song's own beat at `at`, and which beat of its bar that is (its grid, audio/bars.ts). */
   private songBeat(at: number): KeptBeat | null {
-    const project = this.snapshot.project;
+    const project = this.inTime();
     const analysis = project?.analysis;
     if (!analysis || !((analysis.beats?.length ?? 0) > 1 || analysis.bpm > 0)) return null;
     const bar = analysis.bpmConfidence >= 0.45 ? beatOfBar(barsOf(analysis, project.plan?.sections), at) : null;
@@ -1007,6 +1019,18 @@ export class ConsoleController {
     const nowSec = performance.now() / 1000 + told;
     // a locked MIDI clock (the band's tempo) wins over the microphone and tap tempo
     const clock = this.clockBeat(told);
+    // how loud the song itself is there, how much bass, how hard it is struck: for a moment nobody can listen to yet, or here
+    const written = (): LiveAudioFeatures => ({
+      ...NO_AUDIO,
+      level: envelopeAt(analysis, "energy", t),
+      bass: envelopeAt(analysis, "bass", t),
+      onset: envelopeAt(analysis, "onset", t),
+    });
+    if (this.settings.mode === "live" && this.timedBySource()) {
+      // a timecode runs the song: its own beats, with what the microphone hears or, without one, what the file says
+      if (!playing) return kept(NO_AUDIO, clock);
+      return kept(this.micAnalyser ? this.micAnalyser.getFeatures(told) : written(), clock ?? this.songBeat(t));
+    }
     if (this.settings.mode === "live") {
       // 手動切換 over the track: the stage pulses with the track (its own clock, not the cued line's)
       if (this.liveAudioPlaying() && this.audio) {
@@ -1025,8 +1049,8 @@ export class ConsoleController {
     // TRACK paused: a running MIDI clock still beats (the rig plays, the song is not started yet)
     if (!playing) return kept(NO_AUDIO, clock);
     const beat = clock ?? this.songBeat(t);
-    // far ahead of what can be measured now, the song's own curves say how loud it will be (the stage takes bass and hits from them)
-    if (lead > AHEAD_OF_HEARING && analysis?.energy?.length) return kept({ ...NO_AUDIO, level: envelopeAt(analysis, "energy", t) }, beat);
+    // far ahead of what can be measured now, the song's own curves say what will be heard
+    if (lead > AHEAD_OF_HEARING && analysis?.energy?.length) return kept(written(), beat);
     return kept(this.songHeard(lead), beat);
   }
 
@@ -1042,9 +1066,14 @@ export class ConsoleController {
 
   /** The moment of the song the wall is drawn for, while the song's own time is `t`. */
   private wallTime(t: number, lead: number): number {
-    const section = this.loop != null && !this.following ? this.snapshot.project?.plan?.sections[this.loop] : null;
+    const section = this.loop != null && !this.following ? this.inTime()?.plan?.sections[this.loop] : null;
     const rate = this.following ? 1 : this.settings.playbackRate;
     return ahead(t, lead * rate, this.duration(), section ? { start: section.start, end: Math.max(section.start + 0.1, section.end - LOOP_LOOKAHEAD) } : null);
+  }
+
+  /** 手動切換 under a timecode that brings the lines (or there are none to bring): nobody cues, the song runs as in 跟音檔. */
+  private timedBySource(): boolean {
+    return this.following && (linesOf(this.snapshot.project).length === 0 || this.tcDrivesLines());
   }
 
   /** The song brings its lines by itself (跟音檔, or a timecode does), and the wall is drawn for a moment of it. */
@@ -1096,7 +1125,10 @@ export class ConsoleController {
     const state: StageState = {
       projectId: this.id,
       mode: this.settings.mode,
-      t,
+      // (on the wire it is the words' clock, as every window has read it from the start: songState takes it apart)
+      t: t + this.wordsEarly,
+      ...(this.wordsEarly !== 0 ? { offset: this.wordsEarly } : {}),
+      ...(this.settings.mode === "live" && this.timedBySource() ? { timed: true } : {}),
       playing,
       ...(starting ? { starting: true } : {}),
       sentAt: now,
@@ -1153,7 +1185,7 @@ export class ConsoleController {
   /** TRACK 循環段落: playback that reaches the end of the looped section goes back to its start. */
   private loopTrack(): void {
     if (this.loop == null || this.following || this.settings.mode !== "track" || !this.isPlaying()) return;
-    const section = this.snapshot.project?.plan?.sections[this.loop];
+    const section = this.inTime()?.plan?.sections[this.loop];
     const target = loopSeekTarget(section, this.songTime());
     if (target != null) this.seekTo(target + 0.001);
   }
@@ -1354,7 +1386,7 @@ export class ConsoleController {
   seek(t: number): void {
     if (!Number.isFinite(t) || this.heldByTimecode()) return;
     if (this.loop != null) {
-      const s = this.snapshot.project?.plan?.sections[this.loop];
+      const s = this.inTime()?.plan?.sections[this.loop];
       if ((!s || t < s.start - 1e-3 || t >= s.end) && this.applyLoop(null)) this.persistSession();
     }
     this.seekTo(t);
@@ -1380,9 +1412,8 @@ export class ConsoleController {
     }
     const el = this.audio;
     if (!el) return;
-    const audioT = Math.max(0, target - this.settings.offset);
     try {
-      el.currentTime = d > 0 ? Math.min(audioT, d) : audioT;
+      el.currentTime = target;
     } catch {
       /* not seekable yet */
     }
@@ -1395,7 +1426,7 @@ export class ConsoleController {
 
   /** TRACK: seek to the line's start. LIVE: cue it. */
   jumpToLine(index: number): void {
-    const project = this.snapshot.project;
+    const project = this.inTime();
     const line = linesOf(project)[index];
     if (!project || !line) return;
     if (this.settings.mode === "live") {
@@ -1480,7 +1511,7 @@ export class ConsoleController {
   }
 
   next(): void {
-    const project = this.snapshot.project;
+    const project = this.inTime();
     if (!project?.lyrics) return;
     const t = this.shownTime();
     if (this.settings.mode === "live") {
@@ -1495,7 +1526,7 @@ export class ConsoleController {
   }
 
   prev(): void {
-    const project = this.snapshot.project;
+    const project = this.inTime();
     if (!project?.lyrics) return;
     const t = this.shownTime();
     if (this.settings.mode === "live") {
@@ -1510,7 +1541,7 @@ export class ConsoleController {
 
   /** The line "next" would show (the UI's 下一句 marker); a loop brings its section's first line back. */
   upcomingLine(): number | null {
-    const lyrics = this.snapshot.project?.lyrics;
+    const lyrics = this.inTime()?.lyrics;
     if (!lyrics) return null;
     const t = this.shownTime();
     const loopLines = this.loop != null ? this.loopLines() : [];
@@ -1556,7 +1587,7 @@ export class ConsoleController {
    * from its start). Jumping to another section ends a hold and a loop.
    */
   jumpToSection(index: number): void {
-    const project = this.snapshot.project;
+    const project = this.inTime();
     const section = project?.plan?.sections[index];
     if (!project || !section || this.heldByTimecode()) return;
     // (published once, with the jump)
@@ -1592,7 +1623,7 @@ export class ConsoleController {
 
   /** PageDown / PageUp (and . / ,): the section after / before the one on stage. */
   stepSection(delta: 1 | -1): void {
-    const plan = this.snapshot.project?.plan;
+    const plan = this.inTime()?.plan;
     if (!plan || plan.sections.length === 0 || this.heldByTimecode()) return;
     const current = this.sectionIndex ?? sectionIndexAt(plan, this.songTime()) ?? 0;
     const target = Math.min(plan.sections.length - 1, Math.max(0, current + delta));
@@ -1606,7 +1637,7 @@ export class ConsoleController {
       this.setHold(null);
       return;
     }
-    const plan = this.snapshot.project?.plan;
+    const plan = this.inTime()?.plan;
     if (!plan || plan.sections.length === 0) return;
     this.setHold(this.sectionIndex ?? sectionIndexAt(plan, this.songTime()));
   }
@@ -1683,7 +1714,8 @@ export class ConsoleController {
     }
     const lines = linesOf(project);
     const now = Date.now();
-    const t = this.songTime(now);
+    // (by hand the clock is the lines' own: what the offset moved is where it was)
+    const t = this.songTime(now) + this.wordsEarly;
     this.sectionPin = null;
     this.stood = null;
     // a track already playing keeps playing into 手動切換 (the operator pressed play: they want the
@@ -1711,7 +1743,7 @@ export class ConsoleController {
       // back to 跟音檔 with the track already running: the lyrics follow it from where it is
       if (el && !keepTrack) {
         try {
-          el.currentTime = Math.max(0, t - this.settings.offset);
+          el.currentTime = Math.max(0, this.following ? t : t - this.settings.offset);
         } catch {
           /* not seekable yet */
         }

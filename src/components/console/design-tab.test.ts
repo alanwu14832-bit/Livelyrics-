@@ -25,7 +25,7 @@ let page: Awaited<ReturnType<typeof mount>> | null = null;
 async function open(plan: DesignPlan) {
   let project = { id: "p1", status: "ready", meta: { title: "夜雨", artist: "", duration: 40 }, lyrics: testLyrics(), analysis: null, assets: [], output: defaultOutput(), plan } as unknown as Project;
   const edits: Partial<SectionDesign>[] = [];
-  const tab = () => createElement(DesignTab, { controller, project, redesigning: false, onRedesign: () => {} });
+  const tab = () => createElement(DesignTab, { controller, project, shown: project, redesigning: false, onRedesign: () => {} });
   const controller = {
     id: "p1",
     store: createStageStore(initialStageState("p1")),

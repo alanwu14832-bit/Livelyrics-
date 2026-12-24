@@ -32,9 +32,9 @@ const HILITE_BASE = 32;
 
 function formatLineTime(t: number | null): string {
   if (t == null || !Number.isFinite(t)) return "--:--";
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
-  return `${m}:${s.toFixed(1).padStart(4, "0")}`;
+  // (歌詞偏移 can have a line begin before the song does)
+  const tenths = Math.max(0, Math.round(t * 10));
+  return `${Math.floor(tenths / 600)}:${((tenths % 600) / 10).toFixed(1).padStart(4, "0")}`;
 }
 
 interface Group {

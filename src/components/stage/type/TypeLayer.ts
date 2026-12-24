@@ -15,7 +15,7 @@ import { barAt, barsOf } from "@/lib/audio/bars";
 import { beatAt, beatStarts } from "@/lib/stage/media/model";
 import { parseHex, type RGB } from "@/lib/stage/color";
 import type { TypeDraw } from "@/lib/stage/gl/renderer";
-import type { StageState } from "@/lib/stage/protocol";
+import { isTimed, type StageState } from "@/lib/stage/protocol";
 import { resolveLineDesign, type StageLook } from "@/lib/stage/resolve";
 import { transformHex, type ActiveSafety } from "@/lib/stage/safety";
 import { lineSpan } from "@/lib/timeline";
@@ -66,6 +66,8 @@ export interface TypeLayerFrame {
   whole?: boolean;
   /** 律動 (round 46): what the music does to the wall now; null = it hears nothing */
   groove?: Groove | null;
+  /** …and the time now on the clock it is heard with (s), where that is not the song's (`t`): a band's */
+  heardAt?: number;
   /**
    * Round 12: the section transition running this frame (the shaders' code, progress 0–1, the
    * section's start in song time and the transition's length), so the words that enter with the
@@ -89,6 +91,8 @@ interface Active {
   index: number;
   key: string;
   comp: Composition;
+  /** the song it was read from: with its words moved (歌詞偏移) it came up at another moment */
+  of: Project;
   /** song time of the entrance (timed lines), or null: the cue clock */
   enterAt: number | null;
   cueAt: number;
@@ -148,7 +152,7 @@ export function handOver(incoming: Composition, leaving: Composition, gone: numb
 function arriving(f: TypeLayerFrame): boolean {
   if (f.transition) return f.transition.arrives;
   const { change, section, sectionIndex } = f.look;
-  const since = f.state.mode === "track" && section && sectionIndex ? f.t - section.start : -1;
+  const since = isTimed(f.state) && section && sectionIndex ? f.t - section.start : -1;
   return change.seconds === 0 && since >= 0 && since < HURRY;
 }
 
@@ -594,9 +598,13 @@ export class TypeLayer {
     const { at, start } = a.lights;
     if (!at) return undefined;
     const t = f.t - start;
-    const byItself = state.mode === "track";
-    a.sheet = holdSheet(a.sheet, a.key, t, byItself && state.playing, !byItself || now - this.playedAt >= STOPPED);
-    return a.sheet.voice ? { at, t, ahead: groove === "soft" ? AHEAD_SOFT : AHEAD } : undefined;
+    return this.hold(a, a.key, t, isTimed(state), state, now).voice ? { at, t, ahead: groove === "soft" ? AHEAD_SOFT : AHEAD } : undefined;
+  }
+
+  /** The sheet on the wall now (holdSheet). Where lines are cued by hand it is up whole, also the one the song had begun: nobody sings it on. */
+  private hold(a: Active, key: string, since: number, byItself: boolean, state: StageState, now: number): SheetHeld {
+    const on = holdSheet(a.sheet, key, since, byItself && state.playing, !byItself || now - this.playedAt >= STOPPED);
+    return (a.sheet = !byItself && on.voice ? { ...on, voice: false } : on);
   }
 
   private frame(f: TypeLayerFrame): TypeDraw | null {
@@ -624,6 +632,10 @@ export class TypeLayer {
     // the current line: a new line enters (the old one leaves); a changed layout of the same line swaps in place
     const next = valid != null ? this.compose(project, valid, canvas, !!f.generated, { section: state.sectionIndex ?? null, held: state.sectionHeld === true }) : card;
     const nextIndex = valid != null ? valid : card ? TITLE_CARD_INDEX : null;
+    const opensAt = (comp: Composition): number | null => {
+      const span = valid != null ? lineSpan(lines, valid, project.meta?.duration || project.analysis?.duration || 0) : (card?.window ?? null);
+      return span ? (comp.snap ? snapToBeat(project.analysis, span[0]) : span[0]) : null;
+    };
     const cur = this.current;
     if (!next || !cur || cur.index !== nextIndex) {
       // a cut exit is gone at once (never drawn under the incoming line, not even for the one
@@ -635,8 +647,7 @@ export class TypeLayer {
       this.current = null;
       if (arriving(f)) this.leaving = [];
       if (next && nextIndex != null) {
-        const span = valid != null ? lineSpan(lines, valid, project.meta?.duration || project.analysis?.duration || 0) : (card?.window ?? null);
-        const enterAt = span ? (next.comp.snap ? snapToBeat(project.analysis, span[0]) : span[0]) : null;
+        const enterAt = opensAt(next.comp);
         const cueAt = Number.isFinite(state.lineStartedAt) ? state.lineStartedAt : f.nowEpoch;
         // the incoming line waits for an outgoing one it would be drawn over, and that one hurries
         let delay = 0;
@@ -652,12 +663,18 @@ export class TypeLayer {
         }
         // (a change that would reveal both would take the old words away and bring them back: it reveals a line that has the wall to itself)
         const revealed = !!f.transition && this.leaving.length === 0 && entersWithSection({ enterAt, cueAt }, f.transition, f.nowEpoch);
-        this.current = { index: nextIndex, key: next.key, comp: next.comp, enterAt, cueAt, exitAt: null, exitDur: next.comp.exitDur, delay, revealed };
+        this.current = { index: nextIndex, key: next.key, comp: next.comp, of: project, enterAt, cueAt, exitAt: null, exitDur: next.comp.exitDur, delay, revealed };
       }
-    } else if (cur.key !== next.key) {
-      cur.key = next.key;
-      cur.comp = next.comp;
-      cur.exitDur = next.comp.exitDur;
+    } else {
+      if (cur.key !== next.key) {
+        cur.key = next.key;
+        cur.comp = next.comp;
+        cur.exitDur = next.comp.exitDur;
+      }
+      if (cur.of !== project) {
+        cur.of = project;
+        if (cur.enterAt != null) cur.enterAt = opensAt(next.comp) ?? cur.enterAt;
+      }
     }
     if (this.leaving.length && arriving(f)) this.leaving = [];
     this.shown = this.current ? partAt(this.current.comp, this.sinceOf(this.current, f)).comp : null;
@@ -707,8 +724,8 @@ export class TypeLayer {
         clock = { ...clock, since: part.since };
         // its parts come with the voice where the song brings its lines by itself: a line cued by hand, and one of a
         // song that stands still, is there at once
-        const byItself = a.enterAt != null && state.mode === "track";
-        const held = (a.sheet = holdSheet(a.sheet, comp.key, part.since, byItself && state.playing, !byItself || now - this.playedAt >= STOPPED));
+        const byItself = a.enterAt != null && isTimed(state);
+        const held = this.hold(a, comp.key, part.since, byItself, state, now);
         // (the song's own grid, and only while its clock runs with the line's: a live level or a cue has no bars)
         const mark = comp.poster ?? null;
         const starts = a.enterAt != null && (mark?.rows || mark?.arrive) ? beatStarts(project.analysis) : null;
@@ -776,7 +793,7 @@ export class TypeLayer {
     // 律動: the letters are read and stand still; what the hits throw in lies behind them, on the sheet's own ground (on
     // a live stage the ear's clock counts, not the song's)
     const groove = f.whole || !f.visible ? null : (f.groove ?? null);
-    const heard = state.mode === "live" ? now / 1000 : f.t;
+    const heard = f.heardAt ?? f.t;
     const lanes = sheet && sheetClock && groove ? lanesOf(shown, edges, sheetClock, canvas, fieldFoot(canvas.width / canvas.height)) : [];
     const hits =
       sheetClock && groove

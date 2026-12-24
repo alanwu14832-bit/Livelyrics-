@@ -20,7 +20,7 @@ import { Banner, Button, EmptyState, Spinner, ToastStack, type HudHandle, type T
 import { MusicNotesIcon, WarningCircleIcon, type UiIcon } from "@/components/ui/Icon";
 import { useMediaQuery } from "@/components/ui/use-media-query";
 import type { ConsoleController } from "@/lib/console/controller";
-import { useConsoleController, useConsoleSnapshot } from "@/lib/console/hooks";
+import { projectInTime, useConsoleController, useConsoleSnapshot } from "@/lib/console/hooks";
 import { PhoneConsole } from "./PhoneConsole";
 import { hotkeyAction, type ConsoleAction, type HotkeyAction, type HotkeyHelpGroup } from "@/lib/console/hotkeys";
 import { commandAction } from "@/lib/midi/actions";
@@ -299,6 +299,8 @@ export function SongConsole({ controller, intro, show }: { controller: ConsoleCo
   }
 
   const openRedesign = () => setRedesignOpen(true);
+  // what the lists and the timeline show, and what the playhead is in: the words where 歌詞偏移 has them
+  const shown = projectInTime(snap, project);
 
   // a phone: the one-hand console (the desktop grid needs 1280 px); the keys above still work
   if (!show && phone) {
@@ -322,7 +324,7 @@ export function SongConsole({ controller, intro, show }: { controller: ConsoleCo
         }}
       >
         <PanelBoundary area="lyrics" label="歌詞">
-          <LyricsList controller={controller} project={project} mode={snap.mode} selectedIndex={snap.selectedIndex} duration={snap.duration} />
+          <LyricsList controller={controller} project={shown} mode={snap.mode} selectedIndex={snap.selectedIndex} duration={snap.duration} />
         </PanelBoundary>
         <PanelBoundary area="center" label="預覽">
           <div className="flex min-h-0 min-w-0 flex-col gap-1.5" style={{ gridArea: "center" }}>
@@ -345,18 +347,18 @@ export function SongConsole({ controller, intro, show }: { controller: ConsoleCo
               />
             )}
             <PreviewPanel controller={controller} project={project} output={snap.output} hudRef={hud} shared={show?.stage} />
-            <SectionStrip controller={controller} project={project} hold={snap.sectionHold} loop={snap.sectionLoop} />
-            <StageReadout controller={controller} project={project} mode={snap.mode} />
+            <SectionStrip controller={controller} project={shown} hold={snap.sectionHold} loop={snap.sectionLoop} />
+            <StageReadout controller={controller} project={shown} mode={snap.mode} />
           </div>
         </PanelBoundary>
         <PanelBoundary area="panel" label="設計與控制">
           <SidePanel controller={controller} snap={snap} project={project} onRedesign={openRedesign} onOpenControllers={openControllers} />
         </PanelBoundary>
         <PanelBoundary area="timeline" label="時間軸">
-          <Timeline controller={controller} project={project} duration={snap.duration} fallbackPeaks={snap.fallbackPeaks} mode={snap.mode} hold={snap.sectionHold} loop={snap.sectionLoop} />
+          <Timeline controller={controller} project={shown} duration={snap.duration} fallbackPeaks={snap.fallbackPeaks} mode={snap.mode} hold={snap.sectionHold} loop={snap.sectionLoop} />
         </PanelBoundary>
         <PanelBoundary area="cues" label="現場提示">
-          <CuePanel controller={controller} project={project} />
+          <CuePanel controller={controller} project={shown} />
         </PanelBoundary>
       </main>
       <HelpOverlay open={helpOpen} onClose={() => setHelpOpen(false)} onKeyDown={helpKey} lead={show?.help} />

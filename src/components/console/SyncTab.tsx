@@ -10,7 +10,7 @@ import { Button, Kbd, SegmentedControl, Slider, Spinner, Stepper, Switch, Tag, T
 import { CornersOutIcon, MicrophoneIcon, ProjectorScreenIcon, SpeakerHighIcon, SpeakerSlashIcon, XIcon } from "@/components/ui/Icon";
 import type { ConsoleController, ConsoleSnapshot } from "@/lib/console/controller";
 import { formatBpm, formatOffsetSeconds } from "@/lib/console/format";
-import { useStageValue } from "@/lib/console/hooks";
+import { selectTimed, useStageValue } from "@/lib/console/hooks";
 import { OFFSET_FINE_STEP, OFFSET_STEP } from "@/lib/console/hotkeys";
 import { onScreenDelay, screenDelay, SCREEN_DELAY_MAX, SCREEN_DELAY_STEP, setScreenDelay } from "@/lib/console/lead";
 import { OFFSET_LIMIT, PLAYBACK_RATES } from "@/lib/console/settings";
@@ -118,8 +118,9 @@ function Row({ children, className }: { children: ReactNode; className?: string 
   );
 }
 
-/** 手動模式: what the stage hears of the band, and what would let it hear more (round 46: the picture moves with it). `track`: the song itself is playing here; `poster`: the song has a 音樂祭看板. */
-function hearing({ track, mic, clock, tapped, poster }: { track: boolean; mic: boolean; clock: boolean; tapped: boolean; poster: boolean }): string {
+/** 手動模式: what the stage hears of the band, and what would let it hear more (round 46: the picture moves with it). `timed`: a timecode runs the song; `track`: the song itself is playing here; `poster`: the song has a 音樂祭看板. */
+function hearing({ timed, track, mic, clock, tapped, poster }: { timed: boolean; track: boolean; mic: boolean; clock: boolean; tapped: boolean; poster: boolean }): string {
+  if (timed) return "畫面正在照時間碼走到的位置，跟著這首歌分析好的鼓點和小節動，不必接麥克風。";
   if (track) return clock ? "畫面正在跟著播放中的音檔動，拍子照 MIDI clock。" : "畫面正在跟著播放中的音檔動；現場音訊輸入要等音檔停下來才會用到。";
   if (clock) return mic ? "畫面正在照 MIDI clock 的拍子動，鼓點聽現場音訊輸入（不會播出聲音）。" : "畫面正在照 MIDI clock 的拍子動。接上混音台的 line out 或麥克風，就會連現場的鼓點一起跟。";
   if (mic) return tapped ? "畫面正在跟著現場的鼓點動，並照你點的拍子算小節（不會播出聲音）。" : `畫面正在跟著現場的音量、低頻與鼓點動（不會播出聲音）。再跟著拍子點 Tap tempo（從小節的第一拍開始點），${poster ? "換版和換姿勢" : "燈光換邊"}就會落在小節上。`;
@@ -143,6 +144,7 @@ function SyncTabImpl({ controller, snap, project, onOpenControllers }: { control
   const o = snap.output;
   const selectTrack = useCallback(() => controller.liveAudioPlaying(), [controller]);
   const track = useStageValue(controller.store, selectTrack);
+  const timed = useStageValue(controller.store, selectTimed);
   const still = project.output?.groove === "off";
 
   return (
@@ -195,7 +197,7 @@ function SyncTabImpl({ controller, snap, project, onOpenControllers }: { control
           </Row>
         </Group>
         <Footnote className="leading-5">
-          快捷鍵 <Kbd className="align-middle">[</Kbd> <Kbd className="align-middle">]</Kbd> ±0.05 秒，加 Shift 為 ±0.01 秒。偏移會記在這台電腦上。
+          快捷鍵 <Kbd className="align-middle">[</Kbd> <Kbd className="align-middle">]</Kbd> ±0.05 秒，加 Shift 為 ±0.01 秒。只會移動歌詞，畫面的鼓點照音檔走。偏移會記在這台電腦上。
         </Footnote>
       </section>
 
@@ -275,7 +277,7 @@ function SyncTabImpl({ controller, snap, project, onOpenControllers }: { control
         </Group>
         {mic.status === "error" && mic.error && <Footnote className="text-red-text">{mic.error}</Footnote>}
         <Footnote>
-          {live ? hearing({ track, mic: mic.status === "on", clock: sync.settings.source === "clock" && sync.lock === "locked", tapped: snap.tap.bpm != null, poster: !!activePoster(project.plan) }) : "跟音檔模式直接分析控制台播放的音檔。"}
+          {live ? hearing({ timed, track, mic: mic.status === "on", clock: sync.settings.source === "clock" && sync.lock === "locked", tapped: snap.tap.bpm != null, poster: !!activePoster(project.plan) }) : "跟音檔模式直接分析控制台播放的音檔。"}
           {still ? "「控制」分頁的「跟著節奏動」現在是關的，鼓點和拍子不會帶動畫面。" : null}
         </Footnote>
       </section>

@@ -314,6 +314,7 @@ function KeyVisualCard({ controller, plan, sampleText }: { controller: ConsoleCo
 function SectionGroup({
   controller,
   section,
+  at,
   index,
   active,
   disabled,
@@ -327,6 +328,8 @@ function SectionGroup({
 }: {
   controller: ConsoleController;
   section: SectionDesign;
+  /** when it is on, on the console's clock */
+  at: Pick<SectionDesign, "start" | "end">;
   index: number;
   active: boolean;
   disabled: boolean;
@@ -346,7 +349,7 @@ function SectionGroup({
 }) {
   const [bg, primary, accent] = colors;
   const name = sectionName(section);
-  const range = `${formatTimeShort(section.start)}-${formatTimeShort(section.end)}`;
+  const range = `${formatTimeShort(at.start)}-${formatTimeShort(at.end)}`;
   return (
     <Group aria-current={active ? "true" : undefined} aria-label={name.label} role="group">
       <div className={cx("flex min-h-9 items-center gap-2 px-3 py-1", active && "row-current")}>
@@ -447,7 +450,20 @@ function SectionGroup({
   );
 }
 
-function DesignTabImpl({ controller, project, redesigning, onRedesign }: { controller: ConsoleController; project: Project; redesigning: boolean; onRedesign: () => void }) {
+function DesignTabImpl({
+  controller,
+  project,
+  shown,
+  redesigning,
+  onRedesign,
+}: {
+  controller: ConsoleController;
+  project: Project;
+  /** the same song on the console's clock (歌詞偏移): for the times that are printed, never for an edit */
+  shown: Project;
+  redesigning: boolean;
+  onRedesign: () => void;
+}) {
   const plan = project.plan;
   const poster = posterFacts(plan, stillOnStage(project));
   const reviewed = wallReview(plan);
@@ -506,7 +522,7 @@ function DesignTabImpl({ controller, project, redesigning, onRedesign }: { contr
       )}
       {!poster && <TypeCard controller={controller} plan={plan} />}
       {/* LED 安全模式 pre-show check: what safe mode changes in this song */}
-      <SafetyCheck project={project} />
+      <SafetyCheck project={shown} />
       {library}
       <section aria-labelledby="design-sections">
         <GroupTitle id="design-sections">段落設計（{plan.sections.length}）</GroupTitle>
@@ -515,7 +531,7 @@ function DesignTabImpl({ controller, project, redesigning, onRedesign }: { contr
         {plan.sections.some((s) => s.rationale.includes("IMAG")) && <Footnote className="mt-0 mb-1.5">IMAG＝大螢幕上主唱的即時特寫畫面；歌詞會避開它所在的位置（畫面中央偏下）。</Footnote>}
         <div className="flex flex-col gap-2">
           {plan.sections.map((s, i) => (
-            <SectionGroup key={s.id || i} controller={controller} section={s} index={i} wall={sectionWall(plan, i)} colors={sectionColors(plan, s)} change={changeLabel(plan, i, projectSafety(project).on)} poster={poster != null} active={i === sectionIndex} disabled={redesigning} assets={pickable} typeMode={hasTypeSystem(plan)} styles={offeredLyricStyles(project, { sectionIndex: i, current: s.lyricStyle })} />
+            <SectionGroup key={s.id || i} controller={controller} section={s} at={shown.plan?.sections[i] ?? s} index={i} wall={sectionWall(plan, i)} colors={sectionColors(plan, s)} change={changeLabel(plan, i, projectSafety(project).on)} poster={poster != null} active={i === sectionIndex} disabled={redesigning} assets={pickable} typeMode={hasTypeSystem(plan)} styles={offeredLyricStyles(project, { sectionIndex: i, current: s.lyricStyle })} />
           ))}
         </div>
       </section>
