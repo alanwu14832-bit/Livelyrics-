@@ -3,16 +3,17 @@
 // The scene programs, the models, the finish and the lamps all keep their light off the words' box. Another line is
 // another box, and the light used to leave the one place and come back to the other in a single frame: on the beat the
 // line begins on, together with everything else that happens there, half the wall blinked and it was not the music.
-// Now the new place is clear by the time its words are up, while the old ones leave, and the light goes back to where
-// those were after that. Two boxes and not one that travels: whatever stands between two lines keeps its light.
+// Now the new place is cleared while the old words leave, so everything that goes dark goes dark together and before the
+// new words come up; the light goes back to where the old ones were after that. Two boxes and not one that travels:
+// whatever stands between two lines keeps its light.
 
 import { SETTLED, type HandOver } from "./scenes/words-mask";
 
 /** A box in uv: x0, y0, x1, y1; y up. */
 export type UvBox = [number, number, number, number];
 
-/** Seconds in which the light has left the place of a new line… */
-export const MAKE_WAY = 0.16;
+/** Seconds in which the light has left the place of a new line, with the words that leave (TypeLayer.ts, HURRY)… */
+export const MAKE_WAY = 0.08;
 /** …and in which it is back where the line before it was. */
 export const COME_BACK = 0.45;
 /** With no more of the last words than this on the wall there is nothing to hand over: the next line has its place at once. */

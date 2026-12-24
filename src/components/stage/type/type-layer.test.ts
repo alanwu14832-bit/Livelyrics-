@@ -22,17 +22,17 @@ function demoComps(): Composition[] {
 const fake = (bounds: { x: number; y: number; w: number; h: number }, exitDur = 0.5): Composition => ({ bounds, exitDur, pieces: [], readBounds: bounds }) as unknown as Composition;
 
 describe("one line takes the place of another (M6, round 46)", () => {
-  it("an incoming line over the outgoing one starts within a fifth of a second, and the old one hurries off", () => {
+  it("an incoming line over the outgoing one starts within a tenth of a second, and the old one hurries off", () => {
     const over = fake({ x: 300, y: 200, w: 600, h: 300 });
     for (const long of [0.45, 0.85, 1.4]) {
       const h = handOver(over, fake({ x: 100, y: 100, w: 800, h: 400 }, long), 0);
-      expect(h.exitDur).toBeCloseTo(0.3, 5);
-      expect(h.wait).toBeCloseTo(0.18, 5);
+      expect(h.exitDur).toBeCloseTo(0.15, 5);
+      expect(h.wait).toBeCloseTo(0.09, 5);
     }
     // half gone already (fast cueing): half of it is left to wait for
-    expect(handOver(over, fake({ x: 100, y: 100, w: 800, h: 400 }, 0.85), 0.5).wait).toBeCloseTo(0.09, 5);
+    expect(handOver(over, fake({ x: 100, y: 100, w: 800, h: 400 }, 0.85), 0.5).wait).toBeCloseTo(0.045, 5);
     // a quick exit keeps its own length
-    expect(handOver(over, fake({ x: 100, y: 100, w: 800, h: 400 }, 0.2), 0)).toEqual({ exitDur: 0.2, wait: expect.closeTo(0.12, 5) });
+    expect(handOver(over, fake({ x: 100, y: 100, w: 800, h: 400 }, 0.1), 0)).toEqual({ exitDur: 0.1, wait: expect.closeTo(0.06, 5) });
   });
 
   it("no wait for a cut exit, an exit nearly done, or a line elsewhere on the frame", () => {

@@ -505,6 +505,17 @@ const aside = (h: { low: number; high: number }) => Math.max(0, h.high - 0.4 * h
 const stampOf = (p: Posed, t: number) => clamp(holding(p, t - p.t) * p.weight * p.low, 0, 1);
 const shoveOf = (p: Posed, t: number) => clamp(holding(p, t - p.t) * p.weight * aside(p), 0, 1) * p.side || 0;
 
+/**
+ * How far over it is `s` seconds after the beat that sent it (0–1, a little past it, 1). It has weight: the beat pushes it,
+ * so it leaves slowly, is at its quickest a tenth of a second later and there after a third of a second. (It used to leave
+ * at full speed, three quarters of the way in one tenth: a lantern's edges crossed all their fields of the wall at once,
+ * which is what the flash limiter counts.)
+ */
+function overOf(s: number): number {
+  const [k, w] = [5.5, 6.5];
+  return 1 - Math.exp(-k * s) * (Math.cos(w * s) + (k / w) * Math.sin(w * s));
+}
+
 /** Where what swings is at `t` (-1…1): over to the other side with a little more way than it needs, and back to the middle when nothing sends it on. */
 function swayOf(recent: readonly Accent[], t: number): number {
   let from = 0;
@@ -512,7 +523,7 @@ function swayOf(recent: readonly Accent[], t: number): number {
   let at = t - 60;
   const where = (x: number) => {
     const s = clamp(x - at, 0, 60);
-    const way = 1 - Math.exp(-9 * s) * Math.cos(8 * s);
+    const way = overOf(s);
     const home = clamp((s - SWAY.wait) / SWAY.back, 0, 1);
     return lerp(from, to, way) * (1 - home * home * (3 - 2 * home));
   };

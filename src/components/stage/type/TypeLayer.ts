@@ -121,15 +121,20 @@ export function boundsOverlap(a: Composition, b: Composition): boolean {
   return w * h > 0.04 * Math.min(p.w * p.h, q.w * q.h);
 }
 
-/** A line in the way of the next one is off the wall within this many seconds, whatever its exit takes on its own… */
-const HURRY = 0.3;
-/** …and the next one starts when this much of that is over. */
+/**
+ * A line in the way of the next one is off the wall within this many seconds, whatever its exit takes on its own. With
+ * twice as long it went dark in two steps, a drum's answer lit up between them, and one line taking over from another
+ * was four changes of the wall's light: all that the flash limit has for a second.
+ */
+const HURRY = 0.15;
+/** The next one starts when this much of that is over. */
 const HAND_OVER = 0.6;
 
 /**
  * One line takes the place of another. Where the two would be drawn over each other the old one hurries off, and the
- * new one, which is being sung now, starts when it is all but gone; lines that do not meet do not wait. (Until round 46
- * the new one waited for the rest of the old one's exit, up to 0.6 s: the words of a chorus came well after the voice.)
+ * new one, which is being sung now, starts when it is all but gone, a tenth of a second later; lines that do not meet do
+ * not wait. (Until round 46 the new one waited for the rest of the old one's exit, up to 0.6 s: the words of a chorus
+ * came well after the voice.)
  * `gone`: how much of the old line's exit is over, 0–1.
  */
 export function handOver(incoming: Composition, leaving: Composition, gone: number): { exitDur: number; wait: number } {

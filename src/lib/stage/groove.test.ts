@@ -209,9 +209,16 @@ describe("grooveAt", () => {
     let last = at(a, 1).sway;
     for (let t = 1; t < 20; t += 1 / 60) {
       const x = at(a, t).sway;
-      expect(Math.abs(x - last), `${t}`).toBeLessThan(0.3);
+      expect(Math.abs(x - last), `${t}`).toBeLessThan(0.15);
       last = x;
     }
+    // …and it has weight: it leaves slowly, and in no tenth of a second goes half of its way
+    const [from, to] = [at(a, 8).sway, at(a, 8.35).sway];
+    const way = (s: number) => (at(a, 8 + s).sway - from) / (to - from);
+    expect(way(1 / 30)).toBeLessThan(0.06);
+    expect(way(0.1)).toBeGreaterThan(0.2);
+    for (let s = 0; s < 0.4; s += 0.01) expect(way(s + 0.1) - way(s), `${s}`).toBeLessThan(0.45);
+    expect(way(0.3)).toBeGreaterThan(0.88);
     expect(at(a, 13.5 + SWAY.wait + SWAY.back + 0.01).sway).toBeCloseTo(0, 6);
     expect(at(a, 18).sway).toBeCloseTo(0, 6);
     expect(at(a, 1).sway).toBe(0);

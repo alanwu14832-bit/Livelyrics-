@@ -18,7 +18,7 @@ import { scissorOf, toneKey } from "./gl";
 import { LIBRARY_IDS, MODELS, libraryModel } from "./library";
 import { invert, mul, placed, point } from "./math";
 import { sculptureMesh, triangulate, VERTEX_FLOATS } from "./mesh";
-import { LIT, LIT_ROOM, openOf, poseSculpture, stageRoom, swingOf, type PoseInput } from "./pose";
+import { LIT, LIT_ROOM, openOf, poseSculpture, stageRoom, SWING_MOST, swingOf, type PoseInput, type SculpturePose } from "./pose";
 import { rasterSculpture } from "./raster";
 import { SETS, setSource } from "./sets";
 import { FLOOR_UNIFORMS, floorShader, SCULPTURE_UNIFORMS, sculptureShader } from "./shader";
@@ -259,6 +259,48 @@ describe("the pose", () => {
       const m = libraryModel(id)!.sculpture;
       for (const sway of [1, -1]) expect(poseSculpture(m, { ...rest, dance: { sway, low: 1, high: 1 } }).viewProj, id).toEqual(poseSculpture(m, rest).viewProj);
     }
+  });
+
+  it("律動: however long a thing hangs, the beat carries no point of it farther than SWING_MOST across the wall; what stays within that swings as it did", () => {
+    // where a point of the model is on the wall, in heights of the wall
+    const at = (p: SculpturePose, aspect: number, node: number, h: readonly number[]) => {
+      const [x, y, z] = point(p.nodes[node], h[0], h[1], h[2]);
+      const c = (row: number) => p.viewProj[row] * x + p.viewProj[4 + row] * y + p.viewProj[8 + row] * z + p.viewProj[12 + row];
+      return [((0.5 * c(0)) / c(3)) * aspect, (0.5 * c(1)) / c(3)];
+    };
+    const across = (s: Sculpture, more: Partial<PoseInput> = {}) => {
+      const q = pose(more);
+      const [a, b] = [-1, 1].map((sway) => poseSculpture(s, { ...q, dance: { sway, low: 0, high: 0 } }));
+      let most = 0;
+      sculptureMesh(s).nodes.forEach((n, i) => {
+        if (n.aside) return;
+        for (const h of n.hull) {
+          const [u, v] = [at(a, q.aspect, i, h), at(b, q.aspect, i, h)];
+          most = Math.max(most, Math.hypot(u[0] - v[0], u[1] - v[1]));
+        }
+      });
+      return most;
+    };
+    const held: string[] = [];
+    for (const id of LIBRARY_IDS) {
+      const s = libraryModel(id)!.sculpture;
+      for (const more of [{}, { open: 0.3 }, { time: 40, zone: RIGHT, songProgress: 0.8 }, { zone: [0.07, 0.54, 0.93, 0.9], aspect: 9 / 16 }, { aspect: 32 / 9 }]) {
+        const most = across(s, more);
+        // (it is measured from the middle to one side; what turns towards the eye goes a little farther to the other)
+        expect(most, id).toBeLessThan(SWING_MOST * 1.1);
+        if (most > SWING_MOST * 0.95) held.push(id);
+      }
+    }
+    // (the large ones reach it, the others are left alone)
+    for (const id of ["lantern", "letter", "crane", "balloon"]) expect(held).toContain(id);
+    for (const id of ["neon", "candles"]) expect(held).not.toContain(id);
+    // a tall lamp on a long cord leans less than its own six degrees, and still as far to one side as to the other
+    const tall = parse([{ shape: "box", size: [1, 5, 1], at: [0, -3, 0], group: "lamp" }], { groups: [{ id: "lamp", at: [0, 6, 0], move: { kind: "sway", axis: [0, 0, 1], amount: 2, period: 9 } }] });
+    const lean = (sway: number) => { const m = poseSculpture(tall, pose({ dance: { sway, low: 0, high: 0 } })).nodes[0]; return (Math.atan2(m[1], m[0]) * 180) / Math.PI; };
+    expect(lean(1) - lean(0)).toBeGreaterThan(1);
+    expect(lean(1) - lean(0)).toBeLessThan(5);
+    expect(lean(0.5) - lean(0)).toBeCloseTo((lean(1) - lean(0)) / 2, 6);
+    expect(lean(-1) - lean(0)).toBeCloseTo(lean(0) - lean(1), 6);
   });
 
   it("律動: a low hit opens the lamps on it, a high one runs along its edge, and what shines by itself burns with both", () => {

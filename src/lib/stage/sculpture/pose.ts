@@ -72,6 +72,13 @@ const REST = [0, 0, 0] as const;
  */
 export const swingOf = (amount: number): number => amount * clamp(SWING / Math.max(0.01, Math.abs(amount)), 1, 3);
 const SWING = 6;
+/**
+ * …but no point of the model goes farther than this from one side to the other, in heights of the wall. What moves with
+ * every beat relights the fields its edges cross: a letter or a balloon that swung a tenth of the wall and more changed a
+ * quarter of a part of it twice a second, and with a new line of words in the same second the flash limiter dimmed the
+ * chorus. A small thing may swing far; what fills half the wall leans.
+ */
+export const SWING_MOST = 0.06;
 
 /** What the hits do to the stage's lamps on it and to its own: a low one opens the key, a high one runs along its edge. */
 export const LIT = { key: 0.45, rimLow: 0.3, rimHigh: 1.5, own: 0.45 } as const;
@@ -154,9 +161,9 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
     });
     return { groups, nodes };
   };
-  const { groups, nodes } = placed(p);
   // (it is framed as it stands without the beat: a camera that followed every swing would take it back)
-  const framed = p.dance ? placed({ ...p, dance: null }).nodes : nodes;
+  const rest = placed(p.dance ? { ...p, dance: null } : p);
+  const framed = rest.nodes;
 
   const centre: V3 = [(mesh.min[0] + mesh.max[0]) / 2, (mesh.min[1] + mesh.max[1]) / 2, (mesh.min[2] + mesh.max[2]) / 2];
   const radius = Math.max(0.05, Math.hypot(mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]) / 2);
@@ -218,6 +225,26 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   const cx = p.fill ? p.aspect / 2 : ((room.x0 + room.x1) / 2) * p.aspect + (room.side * over) / 2;
   // stands on its floor: a little below the room's middle in a verse
   const cy = p.fill ? 0.5 : (room.y0 + room.y1) / 2 - 0.02 * (1 - open);
+  // how far the beat's swing would carry it on this wall, and as much of it as `SWING_MOST` leaves
+  const onWall = (m: M4, h: V3): [number, number] => {
+    const q = point(m, h[0], h[1], h[2]);
+    const c = point(view, q[0], q[1], q[2]);
+    const k = (focal * size) / Math.max(0.05, -c[2]);
+    return [c[0] * k, c[1] * k];
+  };
+  let reach = 0;
+  if (p.dance?.sway) {
+    const over = placed({ ...p, dance: { sway: 1, low: 0, high: 0 } }).nodes;
+    mesh.nodes.forEach((n, i) => {
+      if (n.aside && !alone) return;
+      for (const h of n.hull) {
+        const a = onWall(framed[i], h);
+        const b = onWall(over[i], h);
+        reach = Math.max(reach, 2 * Math.hypot(b[0] - a[0], b[1] - a[1]));
+      }
+    });
+  }
+  const { groups, nodes } = p.dance ? placed({ ...p, dance: { ...p.dance, sway: p.dance.sway * Math.min(1, SWING_MOST / Math.max(1e-6, reach)) } }) : rest;
   // uv(height units) → clip
   const sx = (2 * size) / p.aspect;
   const sy = 2 * size;

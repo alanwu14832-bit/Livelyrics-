@@ -45,20 +45,21 @@ describe("where the light makes way for the words", () => {
     expect(off(at(1 + COME_BACK + 0.02), midOf(A))).toBeLessThan(0.001);
   });
 
-  it("no place on the wall blinks: from one frame to the next the light never steps, and it goes one way in each place", () => {
+  it("no place on the wall blinks: the light leaves in five frames and comes back in thirty, and it goes one way in each place", () => {
     const frames = run([[0, A], [1, B]], 2);
     let worst = 0;
     for (let x = 0.02; x < 1; x += 0.06)
       for (let y = 0.02; y < 1; y += 0.06) {
         const v = frames.map((f) => off(f.place, [x, y]));
         const steps = v.slice(1).map((n, i) => n - v[i]);
-        expect(Math.max(...steps.map(Math.abs)), `${x}, ${y}`).toBeLessThan(0.17);
+        expect(Math.max(...steps), `${x}, ${y}`).toBeLessThan(0.33);
+        expect(-Math.min(...steps), `${x}, ${y}`).toBeLessThan(0.07);
         // (where the two falls meet it dips and comes back, once and by no more than this)
         const rises = steps.filter((d) => d > 1e-9).reduce((a, d) => a + d, 0);
         const falls = steps.filter((d) => d < -1e-9).reduce((a, d) => a - d, 0);
         worst = Math.max(worst, Math.min(rises, falls));
       }
-    expect(worst).toBeLessThan(0.2);
+    expect(worst).toBeLessThan(0.21);
   });
 
   it("lines in one place change without the light coming back between them", () => {
@@ -112,9 +113,10 @@ describe("where the light makes way for the words", () => {
   });
 
   it("lines that come faster than the light: the clearer of the two places is let go slowly, nothing steps", () => {
-    const frames = run([[0, A], [1, B], [1.1, C]], 2);
-    const after = frames[Math.round(1.1 * 60)].place;
-    // (a tenth of a second in, the first line's place is the clearer one still)
+    const soon = 1 + 2 / 60;
+    const frames = run([[0, A], [1, B], [soon, C]], 2);
+    const after = frames[Math.round(soon * 60)].place;
+    // (two frames in, the first line's place is the clearer one still)
     expect(after).toMatchObject({ box: C, here: 0, was: A });
     const late = run([[0, A], [1, B], [1.4, C]], 2)[Math.round(1.4 * 60)].place;
     expect(late).toMatchObject({ box: C, was: B });
