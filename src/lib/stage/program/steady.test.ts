@@ -2,8 +2,10 @@
 // them changed light and dark over half the wall. The songs saved before get the steadier words as they are read.
 
 import { describe, expect, it } from "vitest";
+import { frameThumb } from "@/lib/server/thumb";
 import type { RGB } from "../color";
 import { SURGE } from "../camera";
+import { createDemoProject } from "../demo";
 import { composedCode, stateBetween } from "./between";
 import { composeSceneProgram, FORM_IDS, type FormId } from "./composer";
 import { compileForCpu, type Uniforms } from "./glsl-eval";
@@ -180,6 +182,62 @@ describe("the steadier words", () => {
         }
       }
       expect(lit).toBeGreaterThan(0.2);
+    }
+  });
+
+  it("the rays: the few that stand in a verse stand all round, so there is one in the picture whichever way the fan is turned", { timeout: 60_000 }, () => {
+    // (where the point they leave lies below the frame, half the circle does too. Bunched together, as they were, they
+    // were all down there for half of the way round: a last section stood empty behind its words)
+    const seen = (code: string, uTime: number) => {
+      const only = code
+        .replace("vec3 col = mix(uBg * 0.7, uBg * 1.05, uv.y);", "return vec3(ray * away);\n  vec3 col = mix(uBg * 0.7, uBg * 1.05, uv.y);")
+        .replace("vec3 scene(vec2 fc) {", "vec3 scene(vec2 fc) { return form(fc, fc / uRes, toP(fc / uRes));");
+      const c = compileForCpu(only, uniforms({ uTime, uMode: 0, uSectionKind: 1, uSectionEnergy: 0.35, uEnergy: 0.35, uSectionProgress: 0.5 }));
+      let n = 0;
+      // (they reach up into the lower half of the picture)
+      for (let j = 0; j < 14; j++) for (let i = 0; i < 48; i++) if (c.scene([((i + 0.5) / 48) * W, ((j + 0.5) / 27) * H]).color[0] > 0.12) n++;
+      return n;
+    };
+    const cells = { now: [] as number[], old: [] as number[] };
+    for (const seed of [4242, 7, 24]) {
+      const v = validateProgram(composeSceneProgram({ seed, layout: 3, forms: ["burst"], weights: { burst: 1 }, sections: SECTIONS, title: "t" }).source);
+      if (!v.ok) throw new Error(v.errors.join("; "));
+      const now = composedCode(v.code)!;
+      const old = now.replace("fract(id * 0.618 + 0.87)", "hash11(id * 7.1 + 3.0)").replace(" + (K_LAY > 2.5 ? 0.1 - 0.1 * openT : 0.0);", ";");
+      expect(old.length).toBeLessThan(now.length - 40);
+      const constant = (name: string) => Number(new RegExp(`const float ${name} = (-?[\\d.]+);`).exec(now)?.[1]);
+      expect(constant("K_LAY")).toBe(3);
+      const round = constant("K_N") / (4 * Math.abs(constant("K_SPIN")) * constant("K_SPEED"));
+      for (let k = 0; k < 24; k++) {
+        cells.now.push(seen(now, (k / 24) * round));
+        cells.old.push(seen(old, (k / 24) * round));
+      }
+    }
+    const bare = (of: number[]) => of.filter((n) => n === 0).length;
+    expect(bare(cells.now), JSON.stringify(cells)).toBeLessThanOrEqual(2);
+    expect(bare(cells.old), JSON.stringify(cells)).toBeGreaterThan(24);
+  });
+
+  it("the rays: in a chorus every one of them stands, however many the fan has", () => {
+    const code = composedCode(written("burst"))!;
+    const present = /float present = [^;]+;/.exec(code)![0];
+    const c = compileForCpu(code.replace("vec3 scene(vec2 fc) {", `vec3 scene(vec2 fc) { float id = fc.x; float openT = 1.0; ${present} return vec3(present); `), uniforms({ uMode: 2, uSectionProgress: 0.5, uSongProgress: 0, uSection: 0 }));
+    // (12 to 20 rays: composer.ts)
+    for (let id = 0; id < 20; id++) expect(c.scene([id, 0]).color[0], String(id)).toBe(1);
+  });
+
+  it("the card in the library is drawn from the words the stage draws, not from the stored ones", { timeout: 60_000 }, () => {
+    const demo = createDemoProject();
+    for (const form of ["burst", "gate"] as const) {
+      const sceneProgram = composeSceneProgram({ seed: 4242, forms: [form], weights: { [form]: 1 }, sections: demo.plan!.sections, title: "t" });
+      const card = (source: string) => frameThumb({ ...demo, plan: { ...demo.plan!, sceneProgram: { ...sceneProgram, source } } })!.url;
+      const v = validateProgram(sceneProgram.source);
+      if (!v.ok) throw new Error(v.errors.join("; "));
+      const old = form === "burst" ? RAYS : GATES;
+      const before = v.code.split(steadied(old)).join(old);
+      expect(before).not.toBe(v.code);
+      // (toBe would print two pictures)
+      expect(card(before) === card(v.code), form).toBe(true);
     }
   });
 

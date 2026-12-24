@@ -99,8 +99,9 @@ export interface ProgramDraw {
   params: [number, number, number, number];
   ink: RGB;
   palette: [RGB, RGB, RGB, RGB, RGB, RGB];
-  /** text zone in uv (x0, y0, x1, y1; y up) */
+  /** text zone in uv (x0, y0, x1, y1; y up), and the shape of the wall it is laid out for (default 16:9) */
   zone: [number, number, number, number];
+  aspect?: number;
   relation: number;
   /** the lyric's bounds in uv (x0, y0, x1, y1; y up), zeros when none */
   typeBox: [number, number, number, number];

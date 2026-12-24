@@ -368,9 +368,10 @@ export function sheetEnd(table: PosterTable, lines: readonly LyricLine[], durati
   const next = lines[after]?.start ?? Infinity;
   const off = goneBy(table, lines, duration, index, held, next);
   if (off == null || off < next || !isAhead(table.sectionOf[after], among)) return off;
-  // (the line it was to make way for does not come, a loop goes round before it: the sheet stays until then. All that
-  // was planned before that moment stays as it was, for pressing 循環段落 must not change what is on the wall)
-  return Math.max(off, held ? Infinity : (table.spans[table.sectionOf[index] ?? -1]?.[1] ?? Infinity));
+  // (the line it was to make way for does not come, a loop goes round before it: the sheet stays until then, also one
+  // that was sung over from the section before. All that was planned before that moment stays as it was, for pressing
+  // 循環段落 must not change what is on the wall)
+  return Math.max(off, held ? Infinity : (table.spans[among?.[1] ?? -1]?.[1] ?? Infinity));
 }
 
 /** …where the next sheet comes at `next`. */

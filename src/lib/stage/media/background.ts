@@ -262,7 +262,7 @@ export interface BackgroundStep {
   /** a lyric line is on screen */
   showing: boolean;
   dt: number;
-  /** a section arrives in this frame and has taken the words before it along: their place is the still's again at once (words-place.ts) */
+  /** a section has just arrived and has taken the words before it along: their place is the still's again at once (words-place.ts), unless the still itself is on its way out */
   arrives?: boolean;
 }
 
@@ -271,7 +271,7 @@ export function stepBackground(prev: BackgroundState, s: BackgroundStep): Backgr
   const index = s.open ? backgroundIndex(s.sectionIndex, s.sectionCount, s.assets.length) : -1;
   const chosen = index >= 0 ? s.assets[index] : undefined;
   const want = chosen && s.ready(chosen) ? chosen.id : null;
-  return { fade: stepFade(prev.fade, want, s.dt), clearance: stepClearance(prev.clearance, s.textBox, s.showing, s.arrives ? 0 : s.dt) };
+  return { fade: stepFade(prev.fade, want, s.dt), clearance: stepClearance(prev.clearance, s.textBox, s.showing, s.arrives && prev.fade.id === want ? 0 : s.dt) };
 }
 
 /** The still on screen this frame, if any. */

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { changeLabel } from "@/lib/console/labels";
 import { section, testPlan } from "@/lib/console/test-fixtures";
 import type { Asset, AudioAnalysis, Project, SectionDesign } from "../types";
-import { ARRIVAL_SECONDS, changeAt, changeName, changeProgress, FALL, riseInto, sectionChange, TRANSITION_SECONDS, type ChangeKind } from "./change";
+import { ARRIVAL_SECONDS, changeAt, changeElapsed, changeName, changeProgress, FALL, riseInto, sectionChange, TRANSITION_SECONDS, type ChangeKind } from "./change";
 import { SceneDirector, type SceneTarget } from "./director";
 import { resolveMediaFrame } from "./media/model";
 import { buildSceneClock, offlineSceneFrame, trackStateAt } from "./offline";
@@ -65,6 +65,13 @@ describe("how fast the new picture is there", () => {
         // whoever draws with it eases it with a smoothstep of its own: what is seen is changeAt
         expect(smooth(p)).toBeCloseTo(changeAt(i / 200, arrives), 6);
       }
+    }
+  });
+
+  it("and it can be told from it how long ago the change began", () => {
+    for (const arrives of [true, false]) {
+      for (let i = 0; i <= 60; i++) expect(changeElapsed(changeProgress(i / 60, arrives), 0.6, arrives), `${arrives}, ${i}`).toBeCloseTo(i / 100, 4);
+      expect([changeElapsed(0, 0, arrives), changeElapsed(1, 0, arrives), changeElapsed(-3, 1, arrives)]).toEqual([0, 0, 0]);
     }
   });
 });

@@ -446,6 +446,25 @@ describe("the program that carries a model", () => {
     expect(sameProgram({ program: draw(LEFT) }, { program: draw(LEFT, 0, libraryModel("tram")!.sculpture) })).toBe(false);
     expect(blendProgramDraw(draw(LEFT, 0), draw(LEFT, 1), 0.5).turn).toBeCloseTo(0.5, 9);
   });
+
+  it("…and what counts as a side is where the model finds room: over or under a band of words too", () => {
+    const sculpture = libraryModel("door")!.sculpture;
+    const draw = (zone: number[], aspect?: number) => ({ key: "k", zone, aspect, sculpture }) as unknown as ProgramDraw;
+    const [HIGH, LOW] = [[0.07, 0.5, 0.93, 0.86], [0.07, 0.1, 0.93, 0.46]];
+    const place = (zone: number[], aspect: number) => {
+      const r = stageRoom(zone, aspect);
+      return r.side || (r.y0 > 0.4 ? "over" : "under");
+    };
+    const seen = new Set<unknown>();
+    for (const aspect of [undefined, 32 / 9, 9 / 16])
+      for (const a of aspect === 9 / 16 ? [HIGH, LOW] : [LEFT, RIGHT, HIGH, LOW])
+        for (const b of aspect === 9 / 16 ? [HIGH, LOW] : [LEFT, RIGHT, HIGH, LOW]) {
+          const [from, to] = [place(a, aspect ?? 16 / 9), place(b, aspect ?? 16 / 9)];
+          seen.add(from);
+          expect(sameProgram({ program: draw(a, aspect) }, { program: draw(b, aspect) }), `${aspect}: ${from} → ${to}`).toBe(from === to);
+        }
+    expect(seen.size).toBe(4);
+  });
 });
 
 describe("the tone picture of a poster", () => {

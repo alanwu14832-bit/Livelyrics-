@@ -72,6 +72,12 @@ export function changeProgress(x: number, arrives: boolean): number {
   return arrives ? 0.5 - Math.sin(Math.asin(1 - 2 * changeAt(p, true)) / 3) : p;
 }
 
+/** The seconds of a change that are over at this `changeProgress` of it. */
+export function changeElapsed(progress: number, seconds: number, arrives: boolean): number {
+  const p = clamp01(progress);
+  return Math.max(0, seconds) * (arrives ? 1 - Math.cbrt(1 - changeAt(p, false)) : p);
+}
+
 /** What the consoles call it. */
 export function changeName(c: SectionChange): string {
   if (!c.arrives) return "慢慢溶接";

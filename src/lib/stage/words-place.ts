@@ -9,7 +9,8 @@
 //
 // Where a section arrives (change.ts) nothing is handed over: the last words are gone with the old picture, on the beat,
 // and so is their dark. What stands opposite the words often changes sides on that beat, to where the last line was, and
-// a chorus used to begin with its subject in the dark for half a second.
+// a chorus used to begin with its subject in the dark for half a second. A photograph is the exception: it dissolves over
+// the whole change, and lit up where the last words had stood just as it left. It keeps their place until it has gone.
 
 import { SETTLED, type HandOver } from "./scenes/words-mask";
 
@@ -57,8 +58,8 @@ export const uvBox = (b: readonly [number, number, number, number] | null): UvBo
 /**
  * One frame, `dt` seconds after the one before. `words`: the box of the words that are up now (null = none: the place
  * is kept while they fade). `amount`: how much of the words is on the wall, 0–1. The first words after NO_PLACE, and
- * those that come up on a wall without any, have their place at once: so does a still. `arrives`: a section does, in
- * this frame, and has taken the words before it along (TypeLayer.arrives); a line sung over the bar has its place still.
+ * those that come up on a wall without any, have their place at once: so does a still. `arrives`: a section has just
+ * done so, and has taken the words before it along (TypeLayer.arrives); a line sung over the bar has its place still.
  */
 export function stepPlace(prev: WordsPlace, words: UvBox | null, amount: number, dt: number, arrives = false): WordsPlace {
   const box = sound(words) ? words : prev.box;
@@ -77,4 +78,21 @@ export function stepPlace(prev: WordsPlace, words: UvBox | null, amount: number,
   const since = prev.since + (dt > 0 ? dt : 0);
   if (since >= COME_BACK) return { ...NO_PLACE, box, amount };
   return { box, here: soft(since / MAKE_WAY), was: prev.was, left: Math.min(1, (prev.from * (1 - soft(since / COME_BACK))) / amount), since, from: prev.from, amount };
+}
+
+/** The words as a layer of the wall has them: their place, and how much of them is up. */
+export interface WordsHeld {
+  place: WordsPlace;
+  amount: number;
+}
+
+export const NO_WORDS: WordsHeld = { place: NO_PLACE, amount: 0 };
+
+/** How much of the words is up after `dt` seconds more of showing them, or of not. */
+export const stepAmount = (amount: number, showing: boolean, dt: number): number => amount + ((showing ? 1 : 0) - amount) * (dt > 0 ? 1 - Math.exp(-dt / 0.25) : 1);
+
+/** One frame of the words as a photograph has them. `cut`: a section has arrived, and its photograph with it, in one frame. */
+export function stepWords(prev: WordsHeld, words: UvBox | null, showing: boolean, dt: number, cut = false): WordsHeld {
+  const amount = cut && !words ? 0 : stepAmount(prev.amount, showing, dt);
+  return { place: stepPlace(prev.place, words, amount, dt, cut), amount };
 }

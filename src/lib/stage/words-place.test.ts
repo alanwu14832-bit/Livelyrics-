@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { wordsMaskAt } from "./scenes/words-mask";
-import { COME_BACK, handOver, MAKE_WAY, NO_PLACE, stepPlace, uvBox, type UvBox, type WordsPlace } from "./words-place";
+import { COME_BACK, handOver, MAKE_WAY, NO_PLACE, NO_WORDS, stepAmount, stepPlace, stepWords, uvBox, type UvBox, type WordsPlace } from "./words-place";
 
 const A: UvBox = [0.1, 0.1, 0.4, 0.25];
 const B: UvBox = [0.55, 0.4, 0.85, 0.62];
@@ -155,6 +155,40 @@ describe("where the light makes way for the words", () => {
       expect(place.here).toBeCloseTo(fast[i * 2].place.here, 6);
       expect(place.left).toBeCloseTo(fast[i * 2].place.left, 6);
     });
+  });
+
+  it("a photograph that is cut to another has none of the last words' dark; one that dissolves keeps it as it goes", () => {
+    let up = NO_WORDS;
+    for (let i = 0; i < 90; i++) up = stepWords(up, A, true, i ? 1 / 60 : 0);
+    expect(up.amount).toBeGreaterThan(0.99);
+    const dark = (w: typeof up) => w.amount * off(w.place, midOf(A));
+    expect(dark(up)).toBeGreaterThan(0.99);
+    // cut: the new picture stands there whole, with no line of its own yet and with one
+    const none = stepWords(up, null, false, 1 / 60, true);
+    expect(none.amount).toBe(0);
+    expect(dark(none)).toBe(0);
+    const sung = stepWords(up, B, true, 1 / 60, true);
+    expect(sung.place).toMatchObject({ box: B, here: 1, was: null });
+    expect(dark(sung)).toBeLessThan(0.001);
+    expect(sung.amount).toBeGreaterThan(0.99);
+    // dissolve: the dark goes with the words, no faster than they do
+    let gone = up;
+    for (let i = 1; i <= 30; i++) {
+      const next = stepWords(gone, null, false, 1 / 60);
+      expect(dark(gone) - dark(next)).toBeGreaterThan(0);
+      expect(dark(gone) - dark(next)).toBeLessThan(0.08);
+      gone = next;
+    }
+    expect(gone.amount).toBeCloseTo(up.amount * Math.exp(-0.5 / 0.25), 6);
+  });
+
+  it("how much of the words is up is the same however the time is cut into frames, and a still has it at once", () => {
+    const after = (fps: number) => Array.from({ length: fps / 2 }).reduce<number>((a) => stepAmount(a, true, 1 / fps), 0);
+    expect(after(30)).toBeCloseTo(after(144), 9);
+    expect(stepAmount(0.2, true, 0)).toBe(1);
+    expect(stepAmount(0.7, false, 0)).toBe(0);
+    expect(stepAmount(1, true, 1 / 60)).toBe(1);
+    expect(stepAmount(0, false, 1 / 60)).toBe(0);
   });
 
   it("takes no harm from a box that is none, or a clock that stands", () => {

@@ -471,6 +471,26 @@ describe("posterLookAt", () => {
     for (const t of [39, 39.3, 39.99]) expect(sung(t, [0, 2]), String(t)).toEqual(sung(38.9, null));
   });
 
+  it("…nor under a line that was sung over from the section before: its sheet is there until the loop goes round, not only until that word (round 46)", () => {
+    // (a break of four seconds with nobody's lines but the end of the verse's last one, and the chorus's word 0.7 s ahead of its bar line)
+    const [intro, verse, chorus, rest] = PLAN.sections;
+    const plan = { ...PLAN, sections: [intro, verse, { ...rest, id: "a", kind: "interlude" as const, start: 24, end: 28 }, { ...chorus, id: "b", start: 28, end: 48 }, { ...chorus, id: "c", start: 48, end: T }] } as DesignPlan;
+    const song = [line(0, "把燈調暗", 12, 15), line(1, "等待有人把它點燃", 21, 26.4), line(2, "跟著我唱", 27.3, 31)];
+    const tab = posterTable(plan, song, T, poster("print"));
+    expect(tab.sectionOf).toEqual([1, 1, 3]);
+    expect(sheetEnd(tab, song, T, 1)).toBe(27.3);
+    // (in the first round of the loop the sections before it are played too)
+    expect(sheetEnd(tab, song, T, 1, false, [0, 2])).toBe(28);
+    const at = (t: number, among: [number, number] | null) => {
+      const sung = lineAmong(plan, { source: "user", synced: true, lines: song }, t, T, among);
+      return posterLookAt(tab, song, T, 2, sheetLine(tab, song, T, { section: 2, among }, sung, t), t, { among });
+    };
+    for (let t = 24; t < 27.3; t += 0.1) expect(at(t, [0, 2]), String(t)).toEqual(at(t, null));
+    for (const t of [27.3, 27.6, 27.99]) expect(at(t, [0, 2]), String(t)).toEqual(at(27.2, null));
+    // from the second round on that line is nobody's here: the break is its own picture, whole
+    expect(sheetLine(tab, song, T, { section: 2, among: [2, 2] }, null, 25)).toBeNull();
+  });
+
   it("whoever looks at any moment of a song sees words or a picture, never a sheet its words have left", { timeout: 60_000 }, () => {
     for (const style of POSTER_STYLES)
       for (const { key, lines: song } of SONGS) {

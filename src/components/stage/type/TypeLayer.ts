@@ -16,6 +16,7 @@ import { beatAt, beatStarts } from "@/lib/stage/media/model";
 import { parseHex, type RGB } from "@/lib/stage/color";
 import type { TypeDraw } from "@/lib/stage/gl/renderer";
 import { isTimed, type StageState } from "@/lib/stage/protocol";
+import { changeElapsed } from "@/lib/stage/change";
 import { resolveLineDesign, type StageLook } from "@/lib/stage/resolve";
 import { transformHex, type ActiveSafety } from "@/lib/stage/safety";
 import { lineSpan } from "@/lib/timeline";
@@ -158,6 +159,9 @@ function arriving(f: TypeLayerFrame): boolean {
   return change.seconds === 0 && since >= 0 && since < HURRY;
 }
 
+/** …and that is just now. A line the last section's singer holds over the bar is relieved later in the change, off the beat: the light goes from the one to the other as between any two lines. */
+const justArrived = (f: TypeLayerFrame): boolean => arriving(f) && (!f.transition || changeElapsed(f.transition.progress, f.transition.seconds, true) < HURRY);
+
 export { beatStarts };
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : Number.isFinite(x) ? x : 0);
@@ -228,7 +232,7 @@ export class TypeLayer {
   private current: Active | null = null;
   /** what of the current line is on the wall: all of it, or (音樂祭看板) the sheet of a long line that is up */
   private shown: Composition | null = null;
-  /** The picture of a new section is arriving in this frame: the words of the one before are gone with the old picture, and nothing of them fades (`arriving`). */
+  /** The picture of a new section has just arrived: the words of the one before are gone with the old picture, and nothing of them fades (`justArrived`). */
   arrives = false;
   private leaving: Active[] = [];
   private cache = new Map<string, Composition>();
@@ -643,7 +647,8 @@ export class TypeLayer {
       return span ? (comp.snap ? snapToBeat(project.analysis, span[0]) : span[0]) : null;
     };
     const cur = this.current;
-    this.arrives = arriving(f);
+    const comes = arriving(f);
+    this.arrives = justArrived(f);
     if (!next || !cur || cur.index !== nextIndex) {
       // a cut exit is gone at once (never drawn under the incoming line, not even for the one
       // frame a throttled tab renders); the other exits leave over their duration
@@ -652,7 +657,7 @@ export class TypeLayer {
         this.leaving.push(cur);
       }
       this.current = null;
-      if (this.arrives) this.leaving = [];
+      if (comes) this.leaving = [];
       if (next && nextIndex != null) {
         const enterAt = opensAt(next.comp);
         const cueAt = Number.isFinite(state.lineStartedAt) ? state.lineStartedAt : f.nowEpoch;
@@ -683,7 +688,7 @@ export class TypeLayer {
         if (cur.enterAt != null) cur.enterAt = opensAt(next.comp) ?? cur.enterAt;
       }
     }
-    if (this.arrives) this.leaving = [];
+    if (comes) this.leaving = [];
     this.shown = this.current ? partAt(this.current.comp, this.sinceOf(this.current, f)).comp : null;
     // at most three lines leaving (fast cueing)
     while (this.leaving.length > 3) this.leaving.shift();
@@ -726,7 +731,9 @@ export class TypeLayer {
       if (comp.poster) {
         const timed = a.enterAt != null && a.index >= 0;
         const view = timed ? posterViewOf(plan) : null;
-        const gone = view ? Math.max(0, (sheetEnd(view.table, view.lines, view.duration, a.index, state.sectionHeld === true, state.among) ?? Infinity) - f.t) : Infinity;
+        // (as the song has it, whatever goes round before its next line: rows that no longer grow because the sheet is about
+        // to leave must not do so after all, in the middle of a bar, because 循環段落 was pressed)
+        const gone = view ? (sheetEnd(view.table, view.lines, view.duration, a.index, state.sectionHeld === true) ?? Infinity) - f.t : Infinity;
         const part = partAt(comp, clock.since);
         comp = part.comp;
         clock = { ...clock, since: part.since };

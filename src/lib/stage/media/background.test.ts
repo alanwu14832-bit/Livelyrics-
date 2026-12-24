@@ -369,6 +369,27 @@ describe("AI 背景圖: the words' clearance", () => {
     const TOP: Box = [0.3, 0.1, 0.7, 0.2];
     expect(stepBackground(up, { ...s, textBox: TOP, showing: true, arrives: true }).clearance).toEqual({ box: TOP, amount: 1 });
   });
+  it("…unless the section brings another still: the one that goes keeps their place as it goes", () => {
+    const step = { open: true, sectionCount: 2, ready: () => true, textBox: null, showing: false };
+    const twoStills = (ready: (a: Asset) => boolean = () => true) => ({ ...step, assets: [A, B], sectionIndex: 1, ready });
+    let s: BackgroundState = { ...visible(), clearance: { box: LINE, amount: 1 } };
+    expect(s.fade.id).toBe(A.id);
+    // (the first half second of the section: `arrives` is true for the first of it)
+    const seen: { id: string | null; cleared: number }[] = [];
+    for (let i = 0; i < 60; i++) {
+      s = stepBackground(s, { ...twoStills(), dt, arrives: i < 6 });
+      seen.push({ id: s.fade.id, cleared: s.clearance.amount });
+    }
+    const leaving = seen.filter((x) => x.id === A.id);
+    expect(leaving.length).toBeGreaterThan(5);
+    // (it lets the place back in slowly, as after any line; it never shows there in one frame)
+    leaving.forEach((x, i) => expect(leaving[i - 1]?.cleared ?? 1).toBeGreaterThanOrEqual(x.cleared));
+    leaving.forEach((x, i) => expect((leaving[i - 1]?.cleared ?? 1) - x.cleared).toBeLessThan(0.08));
+    expect(leaving.at(-1)!.cleared).toBeGreaterThan(0.3);
+    expect(seen.at(-1)!.id).toBe(B.id);
+    // (a still that is not loaded yet changes nothing: the one there goes out as well)
+    expect(stepBackground({ ...visible(), clearance: { box: LINE, amount: 1 } }, { ...twoStills((a) => a.id !== B.id), dt, arrives: true }).clearance.amount).toBeGreaterThan(0.9);
+  });
   it("goes to the shader in uv (y up), grown by the feather so full clearance starts outside the text box", () => {
     const uv = clearanceUv({ box: LINE, amount: 1 });
     const f = BACKGROUND_FEATHER;

@@ -9,9 +9,8 @@ import { deflateSync } from "node:zlib";
 import { planHash } from "@/lib/plan-hash";
 import { activePoster, posterProject } from "@/lib/poster/view";
 import { compileForCpu } from "@/lib/stage/program/glsl-eval";
-import { keyMomentOf } from "@/lib/stage/program/model";
+import { keyMomentOf, programCode } from "@/lib/stage/program/model";
 import { stateUniforms } from "@/lib/stage/program/probe";
-import { validateProgram } from "@/lib/stage/program/validate";
 import { THUMB_MAX_CHARS, type Project, type ProjectThumb } from "@/lib/types";
 
 /** Card frame width in pixels (height from the output's aspect). */
@@ -74,8 +73,9 @@ export function frameThumb(stored: Pick<Project, "plan" | "meta" | "analysis" | 
   const program = plan?.sceneProgram;
   if (!plan || !program || program.enabled === false || !plan.sections.length) return null;
   try {
-    const checked = validateProgram(program.source);
-    if (!checked.ok) return null;
+    // (the text the stage draws, which is not quite the stored one of a song saved before: program/steady.ts)
+    const checked = programCode(program);
+    if (!checked) return null;
     const out = project.output;
     const aspect = out && out.width > 0 && out.height > 0 ? Math.min(2.4, Math.max(0.5, out.width / out.height)) : 16 / 9;
     const w = aspect >= 1 ? FRAME_THUMB_WIDTH : Math.round(FRAME_THUMB_WIDTH * aspect);

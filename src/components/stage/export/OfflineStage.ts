@@ -54,7 +54,7 @@ import { posterProject, posterViewOf } from "@/lib/poster/view";
 import type { StageLook } from "@/lib/stage/resolve";
 import { backdropIsPlate, DEFAULT_OUTPUT, outputAspect } from "@/lib/output";
 import { titleCardShowing } from "@/lib/type/title-card";
-import { handOver, NO_PLACE, stepPlace, uvBox, type WordsPlace } from "@/lib/stage/words-place";
+import { handOver, NO_PLACE, NO_WORDS, stepAmount, stepPlace, stepWords, uvBox, type WordsHeld, type WordsPlace } from "@/lib/stage/words-place";
 import type { Asset, Project, ProjectOutput, SceneId } from "@/lib/types";
 import { LyricLayer } from "../lyrics/LyricLayer";
 import { TypeLayer } from "../type/TypeLayer";
@@ -216,6 +216,9 @@ export class OfflineStage {
   private lyricAmt = 0;
   /** where the light makes way for the words (words-place.ts) */
   private place: WordsPlace = NO_PLACE;
+  /** …and where a photograph does (it dissolves over a whole change, with the last words' place in it), and what a picture that leaves had of them */
+  private inPhoto: WordsHeld = NO_WORDS;
+  private last: WordsHeld = NO_WORDS;
   private destroyed = false;
   private rendererError: string | null = null;
   /** the running cancellable render's pacer (renderFrame with a signal), null for the export */
@@ -346,6 +349,8 @@ export class OfflineStage {
   /** The program's draw for a look at song time t (null = the built-in scene); `leaving`: the one that goes in a change. */
   private programDraw(look: StageLook | null | undefined, t: number, audio: StageAudioFrame, beatIndex: number, words: { line: number | null; title: boolean } | null, leaving = false): ProgramDraw | null {
     if (!look) return null;
+    // (a picture that leaves goes with the words it had, as on the live stage, where it is drawn as it was)
+    const { place, amount } = !this.typeMode || !words ? NO_WORDS : leaving ? this.last : { place: this.place, amount: this.lyricAmt };
     const draw = programFrame({
       project: this.project,
       look,
@@ -353,8 +358,8 @@ export class OfflineStage {
       beat: audio.beat,
       beatIndex,
       master: 1,
-      place: this.typeMode && words ? this.place : NO_PLACE,
-      typeAmt: this.typeMode && words ? this.lyricAmt : 0,
+      place,
+      typeAmt: amount,
       color: (hex) => this.color(hex),
       lineIndex: words?.line ?? null,
       title: words?.title ?? false,
@@ -472,7 +477,7 @@ export class OfflineStage {
     const style = line ? resolveLineDesign(project.plan, line.id, lyricLook.lyricStyle, null).style : "hidden";
     // 歌名字卡 (round 38): the title on screen is words on screen, as on the live stage
     const showing = (!!line && !!line.text?.trim() && style !== "hidden") || (this.typeMode && titleCardShowing(project, t, state.lineIndex));
-    this.lyricAmt += ((showing ? 1 : 0) - this.lyricAmt) * (dt > 0 ? 1 - Math.exp(-dt / 0.25) : 1);
+    this.lyricAmt = stepAmount(this.lyricAmt, showing, dt);
     // legacy lyrics: the still steps with the DOM box measured after the previous update (as live)
     if (!this.typeMode) this.stepBackground(frame, showing, dt, this.bgLegacyBox);
     if (this.typeMode) {
@@ -498,7 +503,10 @@ export class OfflineStage {
       const { arrives } = this.type;
       this.stepBackground(frame, showing, dt, this.type.clearBounds(this.output), arrives);
       if (arrives && !this.type.composition) this.lyricAmt = 0;
-      this.place = stepPlace(this.place, uvBox(this.type.textBounds(this.output)), this.lyricAmt, dt, arrives);
+      const up = uvBox(this.type.textBounds(this.output));
+      this.place = stepPlace(this.place, up, this.lyricAmt, dt, arrives);
+      this.inPhoto = stepWords(this.inPhoto, up, showing, dt, arrives && !frame.entering);
+      if (!frame.previous) this.last = { place: this.place, amount: this.lyricAmt };
       this.lastT = t;
       return { frame, audio };
     }
@@ -591,6 +599,8 @@ export class OfflineStage {
     this.type.clear();
     this.lyricAmt = 0;
     this.place = NO_PLACE;
+    this.inPhoto = NO_WORDS;
+    this.last = NO_WORDS;
     this.bg = initialBackground();
     this.bgLegacyBox = null;
     this.bgLegacyAt = null;
@@ -811,7 +821,9 @@ export class OfflineStage {
     const textBox = layers.some((l) => l.treatment === TREATMENT_CODE["mask-lyrics"]) ? (this.typeMode ? this.type.textBounds(this.output) : this.lyrics.textBounds()) : null;
     const lyricBox = mediaLyricBox(textBox, showing, style, lyricLook, this.output.lyricSafe, outputAspect(this.output));
     // (the type layer's words: as on the live stage, the photograph makes way for them from one line to the next)
-    return { layers, time: t, ...(this.typeMode && this.place.box ? { lyricBox: this.place.box, lyricOver: handOver(this.place) } : { lyricBox }), lyricAmount: this.lyricAmt };
+    if (!this.typeMode) return { layers, time: t, lyricBox, lyricAmount: this.lyricAmt };
+    const { place, amount } = this.inPhoto;
+    return { layers, time: t, ...(place.box ? { lyricBox: place.box, lyricOver: handOver(place) } : { lyricBox }), lyricAmount: amount };
   }
 
   /**

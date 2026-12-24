@@ -41,6 +41,8 @@ export interface ProgramFrameInput {
   kept?: boolean;
   /** …the moment of the song the picture itself stands at, where that is not `t` (a frozen stage) */
   at?: number;
+  /** …which is past this section: a frozen stage was sent back to it, and it stands there as it begins */
+  begins?: boolean;
   /** …it is the picture that leaves in a change: the song's clock has run out of its section already, and it goes as it was */
   leaving?: boolean;
   /** …only these sections' lines are part of what is played (循環段落, a section somebody went to) */
@@ -89,13 +91,14 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
   const duration = f.project.meta?.duration || f.project.analysis?.duration || plan.sections[plan.sections.length - 1]?.end || 1;
   const sec = f.look.section;
   const at = f.at ?? f.t;
-  const progress = sec ? clamp01((at - sec.start) / Math.max(0.001, sec.end - sec.start)) : clamp01(at / duration);
+  const progress = sec ? (f.begins ? 0 : clamp01((at - sec.start) / Math.max(0.001, sec.end - sec.start))) : clamp01(at / duration);
   const hexes = (plan.keyVisual?.palette ?? []).map((p) => p?.hex).filter((h): h is string => typeof h === "string" && /^#[0-9a-f]{6}$/i.test(h));
   const pal = hexes.length ? hexes : [...f.look.colorway];
   const palette = [0, 1, 2, 3, 4, 5].map((i) => color(pal[Math.min(i, pal.length - 1)])) as ProgramDraw["palette"];
   const bpm = f.project.analysis?.bpm;
   const out = f.project.output;
-  const z = canvasZone(s.zone, out && out.width > 0 && out.height > 0 ? out.width / out.height : 16 / 9);
+  const aspect = out && out.width > 0 && out.height > 0 ? out.width / out.height : 16 / 9;
+  const z = canvasZone(s.zone, aspect);
   return {
     key: code.key,
     code: code.code,
@@ -114,6 +117,7 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
     ink: color(f.look.lyricColor),
     palette,
     zone: [z.x, 1 - (z.y + z.h), z.x + z.w, 1 - z.y],
+    aspect,
     relation: RELATION_CODE[s.relation] ?? 0,
     ...wordsOf(f.place, f.typeAmt),
     turn: s.mode === 3 ? 1 : 0,
@@ -184,7 +188,7 @@ export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: 
   if (p >= 1 || cutsOver(prev, cur, cut)) return cur;
   const e = eased(p);
   const composed = cur.composed === true;
-  const at = roomOf(prev.zone) === roomOf(cur.zone) ? null : goesOverAt(prev.mode, cur.mode, cut, composed);
+  const at = roomOf(prev) === roomOf(cur) ? null : goesOverAt(prev.mode, cur.mode, cut, composed);
   return {
     ...cur,
     // (a 雕塑 has its place for the whole song, and a sheet of 看板 is another picture)
@@ -201,14 +205,19 @@ export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: 
   };
 }
 
+type InRoom = Pick<ProgramDraw, "zone" | "aspect" | "composed" | "sculpture">;
+
 /**
  * Where the words' zone leaves room for a subject: in the other half of the wall, or over / under a band of words (on a
- * tall wall every zone is one, `canvasZone`). The programs ask for it by the zone's middle, a model by the same rule
- * (sculpture/pose.ts, `stageRoom`): it is in one of the four, never on its way.
+ * tall wall every zone is one, `canvasZone`). A model finds it by this rule (sculpture/pose.ts, `stageRoom`), and a
+ * picture that Claude wrote may ask for it any way it likes, for it is told that the zone is in one of the four and never
+ * on its way (contract.ts). A composed picture asks for the half alone on a wide wall, however wide the band is
+ * (composer.ts, `focalUv`).
  */
-function roomOf(zone: readonly number[]): "left" | "right" | "over" | "under" {
-  if (zone[2] - zone[0] >= 0.6) return zone[1] + zone[3] > 1 ? "under" : "over";
-  return zone[0] + zone[2] < 1 ? "right" : "left";
+function roomOf({ zone: [x0, y0, x1, y1], aspect = 16 / 9, composed, sculpture }: InRoom): "left" | "right" | "over" | "under" {
+  if (aspect < 0.8 || (x1 - x0 >= 0.6 && !(composed && !sculpture))) return y0 + y1 > 1 ? "under" : "over";
+  // (a band over the whole wall has its middle at 0.5: that is the right half, on the graphics card too)
+  return x0 + x1 < 1 - 1e-6 ? "right" : "left";
 }
 
 /**
@@ -227,16 +236,17 @@ const movesDark = (e: number, at: number): number => {
  * The subject goes to another part of the wall, and it goes with the first beat (`cut` 0). Then it lands there as it is
  * going to be, in its size, its light and its colours: a cut. Brought over as it had stood and opened there, it went
  * dark on the one side, lit up on the other and swept its edges outward in the tenth of a second after: light, dark and
- * light again over half the wall where the beat is one change.
+ * light again over half the wall where the beat is one change. (A 雕塑 has its place for the whole song and goes nowhere:
+ * it opens as it always does.)
  */
-export const cutsOver = (prev: Pick<ProgramDraw, "zone">, cur: Pick<ProgramDraw, "zone">, cut: number): boolean => !(cut > 0) && roomOf(prev.zone) !== roomOf(cur.zone);
+export const cutsOver = (prev: InRoom, cur: InRoom & Pick<ProgramDraw, "monument">, cut: number): boolean => !(cut > 0) && !cur.monument && roomOf(prev) !== roomOf(cur);
 
 /**
  * Both slots of a transition draw the same program (the case `blendProgramDraw` merges). Round 41: a model that would
  * have to be in another part of the wall is not one picture: such a change is two under the compositor's transition.
  */
 export function sameProgram(prev: { program?: ProgramDraw | null } | null | undefined, cur: { program?: ProgramDraw | null }): boolean {
-  if (prev?.program?.sculpture && cur.program?.sculpture && roomOf(prev.program.zone) !== roomOf(cur.program.zone)) return false;
+  if (prev?.program?.sculpture && cur.program?.sculpture && roomOf(prev.program) !== roomOf(cur.program)) return false;
   return !!prev?.program && !!cur.program && prev.program.key === cur.program.key && (prev.program.sculpture ?? null) === (cur.program.sculpture ?? null) && (prev.program.monument?.piece ?? null) === (cur.program.monument?.piece ?? null);
 }
 

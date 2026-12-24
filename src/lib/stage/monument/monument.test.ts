@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compileForCpu, type Uniforms } from "../program/glsl-eval";
 import { keyMomentOf, normalizeSceneProgram, sectionComposition } from "../program/model";
-import { blendProgramDraw, programFrame, sameProgram } from "../program/runtime";
+import { blendProgramDraw, cutsOver, programFrame, sameProgram } from "../program/runtime";
 import { validateProgram } from "../program/validate";
 import { createDemoProject } from "../demo";
 import { resolveLook } from "../resolve";
@@ -210,6 +210,31 @@ describe("雕塑畫面: the stage", () => {
     const m = blendProgramDraw(a, b, 0.5);
     expect(m.monument!.pose.open).toBeGreaterThanOrEqual(Math.min(a.monument!.pose.open, b.monument!.pose.open));
     expect(m.monument!.pose.open).toBeLessThanOrEqual(Math.max(a.monument!.pose.open, b.monument!.pose.open));
+  });
+
+  it("has its place for the whole song: where the words go to the other side it is not cut, and it does not go dark (round 46)", () => {
+    const s = project.plan.sections[project.plan.sections.findIndex((x) => x.kind === "chorus")];
+    const LEFT: [number, number, number, number] = [0.08, 0.3, 0.46, 0.8];
+    const RIGHT: [number, number, number, number] = [0.54, 0.3, 0.92, 0.8];
+    const [a, b] = [{ ...at(s.start - 8), zone: LEFT, master: 0.8 }, { ...at(s.start + 6), zone: RIGHT, master: 0.8 }];
+    const [from, to] = [a.monument!.pose.open, b.monument!.pose.open];
+    expect(to - from).toBeGreaterThan(0.2);
+    // (a jump into the chorus: the piece opens on the way there, with the beat as well as where the music lets go)
+    for (const cut of [0, 0.5]) {
+      let was = from;
+      for (let i = 0; i <= 60; i++) {
+        const m = blendProgramDraw(a, b, i / 60, cut);
+        expect(m.monument!.pose.open - was).toBeGreaterThanOrEqual(-1e-9);
+        expect(m.monument!.pose.open - was).toBeLessThan(0.05);
+        expect(m.master).toBeCloseTo(0.8, 9);
+        was = m.monument!.pose.open;
+      }
+      expect(was).toBe(to);
+    }
+    // (any other picture is there whole with the beat: what is opposite the words lands where it will stand)
+    expect(cutsOver(a, b, 0)).toBe(false);
+    const [was, is] = [a, b].map((d) => ({ ...d, monument: null }));
+    expect(cutsOver(was, is, 0)).toBe(true);
   });
 
   it("the picture that leaves goes as its section left it, and a frozen one stands at its own moment (round 46)", () => {

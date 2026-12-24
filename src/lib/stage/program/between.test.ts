@@ -2,6 +2,7 @@
 // to (the subject fell back to a verse's size and then opened): now it opens from where it had come.
 
 import { describe, expect, it } from "vitest";
+import type { Zone } from "../../types";
 import type { RGB } from "../color";
 import type { ProgramDraw } from "../gl/renderer";
 import { changeProgress } from "../change";
@@ -9,8 +10,8 @@ import { composedCode, stateBetween, type ProgramState } from "./between";
 import { composeSceneProgram, FORM_IDS, type FormId } from "./composer";
 import { EXAMPLE_PROGRAMS, instantiateExample } from "./examples";
 import { compileForCpu, type Uniforms } from "./glsl-eval";
-import { programCode } from "./model";
-import { blendProgramDraw } from "./runtime";
+import { canvasZone, programCode } from "./model";
+import { blendProgramDraw, cutsOver } from "./runtime";
 import { programKey, validateProgram } from "./validate";
 
 const PAL: RGB[] = [
@@ -224,24 +225,25 @@ describe("a build goes up into its chorus", () => {
 });
 
 describe("where the words change sides", () => {
-  // (as canvasZone has them on a tall wall, and beside each other on a wide one)
-  const SIDES: [string, ProgramDraw["zone"], ProgramDraw["zone"]][] = [
+  // (beside each other on a wide wall; a tall one has them as bands, over each other: canvasZone)
+  const TALL = 9 / 16;
+  const SIDES: [string, ProgramDraw["zone"], ProgramDraw["zone"], number?][] = [
     ["left to right", [0.08, 0.3, 0.46, 0.8], [0.54, 0.3, 0.92, 0.8]],
     ["right to left", [0.5, 0.35, 0.9, 0.7], [0.1, 0.3, 0.48, 0.85]],
     ["a column to a band", [0.07, 0.3, 0.45, 0.8], [0.19, 0.08, 0.81, 0.34]],
-    ["up to low", [0.07, 0.54, 0.93, 0.9], [0.07, 0.16, 0.93, 0.5]],
+    ["up to low", [0.07, 0.54, 0.93, 0.9], [0.07, 0.16, 0.93, 0.5], TALL],
   ];
 
   it("what stands opposite them goes over in one frame, and with the state", () => {
     const STEPS = 600;
-    for (const [name, a, b] of SIDES)
+    for (const [name, a, b, aspect] of SIDES)
       for (const composed of [true, false])
         for (const cut of [0, 0.12, 0.5])
           for (const from of [0, 1, 2, 3])
             for (const to of [0, 1, 2, 3]) {
               const at = `${name} ${from}→${to} cut ${cut} ${composed}`;
-              const prev = draw({ composed, section: 1, mode: from, sectionProgress: 1, zone: a });
-              const cur = draw({ composed, section: 2, mode: to, sectionProgress: 0.02, zone: b });
+              const prev = draw({ composed, section: 1, mode: from, sectionProgress: 1, zone: a, aspect });
+              const cur = draw({ composed, section: 2, mode: to, sectionProgress: 0.02, zone: b, aspect });
               const seen = Array.from({ length: STEPS }, (_, i) => blendProgramDraw(prev, cur, i / STEPS, cut));
               const over = seen.findIndex((x) => x.zone !== prev.zone);
               seen.forEach((x, i) => expect(x.zone, at).toBe(i < over ? prev.zone : cur.zone));
@@ -262,6 +264,56 @@ describe("where the words change sides", () => {
             }
   });
 
+  it("another side is what the picture's own text makes of the words' place: on a wide wall a band across it is none", () => {
+    // (the rule stands twice, in the text a song keeps and in roomOf: words across the wall have the subject in the half
+    // that words on the right leave it, however high or low they are)
+    const { code } = written("horizon", { layout: 0 });
+    const at = code.replace("vec3 scene(vec2 fc) {", "vec3 scene(vec2 fc) { return vec3(focalUv(), 0.0);");
+    const ZONES: Zone[] = [
+      { x: 0.07, y: 0.14, w: 0.43, h: 0.6 },
+      { x: 0.5, y: 0.14, w: 0.43, h: 0.6 },
+      { x: 0.07, y: 0.14, w: 0.86, h: 0.36 },
+      { x: 0.07, y: 0.54, w: 0.86, h: 0.36 },
+      { x: 0.19, y: 0.08, w: 0.62, h: 0.26 },
+    ];
+    const sides = new Set<boolean>();
+    for (const aspect of [16 / 9, 32 / 9, 9 / 16]) {
+      const res: [number, number] = [1080 * aspect, 1080];
+      const walls = ZONES.map((zone) => {
+        const z = canvasZone(zone, aspect);
+        const pd = draw({ zone: [z.x, 1 - (z.y + z.h), z.x + z.w, 1 - z.y], aspect, sectionProgress: 1, master: 0.7 });
+        const [x, y] = compileForCpu(at, { ...uniforms(pd), uRes: res }).scene([1, 1]).color;
+        return { pd, x, y };
+      });
+      for (const a of walls)
+        for (const b of walls) {
+          const crosses = Math.abs(a.x - b.x) > 0.2 || (aspect < 1 && Math.abs(a.y - b.y) > 0.2);
+          const name = `${aspect.toFixed(2)}: ${a.pd.zone} → ${b.pd.zone}`;
+          expect(cutsOver(a.pd, b.pd, 0), name).toBe(crosses);
+          expect(cutsOver(a.pd, b.pd, 0.5), name).toBe(false);
+          // …and where nothing crosses, nothing goes dark on the way either
+          if (!crosses) for (const p of FRAMES) expect(blendProgramDraw(a.pd, b.pd, p, 0.5).master, name).toBeCloseTo(0.7, 9);
+          sides.add(crosses);
+        }
+    }
+    expect(sides.size).toBe(2);
+  });
+
+  it("…and a picture that Claude wrote is over or under such a band: it is told that the words' place is never on its way", () => {
+    const [RIGHT, BAND, LOW]: ProgramDraw["zone"][] = [[0.54, 0.3, 0.92, 0.8], [0.07, 0.5, 0.93, 0.86], [0.07, 0.1, 0.93, 0.46]];
+    for (const [a, b] of [[RIGHT, BAND], [BAND, RIGHT], [BAND, LOW]])
+      for (const composed of [true, false]) {
+        const [prev, cur] = [draw({ composed, zone: a, mode: 2 }), draw({ composed, zone: b, mode: 0 })];
+        const way = Array.from({ length: 200 }, (_, i) => blendProgramDraw(prev, cur, i / 200, 0.5));
+        const between = way.filter((x) => a.some((v, i) => x.zone[i] !== v) && b.some((v, i) => x.zone[i] !== v));
+        expect(cutsOver(prev, cur, 0)).toBe(!composed);
+        // (…so it is in the one place or in the other, and goes over in the dark. A composed one's words' place moves along)
+        if (composed) expect(between.length).toBeGreaterThan(150);
+        else expect(between).toEqual([]);
+        expect(Math.min(...way.map((x) => x.master)) < 0.05).toBe(!composed);
+      }
+  });
+
   it("where they stay on their side, their box moves along with the change", () => {
     const prev = draw({ mode: 0, zone: [0.08, 0.3, 0.46, 0.8] });
     const cur = draw({ mode: 2, zone: [0.1, 0.42, 0.52, 0.9] });
@@ -276,13 +328,13 @@ describe("where the words change sides", () => {
   });
 
   it("where the music arrives it is a cut: what comes is there whole from the first beat on, in its size and its colours", () => {
-    for (const [name, a, b] of SIDES)
+    for (const [name, a, b, aspect] of SIDES)
       for (const composed of [true, false])
         for (const from of [0, 1, 2, 3])
           for (const to of [0, 1, 2, 3]) {
             const at = `${name} ${from}→${to} ${composed}`;
-            const prev = draw({ composed, section: 1, mode: from, sectionProgress: 1, zone: a, params: [0.1, 0.2, 0.3, 0.4], ink: [0.2, 0.2, 0.2] });
-            const cur = draw({ composed, section: 2, mode: to, sectionProgress: 0.02, zone: b });
+            const prev = draw({ composed, section: 1, mode: from, sectionProgress: 1, zone: a, aspect, params: [0.1, 0.2, 0.3, 0.4], ink: [0.2, 0.2, 0.2] });
+            const cur = draw({ composed, section: 2, mode: to, sectionProgress: 0.02, zone: b, aspect });
             for (const p of FRAMES) expect(blendProgramDraw(prev, cur, p, 0), at).toBe(cur);
             // (on the same side the one becomes the other, and so it does where the music lets go)
             expect(blendProgramDraw({ ...prev, zone: b }, cur, 0.3, 0).params, at).not.toEqual(cur.params);
