@@ -20,7 +20,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api-client";
 import { randomId } from "@/lib/console/link";
 import { DEFAULT_OUTPUT, fitCanvas, type Rect } from "@/lib/output";
-import { createStageStore, initialStageState, parseStageMessage, type StageMessage, type StageState, type StageTransition } from "@/lib/stage/protocol";
+import { StageEar, type EarMemory } from "@/lib/stage/ear";
+import { createStageStore, initialStageState, listen, parseStageMessage, type StageMessage, type StageState, type StageTransition } from "@/lib/stage/protocol";
 import type { Project } from "@/lib/types";
 import { projectSafety } from "@/lib/stage/safety";
 import { useWakeLock } from "@/lib/use-wake-lock";
@@ -110,6 +111,8 @@ export function ProjectionOutput({ channel, projectId, title }: { channel: strin
   const takeTimer = useRef<number | null>(null);
   /** the newest state for a project that is not on stage yet */
   const pendingState = useRef<StageState | null>(null);
+  /** …and what has been heard of the band that plays it: every state counts for that, not only the newest (ear.ts) */
+  const pendingEar = useRef<{ id: string; ear: StageEar } | null>(null);
   const fadeRef = useRef<HTMLDivElement>(null);
   const warmer = useRef<ProjectWarmer | null>(null);
   /** LED 安全模式: the stage's limiter state, reported to the console on every pong */
@@ -164,10 +167,16 @@ export function ProjectionOutput({ channel, projectId, title }: { channel: strin
   );
 
   const receiveProject = useCallback(
-    (next: Project, transition: StageTransition | undefined) => {
+    (next: Project, transition: StageTransition | undefined, heard: EarMemory | undefined) => {
       const shown = shownRef.current;
       // only a take carries a transition (edits never do), so a re-take of the same item fades too
       const fade = transition?.kind === "fade" && transition.ms > 0;
+      // what the console has heard of it: for the song that is on stage, else for when it comes
+      if (!fade && takeRef.current?.phase !== "out" && committedRef.current === next.id && shown?.id === next.id) store.ear.recall(heard);
+      else {
+        pendingEar.current = { id: next.id, ear: new StageEar() };
+        pendingEar.current.ear.recall(heard);
+      }
       if (!fade) {
         // same project (an edit), a cut, or the first project without a transition: at once
         if (takeRef.current && takeRef.current.project.id !== next.id) {
@@ -175,8 +184,10 @@ export function ProjectionOutput({ channel, projectId, title }: { channel: strin
           if (takeTimer.current != null) window.clearTimeout(takeTimer.current);
           setFade(0, 0);
         }
-        if (takeRef.current && takeRef.current.project.id === next.id) takeRef.current.project = next;
-        else swap(next);
+        const take = takeRef.current;
+        if (take) take.project = next;
+        // (still fading out: it comes under black)
+        if (take?.phase !== "out") swap(next);
         return;
       }
       const half = transition.ms / 2;
@@ -195,13 +206,19 @@ export function ProjectionOutput({ channel, projectId, title }: { channel: strin
       setFade(1, outMs);
       takeTimer.current = window.setTimeout(() => finishTake(seq), outMs);
     },
-    [finishTake, setFade, swap],
+    [finishTake, setFade, store, swap],
   );
 
   // the StageView has the new project (child effects run first): now its state may drive it
   useEffect(() => {
     if (!project) return;
     committedRef.current = project.id;
+    if (pendingEar.current?.id === project.id) {
+      // (a take of the song that is on stage already begins it anew)
+      store.ear.forget(project.id);
+      store.ear.recall(pendingEar.current.ear.memory());
+      pendingEar.current = null;
+    }
     const pending = pendingState.current;
     if (pending && pending.projectId === project.id) {
       pendingState.current = null;
@@ -212,10 +229,15 @@ export function ProjectionOutput({ channel, projectId, title }: { channel: strin
   /** Show mode: apply a state now, or keep it until its project is on stage (stale ones are dropped). */
   const receiveState = useCallback(
     (state: StageState) => {
+      const wait = () => {
+        pendingState.current = state;
+        if (pendingEar.current?.id !== state.projectId) pendingEar.current = { id: state.projectId, ear: new StageEar() };
+        listen(pendingEar.current.ear, state);
+      };
       const take = takeRef.current;
       // fading out towards this project (also a re-take of the one on stage): it starts under black
       if (take?.phase === "out" && state.projectId === take.project.id) {
-        pendingState.current = state;
+        wait();
         return;
       }
       if (state.projectId === committedRef.current && shownRef.current?.id === state.projectId) {
@@ -225,7 +247,7 @@ export function ProjectionOutput({ channel, projectId, title }: { channel: strin
       const incoming = take?.project.id;
       const shown = shownRef.current?.id;
       // swapped but not rendered yet, fading towards it, or the first project of the show
-      if (state.projectId === shown || state.projectId === incoming || !shown) pendingState.current = state;
+      if (state.projectId === shown || state.projectId === incoming || !shown) wait();
       else if (state.projectId === committedRef.current) store.set(state);
     },
     [store],
@@ -266,13 +288,14 @@ export function ProjectionOutput({ channel, projectId, title }: { channel: strin
             gotProject = true;
             fromChannel.current = true;
             shownRef.current = msg.project;
+            store.ear.recall(msg.ear);
             setProject(msg.project);
             setStatus("ready");
             break;
           }
           gotProject = true;
           fromChannel.current = true;
-          receiveProject(msg.project, msg.transition);
+          receiveProject(msg.project, msg.transition, msg.ear);
           break;
         case "state": {
           const state = msg.state;

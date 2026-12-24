@@ -16,11 +16,16 @@
 // without a console shows it directly.
 //
 // Both the console's preview and the projection window render through the same
-// <StageView project store /> component, so the preview is exactly the output.
+// <StageView project store /> component, so the preview is exactly the output. What they make of a band they
+// hear goes with the store as well (round 46, ear.ts): every window that gets these states answers the same drums.
 
 import { normalizeOutput } from "../output";
 import { OFFSET_LIMIT } from "../shift";
 import type { DesignPlan, LyricStyleId, Project, SceneId } from "../types";
+import { sanitizeEar, StageEar, type EarMemory } from "./ear";
+import { BEAT_AHEAD_MAX } from "./groove";
+
+export { BEAT_AHEAD_MAX };
 
 export type PlaybackMode = "track" | "live";
 
@@ -54,9 +59,6 @@ export const DEFAULT_OVERRIDES: StageOverrides = {
   testPattern: false,
 };
 
-/** A beat is never told earlier than this, s (the longest screen delay that can be set, and drawing the frame). */
-export const BEAT_AHEAD_MAX = 0.6;
-
 /** Live audio features, 0..1 each. */
 export interface LiveAudioFeatures {
   level: number;
@@ -74,6 +76,8 @@ export interface LiveAudioFeatures {
   bar?: number;
   /** 手動切換: how much further on beatPhase is than the level, the bass and the onset beside it (s): a counted beat can be told early for a late screen, a drum that is heard cannot */
   ahead?: number;
+  /** how loud the music should be here (the energy of its section), where a beat is told and nothing is heard */
+  expect?: number;
 }
 
 export interface StageState {
@@ -157,6 +161,20 @@ export function isTimed(state: Pick<StageState, "mode" | "timed">): boolean {
   return state.mode === "track" || state.timed === true;
 }
 
+/**
+ * The wall goes by what is heard, or by a beat somebody counts: a band plays (手動切換 with nothing that times it), or
+ * its MIDI clock runs while the song itself stands. Else the song's own hits are known (groove.ts).
+ */
+export function goesByEar(state: Pick<StageState, "mode" | "timed" | "playing" | "starting" | "audio">): boolean {
+  return !isTimed(state) || (state.audio.clock === true && !state.playing && !state.starting);
+}
+
+/** An ear hears what a state says is heard. Every state counts, also one whose song is not on the wall yet. */
+export function listen(ear: StageEar, state: StageState): void {
+  const { level, bass, onset, beatPhase: beat, clock, bar, ahead, expect } = state.audio;
+  ear.hear(state.projectId, goesByEar(state) ? { level, bass, onset, beat, clock, bar, ahead, expect } : null, state.sentAt / 1000);
+}
+
 // ---------------------------------------------------------------------------
 // Messages on BroadcastChannel(channelName(projectId)) or BroadcastChannel(showChannelName(showId))
 // ---------------------------------------------------------------------------
@@ -184,8 +202,9 @@ export type StageMessage =
    * console -> output: full project (plan, lyrics, meta). Sent on hello and on edits. Show mode:
    * also on every take, with the `transition` to perform when the project changes.
    * `sender` (optional, like on state / ping / preload) identifies the console instance.
+   * `ear` (round 46, optional): what the console has heard of the band by then, for a window that opens later (ear.ts).
    */
-  | { type: "project"; project: Project; transition?: StageTransition; sender?: string }
+  | { type: "project"; project: Project; transition?: StageTransition; ear?: EarMemory; sender?: string }
   /** console -> output: state snapshot. ~30 Hz while playing, immediately on any change. */
   | { type: "state"; state: StageState; sender?: string }
   /** console -> output (show mode): the next item, to warm its fonts and media without showing it */
@@ -305,7 +324,7 @@ export function sanitizeStageState(raw: unknown, projectId?: string, now: number
     lineStartedAt: finite(raw.lineStartedAt) ? raw.lineStartedAt : now,
     sectionIndex: index(raw.sectionIndex),
     overrides: sanitizeOverrides(raw.overrides),
-    audio: { level: unit(audio.level, 0), bass: unit(audio.bass, 0), onset: unit(audio.onset, 0), beatPhase: unit(audio.beatPhase, 0), ...(audio.clock === true ? { clock: true } : {}), ...(typeof audio.bar === "number" && [0, 1, 2, 3].includes(audio.bar) ? { bar: audio.bar } : {}), ...(finite(audio.ahead) && audio.ahead > 0 ? { ahead: Math.min(BEAT_AHEAD_MAX, audio.ahead) } : {}) },
+    audio: { level: unit(audio.level, 0), bass: unit(audio.bass, 0), onset: unit(audio.onset, 0), beatPhase: unit(audio.beatPhase, 0), ...(audio.clock === true ? { clock: true } : {}), ...(typeof audio.bar === "number" && [0, 1, 2, 3].includes(audio.bar) ? { bar: audio.bar } : {}), ...(finite(audio.ahead) && audio.ahead > 0 ? { ahead: Math.min(BEAT_AHEAD_MAX, audio.ahead) } : {}), ...(finite(audio.expect) ? { expect: unit(audio.expect, 0) } : {}) },
   };
   if (offset !== 0) state.offset = offset;
   if (raw.timed === true && mode === "live") state.timed = true;
@@ -348,7 +367,8 @@ export function parseStageMessage(raw: unknown): StageMessage | null {
     case "project": {
       if (!isProjectLike(raw.project)) return null;
       const transition = sanitizeTransition(raw.transition);
-      return { type: "project", project: withSafeOutput(raw.project), ...(transition ? { transition } : {}), ...sender };
+      const ear = sanitizeEar(raw.ear);
+      return { type: "project", project: withSafeOutput(raw.project), ...(transition ? { transition } : {}), ...(ear ? { ear } : {}), ...sender };
     }
     case "preload":
       return isProjectLike(raw.project) ? { type: "preload", project: withSafeOutput(raw.project), ...sender } : null;
@@ -397,6 +417,8 @@ export function parseStageMessage(raw: unknown): StageMessage | null {
 export interface StageStore {
   get(): StageState;
   subscribe(listener: (state: StageState) => void): () => void;
+  /** what has been heard of a band by way of these states */
+  readonly ear: StageEar;
 }
 
 export interface WritableStageStore extends StageStore {
@@ -406,20 +428,21 @@ export interface WritableStageStore extends StageStore {
 
 export function createStageStore(initial: StageState): WritableStageStore {
   let state = initial;
+  const ear = new StageEar();
   const listeners = new Set<(s: StageState) => void>();
+  const take = (next: StageState) => {
+    state = next;
+    listen(ear, state);
+    for (const l of listeners) l(state);
+  };
   return {
+    ear,
     get: () => state,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    set(next) {
-      state = next;
-      for (const l of listeners) l(state);
-    },
-    update(patch) {
-      state = { ...state, ...patch };
-      for (const l of listeners) l(state);
-    },
+    set: take,
+    update: (patch) => take({ ...state, ...patch }),
   };
 }

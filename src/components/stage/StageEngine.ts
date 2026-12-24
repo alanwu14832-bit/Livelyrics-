@@ -12,7 +12,7 @@ import { clockRate, SceneDirector, type SceneSlot, type SceneTarget } from "@/li
 import { TRANSITION_CODE } from "@/lib/stage/scenes/composite";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
 import { cameraOf, driven, OneShot, pictureOf, punchOf, struckBy, surged, takes, UNSTRUCK, type Struck } from "@/lib/stage/camera";
-import { grooveAt, LiveGroove, shareOf, type Groove, type LiveCount } from "@/lib/stage/groove";
+import { grooveAt, shareOf, type Groove, type LiveCount } from "@/lib/stage/groove";
 import { StageRenderer, type BackgroundDraw, type GridReadback, type MediaDraw, type MediaLayerDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { placementBox, writingModeFor } from "@/lib/stage/lyrics/layout";
@@ -29,7 +29,7 @@ import { backdropIsPlate, DEFAULT_OUTPUT, outputAspect, renderSize } from "@/lib
 import { titleCardShowing } from "@/lib/type/title-card";
 import { NO_PLACE, stepPlace, uvBox, type WordsPlace } from "@/lib/stage/words-place";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
-import { isTimed, songState, stageTime, type StageState, type StageStore } from "@/lib/stage/protocol";
+import { goesByEar, isTimed, songState, stageTime, type StageState, type StageStore } from "@/lib/stage/protocol";
 import { clamp, lyricLookAt, resolveLineDesign, resolveLook, type StageLook } from "@/lib/stage/resolve";
 import { resolveTypography, type StageTypography } from "@/lib/stage/typography";
 import { hasTypeSystem, typeModeActive } from "@/lib/type/resolve";
@@ -122,6 +122,8 @@ const BLACKOUT_SECONDS = 0.4;
 const PLAYS_ON_MS = 250;
 /** The song's clock and the wall's go together; where they part by more than this in one frame, somebody has moved the song (s). */
 const CLOCK_CUT = 0.12;
+/** 手動切換: nothing has been on the wall yet */
+const NO_SHEET: { key: string; at: number; now: number; count: LiveCount | null } = { key: "", at: 0, now: 0, count: null };
 
 export class StageEngine {
   private canvas: HTMLCanvasElement;
@@ -179,9 +181,8 @@ export class StageEngine {
   private frames = 0;
   private dprRaw = 0;
   private audio: StageAudioFrame | null = null;
-  /** 律動 (round 46): what the music does to the wall in this frame, and the ear for a band on stage */
+  /** 律動 (round 46): what the music does to the wall in this frame (a band on stage is heard by the store's own ear, ear.ts) */
   private groove: Groove | null = null;
-  private ear = new LiveGroove();
   /** …and everything struck since the page opened: a scene's movement goes on with it (camera.ts) */
   private struck: Struck = UNSTRUCK;
   /** 跟著節奏動: how much of it the operator leaves, on its way from one setting to another (null = nothing on stage yet) */
@@ -193,7 +194,7 @@ export class StageEngine {
   /** the reactivity the camera goes by: a held picture keeps the one it was held with */
   private react: number | null = null;
   /** …and, for a band, since when what is on the wall has been there, on the ear's clock (s): a pose waits until a sheet has been up a while */
-  private sheetUp: { key: string; at: number; now: number; count: LiveCount | null } = { key: "", at: 0, now: 0, count: null };
+  private sheetUp = NO_SHEET;
   private beatN = 0;
   /** the project as the page gave it, whether an operator's override takes its poster off the wall, and how far 歌詞偏移 moves its words (s) */
   private given: Project | null = null;
@@ -385,7 +386,7 @@ export class StageEngine {
     this.shot = new OneShot();
     this.react = null;
     this.share = null;
-    this.ear.reset();
+    this.sheetUp = NO_SHEET;
     this.bg = initialLiveBackground();
     this.bgLegacyBox = null;
     this.bgLegacyAt = null;
@@ -1027,13 +1028,11 @@ export class StageEngine {
     const share = shareOf(project.output?.groove);
     const way = share - (this.share ?? share);
     this.share = share - Math.sign(way) * Math.max(0, Math.abs(way) - dt / 0.3);
-    const { level, bass, onset, beatPhase, clock, bar, ahead } = state.audio;
-    // (…and while a song stands still under a band's MIDI clock it is the band that plays)
     const live = !isTimed(state);
-    const byEar = live || (clock === true && !state.playing && !state.starting);
-    const heard = byEar
-      ? this.ear.update({ level, bass, onset, beat: beatPhase, clock, bar, ahead, expect: look.section?.energy }, now / 1000)
-      : grooveAt(project.analysis, project.plan, t, state.playing || state.starting === true, state.looping === true);
+    // (the ear hears by the clock the states are sent by: every window that gets them answers the same drums, ear.ts)
+    const byEar = goesByEar(state);
+    const listened = nowEpoch / 1000;
+    const heard = byEar ? store.ear.read(listened) : grooveAt(project.analysis, project.plan, t, state.playing || state.starting === true, state.looping === true);
     const holds = frozen || !!limiter?.damping;
     const before = this.heardIn;
     const looping = state.looping === true;
@@ -1070,7 +1069,9 @@ export class StageEngine {
     if (!frozen) run.at = live ? null : t;
     if (byEar && !frozen) {
       const key = `${look.sectionIndex ?? -1}|${line ?? -1}|${ov?.lyricsVisible !== false}`;
-      this.sheetUp = { key, at: key === this.sheetUp.key ? this.sheetUp.at : now / 1000, now: now / 1000, count: this.ear.counts };
+      // (a sheet comes with the state that brings it; one that is up when the window opens has been since its line was cued)
+      const came = Math.min(listened, (this.sheetUp === NO_SHEET ? Math.min(told.lineStartedAt, told.sentAt) : told.sentAt) / 1000);
+      this.sheetUp = { key, at: key === this.sheetUp.key ? this.sheetUp.at : came, now: listened, count: store.ear.counts };
     }
     const words = {
       line,
@@ -1159,7 +1160,7 @@ export class StageEngine {
         height: bh,
         output: this.output,
         groove: this.groove,
-        heardAt: byEar ? now / 1000 : undefined,
+        heardAt: byEar ? listened : undefined,
         whole: this.settled && !state.playing,
         // the section transition reaches the words that enter with it
         transition: df.transition && sec ? { kind: TRANSITION_CODE[df.transition.kind], progress: df.transition.progress, sectionStart: sec.start, seconds: look.change.seconds * this.transitionScale, arrives: look.change.arrives } : null,

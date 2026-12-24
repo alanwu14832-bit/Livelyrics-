@@ -1061,6 +1061,12 @@ export class ConsoleController {
     return kept(this.songHeard(lead), beat);
   }
 
+  /** A wall that is told the beat and hears nothing takes the music to be as loud as its section is meant to be. */
+  private expected(audio: LiveAudioFeatures): LiveAudioFeatures {
+    const energy = audio.clock && audio.level === 0 ? this.snapshot.project?.plan?.sections[this.sectionIndex ?? -1]?.energy : undefined;
+    return typeof energy === "number" ? { ...audio, expect: energy } : audio;
+  }
+
   /** How far ahead of the player's clock the wall is drawn, s (lead.ts): the screen's delay, less the loudspeaker's where the song plays here. */
   private leadNow(): number {
     const el = this.audio;
@@ -1153,7 +1159,7 @@ export class ConsoleController {
       ...(this.hold != null && this.sectionIndex === this.hold ? { sectionHeld: true } : {}),
       ...(this.loop != null && !this.following ? { looping: true } : {}),
       overrides: this.overrides,
-      audio: this.sampleAudio(t, heard, this.lead),
+      audio: this.expected(this.sampleAudio(t, heard, this.lead)),
     };
     this.store.set(state);
     this.post({ type: "state", state });
@@ -1230,7 +1236,9 @@ export class ConsoleController {
       // a show take announces its transition with the first project that goes out
       const transition = this.pendingTransition;
       this.pendingTransition = null;
-      this.post(transition ? { type: "project", project, transition } : { type: "project", project });
+      // (a window that opens in the middle of a song hears the band as the ones that were there before it do: ear.ts)
+      const ear = this.store.ear.memory();
+      this.post({ type: "project", project, ...(transition ? { transition } : {}), ...(ear ? { ear } : {}) });
     };
     if (immediate) {
       if (this.projectBroadcastTimer) clearTimeout(this.projectBroadcastTimer);

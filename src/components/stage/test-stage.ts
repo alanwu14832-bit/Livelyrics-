@@ -13,7 +13,7 @@ import { normalizePoster } from "@/lib/poster/spec";
 import { createDemoProject } from "@/lib/stage/demo";
 import { composeMonumentProgram } from "@/lib/stage/monument/compose";
 import * as monument from "@/lib/stage/monument/shader";
-import { DEFAULT_OVERRIDES, type StageState } from "@/lib/stage/protocol";
+import { createStageStore, DEFAULT_OVERRIDES, initialStageState, type StageState } from "@/lib/stage/protocol";
 import { CAMERA_FRAGMENT } from "@/lib/stage/scenes/camera";
 import { COMPOSITE_FRAGMENT } from "@/lib/stage/scenes/composite";
 import { FINISH_COMPOSE_FRAGMENT } from "@/lib/stage/scenes/finish";
@@ -297,15 +297,15 @@ export async function openStage(project: Project) {
   vi.setSystemTime(zero);
   const { StageEngine } = await import("./StageEngine");
   const engine = new StageEngine(new FakeEl() as unknown as HTMLElement, {});
-  let state: StageState | null = null;
-  engine.setStore({ get: () => state, subscribe: () => noop } as never);
+  const store = createStageStore(initialStageState(project.id));
+  engine.setStore(store);
   engine.setProject(project);
   await settled();
   let now = 0;
   const frame = (next: Partial<StageState> & { t: number }, dt = 1 / 60): Shot => {
     now += dt * 1000;
     vi.setSystemTime(zero + now);
-    state = {
+    store.set({
       projectId: project.id,
       mode: "track",
       playing: true,
@@ -317,7 +317,7 @@ export async function openStage(project: Project) {
       ...next,
       overrides: { ...DEFAULT_OVERRIDES, ...next.overrides },
       sentAt: zero + now,
-    } as StageState;
+    } as unknown as StageState);
     draws.length = 0;
     raf?.(now);
     return shotOf(draws, (engine as unknown as { type: unknown }).type);
@@ -330,9 +330,9 @@ export async function openStage(project: Project) {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   };
-  /** (what one of the engine's own parts holds now: `inside<LiveGroove>("ear")`) */
+  /** (what one of the engine's own parts holds now: `inside<Groove | null>("groove")`) */
   const inside = <T>(part: string): T => (engine as unknown as Record<string, T>)[part];
-  return { engine, frame, errors, inside, close, setProject: (p: Project) => engine.setProject(p) };
+  return { engine, store, frame, errors, inside, close, setProject: (p: Project) => engine.setProject(p) };
 }
 
 /** The export's stage on the same stand-ins. */

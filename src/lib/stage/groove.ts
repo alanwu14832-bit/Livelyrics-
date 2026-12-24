@@ -10,7 +10,6 @@ import { barAt, barsOf, type Bars } from "../audio/bars";
 import { hitsOf } from "../audio/hits";
 import type { AudioAnalysis, DesignPlan } from "../types";
 import { FALL } from "./change";
-import { BEAT_AHEAD_MAX } from "./protocol";
 
 export interface Groove {
   /** 0–1: how deep the last low hit still presses: all of it on the hit, gone within a quarter of a second */
@@ -704,6 +703,9 @@ export const accentsOf = (analysis: AudioAnalysis, plan?: Pick<DesignPlan, "sect
 
 // ---- a band on stage: what the microphone hears (or somebody counts)
 
+/** A beat is never told earlier than this, s (the longest screen delay that can be set, and drawing the frame). */
+export const BEAT_AHEAD_MAX = 0.6;
+
 export interface LiveSound {
   level: number;
   bass: number;
@@ -718,6 +720,16 @@ export interface LiveSound {
   /** 0–1: how loud the music should be here (the section's energy), for a wall that is told the beat and hears nothing */
   expect?: number;
 }
+
+const real = (x: unknown): x is number => typeof x === "number" && !Number.isNaN(x);
+const maybe = (x: unknown) => x === null || real(x);
+const numbers = (x: unknown, keys: readonly string[]) => typeof x === "object" && x !== null && keys.every((k) => real((x as Record<string, unknown>)[k]));
+const list = (x: unknown, most: number, is: (v: unknown) => boolean) => Array.isArray(x) && x.length <= most && x.every(is);
+const HIT = ["t", "weight", "low", "high", "side", "loud", "attack", "swing", "next"] as const;
+const isPosed = (x: unknown) => numbers(x, HIT);
+const isAccent = (x: unknown) => numbers(x, [...HIT, "n", "beat", "over", "pose", "drive", "rest"]) && ((x as Accent).posed === null || isPosed((x as Accent).posed));
+/** How many of the hits, of the poses and of the bars it has heard an ear keeps. */
+const KEEPS = { accents: 64, poses: 601, bars: 4096 } as const;
 
 /** What a beat is worth where only the clock is known: the "one" a full hit, the backbeat less. Kick and snare in turn. */
 const COUNTED = [1, 0.7, 0.8, 0.7] as const;
@@ -744,7 +756,10 @@ export interface LiveCount {
 export class LiveGroove {
   private accents: Accent[] = [];
   private low: { bass: number; onset: number; at: number }[] = [];
+  /** the last sound: when it was heard, how loud it was (it is, until the next one), and whether it was one at all */
   private at: number | null = null;
+  private here = 0;
+  private silent = true;
   private loud = 0;
   private side: 1 | -1 = -1;
   private pose = 0;
@@ -771,6 +786,47 @@ export class LiveGroove {
     Object.assign(this, new LiveGroove());
   }
 
+  /** All it knows, for a wall that begins to listen later (ear.ts). */
+  memory(): Record<string, unknown> {
+    return Object.fromEntries(Object.entries(this));
+  }
+
+  /** One that goes on from there; null where that is not a memory of one (it comes from another window, which may be older or newer). */
+  static from(raw: unknown): LiveGroove | null {
+    const live = new LiveGroove();
+    const from = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+    for (const key of Object.keys(live)) if (!LiveGroove.KNOWS[key]?.(from[key])) return null;
+    for (const key of Object.keys(live)) (live as unknown as Record<string, unknown>)[key] = from[key];
+    return live;
+  }
+
+  private static readonly KNOWS: Readonly<Record<string, (x: unknown) => boolean>> = {
+    accents: (x) => list(x, KEEPS.accents, isAccent),
+    low: (x) => list(x, 1024, (p) => numbers(p, ["bass", "onset", "at"])),
+    at: maybe,
+    here: real,
+    silent: (x) => typeof x === "boolean",
+    loud: real,
+    side: (x) => x === 1 || x === -1,
+    pose: real,
+    swing: real,
+    posed: (x) => x === null || isPosed(x),
+    poses: (x) => list(x, KEEPS.poses, isPosed),
+    drive: real,
+    rest: real,
+    n: real,
+    swung: (x) => numbers(x, ["over", "at"]),
+    lastBeat: real,
+    beats: real,
+    beatAt: maybe,
+    period: real,
+    turned: maybe,
+    ones: (x) => list(x, KEEPS.bars, real),
+    measure: real,
+    long: real,
+    known: real,
+  };
+
   /** (null = none yet) */
   get counts(): LiveCount | null {
     return this.ones.length ? { bars: { starts: this.ones, length: this.long || FREE_BAR }, at: this.known } : null;
@@ -779,7 +835,7 @@ export class LiveGroove {
   /** One more bar has begun. A count that is put right soon after a one moves that one: it is the same bar. */
   private opens(now: number, length: number) {
     const same = this.ones.length > 0 && now - this.ones[this.ones.length - 1] < 0.6 * length;
-    this.ones = [...(same ? this.ones.slice(0, -1) : this.ones), now].slice(-4096);
+    this.ones = [...(same ? this.ones.slice(0, -1) : this.ones), now].slice(-KEEPS.bars);
   }
 
   /** The count goes on: true on the first reading of a new beat. */
@@ -812,9 +868,14 @@ export class LiveGroove {
     return since >= 2.5 * every * this.period;
   }
 
-  /** `now`: the stage's own clock (s). Null while nothing is heard: no microphone, no clock. */
-  update(sound: LiveSound | null | undefined, now: number): Groove | null {
-    if (!sound) return null;
+  /** (how loud it is taken to be goes after what is heard: a band that stops, the camera goes back as slowly as it came) */
+  private loudAt(now: number): number {
+    const dt = this.at == null || now < this.at ? 0 : now - this.at;
+    return this.loud + (this.here - this.loud) * (1 - Math.exp(-dt / 0.8));
+  }
+
+  /** One more sound, heard at `now` (s, a clock that runs on). */
+  hear(sound: LiveSound, now: number) {
     const level = clamp(num(sound.level), 0, 1);
     const bass = clamp(num(sound.bass), 0, 1);
     const onset = clamp(num(sound.onset), 0, 1);
@@ -823,18 +884,18 @@ export class LiveGroove {
     const clocked = sound.clock === true;
     const counted = clocked || bar != null;
     const deaf = level <= 0.005;
-    const dt = this.at == null || now < this.at ? 0 : now - this.at;
+    this.loud = this.loudAt(now);
     this.at = now;
+    this.silent = deaf && !clocked;
+    this.here = this.silent ? 0 : deaf ? clamp(num(sound.expect ?? 0.8), 0, 1) : level;
     const fell = counted && this.count(beat, bar, now);
     const tick = fell && clocked;
     const measure = Math.floor(this.beats / 4);
     const one = counted && measure > this.measure && this.beats % 4 === 0;
     this.measure = measure;
-    if (deaf && !clocked) {
+    if (this.silent) {
       this.low = [];
-      // (a band that stops: the camera goes back as slowly as it came)
-      this.loud *= Math.exp(-dt / 0.8);
-      return this.accents.length ? { ...grooveFrom(this.accents, now), loud: this.loud, lift: 0, near: 0, hush: 0, poses: this.poses } : null;
+      return;
     }
     if (counted) {
       // (a hand's tempo wavers. With a length that wavered too the bars would be taken in twos now, and in ones the next moment: plates.ts)
@@ -842,8 +903,8 @@ export class LiveGroove {
       if (one) this.opens(now, 4 * this.period);
       if (one || fell) this.known = now + 0.25 * this.period;
     }
-    const here = deaf ? clamp(num(sound.expect ?? 0.8), 0, 1) : level;
-    this.loud = this.accents.length || !deaf ? this.loud + (here - this.loud) * (1 - Math.exp(-dt / 0.8)) : here;
+    // (a wall that is only told the beat is as loud as it should be from the first one)
+    if (deaf && !this.accents.length) this.loud = this.here;
     const last = this.accents[this.accents.length - 1];
     this.low = this.low.filter((p) => now - p.at <= 0.12 && p.at <= now);
     const under = (k: "bass" | "onset") => Math.min(1, ...this.low.map((p) => p[k]));
@@ -878,7 +939,7 @@ export class LiveGroove {
         if (this.posed && now < this.posed.t) this.poses = [];
         this.posed = { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, swing: this.swing, next: Infinity };
         // (as many as fall on one sheet: a long solo without a line turns on every bar, and what a sheet has been through is counted from its start)
-        this.poses = [...this.poses.slice(-600), this.posed];
+        this.poses = [...this.poses.slice(1 - KEEPS.poses), this.posed];
         if (!counted) {
           this.opens(now, FREE_BAR);
           this.long = FREE_BAR;
@@ -893,9 +954,21 @@ export class LiveGroove {
       const over = overWith(this.swung, now, weight, counted ? long : null, onBeat);
       if (over) this.swung = { over, at: now };
       // (as many as fall on one sheet: what has fallen on it before that is not counted again)
-      this.accents = [...this.accents.slice(-63), { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, next: Infinity, n, beat: place ?? n % 4, over, pose: this.pose, swing: this.swing, drive: this.drive, rest: this.rest, posed: this.posed }];
+      this.accents = [...this.accents.slice(1 - KEEPS.accents), { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, next: Infinity, n, beat: place ?? n % 4, over, pose: this.pose, swing: this.swing, drive: this.drive, rest: this.rest, posed: this.posed }];
       this.low = [];
     }
-    return { ...grooveFrom(this.accents, now), loud: this.loud, lift: 0, near: 0, hush: 0, poses: this.poses };
+  }
+
+  /** The wall's motion at `now` from all that has been heard. Null while that is nothing: no microphone, no clock. */
+  read(now: number): Groove | null {
+    if (this.silent && !this.accents.length) return null;
+    return { ...grooveFrom(this.accents, now), loud: this.loudAt(now), lift: 0, near: 0, hush: 0, poses: this.poses };
+  }
+
+  /** Both at once. */
+  update(sound: LiveSound | null | undefined, now: number): Groove | null {
+    if (!sound) return null;
+    this.hear(sound, now);
+    return this.read(now);
   }
 }

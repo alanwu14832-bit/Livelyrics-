@@ -409,6 +409,40 @@ describe("the moment the wall is drawn for", () => {
     c.detach();
   });
 
+  it("a window that opens later is told what the console has heard, and a wall that only counts how loud its section should be", async () => {
+    const { c } = await console_();
+    const { channelName, parseStageMessage } = await import("@/lib/stage/protocol");
+    const window_ = new BroadcastChannel(channelName("leadtest"));
+    const got: unknown[] = [];
+    window_.onmessage = (ev: MessageEvent<unknown>) => void got.push(parseStageMessage(ev.data));
+    const opens = async () => {
+      got.length = 0;
+      window_.postMessage({ type: "hello", from: "output", outputId: "w" });
+      await flush(60);
+      return got.find((m) => (m as { type?: string } | null)?.type === "project");
+    };
+    const now = vi.spyOn(performance, "now");
+    try {
+      // the song itself plays: its hits are known to every window
+      expect(await opens()).not.toHaveProperty("ear");
+      expect(c.store.get().audio).not.toHaveProperty("expect");
+      c.setMode("live");
+      for (const ms of [50_000, 50_500, 51_000]) {
+        now.mockReturnValue(ms);
+        c.tap();
+      }
+      const index = c.store.get().sectionIndex!;
+      expect(c.store.get().audio.expect).toBe(c.getSnapshot().project!.plan!.sections[index].energy);
+      const heard = c.store.ear.memory();
+      expect(heard?.id).toBe("leadtest");
+      expect(await opens()).toMatchObject({ ear: { id: "leadtest", since: heard!.since } });
+    } finally {
+      now.mockRestore();
+      window_.close();
+      c.detach();
+    }
+  });
+
   it("手動切換: the tapped beat is early by the screen's delay, the clock that waits for cues is not", async () => {
     const { c, lead } = await console_();
     c.setMode("live");
