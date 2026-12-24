@@ -103,6 +103,12 @@ async function labFrame(page, id, query) {
     { timeout: WAIT },
   );
   await page.waitForTimeout(6000);
+  // the still fades in over a second of the stage's own clock, which goes on a tenth of a second a frame at the most: a
+  // machine that draws two frames a second is still half way there after 6 s, so the frames are counted as well
+  await page.evaluate((n) => new Promise((done) => {
+    const next = () => (n-- > 0 ? requestAnimationFrame(next) : done());
+    next();
+  }), 40);
   return { png: await page.screenshot(), background: await page.evaluate(() => document.querySelector("[data-stage-background]")?.getAttribute("data-stage-background") ?? null) };
 }
 

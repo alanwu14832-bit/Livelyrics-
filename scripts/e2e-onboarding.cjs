@@ -253,13 +253,14 @@ async function api(method, url, body) {
     // ------------------------------------------------------------- 3. the projection's waiting pill
     const out = await context.newPage();
     watch(out, "output");
-    // (on the page's own clock, which is set on from here: how busy the machine is has no part in it)
+    // (on the page's own clock, which is set on from here: how busy the machine is has no part in it. It runs by itself
+    // too, so the first look is at the page as it opens: on a busy machine the stage alone takes longer than the pill is up)
     await out.clock.install();
     await page.goto(`${BASE}/`, { waitUntil: "networkidle" }); // no console on this channel
     await out.goto(`${BASE}/p/${created.id}/output`, { waitUntil: "domcontentloaded" });
-    await out.waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-stage-backend"), null, { timeout: 60_000 });
     const pill = () => out.locator("[data-waiting-hint]").getAttribute("data-waiting-hint");
     const early = await pill();
+    await out.waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-stage-backend"), null, { timeout: 60_000 });
     const waited = [];
     for (const ms of [5000, 60_000]) {
       await out.clock.fastForward(ms);
