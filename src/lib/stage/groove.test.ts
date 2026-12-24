@@ -165,6 +165,26 @@ describe("grooveAt", () => {
     expect(sectionGain({ kind: "chorus", energy: 0.1 })).toBe(1);
     expect(sectionGain({ kind: "verse", energy: 0.2 })).toBeLessThan(0.8);
   });
+  it("the hit a section begins on falls with its first frame, and is as loud as what it opens (round 46)", () => {
+    const [soft, full] = [(t: number) => (t < 12 ? 0.3 : 0.9), (t: number) => (t < 12 ? 0.9 : 0.3)];
+    // (`late`: how far after the beginning of the section the drum was found, at 12 s)
+    for (const late of [-0.02, 0, 0.002, 0.03]) {
+      const start = 12 - late;
+      const up = plan([0, start, "verse", 0.3], [start, 24, "chorus", 0.9]);
+      const first = at(song(rock(2, 23), soft), start, up);
+      expect(first.press, String(late)).toBeGreaterThan(0.6);
+      expect(first.stamp, String(late)).toBeGreaterThan(0.6);
+      expect(at(song(rock(2, 23), soft), start - 0.001, up).press, String(late)).toBe(0);
+      // into a quieter one it swells as that one's own hits do
+      const down = plan([0, start, "chorus", 0.9], [start, 24, "verse", 0.3]);
+      expect(at(song(rock(2, 23), full), start, down).press, String(late)).toBe(0);
+      expect(at(song(rock(2, 23), full), start + SWELL, down).press, String(late)).toBeGreaterThan(0.1);
+    }
+    // one that lies further from it is no hit of the beginning, and stays where it was played
+    const p = plan([0, 11.9, "verse", 0.3], [11.9, 24, "chorus", 0.9]);
+    for (const t of [11.9, 11.95, 11.999]) expect(at(song(rock(2, 23), soft), t, p).press, String(t)).toBe(0);
+    expect(at(song(rock(2, 23), soft), 12 + SWELL, p).press).toBeGreaterThan(0.5);
+  });
   it("where guitars hide the drums, the beats of a grid the other hits agree with are struck as well", () => {
     // the drums show in two bars of three
     const heard = rock(2, 22).filter((s) => Math.floor((s.t - 2) / 2) % 3 !== 1);

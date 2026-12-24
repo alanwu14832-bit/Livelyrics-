@@ -81,6 +81,8 @@ const ON = 0.075;
 export const FULL = { least: 1.6, open: 3.2 } as const;
 /** A sheet that comes this soon after a hit comes on it (s). */
 const ARRIVES = 0.1;
+/** A hit this near the beginning of a section is the one it begins on (s: a frame of an exported file). */
+const LANDS = 0.034;
 /** How long a press takes to be gone (s): short where it is loud, as long as a chord rings where it is quiet. */
 export const RELEASE = { loud: 0.27, calm: 0.6 } as const;
 /** …and a stamp, where no other follows (s). */
@@ -154,6 +156,9 @@ interface Loudness {
   curve: Float32Array;
 }
 
+/** How much of the song tells how loud it is at a moment (s): a phrase, not a syllable. */
+const LOUD_OVER = 1;
+
 /** A song mastered loud keeps its verse within a tenth of its chorus: what counts is where a moment lies between the song's own quiet and loud. */
 function loudnessOf(a: AudioAnalysis): Loudness {
   const rate = a.envelopeRate > 0 ? a.envelopeRate : 20;
@@ -161,8 +166,7 @@ function loudnessOf(a: AudioAnalysis): Loudness {
   const n = e.length;
   const curve = new Float32Array(n);
   if (!n) return { rate, curve };
-  // (a second of it: a phrase, not a syllable)
-  const half = Math.max(1, Math.round(rate / 2));
+  const half = Math.max(1, Math.round((rate * LOUD_OVER) / 2));
   const sum = new Float64Array(n + 1);
   for (let i = 0; i < n; i++) sum[i + 1] = sum[i] + clamp(num(e[i]), 0, 1);
   const mean = (i: number) => {
@@ -497,8 +501,14 @@ function songOf(analysis: AudioAnalysis, sections: readonly Section[]): Song {
   const had = songs.get(analysis);
   if (had && had.sections === sections) return had;
   const loudness = had?.loudness ?? loudnessOf(analysis);
+  // The hit a section begins on is the section's: it falls with its first frame, and is as loud as what it opens. (The
+  // two come from different parts of the analysis and lie a few milliseconds apart. The new picture stood there, and the
+  // light of its first beat came a frame after it; and where it had been quiet before, that beat only swelled.)
+  const lands = (t: number) => sections.find((s) => Math.abs(s.start - t) <= LANDS)?.start ?? t;
+  const loudOf = (t: number) => loudAt(loudness, sections.some((s) => s.start === t) ? t + LOUD_OVER / 2 : t);
   let at = 0;
-  const gain = (t: number) => {
+  const gain = (hit: number) => {
+    const t = lands(hit);
     if (!sections.length) return sectionGain(null);
     if (sections[at].start > t) at = 0;
     while (at + 1 < sections.length && sections[at + 1].start <= t) at++;
@@ -506,10 +516,10 @@ function songOf(analysis: AudioAnalysis, sections: readonly Section[]): Song {
   };
   const played = hitsOf(analysis).map((h) => ({ t: h.t, low: h.low, high: h.high, weight: h.force }));
   const foot = footOf(analysis, played);
-  const heard = felt(foot, played).map((h) => ({ ...h, weight: h.weight * heardAt(loudAt(loudness, h.t)) * gain(h.t) }));
-  const strikes = thin(withBeats(analysis, thin(heard.filter((h) => h.weight >= 0.1), foot), loudness, gain), foot);
+  const heard = felt(foot, played).map((h) => ({ ...h, weight: h.weight * heardAt(loudOf(lands(h.t))) * gain(h.t) }));
+  const strikes = thin(withBeats(analysis, thin(heard.filter((h) => h.weight >= 0.1), foot), loudness, gain), foot).map((h) => ({ ...h, t: lands(h.t) }));
   const bars = analysis.bpmConfidence >= 0.45 ? barsOf(analysis, sections) : null;
-  const accents = accentsFrom(strikes, (t) => loudAt(loudness, t), bars, sections);
+  const accents = accentsFrom(strikes, loudOf, bars, sections);
   const poses = [...new Set(accents.map((a) => a.posed))].filter((p): p is Posed => p != null);
   const song: Song = { sections, loudness, accents, poses, lifts: liftsOf(analysis, sections, loudness, bars) };
   songs.set(analysis, song);
