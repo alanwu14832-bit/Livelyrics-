@@ -36,16 +36,18 @@ export interface BackLinkOptions {
   onNavigate?: (e: MouseEvent<HTMLAnchorElement>) => void;
 }
 
-export function BackLink({ href = "/", label = "作品庫", onNavigate, className }: BackLinkOptions & { className?: string }) {
+/** `iconOnly`: a bar without room for the words shows the arrow alone (they stay its name). */
+export function BackLink({ href = "/", label = "作品庫", onNavigate, iconOnly = false, className }: BackLinkOptions & { iconOnly?: boolean; className?: string }) {
   return (
     <Link
       href={href}
       transitionTypes={["pop"]}
       onClick={onNavigate}
-      className={cx("press-fade -ml-1.5 inline-flex h-8 shrink-0 items-center gap-0.5 rounded-sm pr-2 pl-0.5 text-[15px] leading-5 text-tint-text hover:bg-fill-4", className)}
+      aria-label={iconOnly ? label : undefined}
+      className={cx("press-fade -ml-1.5 inline-flex h-8 shrink-0 items-center gap-0.5 rounded-sm pl-0.5 text-[15px] leading-5 text-tint-text hover:bg-fill-4", iconOnly ? "pr-0.5" : "pr-2", className)}
     >
       <CaretLeftIcon size={17} />
-      {label}
+      {iconOnly ? null : label}
     </Link>
   );
 }
