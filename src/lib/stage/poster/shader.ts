@@ -18,7 +18,7 @@ const PRINTS = REACH.prints.full + REACH.prints.lift;
 export const POSTER_UNIFORMS = [
   "uRes", "uT", "uBeat", "uBeatN", "uGround", "uFrom", "uWipe", "uInk", "uLight", "uDark", "uAcc", "uShapeC", "uShape", "uLean", "uField", "uFieldOn", "uRim", "uSide", "uSplit", "uWords", "uAlone",
   "uCopies", "uSign", "uFlip", "uVary", "uPitch", "uPic", "uPicOn", "uPhoto", "uPhotoOn", "uPhotoFit", "uPhotoBox", "uMark", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
-  "uZoom", "uCut", "uDisc", "uSlip", "uTrail", "uThrown", "uTrailC", "uHop", "uTilt", "uPrint", "uDrive", "uSwell", "uBroad", "uMarch", "uBeats", "uDots",
+  "uZoom", "uCut", "uDisc", "uSlip", "uTrail", "uThrown", "uTrailC", "uPart", "uHop", "uTilt", "uPrint", "uDrive", "uSwell", "uBroad", "uMarch", "uBeats", "uDots",
   "uBar[0]", "uBarT[0]", "uBarN", "uBarC", "uBarW", "uBarX",
 ] as const;
 
@@ -122,7 +122,8 @@ uniform float uDisc;     // …and the disc behind it
 uniform vec2 uSlip;      // how far its paper lies beside its ink (px)
 uniform vec2 uTrail;     // the prints thrown out behind it: from each to the next (px)…
 uniform float uThrown;   // …how many there are (the last may lie nearer)…
-uniform vec3 uTrailC;    // …and their ink
+uniform vec3 uTrailC;    // …their ink
+uniform vec3 uPart;      // …and the paper between them: the wall's own ground, or the board's they are printed on
 uniform vec2 uHop;       // …on a board of lamps, whole lamps
 uniform float uTilt;     // the large character leans (radians)
 uniform float uPrint;    // which print of the sheet it is
@@ -162,9 +163,10 @@ vec2 framed(vec2 uv) {
   if (uCopies > 1.5) return vec2(0.5 + (fract(clamp(uv.x, 0.0, 0.99999) * 3.0) - 0.5) / (3.0 * uZoom.x), 0.5 + (uv.y - 0.5) / uZoom.x);
   return uZoom.yz + (uv - uZoom.yz) / uZoom.x;
 }
-// (a photograph comes nearer inside its own part of the wall, and is never cut past its own edges)
+// (a photograph comes nearer inside its own part of the wall, and is never cut past its own edges: in quiet music,
+// where a drawing stands a little smaller, it stays as large as its part of the wall)
 vec2 photoUv(vec2 uv) {
-  vec2 fit = uPhotoFit / (uZoom.x * uCut.x);
+  vec2 fit = uPhotoFit / max(uZoom.x * uCut.x, 1.0);
   return ((uv - uPhotoBox.xy) / max(uPhotoBox.zw - uPhotoBox.xy, vec2(0.001)) - 0.5) * fit + 0.5 + uCut.yz * 0.9 * max(0.5 - 0.5 * fit, 0.0);
 }
 vec4 photoAt(vec2 uv) { return TEX(uPhoto, clamp(photoUv(uv), 0.0, 1.0)); }
@@ -307,7 +309,7 @@ vec3 trailed(vec2 fc, vec3 col) {
     float o = printOf(j);
     if (o > 0.0) {
       col = mix(col, uTrailC, outline(fc - o * uTrail));
-      col = mix(col, uGround, outline(fc - (j - 1.0) * uTrail - part));
+      col = mix(col, uPart, outline(fc - (j - 1.0) * uTrail - part));
     }
   }
   return col;
@@ -337,7 +339,7 @@ vec3 lettered(vec2 p, vec3 col, vec3 ink) {
       float o = printOf(j);
       if (o > 0.0) {
         col = mix(col, uTrailC, bigGlyph(p - o * far));
-        col = mix(col, uGround, bigGlyph(p - (j - 1.0) * far - part));
+        col = mix(col, uPart, bigGlyph(p - (j - 1.0) * far - part));
       }
     }
   }
@@ -512,8 +514,10 @@ vec3 board(vec2 p, vec4 b, vec3 col, vec3 paper, vec3 line, float way, inout flo
 // four chevrons along a board, towards the picture's: what a sign without words says (poster/signs.ts; type/poster-layouts.ts sets the same)
 float chevrons(vec2 p, vec4 b, float way) {
   vec2 h = b.zw - b.xy;
-  float half_ = ${CHEVRON.half.toFixed(3)} * h.y;
-  float broad = ${CHEVRON.broad.toFixed(3)} * h.y;
+  // (as high as the board, but never so large that the four of them run into one another on a narrow one)
+  float size = min(h.y, (h.x - 0.13) / 1.6);
+  float half_ = ${CHEVRON.half.toFixed(3)} * size;
+  float broad = ${CHEVRON.broad.toFixed(3)} * size;
   float room = h.x - 0.13 - half_ - broad;
   float step_ = room / 3.0;
   float heavy = max(min(${CHEVRON.heavy.toFixed(3)} * broad, ${CHEVRON.room.toFixed(3)} * step_) - broad, 0.0);

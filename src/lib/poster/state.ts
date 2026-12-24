@@ -368,8 +368,13 @@ export function sheetEnd(table: PosterTable, lines: readonly LyricLine[], durati
   // (a sheet came with a change of the whole wall: only another line's sheet takes it off again within a breath, not
   // the picture, nor a section that ends)
   const least = span[0] + BREATH;
-  // (sung on into the next section: that one's picture is due, unless a line is about to come)
-  if (closes <= end) return next - Math.max(end, least) < BREATH ? next : Math.max(end, least);
+  // (sung on into the next section: that one's picture is due, unless a line is about to come, or the section after it:
+  // a picture that has the wall for less than a breath is a flicker)
+  if (closes <= end) {
+    const off = Math.max(end, least);
+    const over = Math.min(next, table.spans.find((s) => s && off >= s[0] && off < s[1])?.[1] ?? Infinity);
+    return over - off < BREATH ? over : off;
+  }
   const change = Math.min(next, Math.max(closes, least));
   const until = Math.max(least, end + (change - end < LINGER * 2 ? LINGER : SHORT));
   return change - until < BREATH ? change : until;
@@ -450,7 +455,9 @@ export function posterLookAt(
   const stage = { section: sectionIndex, held };
   const [before, after] = around(table, lines, t);
   // (a song that stands still there has no words to come: the empty sheet would stand as long as the pause)
-  if (running && after >= 0 && table.sectionOf[after] === sectionIndex && (before < 0 || table.sectionOf[before] !== sectionIndex) && lineShown(table, after, stage)) {
+  // (…its own first line, or one that begins inside it although it belongs to the next: a word before the bar line)
+  const mine = after >= 0 && (table.sectionOf[after] === sectionIndex || (lines[after].start as number) < closes);
+  if (running && mine && (before < 0 || table.sectionOf[before] !== sectionIndex) && lineShown(table, after, stage)) {
     if (t >= opens && (lines[after].start as number) - opens < BREATH) return { look: table.lines[after], line: null };
   }
   // the picture has the wall from the section's start, or from the going of the last sheet that was up, to the coming

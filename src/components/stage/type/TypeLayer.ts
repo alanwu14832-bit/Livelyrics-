@@ -714,7 +714,7 @@ export class TypeLayer {
         const starts = a.enterAt != null && (mark?.rows || mark?.arrive) ? beatStarts(project.analysis) : null;
         const bars = starts ? barsOf(project.analysis, plan.sections) : null;
         const one = bars ? beatAt(project.analysis, bars.starts[barAt(bars, f.t)] + 0.02)?.index : undefined;
-        sheetClock = { since: part.since, left: Math.min(part.left, gone), t: f.t, grid: starts && beatInfo ? { index: beatInfo.index, start: starts, one } : null, voice: held.voice, whole: !!f.whole, up: held.up };
+        sheetClock = { since: part.since, left: Math.min(part.left, gone), t: f.t, grid: starts && beatInfo ? { index: beatInfo.index, start: starts, one } : null, voice: held.voice, whole: !!f.whole, up: held.up, calm: shareOf(project.output?.groove) <= 0 };
         // (labels, boards, columns: a part is on the wall or it is not; rows are uncovered by the type pass)
         if (mark && !mark.rows && mark.arrive) held.up = parts = partsUp(mark, sheetClock);
         alpha = f.visible ? 1 : 0;

@@ -692,7 +692,9 @@ export function grooveAt(analysis: AudioAnalysis | null | undefined, plan: Pick<
     const x = clamp((t - last) / clamp(0.75 * (l.end - last), 0.15, 0.45), 0, 1);
     hush = x * x * (3 - 2 * x);
   }
-  return { ...g, ...(running ? {} : { press: 0, knock: 0, stamp: 0, shove: 0, recent: [] }), loud: loudAt(song.loudness, t), lift, near, hush: running ? hush : 0, poses: song.poses };
+  // (a song that stands still holds the frame it was stopped on: the poses, and what the last hits left under the
+  // words. Only what would still be fading is gone)
+  return { ...g, ...(running ? {} : { press: 0, knock: 0, stamp: 0, shove: 0 }), loud: loudAt(song.loudness, t), lift, near, hush: running ? hush : 0, poses: song.poses };
 }
 
 const NO_SECTIONS: readonly Section[] = [];

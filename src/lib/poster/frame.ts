@@ -421,6 +421,20 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   // (a board of lamps has few of them: there the whole outline is what is recognized)
   const near = alone && copies < 2 && !signs && look.style !== "matrix" && !(second && !thin);
   const fill: PosterDraw["fill"] = !alone || copies > 1 || signs ? null : near ? [...FILL.large] : look.style === "matrix" ? [...FILL.lamps] : [...FILL.whole];
+  // (a section's first line comes onto a sheet that has been up since the section began: it is one sheet, with one
+  // count of what the hits have thrown out. By the line's own section, not the one on the wall: sung on into the next
+  // one, it is still that sheet)
+  const sheetUp = (i: number): readonly [number, number] => {
+    const start = view.lines[i]?.start ?? -Infinity;
+    const own = view.table.sectionOf[i];
+    const opens = view.table.spans[own ?? -1]?.[0] ?? start;
+    let b = i - 1;
+    while (b >= 0 && (view.lines[b]?.start == null || !view.table.lines[b])) b--;
+    const early = start > opens && start - opens < BREATH && (b < 0 || view.table.sectionOf[b] !== own);
+    const from = early ? Math.min(start, Math.max(opens, b < 0 ? opens : (sheetEnd(view.table, view.lines, view.duration, b, f.held) ?? opens))) : start;
+    return [from, sheetEnd(view.table, view.lines, view.duration, i, f.held) ?? Infinity];
+  };
+  const coming = view.lines.findIndex((l, i) => l?.start != null && !!view.table.lines[i] && l.start > (f.read ?? t));
   // 律動: what the music does to it. This sheet, or this plate, takes the poses that are struck well inside its own time
   const up: readonly [number, number] = f.up
     ? counted
@@ -429,13 +443,15 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     : carded
       ? (view.card ?? [-Infinity, Infinity])
       : at.line != null
-        ? [view.lines[at.line]?.start ?? -Infinity, sheetEnd(view.table, view.lines, view.duration, at.line, f.held) ?? Infinity]
+        ? sheetUp(at.line)
         : counted
           ? print.up
           : at.alone
             ? [at.alone.from, at.alone.to]
             : // (an empty sheet, just before its words)
-              [section?.start ?? -Infinity, (section?.start ?? -Infinity) + BREATH];
+              coming >= 0
+              ? sheetUp(coming)
+              : [section?.start ?? -Infinity, (section?.start ?? -Infinity) + BREATH];
   // (one picture stands for its section: nothing is struck in it)
   const groove = f.still ? null : f.groove;
   const heard = f.up?.now ?? f.picked ?? t;

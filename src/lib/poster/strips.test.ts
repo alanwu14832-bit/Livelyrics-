@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { ACCENT_GAP, RECENT, STRONG, type Accent } from "../stage/groove";
 import { gridSize } from "../stage/safety";
 import { covered, drum, mostChanges } from "../stage/testing/wall";
+import type { LyricLine } from "../types";
 import { posterEdges, type SheetClock } from "../type/poster";
 import { sheetsOf, SIZES, timed, type Sheet } from "../type/testing/sheets";
 import { fieldFoot } from "./frame";
@@ -13,6 +14,16 @@ import { POSTER_STYLES, type PosterStyle } from "./spec";
 import { lanesOf, MOST_STRIPS, stripColor, stripsOf, UP, type Lane, type Strip } from "./strips";
 
 const LINES = timed(["我們還醒著", "就算整個世界都睡著了 我們還醒著 在這條路上 一直開一直開", "跑", "So the wind wouldn't take me when you left", "風起了 雨下了"]);
+/** Lines of the demo song's chorus (24–40 s) with times for every word: the second half of each comes two seconds after the first. */
+const PHRASES: LyricLine[] = [["跟著我唱", "跟著我唱"], ["把心跳", "交給這個晚上"], ["就算世界", "再大再遠"], ["我們一起", "唱到最後"]].map((halves, i) => ({
+  id: `p${i}`,
+  text: halves.join(" "),
+  start: 24 + i * 4,
+  end: null,
+  words: halves.flatMap((half, k) => [...half].map((text, j) => ({ text, start: 24 + i * 4 + k * 2 + j * 0.3, end: 24 + i * 4 + k * 2 + j * 0.3 + 0.28 }))),
+}));
+/** The same chorus without. */
+const CHORUS: LyricLine[] = ["跟著我唱 跟著我唱", "把心跳交給這個晚上 就算世界再大再遠", "我們還醒著 在這條路上", "一直開一直開 不要停下來"].map((text, i) => ({ id: `c${i}`, text, start: 24 + i * 4, end: null }));
 /** A sheet that stands whole, `t` seconds after it came up. */
 const clock = (t: number): SheetClock => ({ since: t, t: 10 + t, whole: true });
 const aspectOf = (s: Sheet) => s.canvas.width / s.canvas.height;
@@ -134,6 +145,58 @@ describe("what answers a hit", () => {
     expect(moved.every((l) => l.at >= 1.4)).toBe(true);
     expect(stripsOf({ lanes: moved, recent: [low(1)], now: 1.5, start: 0, amount: 1 })).toEqual([]);
     expect(stripsOf({ lanes: moved, recent: [low(1), low(1.4)], now: 1.5, start: 0, amount: 1 })).toHaveLength(1);
+  });
+
+  it("a row that has just been uncovered takes no hits from before it was there: between two hits no band leaps to another row", () => {
+    let rows = 0;
+    for (const style of ["print", "billboard", "collage", "wave"] as const)
+      for (const vary of [0, 1])
+        for (const s of sheetsOf(style, PHRASES, { vary, sizes: [[1920, 1080]] })) {
+          const hits = drum({ bpm: 120, per: 1, seconds: 4 });
+          // (`up`: the rows that have been all there once stay, whatever the sheet's times say after that)
+          let up = 0;
+          let was: Strip[] = [];
+          for (let t = 0; t < 3.9; t += 1 / 60) {
+            const c: SheetClock = { since: t, t: 24 + t, left: 4 - t, voice: true, up };
+            const edges = posterEdges(s.comp, c)!;
+            const now = stripsOf({ lanes: lanesOf(s.comp, edges, c, s.canvas, 0), recent: heard(hits, t), now: t, start: 0, amount: 1 });
+            const last = heard(hits, t).at(-1)!;
+            const fresh = now.filter((q) => !was.some((o) => Math.abs(o.y - q.y) < 0.02 && Math.sign(o.x) === Math.sign(q.x)));
+            if (fresh.length && t - last.t > 0.03) throw new Error(`${s.at} vary ${vary}: a band out of nothing at ${t.toFixed(2)}, ${(t - last.t).toFixed(2)} s after the last hit`);
+            was = now;
+            const there = edges.open.filter((x) => x === 1).length;
+            if (there > up && t > 1) rows++;
+            up = Math.max(up, there);
+          }
+        }
+    // (most of these sheets have such a row)
+    expect(rows).toBeGreaterThan(20);
+  });
+
+  it("leaves out a row that stands on a plate of its own from wall to wall: a band behind it would never be seen", () => {
+    let turned = 0;
+    for (const s of [0, 1, 2, 3].flatMap((vary) => sheetsOf("billboard", CHORUS, { vary, sizes: [[1920, 1080], [1080, 1920]] }))) {
+      const edges = posterEdges(s.comp, clock(1));
+      const plate = s.comp.pieces.find((p) => p.rect && p.rect.w >= 0.98 * s.canvas.width)?.rect;
+      if (!plate || !edges || edges.shown.length < 3) continue;
+      turned++;
+      const lanes = lanesAt(s, 1);
+      expect(lanes.length, s.at).toBeGreaterThan(0);
+      const y = 0.5 - (plate.y + plate.h / 2) / s.canvas.height;
+      expect(lanes.some((l) => y > l.y0 && y < l.y1), s.at).toBe(false);
+      // (the hits go to the rows that show them, every one of them)
+      for (const n of [0, 1, 2, 3, 4, 5]) expect(stripsOf({ lanes, recent: [low(0.9, { n })], now: 1, start: 0, amount: 1 }).length, `${s.at} ${n}`).toBeGreaterThan(0);
+    }
+    expect(turned).toBeGreaterThan(0);
+  });
+
+  it("does nothing on a dark line's thin strip, on the board of lamps neither", () => {
+    const dark = timed(["鮮血染紅這面牆", "我們一起走向死亡", "子彈穿過胸口"]);
+    for (const style of POSTER_STYLES)
+      for (const s of sheetsOf(style, dark)) {
+        expect(s.look.layout, s.at).toBe("strip");
+        expect(lanesAt(s, 1), s.at).toEqual([]);
+      }
   });
 
   it("tells apart what is still to be read: no band where its letters would be lost on it", () => {

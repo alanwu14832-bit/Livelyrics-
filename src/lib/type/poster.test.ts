@@ -1104,6 +1104,24 @@ describe("posterEdges: how the rows move", () => {
     expect(posterEdges(label, { since: 1, t: 1 })).toBeNull();
   });
 
+  it("with 跟著節奏動 off no row takes a new size, and its parts still come with the voice", () => {
+    const g = gridOf(120);
+    for (const [style, text] of [["print", "我們把名字寫進風裡面"], ["collage", "Hold me closer tonight"]] as const) {
+      const comp = rows(style, 1, text);
+      expect(comp.poster!.move, style).toBe("beat");
+      let moved = 0;
+      for (let since = 0; since <= 16; since += 0.05) {
+        const c = { since, t: 40 + since, grid: g.at(40 + since), left: 16 - since };
+        const w = posterEdges(comp, { ...c, calm: true })!;
+        w.shown.forEach((y, i) => expect(y, `${style} ${since}`).toBeCloseTo(w.base[i], 6));
+        expect(w.moved).toBe(0);
+        expect(w.open).toEqual(posterEdges(comp, c)!.open);
+        if (posterEdges(comp, c)!.moved > 0) moved++;
+      }
+      expect(moved, style).toBeGreaterThan(0);
+    }
+  });
+
   it("a song without a beat grid moves too, on a plain clock of its own", () => {
     const comp = rows("print", 1);
     const at = (since: number) => posterEdges(comp, { since, t: 40 + since, left: 20 })!.shown.join();

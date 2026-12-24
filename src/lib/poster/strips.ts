@@ -198,6 +198,8 @@ export function lanesOf(comp: Composition, edges: PosterWarp | null, clock: Shee
   const mark = comp.poster;
   if (!mark) return [];
   const { look, colors } = mark;
+  // (the thin strip a dark line is set on: nothing jumps there, on the board of lamps neither)
+  if (look.layout === "strip") return [];
   const [W, H] = [canvas.width, canvas.height];
   const aspect = W / H;
   const half = aspect / 2;
@@ -249,7 +251,13 @@ export function lanesOf(comp: Composition, edges: PosterWarp | null, clock: Shee
   if (look.side !== 0 && look.layout !== "giant") return [];
 
   const times = sheetTimes(mark, clock);
-  const since = (i: number) => (i < (clock.up ?? 0) ? 0 : (times?.[i] ?? 0));
+  // (a part that is up for good stands from the sheet's start on when its time, reckoned anew since the operator moved
+  // the sheet's end, says it is still to come; every other one from its own time, or a hit that came before it would
+  // have thrown a band in behind nothing)
+  const since = (i: number) => {
+    const at = times?.[i] ?? 0;
+    return i < (clock.up ?? 0) && at > clock.since ? 0 : at;
+  };
   const across = Math.min(ACROSS.height, ACROSS.width * aspect);
   // (where there is only one, its bands come from either side in turn, and leave each other their room)
   const both = (most: number, room: number, view: number) => Math.min(most, (room - (view + CLEAR) * eye.field) / 2 / MORE);
@@ -263,6 +271,11 @@ export function lanesOf(comp: Composition, edges: PosterWarp | null, clock: Shee
     const n = edges.shown.length - 1;
     const ok = new Array<boolean>(n).fill(true);
     for (const p of comp.pieces) {
+      // (a plate from wall to wall between two edges is the row's own ground already: a band behind it would never be seen)
+      if (p.rect && p.rect.w >= 0.98 * W) {
+        const mid = p.rect.y + p.rect.h / 2;
+        for (let i = 0; i < n; i++) if (mid > edges.base[i] && mid < edges.base[i + 1]) ok[i] = false;
+      }
       if (p.role !== "main") continue;
       for (const g of p.glyphs) {
         let i = 0;

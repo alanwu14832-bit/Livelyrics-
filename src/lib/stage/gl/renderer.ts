@@ -1521,6 +1521,8 @@ export class StageRenderer {
     // (a photograph is one picture, whatever the song's model is like, and takes the wide board of the street signs)
     const boards = p.style === "showtime" && p.alone && this.width >= this.height * 0.8;
     const sign = photo ? SIGN_SPLIT.wide : p.sign;
+    // (the thin line between two prints is the paper they lie on: a street sign's own, not the wall behind it)
+    f3("uPart", boards ? p.shape : p.ground);
     f1("uCopies", photo ? 1 : p.copies);
     f1("uSign", sign);
     f1("uFlip", p.flip ? 1 : 0);

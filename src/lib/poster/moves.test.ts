@@ -21,6 +21,14 @@ describe("律動 on a sheet", () => {
     expect(still(at({}))).toEqual(still(AT_REST));
   });
 
+  it("the water stands where all the hits so far have brought it, whatever share of the next one a section wants", () => {
+    // (times that share it would run through half a wave when a quiet line is held over the first beat of a chorus)
+    const far = (reactivity: number, level?: MovesInput["level"]) => at({ drive: 41.3 }, {}, { style: "wave", reactivity, level }).drive;
+    expect(far(0.3)).toBe(far(1));
+    expect(far(1, "soft")).toBe(far(1));
+    expect(far(1)).toBeCloseTo(REACH.wave * 41.3, 9);
+  });
+
   it("sets out one more print behind the picture with every beat of a pose, each a step further than the last", () => {
     const steps = [0, 0.25, 0.5, 0.75, 1].map((out) => at({}, { out }));
     expect(steps.map((m) => m.out)).toEqual([0, 1, 2, 3, 4]);

@@ -235,7 +235,8 @@ export function movesOf(m: MovesInput): Moves {
     pose: swing > 0 ? [side * lerp(REACH.yaw[0], REACH.yaw[1], at("yaw")) * swing, (at("pitch") * 2 - 1) * REACH.pitch * swing, -side * (0.4 + 0.6 * at("roll")) * REACH.roll * swing] : [0, 0, 0],
     tilt: swing > 0 ? side * lerp(REACH.tilt[0], REACH.tilt[1], at("tilt")) * swing : 0,
     print: n,
-    drive: REACH.wave * k * g.drive,
+    // (the phase the hits have added up to: times a share that changes, it would run through half a wave at once)
+    drive: REACH.wave * g.drive,
     swell: REACH.swell * near,
     broad: m.shape ? REACH.broad * grown : 0,
     dots: lamps ? 0 : REACH.dots.loud * loud + REACH.dots.hit * press,

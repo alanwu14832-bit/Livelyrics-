@@ -281,13 +281,13 @@ describe("grooveAt", () => {
     for (const g of gaps(free)) expect(g).toBeGreaterThanOrEqual(SWAY.least);
     expect(grooveFrom(accentsFrom(strikes(0.5), () => 1), 0).sway).toBe(0);
   });
-  it("a song that stands still is pressed by nothing and keeps its pose", () => {
+  it("a song that stands still is pressed by nothing and keeps its pose, and what the last hits left on the wall", () => {
     const a = song(rock(2, 20));
     const [playing, paused] = [at(a, 6), at(a, 6, null, false)];
     expect(playing.press).toBeGreaterThan(0.5);
     expect(playing.stamp).toBeGreaterThan(0.5);
     expect(playing.recent.length).toBeGreaterThan(0);
-    expect(paused).toEqual({ ...playing, press: 0, knock: 0, stamp: 0, shove: 0, recent: [] });
+    expect(paused).toEqual({ ...playing, press: 0, knock: 0, stamp: 0, shove: 0 });
   });
   it("the same moment is the same, whatever was asked before; without an analysis there is nothing", () => {
     const a = song(rock(2, 20));

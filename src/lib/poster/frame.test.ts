@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { AUDIT_SONGS, auditLyrics } from "../server/designer/testing/audit-songs";
 import { createDemoAnalysis, createDemoPlan, createDemoProject, DEMO_DURATION } from "../stage/demo";
 import { parseHex, type RGB } from "../stage/color";
-import { STILL, type Groove, type LiveCount, type Posed } from "../stage/groove";
+import { grooveAt, STILL, type Groove, type LiveCount, type Posed } from "../stage/groove";
 import { HALF_AT, TORN, type PaperEdge } from "../stage/poster/edge";
 import { LIBRARY_IDS } from "../stage/sculpture/library";
 import { barsOf } from "../audio/bars";
@@ -779,6 +779,26 @@ describe("律動: what the music's hits do to the sheet (round 46)", () => {
     // everything else of the frame is the same with and without them (but the ink of what is thrown out, and, in a song
     // without bars, how the picture is cropped: that goes with its poses)
     expect({ ...beside, moves: null, trail: null, crop: null }).toEqual({ ...frameAt(p, t)!, moves: null, trail: null, crop: null });
+  });
+
+  it("a section's first words come onto the sheet that is up already: what the hits have set out there stays out", () => {
+    // (the verse begins at 8 s, the chorus at 24; the words a little later than the section's first beat)
+    for (const [open, late] of [[8, 0.6], [8, 1.1], [24, 0.6], [24, 1.1]] as const)
+      for (const style of ["print", "collage"] as const) {
+        const line = (id: string, text: string, start: number, end: number): LyricLine => ({ id, text, start, end });
+        const p = shown([...(open === 24 ? [line("a", "把燈調暗", 10, 12)] : []), line("b", "我們把名字寫進風裡面", open + late, open + late + 4)], { style });
+        const at = (t: number) => frameAt(p, t, { bars: true, groove: grooveAt(BEATS, p.plan!, t, true) ?? undefined })!;
+        const empty = at(open + late - 0.02);
+        const sung = at(open + late + 0.01);
+        expect([empty.words, empty.alone, sung.words]).toEqual([false, false, true]);
+        const name = `${style} ${open} ${late}`;
+        expect(empty.moves.out, name).toBeGreaterThan(0.3);
+        expect(sung.moves.out, name).toBeCloseTo(empty.moves.out, 1);
+        expect(Math.abs(sung.moves.zoom - empty.moves.zoom), name).toBeLessThan(0.012);
+        // …and it only ever grows until the sheet is turned
+        const run = Array.from({ length: 20 }, (_, k) => at(open + late + 0.01 + k / 20));
+        run.slice(1).forEach((f, i) => run[i].moves.print === f.moves.print && expect(f.moves.out, `${name} ${i}`).toBeGreaterThanOrEqual(run[i].moves.out - 0.05));
+      }
   });
 
   it("a sheet that has just come is not turned at once; the hit it comes on, and every one after it, sets out a print", () => {

@@ -562,6 +562,8 @@ export interface SheetClock {
   whole?: boolean;
   /** this many of its parts are up for good, whatever the clock says now (a live stage: the operator moved the sheet's end) */
   up?: number;
+  /** 跟著節奏動 is off: no row takes a new size with a bar (its parts still come with the voice) */
+  calm?: boolean;
 }
 
 /**
@@ -694,7 +696,7 @@ export function posterEdges(comp: Composition, c: SheetClock): PosterWarp | null
   const rowTimes = times && times.length === n ? times : null;
   const settled = rowTimes ? rowTimes[n - 1] : 0;
   let moved = 0;
-  if (m.move === "beat" && n >= 2) {
+  if (m.move === "beat" && n >= 2 && !c.calm) {
     // the first beat of a bar gives the rows new shares, at once: letters that grew over a few frames passed
     // over every spot several times, which is a flicker to the flash rules. Never within a second of the
     // sheet's own coming or going, for the same reason

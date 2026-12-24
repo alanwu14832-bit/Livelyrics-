@@ -251,6 +251,38 @@ describe("posterVertex", () => {
   });
 });
 
+describe("what the music does to a picture that is printed", () => {
+  it("never leaves a photograph smaller than its part of the wall, in quiet music either", () => {
+    // (uZoom is below 1 there: the ground would stand round the photograph like a frame)
+    for (const [style, src] of SOURCES) expect(src.replace(/\s+/g, " "), style).toContain("vec2 fit = uPhotoFit / max(uZoom.x * uCut.x, 1.0);");
+  });
+  it("parts two prints by the paper they lie on", () => {
+    // (on a street sign that is the board's, not the wall's own ground: the line would have the colour of the prints)
+    for (const [style, src] of SOURCES) {
+      const lines = src.split("\n").filter((l) => /- part\)/.test(l));
+      expect(lines.length, style).toBe(2);
+      for (const l of lines) expect(l, style).toMatch(/mix\(col, uPart, /);
+    }
+  });
+  it("keeps the four arrows of an empty street sign apart on a narrow board, a hit's heavier ones too", () => {
+    const src = posterFragment("showtime");
+    const body = src.slice(src.indexOf("float chevrons("), src.indexOf("vec3 sheet("));
+    const of = (name: string) => Number(new RegExp(`float ${name} = (?:max\\(min\\()?([\\d.]+) \\* `).exec(body)?.[1]);
+    const [half, broad, heavy] = [of("half_"), of("broad"), of("heavy")];
+    const room = Number(/\* broad, ([\d.]+) \* step_/.exec(body)![1]);
+    expect([half, broad, heavy, room].every((x) => x > 0)).toBe(true);
+    expect(body).toContain("float size = min(h.y, (h.x - 0.13) / 1.6);");
+    // (the boards of 1024x768, 1280x1024, 1920x1200 and 1920x1080, from the lowest to the tallest)
+    for (const [w, h] of [[0.36, 0.3], [0.45, 0.3], [0.45, 0.38], [0.576, 0.3], [0.576, 0.38], [0.64, 0.3], [0.64, 0.38]]) {
+      const size = Math.min(h, (w - 0.13) / 1.6);
+      const step = (w - 0.13 - (half + broad) * size) / 3;
+      const more = Math.max(Math.min(heavy * broad * size, room * step) - broad * size, 0);
+      expect(step - broad * size, `${w} ${h}`).toBeGreaterThan(0.02);
+      expect(more, `${w} ${h}`).toBeGreaterThan(0.01);
+    }
+  });
+});
+
 describe("the edge of the paper under the picture", () => {
   it("is one formula for the sheet and for the model that is printed on it", () => {
     const shape = posterFragment("print");
