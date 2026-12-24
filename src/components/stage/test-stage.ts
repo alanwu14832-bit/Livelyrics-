@@ -13,6 +13,7 @@ import { normalizePoster } from "@/lib/poster/spec";
 import { createDemoProject } from "@/lib/stage/demo";
 import { composeMonumentProgram } from "@/lib/stage/monument/compose";
 import * as monument from "@/lib/stage/monument/shader";
+import { composeSceneProgram, type FormId } from "@/lib/stage/program/composer";
 import { createStageStore, DEFAULT_OVERRIDES, initialStageState, type StageState } from "@/lib/stage/protocol";
 import { CAMERA_FRAGMENT } from "@/lib/stage/scenes/camera";
 import { COMPOSITE_FRAGMENT } from "@/lib/stage/scenes/composite";
@@ -374,6 +375,8 @@ const kinds = (p: Project) => p.plan!.sections.map((s) => ({ id: s.id, kind: s.k
 
 /** …with a 音樂祭看板 on the wall. */
 export const posterSong = (style: string): Project => demoSong({ poster: normalizePoster({ on: true, style, inks: "signal", subject: "auto", vary: 1 }) ?? undefined });
+/** …with a picture of the composer, which stands on the side the words leave. */
+export const composedSong = (form: FormId = "orbits"): Project => demoSong({ sceneProgram: composeSceneProgram({ seed: 4242, forms: [form], weights: { [form]: 1 }, sections: kinds(demoSong()), title: "t" }) });
 /** …with a 3D model in the middle of it. */
 export const modelSong = (model = "lantern"): Project => demoSong({ sceneProgram: composeSculptureProgram({ model: model as never, sections: kinds(demoSong()), seed: 11 }) });
 /** …with a 雕塑. */

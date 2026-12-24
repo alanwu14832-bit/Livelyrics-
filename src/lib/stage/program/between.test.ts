@@ -223,6 +223,68 @@ describe("a build goes up into its chorus", () => {
   });
 });
 
+describe("where the words change sides", () => {
+  // (as canvasZone has them on a tall wall, and beside each other on a wide one)
+  const SIDES: [string, ProgramDraw["zone"], ProgramDraw["zone"]][] = [
+    ["left to right", [0.08, 0.3, 0.46, 0.8], [0.54, 0.3, 0.92, 0.8]],
+    ["right to left", [0.5, 0.35, 0.9, 0.7], [0.1, 0.3, 0.48, 0.85]],
+    ["a column to a band", [0.07, 0.3, 0.45, 0.8], [0.19, 0.08, 0.81, 0.34]],
+    ["up to low", [0.07, 0.54, 0.93, 0.9], [0.07, 0.16, 0.93, 0.5]],
+  ];
+
+  it("what stands opposite them goes over in one frame, and with the state", () => {
+    const STEPS = 600;
+    for (const [name, a, b] of SIDES)
+      for (const composed of [true, false])
+        for (const cut of [0, 0.12, 0.5])
+          for (const from of [0, 1, 2, 3])
+            for (const to of [0, 1, 2, 3]) {
+              const at = `${name} ${from}→${to} cut ${cut} ${composed}`;
+              const prev = draw({ composed, section: 1, mode: from, sectionProgress: 1, zone: a });
+              const cur = draw({ composed, section: 2, mode: to, sectionProgress: 0.02, zone: b });
+              const seen = Array.from({ length: STEPS }, (_, i) => blendProgramDraw(prev, cur, i / STEPS, cut));
+              const over = seen.findIndex((x) => x.zone !== prev.zone);
+              seen.forEach((x, i) => expect(x.zone, at).toBe(i < over ? prev.zone : cur.zone));
+              if (cut === 0 || from === to || (composed && to === 2 && from < 2)) {
+                expect(over, at).toBe(0);
+                continue;
+              }
+              const [last, next] = [seen[over - 1], seen[over]];
+              if (composed && from !== 3 && to !== 3) {
+                // (it has closed, or gone back to where it began)
+                expect(last.mode, at).toBeLessThan(from === 2 ? 1.53 : 1.01);
+                expect(last.sectionProgress, at).toBeLessThan(0.02);
+              } else {
+                // the frame in which code that knows the states by a threshold takes the new one
+                const on = (x: ProgramDraw) => (to === 3 ? x.mode > 2.5 : to === 2 ? x.mode >= 1.5 && x.mode < 2.5 : to === 1 ? x.mode >= 0.5 && x.mode < 1.5 : x.mode < 0.5);
+                expect([on(last), on(next)], at).toEqual([false, true]);
+              }
+            }
+  });
+
+  it("where they stay on their side, their box moves along with the change", () => {
+    const prev = draw({ mode: 0, zone: [0.08, 0.3, 0.46, 0.8] });
+    const cur = draw({ mode: 2, zone: [0.1, 0.42, 0.52, 0.9] });
+    let was = prev.zone[1];
+    for (const p of FRAMES) {
+      const now = blendProgramDraw(prev, cur, p, 0).zone[1];
+      expect(now).toBeGreaterThanOrEqual(was);
+      expect(now - was).toBeLessThan(0.02);
+      was = now;
+    }
+    expect(was).toBe(cur.zone[1]);
+  });
+
+  it("a chorus opens on its own side from the first beat on, as if the words had always been there", () => {
+    for (const [name, a, b] of SIDES)
+      for (const from of [0, 1, 3]) {
+        const prev = draw({ section: 1, mode: from, sectionProgress: 1, zone: a });
+        const cur = draw({ zone: b });
+        for (const p of FRAMES) expect(blendProgramDraw(prev, cur, p, 0), `${name} from ${from}`).toEqual(blendProgramDraw({ ...prev, zone: b }, cur, p, 0));
+      }
+  });
+});
+
 describe("the state between two sections", () => {
   const s = (mode: number, sectionProgress: number, section: number): ProgramState => ({ mode, sectionProgress, section });
 

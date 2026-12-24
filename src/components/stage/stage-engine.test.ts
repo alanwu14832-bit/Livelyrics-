@@ -6,7 +6,7 @@ import type { Groove } from "@/lib/stage/groove";
 import { DEFAULT_OVERRIDES, type StageState } from "@/lib/stage/protocol";
 import type { Project } from "@/lib/types";
 import { AHEAD, AHEAD_SOFT } from "@/lib/type/sung";
-import { demoSong, modelSong, openExport, openStage, photoSong, pieceSong, placeAt, posterSong, type Letter, type Shot } from "./test-stage";
+import { composedSong, demoSong, modelSong, openExport, openStage, photoSong, pieceSong, placeAt, posterSong, type Letter, type Shot } from "./test-stage";
 
 let close: (() => Promise<void>) | null = null;
 afterEach(async () => {
@@ -211,6 +211,56 @@ describe("a song's own picture where the clock is cut, held or frozen (round 46)
     }, 60000);
   }
 
+  it("凍結畫面 while the song goes on: in every section a 雕塑 stands as that section leaves it", async () => {
+    // (the chorus it went on into stood shut, as the verse had ended, and the quiet part after it open)
+    const p = pieceSong();
+    const s = await open(p);
+    const seen: (Stand & { t: number })[] = [];
+    for (let t = 12; t < 72; t += F) seen.push({ t, ...stand(s.frame({ t, ...placeAt(p, t), overrides: { ...DEFAULT_OVERRIDES, freeze: t >= 15 } }, F)) });
+    p.plan!.sections.slice(1).forEach(({ kind, start, end }) => {
+      // (a change of section takes a second; after it the piece stands still)
+      const there = seen.filter((x) => x.t >= Math.max(start + 1.1, 15.1) && x.t < end);
+      expect(leaps(there).open, kind).toBe(0);
+      if (kind === "chorus") expect(there[0].open, kind).toBeGreaterThan(0.7);
+      else expect(there[0].open, kind).toBeLessThan(0.4);
+    });
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("…and a 3D 模型 does not turn on with a song it has stopped following", async () => {
+    const p = modelSong();
+    const s = await open(p);
+    const i = chorusOf(p);
+    const { start } = p.plan!.sections[i];
+    const seen: Stand[] = [];
+    for (let t = start - 12; t < start + 6; t += F) seen.push(stand(s.frame({ t, ...placeAt(p, t), overrides: { ...DEFAULT_OVERRIDES, freeze: t >= start - 9 } }, F)));
+    const still = seen.slice(Math.ceil(3 / F) + 2);
+    expect(still.length).toBeGreaterThan(400);
+    expect(leaps(still).yaw).toBeLessThan(1e-9);
+    expect(leaps(seen.slice(0, 80)).yaw).toBeGreaterThan(1e-3);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("手動切換: a 雕塑 whose chorus is cued with a line that is sung into it gathers, and opens with the bar", async () => {
+    // (it stood open through the pickup, fell shut in one frame three quarters of a second before the bar, and opened again)
+    const p = pieceSong();
+    const s = await open(p);
+    const i = chorusOf(p);
+    const { start } = p.plan!.sections[i];
+    const seen: Stand[] = [];
+    const play = (from: number, to: number) => {
+      for (let t = from; t < to - 1e-6; t += D) seen.push(stand(s.frame({ t, lineIndex: placeAt(p, t).lineIndex, sectionIndex: i, mode: "live" }, D)));
+    };
+    play(start + 6, start + 8);
+    const cue = seen.length;
+    play(start - 1.4, start + 3);
+    steady(seen, "cued again");
+    expect(seen[cue - 1].open).toBeGreaterThan(0.6);
+    expect(seen[cue + Math.round(1.4 / D)].open).toBeLessThan(0.55);
+    expect(seen.at(-1)!.open).toBeGreaterThan(0.6);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
   it("保持段落: a 雕塑 stays as the section left it, however far the song runs on", async () => {
     const p = pieceSong();
     const s = await open(p);
@@ -303,6 +353,54 @@ describe("a song's own picture where the clock is cut, held or frozen (round 46)
     expect(leaps(file).zoom).toBeLessThan(4);
     expect(Math.max(...file.map((x, k) => Math.abs(x.zoom - live[k].zoom)))).toBeLessThan(0.5);
     expect(s.errors).toEqual([]);
+  }, 60000);
+});
+
+describe("where the words change sides (round 46)", () => {
+  // what stands opposite them is in one half of the wall or in the other: a chorus used to open on its old side, and to
+  // be on the other a few frames after the beat, large and lit by then
+  const N = 60;
+  const zone = (shot: Shot) => {
+    const seen = shot.all("program");
+    expect(seen.length).toBe(1);
+    const { uZone, uMode } = seen[0].uniforms as { uZone: number[]; uMode: number };
+    return { zone: uZone, middle: (uZone[0] + uZone[2]) / 2, mode: uMode };
+  };
+  const goes = async (p: Project, frame: (t: number) => Promise<Shot> | Shot) => {
+    const secs = p.plan!.sections;
+    let changes = 0;
+    for (let i = 1; i < secs.length; i++) {
+      const rows: ReturnType<typeof zone>[] = [];
+      // (the picture has stood for a second before the change; frame N is on the first beat. A file is played up to where it begins.)
+      await frame(secs[i].start - (N + 1) / 60);
+      for (let k = -N; k < N * 1.5; k++) rows.push(zone(await frame(secs[i].start + k / 60)));
+      const over = rows.findIndex((x) => x.middle < 0.5 !== rows[0].middle < 0.5);
+      if (over < 0) continue;
+      changes++;
+      const what = `${secs[i - 1].kind} → ${secs[i].kind}`;
+      // one cut, from the one box to the other
+      rows.forEach((x, k) => expect(x.zone, `${what}, frame ${k - N}`).toEqual(k < over ? rows[0].zone : rows.at(-1)!.zone));
+      if (secs[i].energy > secs[i - 1].energy) expect(over - N, what).toBe(0);
+      // (where the music lets go, with the state that has closed)
+      else expect(rows[over - 1].mode === rows[over].mode, what).toBe(false);
+    }
+    expect(changes).toBeGreaterThan(2);
+  };
+
+  it("on the stage", async () => {
+    const p = composedSong();
+    const s = await open(p);
+    await goes(p, (t) => s.frame({ t, ...placeAt(p, t + 1e-6) }));
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("and in the exported file", async () => {
+    const p = composedSong();
+    const e = await openExport(p);
+    close = e.close;
+    await e.frame(p.plan!.sections[1].start - 2);
+    await goes(p, (t) => e.frame(t + 1e-6));
+    expect(e.errors).toEqual([]);
   }, 60000);
 });
 

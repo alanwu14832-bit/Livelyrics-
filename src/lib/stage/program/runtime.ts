@@ -15,7 +15,7 @@ import { storedSculpture } from "../sculpture/stored";
 import { posterFrame } from "../../poster/frame";
 import { posterViewOf } from "../../poster/view";
 import { handOver, NO_PLACE, type WordsPlace } from "../words-place";
-import { stateBetween } from "./between";
+import { eased, goesOverAt, stateBetween } from "./between";
 import { activeProgram, canvasZone, planSection, programCode } from "./model";
 
 export interface ProgramFrameInput {
@@ -164,23 +164,26 @@ export const MODE_CUT: Record<number, number> = { 1: 0.5, 2: 0.12, 3: 0.5, 4: 0.
 /**
  * Round 18 (M1): a section change between two states of the *same* program is one render, not a
  * cross-fade of two (which showed the planet / sun / slab twice where the composition has one).
- * The zone, the parameters, the section energy and the colours tween (eased) from the outgoing state
- * to the incoming one; the mode and how far the section has come go the way between.ts says (what
- * cannot be halfway switches at `cut`: with the first beat, or behind the transition's flash / sweep);
- * the clocks and the words are the incoming state's.
+ * The parameters, the section energy and the colours tween (eased) from the outgoing state to the
+ * incoming one; the mode and how far the section has come go the way between.ts says (what cannot be
+ * halfway switches at `cut`: with the first beat, or behind the transition's flash / sweep), and the
+ * words' zone with them where it is in another part of the wall (else it tweens too); the clocks and
+ * the words are the incoming state's.
  */
 export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: number, cut = 0.5): ProgramDraw {
   const p = clamp01(progress);
   if (p >= 1) return cur;
-  const e = p * p * (3 - 2 * p);
+  const e = eased(p);
+  const composed = cur.composed === true;
+  const over = roomOf(prev.zone) === roomOf(cur.zone) ? null : e >= goesOverAt(prev.mode, cur.mode, cut, composed);
   return {
     ...cur,
-    ...stateBetween(prev, cur, p, cut, cur.composed === true),
+    ...stateBetween(prev, cur, p, cut, composed),
     sectionEnergy: lerp(prev.sectionEnergy, cur.sectionEnergy, e),
     params: lerp4(prev.params, cur.params, e),
     ink: lerpRgb(prev.ink, cur.ink, e),
     palette: cur.palette.map((c, i) => lerpRgb(prev.palette[i] ?? c, c, e)) as ProgramDraw["palette"],
-    zone: lerp4(prev.zone, cur.zone, e),
+    zone: over == null ? lerp4(prev.zone, cur.zone, e) : over ? cur.zone : prev.zone,
     turn: prev.turn === cur.turn ? cur.turn : lerp(prev.turn ?? 0, cur.turn ?? 0, e),
     // the piece's curve is one over the whole song; only a cue out of song order has something to blend
     ...(prev.monument && cur.monument ? { monument: { ...cur.monument, pose: blendPose(prev.monument.pose, cur.monument.pose, e) } } : {}),
@@ -188,16 +191,21 @@ export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: 
 }
 
 /**
- * Round 41: the words change sides between these two states, so a model standing beside them would have
- * to jump across the wall: such a change is two pictures under the compositor's transition.
+ * Where the words' zone leaves room for a subject: in the other half of the wall, or over / under a band of words (on a
+ * tall wall every zone is one, `canvasZone`). The programs ask for it by the zone's middle, a model by the same rule
+ * (sculpture/pose.ts, `stageRoom`): it is in one of the four, never on its way.
  */
-function changesRoom(a: readonly number[], b: readonly number[]): boolean {
-  return Math.abs(a[0] + a[2] - b[0] - b[2]) > 0.5 || Math.abs(a[1] + a[3] - b[1] - b[3]) > 0.5;
+function roomOf(zone: readonly number[]): "left" | "right" | "over" | "under" {
+  if (zone[2] - zone[0] >= 0.6) return zone[1] + zone[3] > 1 ? "under" : "over";
+  return zone[0] + zone[2] < 1 ? "right" : "left";
 }
 
-/** Both slots of a transition draw the same program (the case `blendProgramDraw` merges). */
+/**
+ * Both slots of a transition draw the same program (the case `blendProgramDraw` merges). Round 41: a model that would
+ * have to be in another part of the wall is not one picture: such a change is two under the compositor's transition.
+ */
 export function sameProgram(prev: { program?: ProgramDraw | null } | null | undefined, cur: { program?: ProgramDraw | null }): boolean {
-  if (prev?.program?.sculpture && cur.program?.sculpture && changesRoom(prev.program.zone, cur.program.zone)) return false;
+  if (prev?.program?.sculpture && cur.program?.sculpture && roomOf(prev.program.zone) !== roomOf(cur.program.zone)) return false;
   return !!prev?.program && !!cur.program && prev.program.key === cur.program.key && (prev.program.sculpture ?? null) === (cur.program.sculpture ?? null) && (prev.program.monument?.piece ?? null) === (cur.program.monument?.piece ?? null);
 }
 

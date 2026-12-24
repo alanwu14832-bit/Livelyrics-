@@ -7,6 +7,7 @@ import { createDemoProject } from "../demo";
 import { resolveLook } from "../resolve";
 import { trackStateAt } from "../offline";
 import { NO_PLACE } from "../words-place";
+import { LINE_PICKUP_SECONDS } from "../../timeline";
 import type { DesignPlan, SectionDesign, SectionKind } from "../../types";
 import { camera } from "./camera";
 import { composeMonumentProgram, monumentDraw } from "./compose";
@@ -113,6 +114,15 @@ describe("雕塑畫面: the curve over the song", () => {
     // (a section that has no length has no place in the curve: its own settled pose)
     const odd = { sections: [sec("chorus", 10, 10, 0.6)] } as unknown as DesignPlan;
     expect(monumentPose(odd, 0, 10, true)).toEqual(settledPose("chorus", 0.6));
+  });
+
+  it("a section that is on before its bar line, with a line that is sung into it, goes with the song (round 46)", () => {
+    // (in the pickup it stood as the section ends, and three quarters of a second before the bar it was back in the song)
+    const plan = { sections: SONG } as unknown as DesignPlan;
+    SONG.forEach((s, i) => {
+      for (let t = s.start - LINE_PICKUP_SECONDS; t < s.start + 3; t += 1 / 60) expect(monumentPose(plan, i, t), `${s.kind} ${t}`).toEqual(track.at(t));
+      expect(monumentPose(plan, i, s.start - 3)).toEqual(settledPose(s.kind, s.energy));
+    });
   });
 
   it("very short sections and a song without a chorus stay inside the range", () => {

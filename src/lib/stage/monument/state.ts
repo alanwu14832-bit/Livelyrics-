@@ -7,6 +7,7 @@
 
 import type { CameraDraw } from "../camera";
 import { hashString } from "../motif";
+import { LINE_PICKUP_SECONDS } from "../../timeline";
 import type { DesignPlan, SectionDesign, SectionKind } from "../../types";
 
 export interface MonumentState {
@@ -195,6 +196,14 @@ export function monumentTrack(sections: readonly Sec[]): MonumentTrack {
 const tracks = new WeakMap<object, MonumentTrack>();
 
 /**
+ * How long before its bar line a section may be on, and how long after its end: its first line may be sung that early
+ * (`LINE_PICKUP_SECONDS`), and one that is cued by hand brings its section with it. The song is there all the same: the
+ * piece gathers through the pickup and opens with the bar.
+ */
+const EARLY = LINE_PICKUP_SECONDS + 0.1;
+const LATE = 0.75;
+
+/**
  * The pose for this moment. `index` is the section on stage: when song time is not in it (a cue, live
  * mode without the track) the piece takes that section's settled pose and the stage's own section
  * transition carries it there. `kept`: the operator has it go round (循環段落) or holds it there (保持段落). It
@@ -210,7 +219,7 @@ export function monumentPose(plan: Pick<DesignPlan, "sections">, index: number |
     tracks.set(sections, track);
   }
   if (s && kept) return (track.round(s) ?? { at: () => settledPose(s.kind, s.energy) }).at(t);
-  if (s && (t < s.start - 0.75 || t > s.end + 0.75)) return settledPose(s.kind, s.energy);
+  if (s && (t < s.start - EARLY || t > s.end + LATE)) return settledPose(s.kind, s.energy);
   return track.at(t);
 }
 

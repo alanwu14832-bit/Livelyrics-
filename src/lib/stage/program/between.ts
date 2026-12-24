@@ -7,7 +7,8 @@
 // opened. Now:
 // - a build goes *up* into its release: the picture stays as far as it had come and opens from there;
 // - everything else closes the old state first and then goes on as the new one, on the beat where the music arrives;
-// - no state ever shows another one's progress (a chorus at the end of itself, a bridge already fallen apart).
+// - no state ever shows another one's progress (a chorus at the end of itself, a bridge already fallen apart);
+// - where the words change sides, what stands opposite them changes with the state, as one cut (`goesOverAt`).
 //
 // The composer's pictures carry their own text in the plan (songs saved since round 23 hold it), so what they need for
 // that is put into the text as it is read (`composedCode`): between 2.1 and 2.5 uMode is a build that opens. At the
@@ -59,12 +60,34 @@ const SINKS = 0.5;
 const BUILT_AS = 0.375;
 
 /**
+ * Where in a change (eased) the old state has given way to the new one: with the beat where the music arrives, else in the
+ * middle of it. A composed picture has nothing that must switch between rest, build and release: it always closes softly.
+ */
+const givesWayAt = (from: number, to: number, cut: number, composed: boolean): number =>
+  composed && from !== 3 && to !== 3 ? (from === 2 ? CLOSES : SINKS) : smooth(clamp01(cut));
+
+/**
+ * …and where the words' room goes over, when it is another one: a program asks which half of the wall the words are in and
+ * puts its subject into the other, so the subject cannot be halfway across. Moved along with the words' box it stayed
+ * where it had been until the box was past the middle: a chorus opened on its old side, and an eighth of a second after
+ * the beat, large and lit by then, it was on the other. It goes over with the first beat where the music arrives, where
+ * a release opens and where a state goes on as itself; else as soon as the old state has closed.
+ */
+export function goesOverAt(from: number, to: number, cut: number, composed: boolean): number {
+  if (!(cut > 0) || from === to || (composed && to === 2 && from < 2)) return 0;
+  return givesWayAt(from, to, cut, composed);
+}
+
+/** The progress of a change (0–1) as its numbers go by it. */
+export const eased = (p: number): number => smooth(clamp01(p));
+
+/**
  * The state at `p` (0–1, the change's own progress) between two sections of one program. `cut`: where in the change what
  * cannot be halfway switches (0 = with the first beat). `composed`: the picture's code went through `composedCode`.
  */
 export function stateBetween(prev: ProgramState, cur: ProgramState, p: number, cut: number, composed: boolean): ProgramState {
   if (!(p < 1)) return { mode: cur.mode, sectionProgress: cur.sectionProgress, section: cur.section };
-  const e = smooth(clamp01(p));
+  const e = eased(p);
   const from = prev.mode;
   const to = cur.mode;
   const was = prev.sectionProgress;
@@ -79,9 +102,7 @@ export function stateBetween(prev: ProgramState, cur: ProgramState, p: number, c
     return { mode: lifted(lerp(BUILT_AS * smooth(clamp01(was)), 1, x)), sectionProgress, section: cur.section };
   }
 
-  // the old state gives way at `g`: with the beat where the music arrives, else in the middle of the change. A composed
-  // picture has nothing that must switch between rest, build and release: it always closes softly
-  const g = composed && from !== 3 && to !== 3 ? (from === 2 ? CLOSES : SINKS) : smooth(clamp01(cut));
+  const g = givesWayAt(from, to, cut, composed);
   if (e < g) {
     const x = e / g;
     // (the last chorus is larger than the others by its number: a composed one keeps it while it closes)

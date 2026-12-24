@@ -141,7 +141,7 @@ uniform（全部由系統提供，不能自己宣告）：
   vec3  uBg, uPri, uAcc   這一段的配色：背景、主色、點綴
   vec3  uInk              這一段的歌詞色
   vec3  uPal0, uPal1, uPal2, uPal3, uPal4, uPal5   整首歌的色票（uPal0 最深；不足六色時重複）
-  vec4  uZone             這一段的文字區（uv：x0, y0, x1, y1，y 向上，0–1）
+  vec4  uZone             這一段的文字區（uv：x0, y0, x1, y1，y 向上，0–1）；換段時文字換到另一側的話，和 uMode 同一格整個換過去，不會停在中間，所以主角站哪一側直接用 zoneCenter() 判斷就好
   float uRelation         字與畫面的關係：0 plain 1 knockout 2 behind 3 lit
   vec4  uTypeBox          目前歌詞實際的範圍（uv：x0, y0, x1, y1；沒有歌詞時全為 0）
   float uTypeAmt          歌詞可見程度 0–1

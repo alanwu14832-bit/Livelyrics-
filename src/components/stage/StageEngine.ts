@@ -195,7 +195,7 @@ export class StageEngine {
   /** …and so do the numbers a picture reads off that clock: how far the song has come, and how far its section has (with a 雕塑 in it) */
   private far = new Carried();
   private within = new Carried();
-  /** the moment of the song the picture stands at: a frozen one stays where it was frozen while the song goes on, until the section is another */
+  /** the moment of the song the picture stands at, and the section: a frozen one stays where it was frozen while the song goes on; into another section it goes as that one is when nothing has led up to it */
   private stands: { t: number; section: number | null; kept: boolean } | null = null;
   /** the reactivity the camera goes by: a held picture keeps the one it was held with */
   private react: number | null = null;
@@ -1083,7 +1083,8 @@ export class StageEngine {
     const cut = before != null && !holds && (before.held || before.byEar !== byEar || before.looping !== looping || before.offset !== this.offset || (!byEar && jumped));
     // (…and into a section that dissolves in slowly it goes as slowly, where one that arrives brings its own)
     const dissolves = before != null && !holds && before.section !== look.sectionIndex && !look.change.arrives;
-    if (!frozen || this.stands?.section !== look.sectionIndex) this.stands = { t, section: look.sectionIndex, kept: looping || state.sectionHeld === true };
+    if (!frozen || !this.stands) this.stands = { t, section: look.sectionIndex, kept: looping || state.sectionHeld === true };
+    else if (this.stands.section !== look.sectionIndex) this.stands = { ...this.stands, section: look.sectionIndex, kept: true };
     const { t: at, kept } = this.stands;
     this.heardIn = { t, byEar, looping, offset: this.offset, section: look.sectionIndex, held: holds, kept };
     if (!holds || this.react == null) this.react = look.params.reactivity;
