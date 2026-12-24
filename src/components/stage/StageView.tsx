@@ -29,6 +29,8 @@ export interface StageViewProps {
   transitionScale?: number;
   /** an inspection stage (the lab): a paused song holds a section transition at its moment */
   inspect?: boolean;
+  /** the layout editor: while the song stands still, a 音樂祭看板 sheet is shown complete, wherever it was stopped */
+  settled?: boolean;
   /** called about once per second with renderer statistics */
   onStats?: (stats: StageStats) => void;
   style?: CSSProperties;
@@ -46,6 +48,7 @@ export function StageView({
   hideModel = false,
   transitionScale = 1,
   inspect = false,
+  settled = false,
   onStats,
   style,
 }: StageViewProps) {
@@ -101,6 +104,10 @@ export function StageView({
   useEffect(() => {
     engineRef.current?.setInspect(inspect);
   }, [inspect, forceWebGL1, hideModel]);
+
+  useEffect(() => {
+    engineRef.current?.setSettled(settled);
+  }, [settled, forceWebGL1, hideModel]);
 
   useEffect(() => {
     engineRef.current?.setOnStats(onStats ?? null);

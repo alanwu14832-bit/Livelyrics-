@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { analyzeSamples } from "./analysis";
+import { barsOf } from "./bars";
 import { readWav } from "./testing/signals";
 
 const wav = readWav(readFileSync(path.join(__dirname, "../../../fixtures/demo-song.wav")));
@@ -31,6 +32,14 @@ describe("fixtures/demo-song.wav", () => {
     const starts = a.sections.slice(1).map((s) => s.start);
     expect(starts).toHaveLength(5);
     [8, 24, 40, 48, 64].forEach((t, i) => expect(Math.abs(starts[i] - t)).toBeLessThan(1));
+  });
+
+  it("counts its bars from the drums' own one: a kick on every beat, a snare on two and four", () => {
+    // (every bar of the recipe begins on an even second)
+    const bars = barsOf(a, a.sections)!;
+    const inside = bars.starts.filter((t) => t > 1 && t < 72);
+    expect(inside.length).toBeGreaterThanOrEqual(35);
+    for (const t of inside) expect(Math.abs(t / 2 - Math.round(t / 2)) * 2, String(t)).toBeLessThan(0.06);
   });
 
   it("orders section energies like the arrangement", () => {

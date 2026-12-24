@@ -62,7 +62,11 @@ export function composeProjectLine(plan: DesignPlan & { typeSystem: TypeSystem }
   const own = view?.lines === lines;
   const look = view ? (own ? lineLook(view.table, index, { section: null, ...opts.stage, bare: opts.generated }) : view.title) : null;
   if (look) {
-    const sheet = { lt, lineId: lines[index].id, hint: drawnHint(plan, lines, index, res, look), system, canvas, ctx: res.ctx, look };
+    // (the beats while the line is up, on the line's own clock)
+    const { start } = lines[index];
+    const last = lt.units.reduce((t, u) => Math.max(t, u.t1), 0);
+    const beats = own && start != null ? view!.beats.filter((b) => b >= start - 1e-3 && b <= start + last).map((b) => b - start) : undefined;
+    const sheet = { lt, lineId: lines[index].id, hint: drawnHint(plan, lines, index, res, look), system, canvas, ctx: res.ctx, look, beats };
     return { comp: composePosterLine({ ...sheet, measure }), res, key: posterKey(sheet) };
   }
   const input = { lt, lineId: lines[index].id, hint: res.hint, system, canvas, ctx: res.ctx, measure };

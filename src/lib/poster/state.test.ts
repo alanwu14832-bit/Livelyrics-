@@ -260,14 +260,14 @@ describe("posterLookAt", () => {
   const at = (t: number) => wallAt(table, lines, t);
 
   it("a line that is sung has its own sheet, and between two close lines it stays, words and all", () => {
-    for (const [t, i] of [[10, 0], [11.9, 0], [12, 0], [12.99, 0], [13, 1], [22, 2]] as const) expect(at(t), String(t)).toEqual({ look: table.lines[i], line: i });
+    for (const [t, i] of [[10, 0], [11.9, 0], [12, 0], [12.99, 0], [13, 1], [22, 2]] as const) expect(at(t), String(t)).toMatchObject({ look: table.lines[i], line: i });
   });
   it("words that are switched off leave the wall to the picture, all through the section", () => {
-    for (let t = 8; t < 24; t += 0.25) expect(posterLookAt(table, lines, T, 1, null, t, { muted: true }), String(t)).toEqual({ look: table.sections[1], line: null });
+    for (let t = 8; t < 24; t += 0.25) expect(posterLookAt(table, lines, T, 1, null, t, { muted: true }), String(t)).toMatchObject({ look: table.sections[1], line: null });
   });
   it("so do words that are cued away by hand, and a section or a line set to 不顯示", () => {
     // 手動切換 and Esc: no line, whatever the song's clock says
-    for (let t = 8; t < 24; t += 0.25) expect(posterLookAt(table, lines, T, 1, null, t, { running: false }), String(t)).toEqual({ look: table.sections[1], line: null });
+    for (let t = 8; t < 24; t += 0.25) expect(posterLookAt(table, lines, T, 1, null, t, { running: false }), String(t)).toMatchObject({ look: table.sections[1], line: null });
     const near = [line(0, "把燈調暗", 8.4, 10), ...lines.slice(1)];
     const silent = { ...PLAN, sections: PLAN.sections.map((x, i) => (i === 1 ? { ...x, lyricStyle: "hidden" as const } : x)) };
     const tab = posterTable(silent, near, T, poster("print"));
@@ -294,16 +294,16 @@ describe("posterLookAt", () => {
   it("a section that opens with a line this near opens on its sheet, but only while the song runs", () => {
     const near = [line(0, "拆掉這面牆", 24.8, 27)];
     const tab = posterTable(PLAN, near, T, poster("billboard"));
-    expect(wallAt(tab, near, 24.01)).toEqual({ look: tab.lines[0], line: null });
+    expect(wallAt(tab, near, 24.01)).toMatchObject({ look: tab.lines[0], line: null });
     // paused at the section's start, or waiting for the first cue: nobody looks at a blank colour for as long as that lasts
-    expect(wallAt(tab, near, 24.01, { running: false })).toEqual({ look: tab.sections[2], line: null });
+    expect(wallAt(tab, near, 24.01, { running: false })).toMatchObject({ look: tab.sections[2], line: null });
   });
   it("a line sung on into the next section stays there when another one is about to come, else that section's picture is due", () => {
     const over = (next: number) => [line(0, "把燈調暗", 22, 24.5), line(1, "拆掉這面牆", next, 28)];
     const soon = posterTable(PLAN, over(25.3), T, poster("print"));
-    expect(wallAt(soon, over(25.3), 24.9)).toEqual({ look: soon.lines[0], line: 0 });
+    expect(wallAt(soon, over(25.3), 24.9)).toMatchObject({ look: soon.lines[0], line: 0 });
     const late = posterTable(PLAN, over(26.5), T, poster("print"));
-    expect(wallAt(late, over(26.5), 24.9)).toEqual({ look: late.sections[2], line: null });
+    expect(wallAt(late, over(26.5), 24.9)).toMatchObject({ look: late.sections[2], line: null });
   });
   it("while the operator holds a section, the lines of the others keep their sheets over the gaps between them", () => {
     const CHORUS = 2;
@@ -312,7 +312,7 @@ describe("posterLookAt", () => {
       expect(got.line, String(t)).toBe(0);
       expect(got.look, String(t)).toBe(lineLook(table, 0, { section: CHORUS, held: true }));
     }
-    expect(wallAt(table, lines, 19, { on: CHORUS, held: true })).toEqual({ look: table.sections[CHORUS], line: null });
+    expect(wallAt(table, lines, 19, { on: CHORUS, held: true })).toMatchObject({ look: table.sections[CHORUS], line: null });
   });
   it("no picture comes up for a moment: between two lines, before the first one of a section, after its last", { timeout: 60_000 }, () => {
     const step = 0.05;
@@ -337,15 +337,15 @@ describe("posterLookAt", () => {
     expect(met).toBeGreaterThan(20);
   });
   it("in a long gap the section's own picture takes the wall", () => {
-    for (const t of [17.5, 19, 20.99]) expect(at(t), String(t)).toEqual({ look: table.sections[1], line: null });
+    for (const t of [17.5, 19, 20.99]) expect(at(t), String(t)).toMatchObject({ look: table.sections[1], line: null });
   });
   it("before the first line the section shows, and in a section nobody sings in", () => {
-    for (const t of [0, 4]) expect(at(t)).toEqual({ look: table.sections[0], line: null });
-    for (const t of [8, 9.9]) expect(at(t)).toEqual({ look: table.sections[1], line: null });
-    expect(at(43)).toEqual({ look: table.sections[3], line: null });
+    for (const t of [0, 4]) expect(at(t)).toMatchObject({ look: table.sections[0], line: null });
+    for (const t of [8, 9.9]) expect(at(t)).toMatchObject({ look: table.sections[1], line: null });
+    expect(at(43)).toMatchObject({ look: table.sections[3], line: null });
   });
   it("a sheet does not stay into the next section", () => {
-    expect(at(24.01)).toEqual({ look: table.sections[2], line: null });
+    expect(at(24.01)).toMatchObject({ look: table.sections[2], line: null });
   });
 
   it("a sheet goes as a whole: the words just sung stay on it until the next one is up, and never into another section", () => {
@@ -356,6 +356,26 @@ describe("posterLookAt", () => {
     expect(sheetEnd(table, lines, T, 1)).toBeCloseTo(15.6, 9);
     expect(sheetEnd(table, lines, T, 2)).toBe(24);
     expect(held(9)).toBeNull();
+  });
+
+  it("a sheet stands at least a breath: a word at the very end of a section, or one before a rest, does not flash up and go", () => {
+    // (0.4 s long, 0.4 s before the chorus that begins at 24; then nothing for a long while)
+    const short: LyricLine[] = [{ id: "l0", text: "嘿", start: 23.2, end: 23.6 }];
+    const tab = posterTable(PLAN, short, T, poster("print"));
+    expect(sheetEnd(tab, short, T, 0)).toBeCloseTo(24.4, 9);
+    const held = (t: number) => sheetLine(tab, short, T, { section: sectionIndexAt(PLAN, t) }, null, t);
+    for (const [t, i] of [[23.7, 0], [24.1, 0], [24.39, 0], [24.41, null]] as const) expect(held(t), String(t)).toBe(i);
+    // (…and the chorus's own picture has the wall from then on, not from the section's start)
+    expect(wallAt(tab, short, 24.5)).toMatchObject({ look: tab.sections[2], line: null, alone: { from: expect.closeTo(24.4, 6) } });
+    // sung into the chorus, but only just begun: the same
+    const over: LyricLine[] = [{ id: "l0", text: "嘿", start: 23.8, end: 24.1 }];
+    expect(sheetEnd(posterTable(PLAN, over, T, poster("print")), over, T, 0)).toBeCloseTo(25, 9);
+    // before a rest within its section
+    const rest: LyricLine[] = [{ id: "l0", text: "嘿", start: 10, end: 10.3 }];
+    expect(sheetEnd(posterTable(PLAN, rest, T, poster("print")), rest, T, 0)).toBeCloseTo(11.2, 9);
+    // the next line's sheet is the one thing that takes it off sooner
+    const next: LyricLine[] = [...rest, { id: "l1", text: "再一次", start: 10.6, end: 13 }];
+    expect(sheetEnd(posterTable(PLAN, next, T, poster("print")), next, T, 0)).toBe(10.6);
   });
 
   it("whoever looks at any moment of a song sees words or a picture, never a sheet its words have left", { timeout: 60_000 }, () => {
@@ -385,5 +405,66 @@ describe("posterLookAt", () => {
         if (i == null) for (let k = 0; k < song.length; k++) if (got.look === tab.lines[k]) expect(t).toBeGreaterThanOrEqual(lineSpan(song, k, T)![1] - 1e-9);
       }
     }
+  });
+});
+
+describe("the picture's own stretch of the wall", () => {
+  // the verse of the demo plan runs from 8 to 24 s
+  const lines = [line(0, "把燈調暗", 10, 12), line(1, "夜太長", 13, 15), line(2, "想念卻太短", 21, 23)];
+  const table = posterTable(PLAN, lines, T, poster("print"));
+  const at = (t: number, opts: LookAt = {}) => wallAt(table, lines, t, opts);
+  const hiding = (id: string) => posterTable({ ...PLAN, lines: [{ lineId: id, emphasis: [], styleOverride: "hidden" as const, note: "" }] } as DesignPlan, lines, T, poster("print"));
+
+  it("runs from the section's start to its first line, from the going of one sheet to the coming of the next, and to the section's end", () => {
+    expect(at(4).alone).toEqual({ opens: 0, from: 0, to: 8, closes: 8 });
+    expect(at(9).alone).toEqual({ opens: 8, from: 8, to: 10, closes: 24 });
+    // (「夜太長」 is on the wall until 15.6; the next line begins at 21)
+    const gap = at(18).alone!;
+    expect([gap.opens, gap.closes]).toEqual([8, 24]);
+    expect(gap.from).toBeCloseTo(15.6, 9);
+    expect(gap.to).toBe(21);
+    // (the chorus has no line of its own in this song)
+    expect(at(30).alone).toEqual({ opens: 24, from: 24, to: 40, closes: 40 });
+  });
+  it("a line whose words are up has none, nor has a wall whose lines are cued by hand", () => {
+    expect(at(11).alone).toBeUndefined();
+    expect(at(13.5).alone).toBeUndefined();
+    expect(at(18, { running: false }).alone).toBeUndefined();
+  });
+  it("a song that is paused has the stretch it would have running: nothing on the wall jumps", () => {
+    for (const t of [4, 9, 18, 30]) expect(at(t, { running: false, timed: true }).alone, String(t)).toEqual(at(t).alone);
+    // …but not the empty sheet of a line that is about to come: that would stand there as long as the pause
+    const soon = [line(0, "把燈調暗", 8.6, 12)];
+    const tab = posterTable(PLAN, soon, T, poster("print"));
+    expect(wallAt(tab, soon, 8.2)).toEqual({ look: tab.lines[0], line: null });
+    expect(wallAt(tab, soon, 8.2, { running: false, timed: true })).toEqual({ look: tab.sections[1], line: null, alone: { opens: 8, from: 8, to: 8.6, closes: 24 } });
+  });
+  it("words that are switched off give the picture the whole section; a held section does not end, and still knows when it was to", () => {
+    expect(posterLookAt(table, lines, T, 1, null, 11, { muted: true }).alone).toEqual({ opens: 8, from: 8, to: 24, closes: 24 });
+    expect(wallAt(table, lines, 30, { on: 2, held: true }).alone).toEqual({ opens: 24, from: 24, to: Infinity, closes: 40 });
+  });
+  it("a section that is held while the song is still on its way there has the time from the song's start to its own", () => {
+    expect(posterLookAt(table, [], T, 2, null, 4, { held: true }).alone).toEqual({ opens: 0, from: 0, to: 24, closes: 24 });
+    expect(posterLookAt(table, [], T, 2, null, 23.9, { held: true, muted: true }).alone).toEqual({ opens: 0, from: 0, to: 24, closes: 24 });
+    expect(posterLookAt(table, [], T, 2, null, 24, { held: true }).alone).toEqual({ opens: 24, from: 24, to: Infinity, closes: 40 });
+    // (between the lines of the sections before it too)
+    const gap = wallAt(table, lines, 18, { on: 2, held: true }).alone!;
+    expect([gap.opens, gap.to, gap.closes]).toEqual([0, 21, 24]);
+    expect(gap.from).toBeCloseTo(15.6, 1);
+  });
+  it("a line that is not shown neither ends it nor begins it", () => {
+    expect(posterLookAt(hiding("l2"), lines, T, 1, null, 18).alone!.to).toBe(24);
+    // (「夜太長」 is not shown: the picture has been up since the sheet before it went, and does not begin again at 15.6)
+    const past = hiding("l1");
+    const own = sheetEnd(past, lines, T, 0)!;
+    expect(own).toBeLessThanOrEqual(13);
+    for (const t of [13.5, 16, 20]) expect(posterLookAt(past, lines, T, 1, null, t).alone, String(t)).toEqual({ opens: 8, from: own, to: 21, closes: 24 });
+  });
+  it("the song's title card takes the wall as a line does: the picture goes when it comes and comes when it goes", () => {
+    const card = [2, 6] as const;
+    expect(at(1, { card }).alone).toEqual({ opens: 0, from: 0, to: 2, closes: 8 });
+    expect(at(6.5, { card }).alone).toEqual({ opens: 0, from: 6, to: 8, closes: 8 });
+    // (it has no say in a section that begins after it)
+    expect(at(9, { card }).alone).toEqual(at(9).alone);
   });
 });

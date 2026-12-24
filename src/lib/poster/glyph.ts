@@ -22,6 +22,24 @@ export function mayTower(c: string, text = c): boolean {
   return HAN.test(c) && !FUNCTION_CHARS.has(c) && !DARK_SEAL.test(toTraditional(c)) && !touchesDark(c, text);
 }
 
+/** What a title may leave out when it is spelt: the particles that say nothing by themselves. (Never a negation: 無人海岸 without its 無 is a sea of people.) */
+const PARTICLES: ReadonlySet<string> = new Set([..."的了之啊喔哦呀啦囉嘛"]);
+
+/**
+ * The title as the wall spells it, a character a plate while nothing is sung: its two to four characters in their
+ * own order. Empty for one the wall cannot say in full: a longer one, one with a dark word in it (no part of one
+ * stands as tall as the wall), one that is not all characters.
+ */
+export function speltTitle(title: string): string[] {
+  const letters = [...title.normalize("NFC")].filter((c) => /[\p{L}\p{N}]/u.test(c));
+  if (!letters.length || !letters.every((c) => HAN.test(c)) || touchesDark(title)) return [];
+  const said = letters.filter((c) => !PARTICLES.has(c));
+  if (said.length < 2 || said.length > 4) return [];
+  // (the same character twice in a row would be one plate that stands for two)
+  if (said.some((c, i) => c === said[i - 1])) return [];
+  return said.every((c) => !DARK_SEAL.test(toTraditional(c)) && !touchesDark(c, title)) ? said : [];
+}
+
 /**
  * The title's own: its first character that is a picture, else its first that is not a function word;
  * without Chinese its first letter as a capital. "" when nothing in it may tower.

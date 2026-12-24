@@ -4,6 +4,7 @@
 // alone and larger than the wall — never a tint behind them. Pure: the live stage and the export share it.
 
 import { parseHex, type RGB } from "../stage/color";
+import { HALF_AT, TORN, type PaperEdge } from "../stage/poster/edge";
 import type { Sculpture } from "../stage/sculpture/spec";
 import { QUIET_FLOOR, QUIET_FLOOR_TALL } from "../type/poster";
 import { hash32, mixUnit } from "../type/rng";
@@ -11,9 +12,11 @@ import { lineIndexAt, sectionIndexAt } from "../timeline";
 import { BOTTOM_BAND } from "../type/frame";
 import type { DesignPlan, LyricSafeArea } from "../types";
 import { sculptureMesh } from "../stage/sculpture/mesh";
-import { apart, contrast, printsOn, type Pair } from "./inks";
-import type { PosterStyle } from "./spec";
-import { lineShown, posterLookAt, sheetLine, type PosterLook } from "./state";
+import type { Bars } from "../audio/bars";
+import { apart, contrast, inksFor, luminance, printsOn, type Pair } from "./inks";
+import { giantDress, HOME, NEAR, paceOf, plateAt, WHOLE, WIDE, type Crop, type Plate, type PlateInks } from "./plates";
+import { BREATH, type PosterStyle } from "./spec";
+import { lineShown, posterLookAt, sheetLine, type AloneSpan, type PosterLook } from "./state";
 import type { PosterView } from "./view";
 
 /** Pictures a second of the printed things. */
@@ -58,6 +61,8 @@ export interface PosterDraw {
   zone: Room;
   /** alone and one: how far its outline may fill the wall (of its width and height; over 1 = the wall crops it); null = beside the words, in its board or one of three */
   fill: [number, number] | null;
+  /** beside words: where a model's accompaniment ends (the rails a tram stands on, its wire): in the edge of the paper it is printed on, else with the picture's half of the wall (uv, y up); null = it runs across the wall */
+  aside: PaperEdge | Room | null;
   /** words on the wall */
   words: boolean;
   /** nothing is sung: the picture has the wall to itself */
@@ -68,6 +73,8 @@ export interface PosterDraw {
   copies: number;
   /** 街頭招牌, alone: how much of the wall's width the picture's board takes */
   sign: number;
+  /** …and the boards hang the other way round, the picture's on the right: every second plate */
+  flip: boolean;
   vary: [number, number, number, number];
   /** the screen's pitch as a fraction of the height */
   pitch: number;
@@ -83,16 +90,29 @@ export interface PosterDraw {
   open: number;
   songProgress: number;
   glyph: string;
-  /** which crop of the giant character */
-  crop: number;
+  /** how the giant character lies on the wall (plates.ts) */
+  crop: Crop;
+  /** nothing sung: which plate of the section's picture this is (plates.ts; 0 = its first, and wherever the wall has words) */
+  plate: number;
   master: number;
 }
 
 const lum = (c: RGB) => 0.2126 * c[0] ** 2.2 + 0.7152 * c[1] ** 2.2 + 0.0722 * c[2] ** 2.2;
 
+/**
+ * Whether a ground gives way in one direction: everything that comes over it is lighter than it is, or everything is
+ * darker (what differs by less than this is no change to the eye, nor to the flash limiter: safety.ts). Strips that
+ * bring both would send the wall back and forth with every one of them.
+ */
+const ONE_WAY = 0.06;
+const oneWay = (from: RGB, over: RGB[]): boolean => {
+  const by = over.map((c) => lum(c) - lum(from));
+  return Math.min(...by) > -ONE_WAY || Math.max(...by) < ONE_WAY;
+};
+
 const posed = new WeakMap<object, Map<string, Sculpture>>();
 const plain = new WeakMap<Sculpture["parts"], Sculpture["parts"]>();
-/** What of a model is printed: the people behind a tram's windows come out as the icon of a user account. */
+/** What of a model is printed: the people behind a tram's windows would come out as the icon of a user account. */
 function partsOf(s: Sculpture): Sculpture["parts"] {
   let out = plain.get(s.parts);
   if (!out) {
@@ -102,15 +122,20 @@ function partsOf(s: Sculpture): Sculpture["parts"] {
   return out;
 }
 
+/** How far a model is turned from the side its camera was set for, at most, all of both ways (degrees). */
+const TURN = 64;
+/** …where it is larger than the wall: from straight in front or from the side a tram that near is one flat colour with a few lines in it. */
+const TURN_NEAR = 26;
+
 /** The model as it is printed: no floor, turned for this sheet, `scale` times its room (the wall crops it). */
-export function printedModel(s: Sculpture, turn: number, scale: number): Sculpture {
+export function printedModel(s: Sculpture, turn: number, scale: number, reach = TURN): Sculpture {
   let held = posed.get(s);
   if (!held) posed.set(s, (held = new Map()));
-  const key = `${turn}|${scale}`;
+  const key = `${turn}|${scale}|${reach}`;
   let out = held.get(key);
   if (!out) {
     if (held.size > 64) held.clear();
-    const yaw = (mixUnit(`yaw|${turn}`) - 0.5) * 64;
+    const yaw = (mixUnit(`yaw|${turn}`) - 0.5) * reach;
     const lift = (mixUnit(`lift|${turn}`) - 0.5) * 16;
     out = { ...s, parts: partsOf(s), floor: "none", size: s.size * scale, camera: { ...s.camera, yaw: s.camera.yaw + yaw, pitch: s.camera.pitch + lift, bleed: Math.max(1.3, s.camera.bleed) } };
     held.set(key, out);
@@ -150,6 +175,21 @@ export function posterRoom(side: number, aspect: number, split: readonly [number
   return side < 0 ? { words: [Math.max(0.03, x - 0.58), 0.1, x, 0.9], free: [x + 0.015, 0, 1, 1] } : { words: [x, 0.1, Math.min(0.97, x + 0.58), 0.9], free: [0, 0, x - 0.015, 1] };
 }
 
+/**
+ * Beside words: the edge of the paper under the picture, where that is another than the words' (a half of the wall, a
+ * slant, a torn sheet: poster/shader.ts draws the same line). A sticker's own white edge ends in it too.
+ */
+function paperEdge(look: PosterLook, kind: number, lean: readonly [number, number], vary: readonly number[], split: readonly [number, number], aspect: number, rim: number): PaperEdge | null {
+  if (look.side === 0) return null;
+  const line = (x: number, y: number, distance: number, tear = -1): PaperEdge => {
+    const l = Math.hypot(x, y);
+    return { side: look.side, split: split[aspect < 0.8 ? 1 : 0], normal: [x / l, y / l], distance: (tear < 0 ? distance / l - rim : distance), tear };
+  };
+  if (look.style === "collage") return line(-1, TORN.lean * (vary[1] - 0.5), -TORN.at, Math.floor(vary[0] * 91));
+  if (kind === 2) return line(-1, 0, -HALF_AT);
+  return kind === 3 ? line(-1, lean[0], -lean[1]) : null;
+}
+
 /** 街頭招牌, nobody singing: the picture's board is this much of the wall (a slender thing's is narrow), the others stand beside it. */
 export const SIGN_SPLIT = { wide: 0.64, slender: 0.4 } as const;
 
@@ -174,6 +214,55 @@ export function fieldColor(p: Pair): string {
 
 const OPEN: Record<PosterLook["state"], number> = { calm: 0.5, rise: 0.62, loud: 0.85, flip: 0.85 };
 
+/**
+ * How far a model alone may fill the wall (frame.ts `fill`): larger than it, and on every second plate whole, with
+ * the sheet's second colour round it. (Never from so near that the wall is one flat side of it.)
+ */
+const FILL = { large: [1.12, 1.26], whole: [0.82, 0.86], lamps: [0.94, 0.94] } as const;
+
+const PARTNER: Record<PosterLook["state"], PosterLook["state"]> = { calm: "rise", rise: "calm", loud: "flip", flip: "loud" };
+/** The other inks a section's picture is printed in: those of the state beside its own, where the picture's dark ink is seen on that ground. */
+function otherInks(view: PosterView, look: PosterLook): Pair | null {
+  const pair = inksFor(view.poster.style, view.poster.inks)[PARTNER[look.state]];
+  return pair && (look.style === "matrix" || printsOn(pair)) ? pair : null;
+}
+/** Ground and ink change places, and the song keeps its colour. Not where the wall would be one white light, nor on a board of lamps. */
+function turnedOver(look: PosterLook): Pair | null {
+  const p = look.pair;
+  return look.style === "matrix" || luminance(p.ink) > 0.62 ? null : { ...p, ground: p.ink, ink: p.ground };
+}
+/** A second flat colour for one character to stand on: it leaves the ground, and the character is seen on both. */
+function secondGround(p: Pair): string | null {
+  return [p.light, p.accent].find((c) => apart(c, p.ground) >= 0.15 && apart(c, p.ink) >= 0.25 && contrast(c, p.ink) >= 1.8) ?? null;
+}
+
+/** What is printed while nothing is sung, before it is known where: which plate this is, in which inks, the character on it. */
+interface Print {
+  plate: Plate;
+  pair: Pair;
+  /** the giant character is what the wall shows, not a picture */
+  giant: boolean;
+  glyph: string;
+  crop: Crop;
+  /** its inks could not be turned over: the ground is parted in two instead */
+  parted: boolean;
+}
+function printOf(view: PosterView, look: PosterLook, span: AloneSpan | undefined, bars: Bars | null | undefined, t: number, photo: boolean): Print {
+  const picture = !!view.subject || view.poster.subject === "still" || photo;
+  // (street signs give the character a board of its own beside the picture, a board of lamps every second plate)
+  const speaks = !!view.glyph && (!picture || (!photo && (look.style === "showtime" || look.style === "matrix")));
+  const pace = paceOf(look);
+  const plate = span && bars ? plateAt(bars, span, pace, t, speaks ? view.spelt.length : 0) : HOME;
+  const giant = !!view.glyph && (!picture || (look.style === "matrix" && !photo && (plate.letter >= 0 || (look.seed + plate.n) % 2 === 1)));
+  const dress = giantDress(plate, hash32(`crop|${look.seed}`) % 3, pace);
+  const wants: PlateInks = giant && look.style !== "showtime" ? dress.inks : plate.turn ? "other" : "own";
+  const pair = (wants === "other" ? (otherInks(view, look) ?? turnedOver(look)) : wants === "swap" ? turnedOver(look) : null) ?? look.pair;
+  return { plate, pair, giant, glyph: plate.letter >= 0 ? view.spelt[plate.letter] : view.glyph, crop: dress.crop, parted: wants !== "own" && pair === look.pair };
+}
+
+/** A tall wall is narrower than the character: it lies nearer the middle there, and smaller; one that has to be seen whole is as wide as the wall. */
+const laid = (c: Crop, aspect: number): Crop => (c === WHOLE ? [c[0], c[1], Math.min(c[2], c[2] * aspect)] : aspect < 0.8 ? [c[0] * 0.6, c[1] * 0.6, c[2] * 0.7] : c);
+
 export interface PosterFrameInput {
   view: PosterView;
   plan: DesignPlan;
@@ -196,6 +285,12 @@ export interface PosterFrameInput {
   clock?: number;
   beat: number;
   beatIndex: number;
+  /** the song's bars, where the wall follows its clock (null = it does not, or the song has none: the picture then turns with the stage's own count of beats) */
+  bars?: Bars | null;
+  /** …and the song time its picture has (default `t`; a frozen stage holds it) */
+  picked?: number;
+  /** one picture that stands for the section (a thumbnail, a cover): its first plate */
+  still?: boolean;
   master: number;
   /** the song's title card is what is on the wall */
   title?: boolean;
@@ -204,68 +299,117 @@ export interface PosterFrameInput {
 
 export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const { view, t } = f;
-  const at = posterLookAt(view.table, view.lines, view.duration, f.sectionIndex, f.lineIndex, f.read ?? t, { held: f.held, muted: f.muted, running: f.running });
+  const at = posterLookAt(view.table, view.lines, view.duration, f.sectionIndex, f.lineIndex, f.read ?? t, { held: f.held, muted: f.muted, running: f.running, timed: f.running !== false || !!f.bars, card: view.card });
   const carded = !!f.title && at.line == null && !!view.title;
   const look = carded ? view.title : at.look;
   if (!look) return null;
   const color = f.color ?? parseHex;
-  const p = look.pair;
+  const alone = look.layout === "none";
+  const section = f.sectionIndex != null ? f.plan.sections[f.sectionIndex] : null;
+  const photo = !!section?.media?.assetId;
+  // nothing sung: the wall goes through the section's plates (plates.ts). Without the song's bars it keeps to the
+  // first, and its picture turns with the stage's own count of beats
+  const counted = alone && !carded && !!at.alone && !!f.bars && !f.still;
+  const print = printOf(view, look, counted ? at.alone : undefined, f.bars, f.picked ?? t, photo);
+  const n = alone ? print.plate.n : 0;
+  const p = alone ? print.pair : look.pair;
   const words = carded || at.line != null;
   const ground = color(p.ground);
   const ink = color(p.ink);
 
   // the section before this one: its strips are still being covered
-  const section = f.sectionIndex != null ? f.plan.sections[f.sectionIndex] : null;
   const since = section ? t - section.start : Infinity;
   let from = ground;
   let wipe = 1;
-  // (words that enter with the section get a plain cut: covered twice in a moment, the wall would flicker)
-  if (f.crossed !== false && !words && !f.held && section && f.sectionIndex! > 0 && since >= 0 && since < WIPE_SECONDS) {
+  // (words that enter with the section get a plain cut, and so do words that come within a breath of it: covered
+  // twice in a moment, the wall would flicker)
+  const soon = () => view.lines.some((l, i) => l?.start != null && !!view.table.lines[i] && lineShown(view.table, i) && l.start >= section!.start && l.start < section!.start + BREATH);
+  // (nor where street signs fill the wall: its bare ground, which the strips leave, was never on it)
+  const aspect = view.aspect > 0 ? view.aspect : 16 / 9;
+  const signs = look.style === "showtime" && alone && aspect >= 0.8;
+  if (f.crossed !== false && !words && !signs && !f.held && section && f.sectionIndex! > 0 && since >= 0 && since < WIPE_SECONDS && (f.muted || !soon())) {
     const t0 = section.start - 0.05;
     const last = sectionIndexAt(f.plan, t0);
     const line = sheetLine(view.table, view.lines, view.duration, { section: last }, lineIndexAt({ lines: view.lines as never } as never, t0, view.duration), t0);
     const seen = f.muted || (line != null && !lineShown(view.table, line)) ? null : line;
-    const before = posterLookAt(view.table, view.lines, view.duration, last, seen, t0, { muted: f.muted }).look;
-    if (before && before.pair.ground !== p.ground) {
-      from = color(before.pair.ground);
-      wipe = since / WIPE_SECONDS;
+    const before = posterLookAt(view.table, view.lines, view.duration, last, seen, t0, { muted: f.muted, card: view.card });
+    // (a sheet whose words were still up goes with them, at once: words that vanish and a ground that is then
+    // covered strip by strip are four changes of the wall within a moment, which the flash limiter steps in on)
+    // (where the title's card was up there are no strips either: the ground they would leave was never on the wall)
+    const carded0 = !f.muted && !!view.card && t0 >= view.card[0] && t0 < view.card[1];
+    if (seen == null && !carded0 && before.look) {
+      // (what is covered is the plate that section went out with, in the inks that one had)
+      const was = before.look.layout === "none" ? printOf(view, before.look, f.still ? undefined : before.alone, f.bars, t0, !!f.plan.sections[last ?? -1]?.media?.assetId).pair : before.look.pair;
+      if (was.ground !== p.ground) {
+        from = color(was.ground);
+        wipe = since / WIPE_SECONDS;
+      }
     }
   }
 
-  const alone = look.layout === "none";
   // a sheet that gave the wall, or the towering character, to its words prints nothing else, with them or after them
   const pictured = alone || (look.side !== 0 && look.layout !== "giant");
   const hasPicture = !!view.subject || view.poster.subject === "still";
-  // (behind one character as tall as the wall only a cut of the whole ground reads: a disc shows through its strokes)
-  const shapeKind = !pictured || (!hasPicture && look.shape === 1) ? 0 : look.shape;
-  const seed = look.seed;
+  // (every plate is another print: its torn edges, its boards, which of three stands on which ground)
+  const seed = look.seed + n * 131;
   const step = Math.floor((f.clock ?? t) * PRINT_FPS) / PRINT_FPS;
-  // alone it takes a new angle every second bar, and three of a slender one share the wall
-  // (a board of lamps shows the song's character as well as its picture: in turn, section by section)
-  const letter = look.style === "matrix" && alone && !!view.glyph && seed % 2 === 1;
+  // (a board of lamps shows the song's character as well as its picture: in turn, section by section and plate by plate)
+  const letter = look.style === "matrix" && alone && print.giant;
   const model = pictured && !letter ? view.subject : null;
-  const signs = look.style === "showtime" && alone;
-  const aspect = view.aspect > 0 ? view.aspect : 16 / 9;
-  const copies = alone && model && !signs && aspect >= 0.8 && look.style !== "matrix" && look.style !== "wave" && look.style !== "collage" && slender(model) ? 3 : 1;
+  // (a lantern turned, or the title's one letter again, is the same street as before: the next plate hangs its signs the other way round)
+  const flip = signs && n % 2 === 1;
+  // alone it fills more than the wall; on every second plate all of it is seen, on the sheet's second colour. Three of
+  // a slender one share the wall, and on every second plate one of them has it
+  const second = n % 2 === 1;
+  const thin = !!model && slender(model);
+  const copies = alone && thin && !signs && !second && aspect >= 0.8 && look.style !== "matrix" && look.style !== "wave" && look.style !== "collage" ? 3 : 1;
+  const giant = alone && !model && !photo && !!print.glyph;
+  // (behind one character as tall as the wall only a cut of the whole ground reads: a disc shows through its strokes.
+  // Turned over it stands on the one flat colour)
+  let shapeKind = !pictured || (!hasPicture && look.shape === 1) ? 0 : look.shape;
+  if (alone && n > 0) {
+    const turnedNow = p !== look.pair;
+    if (giant) shapeKind = print.parted ? 2 + (n % 2) : turnedNow ? 0 : shapeKind;
+    else if (!hasPicture) shapeKind = 2 + (n % 2);
+    else shapeKind = second || !printsOn(p) ? 1 + ((look.shape + n) % 3) : (look.shape + n) % 4;
+    // (a slender thing alone on the wall leaves it empty without a half of it in the other colour)
+    if (thin && second && shapeKind === 1) shapeKind = 2;
+  }
+  const behind = giant && shapeKind > 1 ? secondGround(p) : null;
+  if (giant && shapeKind > 1 && !behind) shapeKind = 0;
   // behind the picture a shape takes its colour, and the picture the paper of whichever of the sheet's inks is
   // lighter (torn paper is always behind it, and one of three copies). Where a set writes in that very colour the
   // two would be one: there the shape is the accent, or else the paper the ground
   let paper = p.light;
-  let back = p.light;
-  if (shapeKind > 0 || look.style === "collage" || copies > 1) {
+  let back = behind ?? p.light;
+  if (!behind && (shapeKind > 0 || look.style === "collage" || copies > 1)) {
     paper = lum(ink) > lum(ground) ? p.ink : p.ground;
     if (apart(paper, back) < 0.15) {
       if (apart(p.accent, paper) >= 0.15 && apart(p.accent, p.ground) >= 0.15 && printsOn({ ...p, ground: p.accent })) back = p.accent;
       else paper = p.ground;
     }
   }
-  const thin = !!model && slender(model);
+  // (strips only where all of the new sheet is lighter than the ground it covers, or all of it darker: else a plain cut)
+  if (wipe < 1) {
+    const over = [p.ground, p.ink, p.dark, p.accent, markColor(p), paper, back, ...(look.field ? [fieldColor(p)] : [])].map((c) => color(c));
+    // (a photograph has light and dark of its own)
+    if (photo || view.poster.subject === "still") over.push([0, 0, 0], [1, 1, 1]);
+    if (!oneWay(from, over)) {
+      from = ground;
+      wipe = 1;
+    }
+  }
   const sign = thin ? SIGN_SPLIT.slender : SIGN_SPLIT.wide;
   const scale = !alone ? 1.24 : copies > 1 ? 1.16 : 1.3;
-  // cropped by the wall, but never past knowing what it is. (A board of lamps has few of them: there the whole
-  // outline is what is recognized)
-  const fill: PosterDraw["fill"] = !alone || copies > 1 || (signs && aspect >= 0.8) ? null : look.style === "matrix" ? [0.94, 0.94] : [1.12, 1.26];
-  const zone = signs && aspect >= 0.8 ? ([sign, 0.1, sign + 0.55, 0.9] as Room) : copies > 1 ? ([-0.05, 0.4, -0.01, 0.6] as Room) : posterRoom(look.side, aspect, view.split).words;
+  // (a board of lamps has few of them: there the whole outline is what is recognized)
+  const near = alone && copies < 2 && !signs && look.style !== "matrix" && !(second && !thin);
+  const fill: PosterDraw["fill"] = !alone || copies > 1 || signs ? null : near ? [...FILL.large] : look.style === "matrix" ? [...FILL.lamps] : [...FILL.whole];
+  const zone = signs ? ((flip ? [1 - sign - 0.55, 0.1, 1 - sign, 0.9] : [sign, 0.1, sign + 0.55, 0.9]) as Room) : copies > 1 ? ([-0.05, 0.4, -0.01, 0.6] as Room) : posterRoom(look.side, aspect, view.split).words;
+  const vary = [0, 1, 2, 3].map((i) => mixUnit(`v|${view.poster.vary}|${seed}|${i}`)) as PosterDraw["vary"];
+  // it passes the lower end of the words with a little air, and leans in under them where they end high
+  const lean: PosterDraw["lean"] = look.side === 0 ? [0.42, 0.06] : look.tall >= 0.95 ? [0.2, 0.108] : look.tall >= 0.9 ? [0.3, 0.108] : [0.42, 0.095];
+  // (a half or a diagonal lies under all of the picture; on a disc, or on nothing, its dark side needs an edge)
+  const rim = look.style === "labels" ? 0.009 : !printsOn(p) && shapeKind < 2 && look.style !== "matrix" ? 0.005 : 0;
   return {
     style: look.style,
     ground,
@@ -278,11 +422,9 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     mark: color(markColor(p)),
     shape: color(back),
     shapeKind,
-    // it passes the lower end of the words with a little air, and leans in under them where they end high
-    lean: look.side === 0 ? [0.42, 0.06] : look.tall >= 0.95 ? [0.2, 0.108] : look.tall >= 0.9 ? [0.3, 0.108] : [0.42, 0.095],
+    lean,
     field: look.field ? color(fieldColor(p)) : null,
-    // (a half or a diagonal lies under all of the picture; on a disc, or on nothing, its dark side needs an edge)
-    rim: look.style === "labels" ? 0.009 : !printsOn(p) && shapeKind < 2 && look.style !== "matrix" ? 0.005 : 0,
+    rim,
     side: look.side,
     split: view.split,
     zone,
@@ -292,20 +434,23 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     pictured,
     copies,
     sign,
-    vary: [0, 1, 2, 3].map((i) => mixUnit(`v|${view.poster.vary}|${seed}|${i}`)) as PosterDraw["vary"],
+    flip,
+    vary,
     pitch: DOT_PITCH,
     lamp: view.lamp,
     time: step,
     beat: f.beat,
     beatIndex: f.beatIndex,
-    subject: model ? printedModel(model, look.turn + (alone ? Math.floor(f.beatIndex / 8) : 0), scale) : null,
+    subject: model ? printedModel(model, look.turn + (alone ? (counted || f.still ? n : Math.floor(f.beatIndex / 8)) : 0), scale, near ? TURN_NEAR : TURN) : null,
+    aside: look.side === 0 ? null : (paperEdge(look, shapeKind, lean, vary, view.split, aspect, rim) ?? posterRoom(look.side, aspect, view.split).free),
     still: pictured && !letter && view.poster.subject === "still",
     open: alone ? 1 : OPEN[look.state],
     songProgress: view.duration > 0 ? Math.min(1, Math.max(0, t / view.duration)) : 0,
     // (the character stands alone, or on the board beside the picture; never as the leftover of a sheet of words)
-    glyph: alone ? view.glyph : "",
-    // (every second bar: a whole wall of black and white must not change more often)
-    crop: hash32(`crop|${seed}|${Math.floor(f.beatIndex / 8)}`) % 6,
+    glyph: alone ? print.glyph : "",
+    // (with the plate; where there are none, every second bar: a whole wall of black and white must not change more often)
+    crop: laid(counted || f.still ? print.crop : [...WIDE, ...NEAR][hash32(`crop|${look.seed}|${Math.floor(f.beatIndex / 8)}`) % 6], aspect),
+    plate: n,
     master: f.master,
   };
 }

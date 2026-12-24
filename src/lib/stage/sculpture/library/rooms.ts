@@ -274,10 +274,10 @@ const tram: LibraryEntry = {
       { shape: "box", mat: "lamp", group: "car", at: [1.7, 1.41, 0], size: [0.05, 0.1, 0.5], bevel: 0.015, repeat: { kind: "mirror", axis: "x" } },
       { shape: "tube", mat: "steel", group: "car", r: 0.018, path: [[-0.3, 1.56, 0], [0.12, 1.86, 0], [-0.3, 2.12, 0]] },
       { shape: "tube", mat: "steel", group: "car", r: 0.016, path: [[-0.3, 2.12, -0.32], [-0.3, 2.12, 0.32]] },
-      // the track and the wire run on, out of the picture
-      { shape: "box", mat: "steel", aside: true, at: [0, 0.025, 0.4], size: [11, 0.05, 0.06], bevel: 0.01, repeat: { kind: "mirror", axis: "z" } },
-      { shape: "box", mat: "dark", aside: true, at: [-5, 0.008, 0], size: [0.16, 0.016, 1.3], bevel: 0, repeat: { kind: "line", n: 21, step: [0.5, 0, 0] } },
-      { shape: "tube", mat: "dark", aside: true, r: 0.009, path: [[-6, 2.15, 0], [0, 2.13, 0], [6, 2.15, 0]] },
+      // the track and the wire run on, out of the picture from every side a poster turns it to
+      { shape: "box", mat: "steel", aside: true, at: [-12, 0.025, 0.4], size: [12, 0.05, 0.06], bevel: 0.01, repeat: [{ kind: "line", n: 3, step: [12, 0, 0] }, { kind: "mirror", axis: "z" }] },
+      { shape: "box", mat: "dark", aside: true, at: [0.25, 0.008, 0], size: [0.16, 0.016, 1.3], bevel: 0, repeat: [{ kind: "line", n: 36, step: [0.5, 0, 0] }, { kind: "mirror", axis: "x" }] },
+      { shape: "tube", mat: "dark", aside: true, r: 0.009, path: [[-12, 2.18, 0], [-6, 2.15, 0], [0, 2.13, 0], [6, 2.15, 0], [12, 2.18, 0]] },
     ],
     lights: [{ at: [0, 1.12, 0.46], color: "acc", power: 0.8 }, { at: [-2.3, 0.5, 0], color: "acc", power: 0.9 }],
     light: { key: 0.7, rim: 1.1 },

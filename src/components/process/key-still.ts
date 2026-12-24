@@ -57,7 +57,8 @@ async function render(project: Project): Promise<KeyStill> {
   // one frame: the still itself, never its motion clip (nothing to decode, and the same picture every time)
   const staged: Project = { ...withoutMotion(project), output: { ...out, width, height } };
   const t = keyMomentOf(plan, project.meta.duration || project.analysis?.duration || 0, project.lyrics?.lines ?? []);
-  const stage = new OfflineStage(staged);
+  // (a still picture: a sheet whose parts come with the voice is shown complete)
+  const stage = new OfflineStage(staged, { whole: true });
   try {
     await stage.prepare();
     if (!stage.webgl) throw new Error(stage.error ?? "這台電腦無法使用 WebGL，無法算出畫面");
@@ -179,7 +180,8 @@ const backdrops = new Map<string, string>();
 
 async function renderBackdrop(project: Project, t: number, width: number, height: number): Promise<string> {
   const staged: Project = { ...withoutMotion(project), output: { ...project.output, width, height } };
-  const stage = new OfflineStage(staged);
+  // (a still picture: a sheet whose parts come with the voice is shown complete)
+  const stage = new OfflineStage(staged, { whole: true });
   try {
     await stage.prepare();
     if (!stage.webgl) throw new Error(stage.error ?? "這台電腦無法使用 WebGL");

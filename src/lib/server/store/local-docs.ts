@@ -55,6 +55,8 @@ export const LOCAL_LAYOUT: Readonly<Record<DocKind, Layout>> = {
 };
 
 interface CacheEntry {
+  /** a save puts a new file in place, so this tells two saves apart that fell in the same tick of the clock */
+  ino: number;
   mtimeMs: number;
   size: number;
   value: unknown;
@@ -109,6 +111,7 @@ async function writeExisting(kind: DocKind, id: string, data: object): Promise<S
     if (isNodeError(err, "ENOENT")) throw new StorageError("not_found", LOCAL_LAYOUT[kind].notFound);
     throw err;
   }
+  dropCache(kind, id);
   return { id, data, updatedAt: new Date().toISOString() };
 }
 
@@ -200,12 +203,12 @@ export function createLocalDocumentStore(): DocumentStore {
               const stat = await fs.stat(file);
               if (cacheKey) {
                 const cached = listCache.get(cacheKey);
-                if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return { id, value: cached.value as T };
+                if (cached && cached.ino === stat.ino && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return { id, value: cached.value as T };
               }
               const doc = await readDoc(kind, id);
               if (!doc) return null;
               const value = opts.map(doc);
-              if (cacheKey) listCache.set(cacheKey, { mtimeMs: stat.mtimeMs, size: stat.size, value });
+              if (cacheKey) listCache.set(cacheKey, { ino: stat.ino, mtimeMs: stat.mtimeMs, size: stat.size, value });
               return { id, value };
             } catch (err) {
               // a folder without its document is skipped; an unreadable one is reported

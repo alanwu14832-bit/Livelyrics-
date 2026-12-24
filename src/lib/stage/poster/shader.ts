@@ -6,10 +6,11 @@
 
 import { FIELD_TOP, FIELD_TOP_TALL } from "../../poster/frame";
 import type { PosterStyle } from "../../poster/spec";
+import { EDGE_GLSL, HALF_AT, NOISE_GLSL, TORN } from "./edge";
 
 export const POSTER_UNIFORMS = [
   "uRes", "uT", "uBeat", "uBeatN", "uGround", "uFrom", "uWipe", "uInk", "uLight", "uDark", "uAcc", "uShapeC", "uShape", "uLean", "uField", "uFieldOn", "uRim", "uSide", "uSplit", "uWords", "uAlone",
-  "uCopies", "uSign", "uVary", "uPitch", "uPic", "uPicOn", "uPhoto", "uPhotoOn", "uPhotoFit", "uPhotoBox", "uMark", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
+  "uCopies", "uSign", "uFlip", "uVary", "uPitch", "uPic", "uPicOn", "uPhoto", "uPhotoOn", "uPhotoFit", "uPhotoBox", "uMark", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
 ] as const;
 
 /**
@@ -87,7 +88,8 @@ uniform float uSplit;    // where their half ends (uv; up a tall wall)
 uniform float uWords;    // words on the wall
 uniform float uAlone;    // nothing sung: the picture has the wall
 uniform float uCopies;   // how many of it stand side by side
-uniform float uSign;     // street signs: where the picture's board ends (uv)
+uniform float uSign;     // street signs: where the picture's board ends (uv)…
+uniform float uFlip;     // …and whether they hang the other way round (the picture's on the right)
 uniform vec4 uVary;
 uniform float uPitch;    // the screen's pitch (px)
 uniform sampler2D uPic;  // the model: r light on it, g how light its paint is, b how far back, a cover (premultiplied)
@@ -101,28 +103,16 @@ VARY vec4 vPhoto;         // what it is like (posterVertex)…
 VARY vec3 vPlate;         // …and the plate it stands on
 uniform sampler2D uGlyph; // one character, white on nothing
 uniform float uGlyphOn;
-uniform float uCrop;
+uniform vec3 uCrop;
 uniform float uBoard;    // the lamps' pitch (px)
 uniform float uMaster;
-
-float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+${NOISE_GLSL}${EDGE_GLSL}
 float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
-float vnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);
-}
 // y -0.5 to 0.5, x by the frame's shape
 vec2 at(vec2 fc) { return (fc - 0.5 * uRes) / uRes.y; }
 float one() { return 1.0 / uRes.y; }
-// the wall's two parts: x runs from the words' (below 0) to the picture's, y along the cut. On a tall
-// wall the words lie over the picture, so x runs down it.
-bool tallWall() { return uRes.x < uRes.y * 0.8; }
-vec2 halves(vec2 p) {
-  float dir = uSide > 0.5 ? -1.0 : 1.0;
-  return tallWall() ? vec2((uSplit - 0.5 - p.y) * dir, p.x) : vec2((p.x - (uSplit - 0.5) * uRes.x / uRes.y) * dir, p.y);
-}
+bool tallWall() { return tallOf(uRes); }
+vec2 halves(vec2 p) { return halvesOf(p, uRes, uSide, uSplit); }
 // twice the width of the picture's part
 float across() { return 2.0 * ((uSide > 0.5) == tallWall() ? 1.0 - uSplit : uSplit) * (tallWall() ? 1.0 : uRes.x / uRes.y); }
 float along() { return tallWall() ? uRes.x / uRes.y : 1.0; }
@@ -250,18 +240,13 @@ vec3 printed(vec2 fc, vec3 col, vec3 paper) {
   return mix(col, mix(paper, uDark, k.x), k.y);
 }
 
-// ---- one character, taller than the wall; the crop changes every second bar
+// ---- one character, taller than the wall: where its middle lies and how high its square is (poster/plates.ts)
 float glyphAt(vec2 q, float s) {
   if (uGlyphOn < 0.5 || q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return 0.0;
   float w = clamp(0.45 * one() * 1024.0 / s, 0.06, 0.5);
   return smoothstep(0.5 - w, 0.5 + w, TEX(uGlyph, q).a);
 }
-float bigGlyph(vec2 p) {
-  float k = floor(uCrop + 0.5);
-  vec2 c = k < 0.5 ? vec2(0.12, 0.05) : k < 1.5 ? vec2(-0.3, -0.18) : k < 2.5 ? vec2(0.36, -0.1) : k < 3.5 ? vec2(-0.05, 0.22) : k < 4.5 ? vec2(0.25, 0.2) : vec2(-0.32, 0.12);
-  float s = (k < 2.5 ? 1.5 : 2.1) * (tallWall() ? 0.7 : 1.0);
-  return glyphAt((p - c * (tallWall() ? 0.6 : 1.0)) / s + 0.5, s);
-}
+float bigGlyph(vec2 p) { return glyphAt((p - uCrop.xy) / uCrop.z + 0.5, uCrop.z); }
 
 // ---- the plain shapes behind the picture
 float shapeOf(vec2 p) {
@@ -274,7 +259,7 @@ float shapeOf(vec2 p) {
     float r = 0.52 * min(h * 1.1, 1.0);
     return length(vec2(q.x - (uSide == 0.0 ? w * 0.26 : max(w * 0.26, r + 0.025)), q.y)) - r;
   }
-  if (uShape < 2.5) return 0.012 - q.x;
+  if (uShape < 2.5) return ${HALF_AT.toFixed(3)} - q.x;
   return (uLean.x * q.y + uLean.y - q.x) / sqrt(1.0 + uLean.x * uLean.x);
 }
 // the sheet: flat, a quiet one with its lower third in the second colour
@@ -315,11 +300,6 @@ const SHEETS: Record<PosterStyle, string> = {
   monolith: PLAIN,
   // torn sheets over each other, a white edge where the paper gave way, the picture cut out with scissors
   collage: /* glsl */ `
-float tear(vec2 p, vec2 n, float d, float seed) {
-  float s = dot(p, vec2(-n.y, n.x));
-  float rough = (vnoise(vec2(s * 3.1, seed)) - 0.5) * 0.09 + (vnoise(vec2(s * 11.0, seed + 5.0)) - 0.5) * 0.028 + (vnoise(vec2(s * 47.0, seed + 9.0)) - 0.5) * 0.009;
-  return dot(p, n) - d + rough;
-}
 vec3 over(vec3 col, float d, vec3 paper, float seed, vec2 p) {
   float rim = 0.011 + 0.012 * vnoise(vec2(p.x * 23.0 + p.y * 19.0, seed));
   col = mix(col, vec3(0.965, 0.95, 0.915), inside(d - rim));
@@ -336,7 +316,7 @@ vec3 sheet(vec2 fc) {
   if (photo && uSide == 0.0) col = printed(fc, col, uLight);
   if (uSide != 0.0) {
     // (its edge wanders by a twentieth of the height: never as far as the words)
-    col = over(col, tear(q, normalize(vec2(-1.0, 0.12 * (uVary.y - 0.5))), -0.09, s), photo ? printed(fc, uShapeC, uLight) : uShapeC, s, p);
+    col = over(col, tear(q, normalize(vec2(-1.0, ${TORN.lean.toFixed(3)} * (uVary.y - 0.5))), -${TORN.at.toFixed(3)}, s), photo ? printed(fc, uShapeC, uLight) : uShapeC, s, p);
     col = over(col, tear(q, normalize(vec2(-0.42, uVary.z > 0.5 ? 1.0 : -1.0)), (-0.5 - 0.06 * uVary.w) * mix(along(), 1.0, 0.2), s + 3.0), uAcc, s + 3.0, p);
   } else if (photo && uAlone > 0.5) {
     col = over(col, tear(p, normalize(vec2(0.8, 0.5)), -0.6, s + 3.0), uAcc, s + 3.0, p);
@@ -382,7 +362,7 @@ vec3 sheet(vec2 fc) {
   // alone, the picture has the largest, the song's character the next
   showtime: /* glsl */ `
 vec3 board(vec2 p, vec4 b, vec3 col, vec3 paper, vec3 line, inout float in_) {
-  vec2 c = 0.5 * (b.xy + b.zw);
+  vec2 c = 0.5 * (b.xy + b.zw) * vec2(uFlip > 0.5 ? -1.0 : 1.0, 1.0);
   vec2 h = 0.5 * (b.zw - b.xy);
   vec2 q = abs(p - c) - h;
   float d = max(q.x, q.y);
@@ -390,10 +370,23 @@ vec3 board(vec2 p, vec4 b, vec3 col, vec3 paper, vec3 line, inout float in_) {
   col = mix(col, paper, in_);
   return mix(col, line, inside(abs(d + 0.0175) - 0.003) * in_);
 }
+// an arrow as long as its board is wide, at the picture's: what a sign without words says (type/poster-layouts.ts sets the same)
+float arrow(vec2 p, vec4 b, float way) {
+  vec2 h = 0.5 * (b.zw - b.xy);
+  vec2 q = p - 0.5 * (b.xy + b.zw) * vec2(way, 1.0);
+  q = vec2(-way * q.x, abs(q.y));
+  float tip = h.x - 0.055;
+  float t = 0.13 * h.y;
+  vec2 s = vec2(tip - q.x - q.y, tip - q.x + q.y) * 0.70710678;
+  float head = max(abs(s.x - t) - t, s.y - 0.76 * h.y - t);
+  float shaft = max(abs(q.x + 0.7 * t) - tip + 0.7 * t, q.y - t);
+  return inside(min(head, shaft));
+}
 vec3 sheet(vec2 fc) {
   if (uAlone < 0.5 || uSide != 0.0 || tallWall()) return poster(fc);
   vec2 p = at(fc);
   float half_ = 0.5 * uRes.x / uRes.y;
+  float way = uFlip > 0.5 ? -1.0 : 1.0;
   float cut = mix(-half_, half_, uSign);
   float low = mix(-0.5, 0.5, 0.3 + 0.08 * uVary.y);
   float on;
@@ -403,12 +396,14 @@ vec3 sheet(vec2 fc) {
   light = distance(light, uShapeC) > 0.15 ? light : uGround;
   if (uPhotoOn > 1.5) col = mix(col, logo(fc, col, dark, light), on);
   else if (uPicOn > 0.5) col = mix(col, printed(fc, col, light), on);
-  else col = mix(col, dark, bigGlyph(p + vec2(half_ - 0.5 * (cut + half_), 0.0)) * on);
+  else col = mix(col, dark, bigGlyph(p - vec2(way * 0.5 * (cut - half_), 0.0)) * on);
   col = board(p, vec4(cut, low, half_, 0.5), col, uAcc, dark, on);
   // the character fills its board
   float s = min(half_ - cut, 0.5 - low) * 0.86;
-  col = mix(col, dark, glyphAt((p - vec2(0.5 * (cut + half_), 0.5 * (low + 0.5))) / s + 0.5, s) * on);
-  return board(p, vec4(cut, -0.5, half_, low), col, uGround, uInk, on);
+  col = mix(col, dark, glyphAt((p - vec2(way * 0.5 * (cut + half_), 0.5 * (low + 0.5))) / s + 0.5, s) * on);
+  vec4 spare = vec4(cut, -0.5, half_, low);
+  col = board(p, spare, col, uGround, uInk, on);
+  return mix(col, uInk, arrow(p, spare, way) * on);
 }`,
   // a flat ground; alone, the wave itself
   wave: /* glsl */ `

@@ -26,6 +26,10 @@ export interface PaintItem {
   clock: TypeClock;
   /** 0..1 (the lyrics-visible ramp) */
   alpha: number;
+  /** 音樂祭看板: this many of the sheet's parts are up (the pieces of the groups below it; a piece of no group always is); undefined = all */
+  parts?: number;
+  /** …and of a sheet in rows, where those lie that have not begun (`coveredRows`): the type pass covers them, but a tall letter reaches over its row's edge, so theirs are not drawn */
+  covered?: readonly [from: number, to: number] | null;
 }
 
 interface Sprite {
@@ -274,6 +278,8 @@ export class TypePainter {
     const ctx = this.ctx;
     for (const p of it.comp.pieces) {
       if (it.clock.since < p.delay || (it.clock.exit ?? 0) > 0) continue;
+      // (a part that has not come yet: its label, its board, its column is not on the wall at all)
+      if (it.parts != null && p.group != null && p.group >= it.parts) continue;
       ctx.globalCompositeOperation = "source-over";
       ctx.globalAlpha = Math.min(1, it.alpha * p.alpha);
       if (p.rect) {
@@ -285,6 +291,7 @@ export class TypePainter {
       }
       if (!p.glyphs.length) continue;
       for (const g of p.glyphs) {
+        if (it.covered && g.y >= it.covered[0] && g.y < it.covered[1]) continue;
         const px = g.size * scale;
         const s = this.sprite(g, px, "plate", p.knockout ? ground : colorOf(g.plate));
         const f = px / bucket(px);
@@ -308,7 +315,13 @@ export class TypePainter {
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = "#fff";
-    ctx.fillText(role === "latin" ? ch.toLocaleUpperCase() : ch, size / 2, size / 2 + this.center(weight) * px * (role === "cjk" ? 0.96 : 1));
+    const text = role === "latin" ? ch.toLocaleUpperCase() : ch;
+    // its strokes in the middle, not its em box: a character as tall as the wall would stand against its upper edge
+    const m = ctx.measureText(text);
+    const seen = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent > 0;
+    const x = seen ? (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2 : 0;
+    const y = seen ? (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2 : this.center(weight) * px;
+    ctx.fillText(text, size / 2 + x, size / 2 + y);
     return c;
   }
 

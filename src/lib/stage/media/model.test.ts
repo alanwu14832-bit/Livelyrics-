@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createDemoProject } from "../demo";
 import type { Asset, DesignPlan } from "../../types";
 import { mediaVideoTime, printedTime } from "./draw";
-import { beatAt, fitScale, framing, needsSeek, resolveMediaFrame, videoTimeAt, type MediaLayerState } from "./model";
+import { beatAt, beatStarts, fitScale, framing, needsSeek, resolveMediaFrame, videoTimeAt, type MediaLayerState } from "./model";
 
 const IMG: Asset = { id: "aaaaaaaaaaaa", kind: "image", name: "封面", mimeType: "image/png", file: "aaaaaaaaaaaa.png", width: 1000, height: 1000, bytes: 1, createdAt: "" };
 const CLIP: Asset = { ...IMG, id: "bbbbbbbbbbbb", kind: "video", mimeType: "video/mp4", file: "bbbbbbbbbbbb.mp4", duration: 10 };
@@ -29,6 +29,26 @@ describe("beatAt", () => {
     expect(before.phase).toBeGreaterThanOrEqual(0);
     expect(beatAt(null, 1)).toBeNull();
     expect(beatAt({ ...analysis, beats: [], bpm: 60 }, 2.5)).toEqual({ index: 2, phase: 0.5, start: 2 });
+  });
+});
+
+describe("beatStarts", () => {
+  it("says when the beat of any index falls, as beatAt counts them: before the first, between, after the last", () => {
+    const a = { duration: 60, bpm: 120, beats: [0.52, 1.03, 1.5, 2.01], energy: [], sections: [] } as never;
+    const start = beatStarts(a)!;
+    for (const t of [-3.1, -0.2, 0.1, 0.6, 1.2, 1.99, 2.4, 7.77, 31]) {
+      const b = beatAt(a, t)!;
+      expect(start(b.index), String(t)).toBeCloseTo(b.start, 9);
+      expect(start(b.index), String(t)).toBeLessThanOrEqual(t + 1e-9);
+      expect(start(b.index + 1), String(t)).toBeGreaterThan(t);
+    }
+  });
+  it("a song with a tempo and no beats has a grid from its start; one with neither has none", () => {
+    const tempo = { duration: 60, bpm: 100, beats: [], energy: [], sections: [] } as never;
+    const start = beatStarts(tempo)!;
+    for (const t of [0, 0.59, 0.6, 12.34]) expect(start(beatAt(tempo, t)!.index)).toBeCloseTo(beatAt(tempo, t)!.start, 9);
+    expect(beatStarts({ duration: 60, bpm: 0, beats: [1], energy: [], sections: [] } as never)).toBeNull();
+    expect(beatStarts(null)).toBeNull();
   });
 });
 

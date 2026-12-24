@@ -184,6 +184,51 @@ describe("posterProject", () => {
     expect(v.table.sections).toHaveLength(p.plan!.sections.length);
   });
 
+  it("knows every beat of the song, from its start to its end, and takes a new analysis for a new song", () => {
+    const beats = Array.from({ length: 60 }, (_, i) => 3.1 + i * 0.5);
+    const p = project(PRINT, (q) => {
+      q.analysis = { ...q.analysis!, bpm: 120, beats };
+    });
+    const got = posterViewOf(posterProject(p).plan)!.beats;
+    // (the grid goes on before the first beat that was heard and after the last)
+    expect(got[0]).toBeLessThanOrEqual(0);
+    expect(got[0]).toBeGreaterThan(-0.5);
+    expect(got[got.length - 1]).toBeGreaterThan(p.meta.duration - 0.5);
+    expect(got[got.length - 1]).toBeLessThanOrEqual(p.meta.duration);
+    for (let i = 1; i < got.length; i++) expect(got[i] - got[i - 1]).toBeCloseTo(0.5, 6);
+    for (const b of beats) expect(got.some((x) => Math.abs(x - b) < 1e-9)).toBe(true);
+    // the same design with another analysis of the song: its own beats
+    const again = posterViewOf(posterProject({ ...p, analysis: { ...p.analysis!, bpm: 100, beats: [] } }).plan)!.beats;
+    expect(again[1] - again[0]).toBeCloseTo(0.6, 6);
+    // …and none where the song has no tempo
+    expect(posterViewOf(posterProject({ ...p, analysis: { ...p.analysis!, bpm: 0, beats: [] } }).plan)!.beats).toEqual([]);
+    expect(posterViewOf(posterProject({ ...p, analysis: null } as Project).plan)!.beats).toEqual([]);
+  });
+
+  it("a line that turns its page does so on a beat of the song, wherever the line stands in it", () => {
+    const text = "就算整個世界都睡著了 我們還醒著 在這條路上一直開一直開";
+    const at = (start: number, beats: number[]) => {
+      const p = project({ ...PRINT, style: "billboard" }, (q) => {
+        const loud = q.plan!.sections.find((s) => s.energy >= 0.8)!;
+        q.lyrics = { source: "user", synced: true, lines: [{ id: "l0", text, start: loud.start + start, end: loud.start + start + 9 }] };
+        q.analysis = { ...q.analysis!, bpm: beats.length ? 120 : 0, beats: beats.map((b) => loud.start + start + b) };
+      });
+      const q = posterProject(p);
+      const plan = q.plan as Parameters<typeof composeProjectLine>[0];
+      return composeProjectLine(plan, q.lyrics.lines, 0, { width: 1920, height: 1080, safe: { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 } }, approxMeasure, { duration: q.meta.duration, songTitle: q.meta.title })!.comp.poster!.then;
+    };
+    const free = at(0.5, []);
+    if (!free) throw new Error("the line fits on one sheet: the test needs a longer one");
+    // (a grid shifted against the line by a tenth of a second at a time: the page turns on it each time, before the word)
+    for (let shift = 0; shift < 0.5; shift += 0.1) {
+      const beats = Array.from({ length: 20 }, (_, i) => shift + i * 0.5);
+      const turn = at(0.5, beats)!.at;
+      const near = Math.min(...beats.map((b) => Math.abs(b - turn)));
+      expect(near < 1e-6 || Math.abs(turn - free.at) < 1e-6, `${shift}: ${turn}`).toBe(true);
+      expect(Math.abs(turn - free.at)).toBeLessThan(0.36);
+    }
+  });
+
   it("the flat program behind it keeps the scene program's contract, one entry per section, and the design's own words", () => {
     const checked = validateProgram(POSTER_SOURCE);
     expect(checked).toMatchObject({ ok: true, warnings: [] });

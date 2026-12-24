@@ -14,7 +14,7 @@ import type { ProgramDraw } from "../gl/renderer";
 import type { SectionKind } from "../../types";
 import { composeSculptureProgram, sculptureSections } from "./compose";
 import { SCULPTURE_DOC } from "./doc";
-import { toneKey } from "./gl";
+import { scissorOf, toneKey } from "./gl";
 import { LIBRARY_IDS, MODELS, libraryModel } from "./library";
 import { invert, mul, placed, point } from "./math";
 import { sculptureMesh, triangulate, VERTEX_FLOATS } from "./mesh";
@@ -342,5 +342,20 @@ describe("the tone picture of a poster", () => {
     expect(key({ fill: [1.12, 1.26] })).not.toBe(key({ fill: [0.94, 0.94] }));
     expect(key({ fill: null })).not.toBe(key({ fill: [0.94, 0.94] }));
     expect(key({ fill: [0.94, 0.94] })).toBe(key({ fill: [0.94, 0.94] }));
+  });
+  it("…and when its rails end somewhere else", () => {
+    const s = storedSculpture({ library: LIBRARY_IDS[0] })!;
+    const pose = { time: 12, light: 0.8, pulse: 0, open: 1, turn: 0, songProgress: 0.5, zone: [0.05, 0.1, 0.5, 0.9], aspect: 16 / 9 } as PoseInput;
+    const at = (within?: [number, number, number, number]) => toneKey(s, pose, 1920, 1080, within);
+    expect(at([0.5, 0, 1, 1])).not.toBe(at());
+    expect(at([0.5, 0, 1, 1])).not.toBe(at([0, 0, 0.5, 1]));
+    expect(at([0.5, 0, 1, 1])).toBe(at([0.5, 0, 1, 1]));
+  });
+  it("a part of the wall is whole pixels, inside the picture, from its lower left corner", () => {
+    expect(scissorOf([0.515, 0, 1, 1], 1920, 1080)).toEqual([989, 0, 931, 1080]);
+    expect(scissorOf([0, 0, 0.485, 1], 1920, 1080)).toEqual([0, 0, 931, 1080]);
+    expect(scissorOf([-0.2, 0.5, 1.4, 2], 100, 50)).toEqual([0, 25, 100, 25]);
+    // nothing of it is on the wall: nothing is drawn, and a box is never negative
+    expect(scissorOf([0.7, 0, 0.3, 1], 100, 50)[2]).toBe(0);
   });
 });

@@ -4,6 +4,7 @@
 // creases (the baked vertex occlusion and a wide shadow from straight above). Worked in linear light
 // and exposed once with the space kit's shoulder: a highlight keeps its hue and never clips to white.
 
+import { EDGE_GLSL, NOISE_GLSL } from "../poster/edge";
 import { WORDS_MASK } from "../scenes/words-mask";
 
 export const MAX_MATERIALS = 10;
@@ -131,6 +132,11 @@ void main() {
 uniform float uMirror;
 uniform float uFade;
 uniform float uPrint; // 0, or 1 + how far the eye is from the middle of the model
+// 音樂祭看板: what only accompanies the model ends where the paper under the picture does (poster/edge.ts)
+uniform float uAside; // this part does
+uniform vec4 uHalf;   // the wall (px), the words' side of it, where its halves meet
+uniform vec4 uEdge;   // the paper's edge: its normal, its distance, how it is torn (below 0: cut straight)
+${NOISE_GLSL}${EDGE_GLSL}
 VARY vec3 vP;
 VARY vec3 vN;
 VARY vec3 vR;
@@ -177,6 +183,10 @@ vec3 lampOn(vec4 lamp, vec3 lc, vec3 n, vec3 p, vec3 v, float thru) {
   return lc * lamp.w * (max(c, 0.0) + thru * max(-c, 0.0) * (0.25 + 1.5 * heart) + round) * 0.16 / (0.02 + d2 * 1.6);
 }
 void main() {
+  if (uAside > 0.5) {
+    vec2 q = halvesOf((gl_FragCoord.xy - 0.5 * uHalf.xy) / uHalf.y, uHalf.xy, uHalf.z, uHalf.w);
+    if ((uEdge.w < 0.0 ? dot(q, uEdge.xy) - uEdge.z : tear(q, uEdge.xy, uEdge.z, uEdge.w)) > 0.0) discard;
+  }
   // vFeel: x roughness, y glow, z material kind, w how metallic
   float kind = floor(vFeel.z + 0.5);
   float rough = vFeel.x;
@@ -260,7 +270,7 @@ void main() {
 export const SCULPTURE_UNIFORMS = [
   "uView", "uNode", "uMirror", "uRipple", "uFade", "uBase[0]", "uTip[0]", "uFeel[0]",
   "uKeyMap", "uTopMap", "uKeyLight", "uTopLight", "uKeyDir", "uRimDir", "uKeyCol", "uRimCol", "uFillCol", "uBgLin",
-  "uEye", "uLampA", "uLampB", "uLampColA", "uLampColB", "uGlowK", "uSize", "uAmt", "uPrint",
+  "uEye", "uLampA", "uLampB", "uLampColA", "uLampColB", "uGlowK", "uSize", "uAmt", "uPrint", "uAside", "uHalf", "uEdge",
 ] as const;
 
 /** The floor under the model: its shadow, the lamps' pool of light, and (over a mirrored model) the sheen that hides it with distance. */

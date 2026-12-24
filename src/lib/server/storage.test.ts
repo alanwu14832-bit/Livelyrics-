@@ -129,6 +129,27 @@ describe("projects", () => {
     expect((await getProject(p.id))!.timecode).toBeUndefined();
   });
 
+  it("lists the newest version of a song that was saved twice within one tick of the clock", async () => {
+    const p = await createProject({ meta, analysis: null, audio: { tempPath: await upload(), ext: "wav" } });
+    const file = path.join(projectDir(p.id), "project.json");
+    const tick = new Date("2026-01-01T00:00:00Z");
+    const listed = async () => {
+      await fs.utimes(file, tick, tick);
+      return (await listProjects()).find((s) => s.id === p.id)!.palette;
+    };
+    await updateProject(p.id, (d) => void (d.plan = planWithPalette(["#101010", "#ff3366"])));
+    expect(await listed()).toEqual(["#101010", "#ff3366"]);
+    const { size } = await fs.stat(file);
+    // the same length and the same time on the file: only the content is new
+    await updateProject(p.id, (d) => void (d.plan = planWithPalette(["#202020", "#33ff66"])));
+    expect((await fs.stat(file)).size).toBe(size);
+    expect(await listed()).toEqual(["#202020", "#33ff66"]);
+    // saved by another process: nothing in this one was told
+    await fs.writeFile(`${file}.other`, (await fs.readFile(file, "utf8")).replace("#202020", "#303030"));
+    await fs.rename(`${file}.other`, file);
+    expect(await listed()).toEqual(["#303030", "#33ff66"]);
+  });
+
   it("keeps the library thumbnail and lists it only while it shows the current plan", async () => {
     const p = await createProject({ meta, analysis: null, audio: { tempPath: await upload(), ext: "wav" } });
     const plan = planWithPalette(["#101010", "#ff3366"]);

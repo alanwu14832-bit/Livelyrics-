@@ -5,6 +5,7 @@ import { parseHex, type RGB } from "../color";
 import type { ProgramDraw } from "../gl/renderer";
 import type { StageLook } from "../resolve";
 import type { Project } from "../../types";
+import { barsOf } from "../../audio/bars";
 import { RELATION_CODE, SECTION_KIND_CODE } from "./contract";
 import { storedMonument } from "../monument/spec";
 import { monumentPose, monumentSeed, type MonumentPose } from "../monument/state";
@@ -37,8 +38,10 @@ export interface ProgramFrameInput {
   /** …when the line and the section were read (a live stage draws a little later), and whether the song brings its lines by itself now */
   read?: number;
   running?: boolean;
-  /** …the beat of the song's own grid, where its clock runs: the picture's angle and crop follow it, so every window shows the same */
-  gridBeat?: number | null;
+  /** …the song time its picture follows, playing or paused (null = the song's clock is not what runs; a frozen stage holds it): the plates are cut on the song's bars, so every window shows the same */
+  songAt?: number | null;
+  /** …one picture that stands for the section (a thumbnail, a cover): the first of its plates */
+  still?: boolean;
   /** …the picture's own clock (s) where it is not the song's */
   clock?: number;
   /** program keys this stage switched off (compile failure, over budget) */
@@ -107,7 +110,7 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
 function posterOf(f: ProgramFrameInput, plan: NonNullable<Project["plan"]>): ProgramDraw["poster"] {
   const view = posterViewOf(plan);
   if (!view) return null;
-  return posterFrame({ view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, muted: f.muted, crossed: f.crossed, t: f.t, read: f.read, running: f.running, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.gridBeat ?? f.beatIndex, master: f.master, title: f.title, color: f.color });
+  return posterFrame({ bars: f.songAt != null ? barsOf(f.project.analysis, plan.sections) : null, picked: f.songAt ?? undefined, still: f.still, view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, muted: f.muted, crossed: f.crossed, t: f.t, read: f.read, running: f.running, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.beatIndex, master: f.master, title: f.title, color: f.color });
 }
 
 /** 雕塑畫面 (round 42): the piece and where the song has it now (null = the program's own picture). */

@@ -8,6 +8,7 @@ import { createDemoProject } from "../demo";
 import { resolveLook } from "../resolve";
 import { initialStageState } from "../protocol";
 import { posterProject } from "../../poster/view";
+import { sectionIndexAt } from "../../timeline";
 
 const OK_BODY = `
 float wave(vec2 p) { return sin(p.x * 8.0 + uTime) * 0.5 + 0.5; }
@@ -225,12 +226,24 @@ describe("program normalization and composition", () => {
     expect(programFrame({ project, look: forced, t, beat: 0, beatIndex: 0, master: 1, typeBox: null, typeAmt: 0 })).toBeNull();
     // 音樂祭看板: its picture follows the beat of the song's own grid, not how many this window has counted
     const wall = posterProject({ ...project, plan: { ...project.plan!, poster: { on: true, style: "print", inks: "ember", subject: "umbrella", glyph: "雨", vary: 0 } } })!;
-    const quiet = resolveLook(wall, { ...initialStageState(wall.id), t: 2, sectionIndex: 0 }, 2);
-    const posterAt = (beatIndex: number, gridBeat: number | null) => programFrame({ project: wall, look: quiet, t: 2, beat: 0, beatIndex, gridBeat, master: 1, typeBox: null, typeAmt: 0 })!.poster!;
-    expect(posterAt(3, 40).crop).toBe(posterAt(999, 40).crop);
-    expect(posterAt(3, 40).subject).toEqual(posterAt(999, 40).subject);
-    expect(posterAt(40, null).crop).toBe(posterAt(3, 40).crop);
-    expect([0, 8, 16, 24, 32].map((b) => posterAt(0, b).subject!.camera.yaw).filter((v, i, a) => a.indexOf(v) === i).length).toBeGreaterThan(3);
+    // (`count`: this window's own count of beats; `track`: the stage follows the song's own clock)
+    const posterAt = (at: number, count: number, track: boolean, still = false) => {
+      const section = sectionIndexAt(wall.plan!, at);
+      const on = resolveLook(wall, { ...initialStageState(wall.id), t: at, sectionIndex: section }, at);
+      return programFrame({ project: wall, look: on, t: at, beat: 0, beatIndex: count, songAt: track ? at : null, still, master: 1, typeBox: null, typeAmt: 0 })!.poster!;
+    };
+    const mid = sections[chorusIdx].start + 9;
+    expect(posterAt(mid, 3, true).crop).toEqual(posterAt(mid, 999, true).crop);
+    expect(posterAt(mid, 3, true).subject).toEqual(posterAt(mid, 999, true).subject);
+    expect(posterAt(mid, 3, true).plate).toBeGreaterThan(2);
+    // a new plate, and a new angle, with the song's bars (poster/plates.ts); one picture for a section is its first
+    const yaws = Array.from({ length: 14 }, (_, i) => posterAt(sections[chorusIdx].start + 0.5 + i, 0, true).subject!.camera.yaw);
+    expect(yaws.filter((v, i, a) => a.indexOf(v) === i).length).toBeGreaterThan(3);
+    expect(posterAt(mid, 3, true, true)).toMatchObject({ plate: 0, subject: posterAt(sections[chorusIdx].start + 0.5, 0, true).subject });
+    // without the song's bars (lines cued by hand, a song without a grid) the wall keeps to its first plate and turns with the window's count
+    expect(posterAt(mid, 40, false).plate).toBe(0);
+    expect(posterAt(mid, 40, false).crop).toEqual(posterAt(mid, 47, false).crop);
+    expect(posterAt(mid, 40, false).subject).not.toEqual(posterAt(mid, 8, false).subject);
     expect(programFrame({ project, look, t, beat: 0, beatIndex: 0, master: 1, typeBox: null, typeAmt: 0, disabled: new Set([pd.key]) })).toBeNull();
   });
 });

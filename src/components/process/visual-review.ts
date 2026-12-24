@@ -26,7 +26,8 @@ async function renderFrames(project: Project, specs: readonly ReviewFrameSpec[],
   signal.throwIfAborted();
   const { width, height } = reviewFrameSize(project.output);
   const staged: Project = { ...withoutMotion(project), output: { ...project.output, width, height } };
-  const stage = new OfflineStage(staged);
+  // (still pictures for Claude to look at: every sheet complete, whichever of its parts the voice has reached)
+  const stage = new OfflineStage(staged, { whole: true });
   try {
     await stage.prepare();
     if (!stage.webgl) throw new Error(stage.error ?? "這台電腦無法使用 WebGL，無法算出畫面");

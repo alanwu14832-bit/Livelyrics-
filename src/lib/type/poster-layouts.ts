@@ -22,6 +22,8 @@ export interface PosterInput {
   ctx: LineContext;
   measure: Measure;
   look: PosterLook;
+  /** the song's beats while the line is on the wall (s from its start): a long line turns its page on one */
+  beats?: readonly number[];
 }
 
 /** Rows whose edges the type pass may move: where they are painted, and how far a row may grow or shrink with its letters still in shape. */
@@ -47,6 +49,11 @@ export interface Laid {
   floor?: number;
   /** 點陣燈牌: too long for its lamps, the words are printed on the board */
   printed?: boolean;
+  /**
+   * The sheet's parts, in the order they are sung, and when the first word of each is (s since the line began): a
+   * part comes up with the voice (poster.ts `sheetTimes`). A part is a row of `rows`, or the pieces of one `group`.
+   */
+  sung?: number[];
 }
 
 const NOTHING: Laid = { pieces: [], rows: null, recipe: "poster" };
@@ -55,6 +62,8 @@ const clamp = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi 
 
 /** How narrow and how wide a letter may be set (1 = as drawn). Past this a line reads as stretched type. */
 export const SHAPE = { cjk: [0.82, 1.2], latin: [0.87, 1.14] } as const;
+/** Rows that trade sizes are set this much wider than the narrowest their letters may be: so much a row can grow in its turn. */
+const TRADE_ROOM = 1.15;
 const shapeOf = (items: readonly Item[]) => (items.some((it) => it.font === "latin") ? SHAPE.latin : SHAPE.cjk);
 
 // ---------------------------------------------------------------- colour
@@ -91,6 +100,9 @@ export function glyph(it: Item, plate: PlateId, x: number, rowTop: number, rowH:
 const main = (glyphs: GlyphBox[], plate: PlateId, extra: Partial<Piece> = {}): Piece => ({ role: "main", glyphs, plate, alpha: 1, delay: 0, vertical: false, readable: true, ...extra });
 /** A rectangle; `knockout` paints it in the sheet's ground. */
 const rect = (r: Box, plate: PlateId, extra: Partial<Piece> = {}): Piece => ({ role: "chip", glyphs: [], rect: r, plate, alpha: 1, delay: 0, vertical: false, readable: false, ...extra });
+
+/** When the first word of a row is sung (s since the line began). */
+const firstSung = (row: readonly Item[]): number => row[0]?.t0 ?? 0;
 
 export function turned(g: GlyphBox, c: { x: number; y: number }, a: number): GlyphBox {
   const co = Math.cos(a);
@@ -182,7 +194,8 @@ export function layFill(inp: PosterInput, f: Frame, items: Item[], field: Box): 
   const gap = f.ref * (band ? 0.06 : look.style === "wave" ? 0.022 : 0.03);
   const [least, most] = shapeOf(items);
   // rows that will trade sizes, or run along a wave, are set nearer to their own shape: the movement takes the rest
-  const [lo, hi] = look.beat > 0.02 || look.style === "wave" ? [least + (1 - least) * 0.45, most - (most - 1) * 0.35] : [least, most];
+  // (a row that may not grow by a good tenth in its turn has nothing to show for it: poster.ts `turnsOf`)
+  const [lo, hi] = look.beat > 0.02 || look.style === "wave" ? [least * TRADE_ROOM, most - (most - 1) * 0.35] : [least, most];
   const again = sungAgain(items);
   let best: { rows: Item[][]; s: number; k: number; cost: number } | null = null;
   for (let n = 1; n <= 5; n++) {
@@ -232,7 +245,7 @@ export function layFill(inp: PosterInput, f: Frame, items: Item[], field: Box): 
       y = bottom + inner;
       edges.push(bottom);
     });
-    return { pieces, rows: { edges, x0: 0, x1: f.W, up: s / least, down: s / most }, recipe: "poster", ...(second > 1 ? { floor: H } : {}) };
+    return { pieces, rows: { edges, x0: 0, x1: f.W, up: s / least, down: s / most }, recipe: "poster", sung: rows.map(firstSung), ...(second > 1 ? { floor: H } : {}) };
   }
   const total = heights.reduce((a, b) => a + b, 0) + gap * (n - 1);
   let y = field.y + Math.max(0, field.h - total) * (loud ? 0.5 : 0);
@@ -245,7 +258,7 @@ export function layFill(inp: PosterInput, f: Frame, items: Item[], field: Box): 
     y += h + gap;
     edges.push(y - gap / 2);
   });
-  return { pieces, rows: { edges, x0: Math.min(field.x, f.safe.x) - gap, x1: field.x + W + gap, up: s / least, down: s / most }, recipe: "poster" };
+  return { pieces, rows: { edges, x0: Math.min(field.x, f.safe.x) - gap, x1: field.x + W + gap, up: s / least, down: s / most }, recipe: "poster", sung: rows.map(firstSung) };
 }
 
 /** What a row that ends inside a word costs, as the logarithm of a size: the line is set smaller rather than parted there. */
@@ -278,6 +291,8 @@ export function layRagged(inp: PosterInput, f: Frame, items: Item[], field: Box,
   if (!(h > 0)) return NOTHING;
   const pieces: Piece[] = [];
   const edges: number[] = [field.y - (h * (lead - 1)) / 2];
+  // (a row's band holds all of its letters, the tails under their line too: what lies in the next band waits for the next row)
+  const under = lead > 1.3 ? 0.8 : 0.5;
   const featured = oneRun(items);
   let y = field.y;
   let order = 0;
@@ -288,9 +303,9 @@ export function layRagged(inp: PosterInput, f: Frame, items: Item[], field: Box,
     right = Math.max(right, field.x + rowW(row) * h);
     pieces.push(...rowPieces(glyphs, { x: field.x, y, w: rowW(row) * h, h }, featured, look, h * 0.05));
     y += h * lead;
-    edges.push(y - (h * (lead - 1)) / 2);
+    edges.push(y - h * (lead - 1) * (1 - under));
   }
-  return { pieces, rows: { edges, x0: field.x - h * 0.1, x1: right + h * 0.1, up: 1, down: 1 }, recipe: "whisper" };
+  return { pieces, rows: { edges, x0: field.x - h * 0.1, x1: right + h * 0.1, up: 1, down: 1 }, recipe: "whisper", sung: rows.map(firstSung) };
 }
 
 /** 我不要 我不要, Hey Hey Hey: the whole line is one phrase sung again and again. */
@@ -364,8 +379,10 @@ export function layHero(inp: PosterInput, f: Frame, items: Item[], field: Box): 
   const edges: number[] = [y - gap / 2];
   let order = 0;
   let right = field.x + field.w;
+  const sung: number[] = [];
   const minor = (r: NonNullable<(typeof rest)[number]>) => {
     r.rows.forEach((row, i) => {
+      sung.push(firstSung(row));
       pieces.push(main(setRow(row, field.x, y, r.size, 1, system.weight, order), "ink"));
       order += row.length;
       right = Math.max(right, field.x + rowW(row) * r.size);
@@ -378,14 +395,14 @@ export function layHero(inp: PosterInput, f: Frame, items: Item[], field: Box): 
   if (rest[0]) minor(rest[0]);
   const at = order;
   order += key.length;
+  sung.push(firstSung(key));
   const big = setRow(key, field.x, y, h, s, system.weight, at);
   const use = accentHero(look);
   pieces.push(main(use ? big.map((g) => ({ ...g, plate: use })) : big, use ?? "ink"));
   y += h + gap;
   edges.push(y - gap / 2);
   if (rest[1]) minor(rest[1]);
-  // (the type pass moves at most five rows)
-  return { pieces, rows: edges.length <= 6 ? { edges, x0: Math.min(field.x, f.safe.x) - gap, x1: right + gap, up: 1, down: 1 } : null, recipe: "split" };
+  return { pieces, rows: { edges, x0: Math.min(field.x, f.safe.x) - gap, x1: right + gap, up: 1, down: 1 }, recipe: "split", sung };
 }
 /** The large phrase in the sheet's second ink, on some sheets, where it reads. */
 function accentHero(look: PosterLook): PlateId | null {
@@ -532,16 +549,16 @@ export function layLabels(inp: PosterInput, f: Frame, items: Item[], field: Box)
   let order = 0;
   let n = 0;
   const pieces: Piece[] = [];
-  for (const q of set) {
+  set.forEach((q, group) => {
     const box: Box = { x: q.x, y: field.y + down + q.y, w: q.w, h: q.h };
     const c = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
     const paper = q.big || !others.length ? bigPaper : others[n++ % others.length];
     const glyphs = setRow(q.row, box.x + q.pad, box.y + (q.h - q.textH) / 2, q.textH, 1, system.weight, order).map((g) => turned(g, c, q.turn));
     order += q.row.length;
-    // (all at once: labels that land one after another are as many changes of the wall within a moment)
-    pieces.push(rect(box, paper.plate, { tilt: q.turn }), main(glyphs, "ink", paper.cut ? { knockout: true } : {}));
-  }
-  return { pieces, rows: null, recipe: "poster" };
+    // (a label lands as a whole, with its phrase; how near to each other two may land is the sheet's to say: poster.ts `sheetTimes`)
+    pieces.push(rect(box, paper.plate, { tilt: q.turn, group }), main(glyphs, "ink", { ...(paper.cut ? { knockout: true } : {}), group }));
+  });
+  return { pieces, rows: null, recipe: "poster", sung: set.map((q) => firstSung(q.row)) };
 }
 
 /** A single thin line inside a board, in the colour of its letters. */
@@ -550,6 +567,23 @@ function inset(b: Box, by: number, thick: number, paper: Paper | null): Piece[] 
   const plate = "ink" as PlateId;
   const extra: Partial<Piece> = paper?.cut ? { knockout: true } : {};
   return [rect({ x, y, w, h: thick }, plate, extra), rect({ x, y: y + h - thick, w, h: thick }, plate, extra), rect({ x, y, w: thick, h }, plate, extra), rect({ x: x + w - thick, y, w: thick, h }, plate, extra)];
+}
+
+/** An arrow along a board, as long as the board is wide: what a sign without words says. */
+function arrow(b: Box, seen: { x0: number; x1: number; low: number }, dir: 1 | -1, paper: Paper | null): Piece[] {
+  const [x0, x1] = [Math.max(b.x, seen.x0), Math.min(b.x + b.w, seen.x1)];
+  const h = Math.min(b.y + b.h, seen.low) - b.y;
+  const head = h * 0.27;
+  const t = h * 0.13;
+  const y = b.y + h / 2;
+  if (!(x1 - x0 > head * 3) || !(t > 1)) return [];
+  const extra: Partial<Piece> = paper?.cut ? { knockout: true } : {};
+  const tip = dir > 0 ? x1 : x0;
+  // (two strokes that meet in the tip, each half a stroke longer there: a sharp corner; and the shaft between them)
+  const L = head * Math.SQRT2 + t / 2;
+  const on = t / 4 / Math.SQRT2;
+  const stroke = (side: 1 | -1) => rect({ x: tip - dir * (head / 2 - on) - L / 2, y: y + side * (head / 2 - on) - t / 2, w: L, h: t }, "ink", { ...extra, tilt: -dir * side * (Math.PI / 4) });
+  return [rect({ x: dir > 0 ? x0 : x0 + t * 0.7, y: y - t / 2, w: x1 - x0 - t * 0.7, h: t }, "ink", { ...extra, tilt: 0 }), stroke(1), stroke(-1)];
 }
 
 /** Street signs: flat boards that touch each other and fill the wall, a phrase on each, one of them upright. */
@@ -624,15 +658,23 @@ export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box)
   // neighbours never share a colour; the ground itself is one of them
   const colours: (Paper | null)[] = [null, ...papers];
   const pieces: Piece[] = [];
+  const sung: number[] = [];
   let order = 0;
   boards.forEach((b, i) => {
     // (the second language is printed on the ground itself: its board is the last, and plain)
     const plain = second && !b.row;
     const paper = plain ? null : second && i === boards.length - 2 && !colours[(i + start) % colours.length] ? papers[0] : colours[(i + start) % colours.length];
+    // all the boards hang there from the cut; each gets its words as they are sung (they are in the order they are
+    // sung: the upright one is the line's end)
     if (paper) pieces.push(rect(b.box, paper.plate));
     pieces.push(...inset(b.box, H * 0.015, line, paper));
-    if (!b.row) return;
-    const extra: Partial<Piece> = paper?.cut ? { knockout: true } : {};
+    if (!b.row) {
+      // (a board that never gets any points along the street)
+      if (!plain) pieces.push(...arrow(b.box, { x0: inner[0] + pad * 0.6, x1: inner[1] - pad * 0.6, low: Math.min(H, f.safe.y + f.safe.h + pad) }, start % 2 ? 1 : -1, paper));
+      return;
+    }
+    const extra: Partial<Piece> = { ...(paper?.cut ? { knockout: true } : {}), group: sung.length };
+    sung.push(firstSung(b.row));
     // the letters keep to the safe area as well as to their board
     const x0 = Math.max(b.box.x + pad, f.safe.x);
     const x1 = Math.min(b.box.x + b.box.w - pad, f.safe.x + f.safe.w);
@@ -660,7 +702,7 @@ export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box)
     pieces.push(main(setRow(row, left, y0 + (most - h) / 2, h, s, system.weight, order), "ink", extra));
     order += row.length;
   });
-  return { pieces, rows: null, recipe: "poster", ...(second ? { floor: loud ? low - rows2 : floor + pad * 0.6, room: { x: inner[0], w: inner[1] - inner[0] } } : {}) };
+  return { pieces, rows: null, recipe: "poster", sung, ...(second ? { floor: loud ? low - rows2 : floor + pad * 0.6, room: { x: inner[0], w: inner[1] - inner[0] } } : {}) };
 }
 
 // ---------------------------------------------------------------- the lamp board
@@ -706,7 +748,7 @@ export function layLamps(inp: PosterInput, f: Frame, items: Item[], field: Box):
   let order = 0;
   // on some sheets of a chorus the rows are lit and the letters dark
   const lit = look.block && n >= (latin ? 9 : 17);
-  rows.forEach((row) => {
+  rows.forEach((row, group) => {
     let x = x0;
     const glyphs = row.map((it, k) => {
       const w = it.w * h;
@@ -714,11 +756,11 @@ export function layLamps(inp: PosterInput, f: Frame, items: Item[], field: Box):
       x += cell(it, n) * p + (row[k + 1] ? gapAfter(it, row[k + 1]) * h : 0);
       return g;
     });
-    if (lit) pieces.push(rect({ x: x0 - p, y: y - p, w: x - x0 + p, h: h + p * 2 }, "ink"), main(glyphs, "ink", { knockout: true }));
-    else pieces.push(main(glyphs, "ink"));
+    if (lit) pieces.push(rect({ x: x0 - p, y: y - p, w: x - x0 + p, h: h + p * 2 }, "ink", { group }), main(glyphs, "ink", { knockout: true, group }));
+    else pieces.push(main(glyphs, "ink", { group }));
     y += h + lead * p;
   });
-  return { pieces, rows: null, recipe: "poster" };
+  return { pieces, rows: null, recipe: "poster", sung: rows.map(firstSung) };
 }
 
 // ---------------------------------------------------------------- upright, and one character
@@ -764,9 +806,9 @@ export function layColumns(inp: PosterInput, f: Frame, items: Item[], field: Box
       // (lying, its capitals' middle is to the right of its em box's)
       return lies(it) ? { ...base, x: x - it.up * size, w: it.w * it.vis * size * 0.98, h: size, rotate: Math.PI / 2 } : { ...base, x, w: size, h: size * step, rotate: 0 };
     });
-    return main(glyphs, "ink", { vertical: true });
+    return main(glyphs, "ink", { vertical: true, group: c });
   });
-  return { pieces, rows: null, recipe: "vertical-column" };
+  return { pieces, rows: null, recipe: "vertical-column", sung: cols.map(firstSung) };
 }
 
 /**
@@ -794,12 +836,12 @@ function tallGiant(inp: PosterInput, f: Frame, items: Item[], field: Box, ch: st
   const pieces: Piece[] = [{ role: "giant", glyphs: [giant], plate: "ink", alpha: 1, delay: 0, vertical: false, readable: false, bleed: true }];
   let y = top;
   let order = 0;
-  for (const row of rows) {
-    pieces.push(main(setRow(row, field.x, y, h, 1, system.weight, order), "ink"));
+  rows.forEach((row, group) => {
+    pieces.push(main(setRow(row, field.x, y, h, 1, system.weight, order), "ink", { group }));
     order += row.length;
     y += h * 1.14;
-  }
-  return { pieces, rows: null, recipe: "giant-word" };
+  });
+  return { pieces, rows: null, recipe: "giant-word", sung: rows.map(firstSung) };
 }
 
 /** One character taller than the wall, cut by its edges, and the whole line beside it. */
@@ -829,11 +871,11 @@ export function layGiant(inp: PosterInput, f: Frame, items: Item[], field: Box):
   let y = Math.max(f.read.y, Math.min(f.safe.x, f.H * 0.085));
   let order = 0;
   const pieces: Piece[] = [{ role: "giant", glyphs: [giant], plate: "ink", alpha: 1, delay: 0, vertical: false, readable: false, bleed: true }];
-  for (const row of rows) {
+  rows.forEach((row, group) => {
     const x = look.side < 0 ? small.x : small.x + small.w - rowW(row) * h;
-    pieces.push(main(setRow(row, x, y, h, 1, system.weight, order), "ink"));
+    pieces.push(main(setRow(row, x, y, h, 1, system.weight, order), "ink", { group }));
     order += row.length;
     y += h * 1.16;
-  }
-  return { pieces, rows: null, recipe: "giant-word", room: { x: small.x, w: small.w }, right: look.side > 0 };
+  });
+  return { pieces, rows: null, recipe: "giant-word", room: { x: small.x, w: small.w }, right: look.side > 0, sung: rows.map(firstSung) };
 }

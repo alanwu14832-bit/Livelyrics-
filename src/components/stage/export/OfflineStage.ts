@@ -222,10 +222,17 @@ export class OfflineStage {
   /** what is drawn: the song with its poster laid over the design (音樂祭看板) */
   private readonly project: Project;
 
-  /** `design`: the design itself, without its poster (循環檔: the song's 雕塑 alone) */
-  constructor(given: Project, opts: { design?: boolean } = {}) {
+  /** a still picture is being made: a 音樂祭看板 sheet is shown complete */
+  private readonly whole: boolean;
+
+  /**
+   * `design`: the design itself, without its poster (循環檔: the song's 雕塑 alone). `whole`: the frames are still
+   * pictures (a card, a thumbnail, what Claude is shown): a sheet whose parts come with the voice is all there.
+   */
+  constructor(given: Project, opts: { design?: boolean; whole?: boolean } = {}) {
     const project = opts.design ? given : posterProject(given);
     this.project = project;
+    this.whole = !!opts.whole;
     const out = project.output && project.output.width > 0 && project.output.height > 0 ? project.output : DEFAULT_OUTPUT;
     this.output = out;
     this.width = out.width;
@@ -341,6 +348,9 @@ export class OfflineStage {
       color: (hex) => this.color(hex),
       lineIndex: words?.line ?? null,
       title: words?.title ?? false,
+      // (the export runs on the song's clock throughout, as a stage that plays the track does; a still stands for its section)
+      songAt: t,
+      still: this.whole,
     });
     // 音樂祭看板: the song's character, alone on the wall or on a board of its own
     if (draw?.poster) draw.poster.glyphImage = this.type.glyphImage(this.project, draw.poster.glyph);
@@ -464,6 +474,7 @@ export class OfflineStage {
         width: this.width,
         height: this.height,
         output: this.output,
+        whole: this.whole,
         transition: frame.transition && sec ? { kind: TRANSITION_CODE[frame.transition.kind], progress: frame.transition.progress, sectionStart: sec.start, seconds: TRANSITION_SECONDS[frame.transition.kind] } : null,
       });
       // type mode: the type layer's words of this frame (as live)

@@ -179,6 +179,8 @@ export interface Piece {
   knockout?: boolean;
   /** 音樂祭看板: the rect leans (radians, about its centre) */
   tilt?: number;
+  /** 音樂祭看板: the part of the sheet this piece belongs to; a part comes up as a whole, with the voice (PosterMark.arrive) */
+  group?: number;
 }
 
 export interface Composition {
