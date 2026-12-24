@@ -8,7 +8,7 @@ import { contrast, INK_SET_IDS, INK_SETS, luminance } from "../poster/inks";
 import { POSTER_STYLES, type Poster, type PosterStyle } from "../poster/spec";
 import { posterTable, type PosterLook } from "../poster/state";
 import { AUDIT_SONGS, auditLyrics, EMO_LRC } from "../server/designer/testing/audit-songs";
-import { createDemoLines, createDemoPlan, DEMO_DURATION } from "../stage/demo";
+import { createDemoLines, DEMO_DURATION } from "../stage/demo";
 import type { LyricLine, LyricSafeArea } from "../types";
 import { makeFrame, type Frame } from "./frame";
 import { glyphBox, type CanvasSpec, type Composition, type GlyphBox, type Piece, type ResolvedHint, type ResolvedTypeSystem } from "./model";
@@ -17,36 +17,15 @@ import { hanOf, itemsOf, rowW } from "./poster-items";
 import { SHAPE } from "./poster-layouts";
 import { prepareLineText } from "./prepare";
 import { approxMeasure, splitsWord, type LineText } from "./text";
+import { EVEN, inputOf, PARAMS, PLAN, posterOf, safe, SIZES, timed } from "./testing/sheets";
 import { TITLE_CARD_LINE_ID } from "./title-card";
-import { VOICES } from "./vocab";
 
-const PLAN = createDemoPlan();
-const PARAMS = { ...VOICES["title-sequence"].params, texture: 0, ornament: 0 };
-const safe = (top: number, right: number, bottom: number, left: number): LyricSafeArea => ({ top, right, bottom, left });
-const EVEN = safe(0.05, 0.05, 0.05, 0.05);
 /** what a venue sets: the default, a wall used to its edges, a wall partly behind the set */
 const SAFES = [EVEN, safe(0, 0, 0, 0), safe(0.1, 0.2, 0.15, 0.02)];
 /** the widest margins the setting allows (output.ts SAFE_MAX) */
 const WIDEST = safe(0.3, 0.3, 0.3, 0.3);
-const SIZES = [
-  [1920, 1080],
-  [1080, 1920],
-  [3840, 1080],
-] as const;
-
-const timed = (texts: readonly string[]): LyricLine[] => texts.map((text, i) => ({ id: `l${i}`, text, start: 4 + i * 5, end: null }));
 const emoLines = (): LyricLine[] => EMO_LRC.split("\n").map((l, i) => ({ id: `l${i}`, text: l.slice(10), start: Number(l.slice(4, 9)), end: null }));
 const SONGS: { key: string; lines: LyricLine[] }[] = [...AUDIT_SONGS.map((s) => ({ key: s.key, lines: auditLyrics(s).lines })), { key: "emo", lines: emoLines() }];
-
-function hint(over: Partial<ResolvedHint> = {}): ResolvedHint {
-  return { recipe: "poster", emphasis: [], orientation: "h", energy: 0.5, motionWord: "", seed: 1, dx: 0, dy: 0, scale: 1, rotate: 0, enter: "auto", exit: "auto", color: "auto", escalate: false, motion: null, ...over };
-}
-function systemOf(style: PosterStyle): ResolvedTypeSystem {
-  const f = posterFaces(style, 0.85);
-  return { voice: "title-sequence", params: PARAMS, color: "solid", fonts: { cjk: f.cjk, latin: f.latin }, weight: f.weight, ornaments: [], seal: "" };
-}
-/** (every other arrangement has something printed beside its words) */
-const posterOf = (style: PosterStyle, vary = 0, inks: Poster["inks"] = "ember"): Poster => ({ on: true, style, inks, subject: vary % 2 ? "none" : "umbrella", glyph: "", vary });
 
 interface Made {
   style: PosterStyle;
@@ -60,11 +39,6 @@ interface Made {
   part: 1 | 2;
   /** for a failure message */
   at: string;
-}
-
-function inputOf(style: PosterStyle, lines: readonly LyricLine[], index: number, look: PosterLook, canvas: CanvasSpec, over: Partial<ResolvedHint> = {}, emphasis: string[] = []): PosterInput {
-  const lt = prepareLineText(lines, index, emphasis, DEMO_DURATION)!;
-  return { lt, lineId: lines[index].id, hint: hint(over), system: systemOf(style), canvas, ctx: { lineIndex: index, lineCount: lines.length, sectionIndex: 0, sectionKind: "verse", sectionLabel: "", songTitle: "", first: false }, measure: approxMeasure, look };
 }
 
 function make(style: PosterStyle, lines: readonly LyricLine[], index: number, look: PosterLook, size: readonly [number, number], area: LyricSafeArea, over: Partial<ResolvedHint> = {}, emphasis: string[] = []): Made {
@@ -504,13 +478,26 @@ function sheetOf(style: PosterStyle, over: Partial<PosterLook> = {}): PosterLook
 }
 
 describe("composePosterLine: accent, translation, mixed scripts", () => {
+  // (a verse's inks mark a word in the accent itself; these are a pre-chorus', where the accent does not read)
+  const blocked = () => {
+    const pair = INK_SETS.blush.rise;
+    return SONGS.flatMap(({ lines }) =>
+      (["print", "billboard", "collage"] as const).flatMap((style) =>
+        [0, 1].flatMap((vary) =>
+          posterTable(PLAN, lines, DEMO_DURATION, posterOf(style, vary, "blush")).lines.flatMap((look, i) =>
+            look?.state === "calm" ? SIZES.flatMap((size) => split(make(style, lines, i, { ...look, state: "rise", pair }, size, EVEN, {}, [lines[i].text.split(" ")[0].slice(0, 2)]))) : [],
+          ),
+        ),
+      ),
+    );
+  };
   it("an accent block covers the Han characters it marks", () => {
-    const marked = sheets(SONGS, [EVEN], ["print", "billboard", "collage"], ["blush"]).filter((m) => m.comp.pieces.some((p) => p.rect && p.plate === "accent"));
+    const marked = blocked().filter((m) => m.comp.pieces.some((p) => p.rect && p.plate === "accent"));
     expect(marked.length).toBeGreaterThan(10);
     for (const m of marked) expect(misfit(m, "cjk"), m.at).toBeLessThanOrEqual(0.005);
   });
   it("and a Latin word's capitals, which stand higher", () => {
-    const marked = sheets(SONGS, [EVEN], ["print", "billboard", "collage"], ["blush"]);
+    const marked = blocked();
     const w = worst(marked, (m) => misfit(m, "latin"));
     expect(w.score, w.at).toBeLessThanOrEqual(0.005);
   });
@@ -736,8 +723,7 @@ describe("the layouts", () => {
         for (const text of ["把你的名字 一字一字放回心裡來", "拆掉這面牆", "Midnight avenida, llévame contigo", "走"]) {
           const m = on("showtime", "boards", text, { seed }, size);
           const thin = (r: { w: number; h: number }) => Math.min(r.w, r.h) < size[1] * 0.02;
-          // (what has a lean, if only of nothing, is the arrow on a board without words)
-          const flat = m.comp.pieces.filter((p) => p.rect && p.tilt == null);
+          const flat = m.comp.pieces.filter((p) => p.rect && !p.chevron);
           const boards = flat.filter((p) => !thin(p.rect!));
           // (a board in the ground's own colour is not painted: its inner line says where it is)
           const lines = flat.filter((p) => thin(p.rect!));
@@ -766,28 +752,33 @@ describe("the layouts", () => {
             for (const p of c.pieces) if (p.rect) expect(p.group, m.at).toBeUndefined();
             const words = c.pieces.filter((p) => p.role === "main");
             expect(words.map((p) => p.group), m.at).toEqual(words.map((_, i) => i));
-            const boards = c.pieces.filter((p) => p.rect && p.tilt == null && Math.min(p.rect.w, p.rect.h) < size[1] * 0.02).length / 4;
-            const arrow = c.pieces.filter((p) => p.tilt != null);
+            const boards = c.pieces.filter((p) => p.rim).length / 4;
+            const row = c.pieces.filter((p) => p.chevron);
             // (a board that carries the second language has something to say)
-            expect(arrow.length, m.at).toBe(boards > words.length && !translation ? 3 : 0);
-            if (!arrow.length) continue;
+            const spareBoard = boards > words.length && !translation;
+            expect(row.length > 0, m.at).toBe(spareBoard);
+            if (!row.length) continue;
             spare++;
-            const [shaft, ...strokes] = arrow.map((p) => p.rect!);
-            // along the board, inside the wall, in another colour than the board, clear of every word
-            expect(shaft.w, m.at).toBeGreaterThan(size[0] * 0.5);
-            for (const r of [shaft, ...strokes]) {
+            // in fours, one for each beat of the bar: from one end of the board to the other, evenly, all of them one way
+            expect(row.length % 4, m.at).toBe(0);
+            const [x0, x1] = [Math.min(...row.map((p) => p.rect!.x)), Math.max(...row.map((p) => p.rect!.x + p.rect!.w))];
+            expect(x1 - x0, m.at).toBeGreaterThan(size[0] * 0.5);
+            const way = row[0].chevron!.way;
+            row.forEach((p, i) => {
+              const r = p.rect!;
+              expect(p.chevron, m.at).toEqual(row[0].chevron);
+              if (i) expect((r.x - row[i - 1].rect!.x) * way, m.at).toBeCloseTo((x1 - x0 - r.w) / (row.length - 1), 4);
+              // inside the wall, and clear of every word
               expect(r.x, m.at).toBeGreaterThan(0);
               expect(r.x + r.w, m.at).toBeLessThan(size[0]);
               expect(r.y + r.h, m.at).toBeLessThan(size[1]);
               for (const g of letters(c)) expect(depth(g, { x: r.x + r.w / 2, y: r.y + r.h / 2, w: r.w, h: r.h, rotate: 0 }), m.at).toBeLessThan(0);
-            }
-            const mid = [shaft.x + shaft.w / 2, shaft.y + shaft.h / 2] as const;
-            const [on, by] = [lightAt(c, 0, ...mid), lightAt(c, 0, mid[0], mid[1] - shaft.h)];
+            });
+            // …in another colour than the board (which one `lightAt` finds beside them)
+            const r = row[0].rect!;
+            const on = luminance(row[0].knockout ? c.poster!.colors.ground : c.poster!.colors[row[0].plate]);
+            const by = lightAt({ ...c, pieces: c.pieces.filter((p) => !p.chevron) }, 0, r.x + r.w / 2, r.y + r.h / 2);
             expect((Math.max(on, by) + 0.05) / (Math.min(on, by) + 0.05), m.at).toBeGreaterThanOrEqual(3);
-            // both strokes end in the tip, one above and one below the shaft
-            const tips = strokes.map((r) => [r.x + r.w / 2, r.y + r.h / 2 - mid[1]]);
-            expect(tips[0][0], m.at).toBeCloseTo(tips[1][0], 4);
-            expect(tips[0][1], m.at).toBeCloseTo(-tips[1][1], 4);
           }
     expect(spare).toBeGreaterThan(30);
   });

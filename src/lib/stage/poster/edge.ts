@@ -11,8 +11,10 @@ export interface PaperEdge {
   split: number;
   normal: [number, number];
   distance: number;
-  /** the seed of how torn paper's edge wanders (-1 = it is cut straight) */
+  /** the seed of how torn paper's edge wanders (-1 = it is cut straight)… */
   tear: number;
+  /** …and which print of the sheet it is: the line of a tear stays, its teeth are other ones in each */
+  print: number;
 }
 
 /** A half of the wall in its second colour begins this far into the picture's part (heights)… */
@@ -38,8 +40,9 @@ vec2 halvesOf(vec2 p, vec2 res, float side, float split) {
   float dir = side > 0.5 ? -1.0 : 1.0;
   return tallOf(res) ? vec2((split - 0.5 - p.y) * dir, p.x) : vec2((p.x - (split - 0.5) * res.x / res.y) * dir, p.y);
 }
-float tear(vec2 p, vec2 n, float d, float seed) {
+// (the line of a tear stays; its teeth are other ones in every print of the sheet)
+float tear(vec2 p, vec2 n, float d, float seed, float print_) {
   float s = dot(p, vec2(-n.y, n.x));
-  float rough = (vnoise(vec2(s * 3.1, seed)) - 0.5) * 0.09 + (vnoise(vec2(s * 11.0, seed + 5.0)) - 0.5) * 0.028 + (vnoise(vec2(s * 47.0, seed + 9.0)) - 0.5) * 0.009;
+  float rough = (vnoise(vec2(s * 3.1, seed)) - 0.5) * 0.09 + (vnoise(vec2(s * 11.0 + print_ * 3.7, seed + 5.0)) - 0.5) * 0.028 + (vnoise(vec2(s * 47.0 + print_ * 7.3, seed + 9.0)) - 0.5) * 0.009;
   return dot(p, n) - d + rough;
 }`;

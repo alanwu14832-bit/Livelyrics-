@@ -11,6 +11,8 @@ import { parseHex, rgba, type RGB } from "@/lib/stage/color";
 import { SceneDirector, TRANSITION_SECONDS, type SceneSlot, type SceneTarget } from "@/lib/stage/director";
 import { TRANSITION_CODE } from "@/lib/stage/scenes/composite";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
+import { cameraOf, driven, surged } from "@/lib/stage/camera";
+import { grooveAt, LiveGroove, type Groove } from "@/lib/stage/groove";
 import { StageRenderer, type BackgroundDraw, type GridReadback, type MediaDraw, type MediaLayerDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { placementBox, writingModeFor } from "@/lib/stage/lyrics/layout";
@@ -114,6 +116,8 @@ export interface StageEngineOptions {
 const MAX_PIXELS = 2560 * 1440;
 const MAX_OUTPUT_PIXELS = 3840 * 2160;
 const BLACKOUT_SECONDS = 0.4;
+/** A song that jumps stands still for a moment while its audio is found. What stands on the wall takes that for no pause (ms). */
+const PLAYS_ON_MS = 250;
 
 export class StageEngine {
   private canvas: HTMLCanvasElement;
@@ -171,12 +175,22 @@ export class StageEngine {
   private frames = 0;
   private dprRaw = 0;
   private audio: StageAudioFrame | null = null;
+  /** 律動 (round 46): what the music does to the wall in this frame, and the ear for a band on stage */
+  private groove: Groove | null = null;
+  private ear = new LiveGroove();
+  /** …and everything struck since the page opened: a scene's movement goes on with it (camera.ts) */
+  private struck = 0;
+  private heardDrive: number | null = null;
+  /** …and, for a band, since when what is on the wall has been there, on the ear's clock (s): a pose waits until a sheet has been up a while */
+  private sheetUp = { key: "", at: 0, now: 0 };
   private beatN = 0;
   /** the project as the page gave it, and whether an operator's override takes its poster off the wall */
   private given: Project | null = null;
   private forced = false;
   /** 音樂祭看板: where the song was in the last frame, whether it played into the section it is in, and the beat of its own grid */
   private posterRun: SectionRun & { at: number | null } = { section: null, t: 0, crossed: false, at: null };
+  /** …and when it last ran, on the page's clock (ms) */
+  private playedAt = -Infinity;
   private lastBeat = 0;
   private media = new MediaSources();
   private assetMap = new Map<string, Asset>();
@@ -345,6 +359,9 @@ export class StageEngine {
     this.lyricAmt = 0;
     this.textBox = null;
     this.audio = null;
+    this.groove = null;
+    this.heardDrive = null;
+    this.ear.reset();
     this.bg = initialLiveBackground();
     this.bgLegacyBox = null;
     this.bgLegacyAt = null;
@@ -764,7 +781,7 @@ export class StageEngine {
       scene: t.scene,
       lookKey: t.lookKey,
       uniforms: {
-        time: slot.clock,
+        time: surged(slot.clock, this.struck, t.params.reactivity),
         clock: this.clock,
         bg: this.color(t.colorway[0]),
         primary: this.color(t.colorway[1]),
@@ -787,7 +804,7 @@ export class StageEngine {
   }
 
   /** 專屬畫面: this frame's program values (null = the built-in scene). */
-  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, words: { line: number | null; title: boolean; held: boolean; muted?: boolean; crossed?: boolean; read?: number; running?: boolean; songAt?: number | null } = { line: null, title: false, held: false }): ProgramDraw | null {
+  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, words: { line: number | null; title: boolean; held: boolean; muted?: boolean; crossed?: boolean; read?: number; running?: boolean; songAt?: number | null; up?: { at: number; now: number } | null } = { line: null, title: false, held: false }): ProgramDraw | null {
     if (!activeProgram(project.plan)) return null;
     const draw = programFrame({
       project,
@@ -809,6 +826,8 @@ export class StageEngine {
       running: words.running,
       songAt: words.songAt,
       clock: this.printClock,
+      groove: this.groove,
+      up: words.up,
     });
     if (draw?.poster) {
       if (this.opts.hideModel) draw.poster = { ...draw.poster, subject: null, glyph: "" };
@@ -977,6 +996,14 @@ export class StageEngine {
     // a freeze is a true still frame: audio-reactive uniforms hold as well
     if (!frozen || !this.audio) this.audio = { ...this.mixer.update(project.analysis, state, t, dt, { safe: safety.on, hold: !!limiter?.damping }) };
     const audio = this.audio;
+    // 律動: the song's own hits while the track plays, what the microphone hears (or its clock counts) on a live stage;
+    // it holds with the picture, and while the flash limiter has to step in
+    const heard = state.mode === "live" ? this.ear.update(state.playing || state.audio.clock ? { level: state.audio.level, bass: state.audio.bass, onset: state.audio.onset, beat: state.audio.beatPhase, clock: state.audio.clock } : null, now / 1000) : grooveAt(project.analysis, project.plan, t, state.playing);
+    if (!frozen && !limiter?.damping) {
+      this.groove = heard;
+      this.struck = driven(this.struck, this.heardDrive, heard?.drive ?? null);
+    }
+    this.heardDrive = heard?.drive ?? null;
     if (audio.beat < this.lastBeat - 0.5) this.beatN++;
     this.lastBeat = audio.beat;
     const targetIntensity = clamp(ov?.intensity ?? 1, 0, 1.5, 1);
@@ -991,17 +1018,26 @@ export class StageEngine {
     if (!frozen) this.printClock = state.mode === "track" || this.inspect ? t : this.printClock + dt;
     const line = this.seenLine(project, state, lyricLook, typeModeActive(project.plan, ov));
     const run = this.posterRun;
-    stepRun(run, look.sectionIndex ?? null, t, state.playing);
+    const live = state.mode === "live";
+    if (state.playing) this.playedAt = now;
+    // (where lines are cued by hand the clock waits at the next line's start, which may lie within a section's strips:
+    // they would tremble there until the cue)
+    stepRun(run, look.sectionIndex ?? null, t, state.playing && !live);
     // (…and its plates are cut on the song's bars wherever the song's clock is what runs, playing or paused)
     if (!frozen) run.at = state.mode === "track" ? t : null;
+    if (live && !frozen) {
+      const key = `${look.sectionIndex ?? -1}|${line ?? -1}|${ov?.lyricsVisible !== false}`;
+      this.sheetUp = { key, at: key === this.sheetUp.key ? this.sheetUp.at : now / 1000, now: now / 1000 };
+    }
     const words = {
       line,
+      up: live ? this.sheetUp : null,
       title: line == null && ov?.lyricsVisible !== false && titleCardShowing(project, read, state.lineIndex),
       held: state.sectionHeld === true,
       muted: ov?.lyricsVisible === false,
       crossed: run.crossed,
       read,
-      running: state.playing && state.mode === "track",
+      running: now - this.playedAt < PLAYS_ON_MS && !live,
       songAt: run.at,
     };
 
@@ -1078,6 +1114,7 @@ export class StageEngine {
         width: bw,
         height: bh,
         output: this.output,
+        groove: this.groove,
         whole: this.settled && !state.playing,
         // the section transition reaches the words that enter with it
         transition: df.transition && sec ? { kind: TRANSITION_CODE[df.transition.kind], progress: df.transition.progress, sectionStart: sec.start, seconds: TRANSITION_SECONDS[df.transition.kind] * this.transitionScale } : null,
@@ -1122,6 +1159,7 @@ export class StageEngine {
           if (this.errors <= 3) console.error("[Livelyrics] 素材圖層錯誤：", e);
         }
         const alpha = limiter ? limiter.alphaFor(dt) : 1;
+        const finish = this.finishDraw(df, look, lyricLook, dt);
         const ok = r.render({
           current: this.slotDraw(df.current, audio),
           previous: df.previous ? this.slotDraw(df.previous, audio) : null,
@@ -1133,7 +1171,8 @@ export class StageEngine {
           background: limiter ? background : null,
           safety: safety.on ? { soften: safety.soften, gain: safety.gain, alpha, measure: limiter ? { ...grid, sync: false } : null } : null,
           type: typeDraw ? { ...typeDraw, relation: pd ? pd.relation : 0 } : null,
-          finish: finishEnabled(project.output) ? this.finishDraw(df, look, lyricLook, dt) : null,
+          finish: finishEnabled(project.output) ? finish : null,
+          camera: cameraOf({ groove: this.groove, reactivity: look.params.reactivity, drive: this.struck, words: { box: finish.lyricBox, amount: finish.lyricAmount } }),
         });
         this.checkProgram(project, look, pd, dt);
         if (!ok) backend = "lost";

@@ -181,6 +181,10 @@ export interface Piece {
   tilt?: number;
   /** 音樂祭看板: the part of the sheet this piece belongs to; a part comes up as a whole, with the voice (PosterMark.arrive) */
   group?: number;
+  /** 街頭招牌: a side of the line inside a board (which board, and its paper; null = the sheet's ground). With the music the line runs (poster/signs.ts) */
+  rim?: { board: number; paper: PlateId | null };
+  /** 街頭招牌: the rect is a chevron: which way it points, and how broad its stroke is along it (of the rect's width) */
+  chevron?: { way: 1 | -1; broad: number };
 }
 
 export interface Composition {

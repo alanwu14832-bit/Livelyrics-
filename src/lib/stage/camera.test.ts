@@ -1,0 +1,143 @@
+// 律動 for the cinema look: what the music does to a finished picture, and that no light moves far enough to flash.
+
+import { describe, expect, it } from "vitest";
+import { cameraOf, driven, lightGain, NEAR, SURGE, surged, TURN, type CameraInput } from "./camera";
+import { STILL, type Groove } from "./groove";
+import { compileForCpu, type Uniforms } from "./program/glsl-eval";
+import { CAMERA_FRAGMENT, CAMERA_UNIFORMS } from "./scenes/camera";
+
+const at = (g: Partial<Groove>, over: Partial<CameraInput> = {}) => cameraOf({ groove: { ...STILL, ...g }, reactivity: 1, drive: 0, ...over });
+const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+
+describe("cameraOf", () => {
+  it("is nothing without a sound, or where the designer wants none", () => {
+    expect(cameraOf({ groove: null, reactivity: 1, drive: 3 })).toBeNull();
+    expect(at({ stamp: 1, loud: 1 }, { reactivity: 0 })).toBeNull();
+    // (between the hits of quiet music the picture is as it was made)
+    expect(at({})).toMatchObject({ zoom: 1, light: 0, turn: [0, 0, 0] });
+  });
+
+  it("comes a little nearer where the music is loud, on a hit and before a louder section, and never further than that", () => {
+    const [rest, loud, hit, lift] = [at({})!, at({ loud: 1 })!, at({ stamp: 1 })!, at({ lift: 1 })!];
+    expect(loud.zoom).toBeCloseTo(1 + NEAR.loud, 6);
+    expect(hit.zoom).toBeCloseTo(1 + NEAR.hit, 6);
+    expect(lift.zoom).toBeCloseTo(1 + NEAR.lift, 6);
+    expect(rest.zoom).toBe(1);
+    const all = at({ loud: 9, stamp: 9, shove: -9, lift: 9 })!;
+    expect(all.zoom).toBeCloseTo(1 + NEAR.loud + NEAR.hit + NEAR.lift, 6);
+    expect(all.zoom).toBeLessThan(1.08);
+    expect(all.light).toBe(1);
+  });
+
+  it("opens its light from the other side with every pose, for a high hit as for a low one", () => {
+    const sides = [1, 2, 3, 4].map((pose) => at({ pose, stamp: 1 })!.side);
+    expect(sides).toEqual([1, -1, 1, -1]);
+    expect(at({ shove: -0.7 })!.light).toBeCloseTo(0.7, 6);
+    // it keeps off the words as far as it is told to
+    expect(at({ stamp: 1 }, { words: { box: [0.1, 0.2, 0.6, 0.8], amount: 5 } })).toMatchObject({ box: [0.1, 0.2, 0.6, 0.8], boxAmount: 1 });
+    expect(at({ stamp: 1 })!.boxAmount).toBe(0);
+  });
+
+  it("turns the model with what has been struck, to and fro and never far", () => {
+    let widest = 0;
+    let last = 0;
+    for (let drive = 0; drive < 40; drive += 0.05) {
+      const [yaw, pitch, roll] = at({}, { drive })!.turn;
+      widest = Math.max(widest, Math.abs(yaw));
+      expect(Math.abs(yaw)).toBeLessThanOrEqual(TURN.yaw);
+      expect(Math.abs(pitch)).toBeLessThanOrEqual(TURN.pitch);
+      expect(roll).toBe(0);
+      // (no leap: a full hit is worth 6° at most)
+      expect(Math.abs(yaw - last)).toBeLessThan(0.05 * TURN.step * TURN.yaw + 1e-6);
+      last = yaw;
+    }
+    expect(widest).toBeGreaterThan(0.95 * TURN.yaw);
+    expect(at({}, { drive: Number.NaN })!.turn).toEqual([0, 0, 0]);
+  });
+});
+
+describe("a scene's clock with the hits in it", () => {
+  it("goes on with every hit, and by itself where the music does nothing", () => {
+    expect(surged(10, 4, 1)).toBeCloseTo(10 + 4 * SURGE, 9);
+    expect(surged(10, 4, 0)).toBe(10);
+    expect(surged(10, Number.NaN, 1)).toBe(10);
+    for (const [clock, drive] of [[3599, 40], [0, 9000], [3000, 7000.5]]) {
+      const t = surged(clock, drive, 0.6);
+      expect(t).toBeGreaterThanOrEqual(0);
+      expect(t).toBeLessThan(3600);
+    }
+  });
+
+  it("does not leap when the song is moved, another one is loaded or a microphone takes over", () => {
+    let sum = 0;
+    sum = driven(sum, null, 40);
+    expect(sum).toBe(0);
+    sum = driven(sum, 40, 40.8);
+    expect(sum).toBeCloseTo(0.8, 9);
+    // (back, far ahead, nothing heard)
+    for (const [before, now] of [[40.8, 3], [3, 90], [90, null]] as const) sum = driven(sum, before, now);
+    expect(sum).toBeCloseTo(0.8, 9);
+  });
+});
+
+describe("the camera pass", () => {
+  const W = 1920;
+  const H = 1080;
+  const UNIFORMS = {
+    uRes: [W, H], uTime: 0, uClock: 0, uSongTime: 0, uSongProgress: 0, uSeed: 0, uBeat: 0, uBeatN: 0, uBar: 0, uTempo: 2, uPulse: 0, uEnergy: 0, uLevel: 0, uBass: 0, uOnset: 0, uIntensity: 1, uMaster: 1, uReact: 0,
+    uSection: 0, uSectionKind: 0, uSectionEnergy: 0, uSectionProgress: 0, uMode: 0, uParams: [0.5, 0.5, 0.5, 0.5], uBg: [0, 0, 0], uPri: [1, 1, 1], uAcc: [1, 1, 1], uInk: [1, 1, 1], uPal: [[0, 0, 0]], uZone: [0, 0, 1, 1], uRelation: 0, uTypeBox: [0, 0, 0, 0], uTypeAmt: 0,
+  } as unknown as Uniforms;
+  const part = (re: RegExp) => {
+    const code = CAMERA_FRAGMENT.match(re)?.[0];
+    if (!code) throw new Error(`not found: ${re}`);
+    return code;
+  };
+
+  it("knows the uniforms it is sent", () => {
+    for (const u of CAMERA_UNIFORMS) expect(CAMERA_FRAGMENT).toMatch(new RegExp(`uniform \\w+ ${u};`));
+  });
+
+  it("moves no light by a tenth, wherever it is and however bright: nothing it does counts as a flash", () => {
+    let up = 0;
+    let down = 0;
+    for (const side of [1, -1] as const)
+      for (let l = 0; l <= 1.0001; l += 1 / 128)
+        for (const u of [0, 0.25, 0.5, 0.75, 1])
+          for (const v of [0, 0.5, 1]) {
+            const by = linear(Math.min(1, l * lightGain(l, u, v, { light: 1, side }))) - linear(l);
+            up = Math.max(up, by);
+            down = Math.min(down, by);
+          }
+    expect(up).toBeLessThan(0.09);
+    expect(down).toBeGreaterThan(-0.09);
+    // …and it is seen: what is dark is lifted by half on its side, and dimmed on the other
+    expect(lightGain(0.2, 1, 1, { light: 1, side: 1 })).toBeGreaterThan(1.4);
+    expect(lightGain(0.2, 0, 0, { light: 1, side: 1 })).toBeLessThan(0.8);
+    // (at the words it does nothing)
+    expect(lightGain(0.2, 1, 1, { light: 1, side: 1 }, 0)).toBe(1);
+  });
+
+  it("is the same light in the shader as in its mirror", () => {
+    for (const side of [1, -1] as const) {
+      const code = [part(/float lightGain\([\s\S]*?\n\}/), "vec3 scene(vec2 fc) { vec2 uv = fc / uRes; return vec3(0.4 * lightGain(uv.x, vec2(uv.x, uv.y), 0.7)); }"].join("\n").replace(/uLight/g, "0.8").replace(/uSide/g, side.toFixed(1));
+      const prog = compileForCpu(code, UNIFORMS);
+      for (const [u, v] of [[0.1, 0.1], [0.3, 0.9], [0.5, 0.5], [0.72, 0.2], [0.98, 0.97]]) {
+        const want = 0.4 * lightGain(u, u, v, { light: 0.8, side }, 0.7);
+        for (const c of prog.scene([u * W, v * H]).color) expect(c, `${side} ${u} ${v}`).toBeCloseTo(want, 4);
+      }
+    }
+  });
+
+  it("enlarges a picture without changing it: what is even stays even, and a ramp a ramp", () => {
+    const sharp = part(/vec4 sharp\([\s\S]*?\n\}/);
+    const of = (tex: string) => compileForCpu([`vec4 pic(vec2 uv) { return ${tex}; }`, sharp.replace(/TEX\(uSrc, /g, "pic("), "vec3 scene(vec2 fc) { return sharp((fc / uRes - 0.5) / 1.05 + 0.5).rgb; }"].join("\n"), UNIFORMS);
+    const even = of("vec4(0.3, 0.6, 0.9, 1.0)");
+    const ramp = of("vec4(uv.x, uv.y, 0.5, 1.0)");
+    for (const [x, y] of [[13.5, 7.5], [700.5, 311.5], [1203.5, 902.5]]) {
+      even.scene([x, y]).color.forEach((c, i) => expect(c).toBeCloseTo([0.3, 0.6, 0.9][i], 4));
+      const [r, g] = ramp.scene([x, y]).color;
+      expect(r).toBeCloseTo((x / W - 0.5) / 1.05 + 0.5, 3);
+      expect(g).toBeCloseTo((y / H - 0.5) / 1.05 + 0.5, 3);
+    }
+  });
+});

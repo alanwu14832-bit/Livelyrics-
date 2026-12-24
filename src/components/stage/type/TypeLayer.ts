@@ -26,6 +26,10 @@ import { ORNAMENT_CHARS } from "@/lib/type/compose";
 import { EMPTY_BOX, pieceBox, unionBox, type Box, type CanvasSpec, type Composition } from "@/lib/type/model";
 import { sheetEnd } from "@/lib/poster/state";
 import { posterViewOf } from "@/lib/poster/view";
+import { fieldFoot } from "@/lib/poster/frame";
+import { beatsOf, signsOf } from "@/lib/poster/signs";
+import { lanesOf, stripColor, stripsOf } from "@/lib/poster/strips";
+import { amountOf, type Groove } from "@/lib/stage/groove";
 import { BOIL_FPS, boiled, boils, coveredRows, holdSheet, partAt, partsUp, posterEdges, type SheetClock, type SheetHeld } from "@/lib/type/poster";
 import { composeProjectLine } from "@/lib/type/prepare";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
@@ -59,6 +63,8 @@ export interface TypeLayerFrame {
   generated?: boolean;
   /** a still picture is being made (a file, or the layout editor's stopped preview): a 音樂祭看板 sheet is shown complete, whichever of its parts the voice has reached */
   whole?: boolean;
+  /** 律動 (round 46): what the music does to the wall now; null = it hears nothing */
+  groove?: Groove | null;
   /**
    * Round 12: the section transition running this frame (the shaders' code, progress 0–1, the
    * section's start in song time and the transition's length), so the words that enter with the
@@ -698,8 +704,28 @@ export class TypeLayer {
       while (full < edges.open.length && edges.open[full] >= 1) full++;
       this.current.sheet.up = Math.max(this.current.sheet.up, full);
     }
+    // 律動: the letters are read and stand still; what the hits throw in lies behind them, on the sheet's own ground (on
+    // a live stage the ear's clock counts, not the song's)
+    const groove = f.whole || !f.visible ? null : (f.groove ?? null);
+    const heard = state.mode === "live" ? now / 1000 : f.t;
+    const lanes = sheet && sheetClock && groove ? lanesOf(shown, edges, sheetClock, canvas, fieldFoot(canvas.width / canvas.height)) : [];
+    const hits =
+      sheetClock && groove
+        ? { recent: groove.recent, now: heard, start: heard - sheetClock.since, amount: amountOf(plan.sections?.[state.sectionIndex ?? -1]?.sceneParams?.audioReactivity), lift: groove.lift }
+        : null;
+    const strips = hits ? stripsOf({ lanes, ...hits }) : [];
     const poster = sheet
       ? {
+          under: rgb(sheet.colors.under),
+          signs: sheet.signs && groove && hits && hits.amount > 0 ? signsOf(sheet.signs, canvas, groove.drive, beatsOf(hits)) : null,
+          bars: strips.length
+            ? {
+                strips,
+                color: rgb(stripColor(sheet, lanes)),
+                wave: (edges ? [edges.wave[0] / canvas.height, edges.wave[1], edges.wave[2]] : [0, 0, 0]) as [number, number, number],
+                box: (edges ? [edges.x0 / canvas.width, edges.x1 / canvas.width] : [0, 1]) as [number, number],
+              }
+            : null,
           dots: (sheet.dots / canvas.height) * H,
           print: sheet.small ? ([sheet.small.x / canvas.width - 0.01, 1 - (sheet.small.y + sheet.small.h * 1.2) / canvas.height, (sheet.small.x + sheet.small.w) / canvas.width + 0.01, 1 - (sheet.small.y - sheet.small.h * 0.12) / canvas.height] as [number, number, number, number]) : null,
           warp: edges

@@ -28,7 +28,9 @@ const TYPES = new Set("void bool int float vec2 vec3 vec4 bvec2 bvec3 bvec4 ivec
 const BUILTIN = new Set(
   "radians degrees sin cos tan asin acos atan pow exp log exp2 log2 sqrt inversesqrt abs sign floor ceil fract mod min max clamp mix step smoothstep length distance dot cross normalize faceforward reflect refract matrixCompMult lessThan lessThanEqual greaterThan greaterThanEqual equal notEqual any all not".split(" "),
 );
-const CONTROL = new Set("if for while return".split(" "));
+const CONTROL = new Set("if for while return break".split(" "));
+/** Without the index of an array (which is checked by itself). */
+const flat = (code: string) => code.replace(/\[\w+\]/g, "");
 
 /** The arguments of every call of `name`. */
 function calls(code: string, name: string): string[][] {
@@ -104,10 +106,12 @@ describe("posterFragment", () => {
   });
 
   each("%s: declares every uniform it reads, each once, and all of them are ones the renderer sets", (_, code) => {
-    const declared = [...code.matchAll(/\buniform\s+\w+\s+(\w+)\s*;/g)].map((m) => m[1]);
+    // (an array is asked for by the name of its first)
+    const all = [...code.matchAll(/\buniform\s+\w+\s+(\w+)(\[\d+\])?\s*;/g)].map((m) => ({ name: m[1], asked: m[2] ? `${m[1]}[0]` : m[1] }));
+    const declared = all.map((u) => u.name);
     expect(new Set(declared).size).toBe(declared.length);
-    expect(declared.filter((u) => !(POSTER_UNIFORMS as readonly string[]).includes(u))).toEqual([]);
-    expect(POSTER_UNIFORMS.filter((u) => !declared.includes(u))).toEqual([]);
+    expect(all.map((u) => u.asked).filter((u) => !(POSTER_UNIFORMS as readonly string[]).includes(u))).toEqual([]);
+    expect(POSTER_UNIFORMS.filter((u) => !all.some((x) => x.asked === u))).toEqual([]);
     const read = new Set(words(code).filter((w) => /^u[A-Z]/.test(w)));
     expect([...read].filter((u) => !declared.includes(u))).toEqual([]);
     // a uniform is read, never written, and no local hides one
@@ -148,9 +152,18 @@ describe("posterFragment", () => {
     for (const c of ["smoothstep", "mix", "clamp"]) for (const args of calls(code, c)) expect(args, `${c}(${args.join(", ")})`).toHaveLength(3);
   });
 
-  each("%s: no arrays, no operators or loops ES 1.00 lacks", (_, code) => {
-    // (with no brackets at all there is no dynamic index either)
-    expect(code).not.toMatch(/[[\]]/);
+  each("%s: arrays only as ES 1.00 reads them, no operators or loops it lacks", (_, code) => {
+    // (uniform arrays, whose index is a number or the counter of the very loop it stands in, both inside the array)
+    const sizes = new Map([...code.matchAll(/\buniform\s+vec4\s+(\w+)\[(\d+)\]\s*;/g)].map((m) => [m[1], Number(m[2])]));
+    const body = code.replace(/\buniform\s+vec4\s+\w+\[\d+\]\s*;/g, " ");
+    expect(body.replace(/\b\w+\[\w+\]/g, " ")).not.toMatch(/[[\]]/);
+    for (const fn of functionsOf(body))
+      for (const m of fn.body.matchAll(/\b(\w+)\[(\w+)\]/g)) {
+        const size = sizes.get(m[1]);
+        expect(size, m[0]).toBeDefined();
+        const upTo = /^\d+$/.test(m[2]) ? Number(m[2]) + 1 : Number(new RegExp(`for \\(int ${m[2]} = 0; ${m[2]} < (\\d+);`).exec(fn.body)?.[1]);
+        expect(upTo, `${fn.name}: ${m[0]}`).toBeLessThanOrEqual(size!);
+      }
     expect(code).not.toMatch(/%|<<|>>|~|\^(?!\^)|(?<!&)&(?!&)|(?<!\|)\|(?!\|)/);
     expect(code).not.toMatch(/\bwhile\b|\bdo\b|\bstruct\b|\bconst\s+\w+\s+\w+\s*\[/);
     const loops = code.match(/\bfor\s*\([^)]*\)/g) ?? [];
@@ -162,14 +175,14 @@ describe("posterFragment", () => {
   });
 
   each("%s: numbers are written as floats, ints only count loops (ES 1.00 converts nothing)", (_, code) => {
-    const rest = code.replace(/\bfor\s*\([^)]*\)/g, " ");
+    const rest = flat(code).replace(/\bfor\s*\([^)]*\)/g, " ");
     expect(rest.match(/(?<![\w.])\d+(?![\w.])/g) ?? []).toEqual([]);
     expect(rest.match(/\d(?:\.\d*)?[fFuU]\b/g) ?? []).toEqual([]);
     // the counter is used through float() alone
     const counters = [...code.matchAll(/\bfor\s*\(int (\w+)/g)].map((m) => m[1]);
     for (const fn of functionsOf(code)) {
       const mine = counters.filter((c) => new RegExp(`for\\s*\\(int ${c}\\b`).test(fn.body));
-      const inside = fn.body.replace(/\bfor\s*\([^)]*\)/g, " ").replace(/\bfloat\(\w+\)/g, " ");
+      const inside = flat(fn.body).replace(/\bfor\s*\([^)]*\)/g, " ").replace(/\bfloat\(\w+\)/g, " ");
       // (`i` is also a vector in vnoise, which has no loop)
       for (const c of mine) expect(inside, `${fn.name}: ${c}`).not.toMatch(new RegExp(`(?<![\\w.])${c}(?!\\w)`));
     }
@@ -246,7 +259,7 @@ describe("the edge of the paper under the picture", () => {
     expect(shape).toContain("return (uLean.x * q.y + uLean.y - q.x) / sqrt(1.0 + uLean.x * uLean.x);");
     const torn = posterFragment("collage");
     expect(torn).toContain("float s = floor(uVary.x * 91.0);");
-    expect(torn).toMatch(new RegExp(`tear\\(q, normalize\\(vec2\\(-1\\.0, ${TORN.lean}0* \\* \\(uVary\\.y - 0\\.5\\)\\)\\), -${TORN.at}0*, s\\)`));
+    expect(torn).toMatch(new RegExp(`tear\\(q, normalize\\(vec2\\(-1\\.0, ${TORN.lean}0* \\* \\(uVary\\.y - 0\\.5\\)\\)\\), -${TORN.at}0*, s, uPrint\\)`));
     for (const src of [shape, torn, sculptureShader(true).fs, sculptureShader(false).fs]) {
       expect(src).toContain(NOISE_GLSL);
       expect(src.split(EDGE_GLSL)).toHaveLength(2);

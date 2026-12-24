@@ -212,6 +212,31 @@ describe("the pose", () => {
     }
   });
 
+  it("律動: an accent turns it to another angle, and it is framed as it leans, never into the words", () => {
+    const rest = pose();
+    const room = stageRoom(rest.zone, rest.aspect);
+    for (const id of LIBRARY_IDS) {
+      const s = libraryModel(id)!.sculpture;
+      const still = poseSculpture(s, rest);
+      expect(poseSculpture(s, { ...rest, strike: null })).toEqual(still);
+      for (const strike of [[9, 3, 2.4], [-9, -3, -2.4]] as [number, number, number][]) {
+        const struck = poseSculpture(s, { ...rest, strike });
+        expect(struck.eye).not.toEqual(still.eye);
+        expect(struck.box[0]).toBeGreaterThan(room.x0 - 1e-6);
+        expect(Math.hypot(...struck.eye.map((x, k) => x - struck.centre[k]))).toBeCloseTo(Math.hypot(...still.eye.map((x, k) => x - still.centre[k])), 6);
+      }
+    }
+    // the outline it is framed by is the one that is drawn (one tall box, nothing that spins)
+    const s = parse([{ shape: "box", size: [1, 3, 0.4] }]);
+    const p = poseSculpture(s, { ...rest, strike: [9, 3, 2.4] });
+    const drawn = sculptureMesh(s).nodes.flatMap((n, i) => n.hull.map((h) => point(p.nodes[i], h[0], h[1], h[2]))).map(([x, y, z]) => {
+      const at = (row: number) => p.viewProj[row] * x + p.viewProj[4 + row] * y + p.viewProj[8 + row] * z + p.viewProj[12 + row];
+      return [0.5 + (0.5 * at(0)) / at(3), 0.5 + (0.5 * at(1)) / at(3)];
+    });
+    expect(Math.min(...drawn.map((q) => q[0]))).toBeCloseTo(p.box[0], 5);
+    expect(Math.max(...drawn.map((q) => q[1]))).toBeCloseTo(p.box[3], 5);
+  });
+
   it("the model stands on the other side of the words, or over / under a wide or tall layout's band", () => {
     expect(stageRoom(LEFT, 16 / 9).side).toBe(1);
     expect(stageRoom(RIGHT, 16 / 9).side).toBe(-1);
@@ -342,6 +367,10 @@ describe("the tone picture of a poster", () => {
     expect(key({ fill: [1.12, 1.26] })).not.toBe(key({ fill: [0.94, 0.94] }));
     expect(key({ fill: null })).not.toBe(key({ fill: [0.94, 0.94] }));
     expect(key({ fill: [0.94, 0.94] })).toBe(key({ fill: [0.94, 0.94] }));
+    // 律動: …and when an accent has turned it
+    expect(key({ strike: [6, 1, -1] })).not.toBe(key({}));
+    expect(key({ strike: [6, 1, -1] })).not.toBe(key({ strike: [-6, 1, -1] }));
+    expect(key({ strike: null })).toBe(key({}));
   });
   it("…and when its rails end somewhere else", () => {
     const s = storedSculpture({ library: LIBRARY_IDS[0] })!;

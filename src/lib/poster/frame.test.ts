@@ -3,7 +3,8 @@
 import { describe, expect, it } from "vitest";
 import { AUDIT_SONGS, auditLyrics } from "../server/designer/testing/audit-songs";
 import { createDemoAnalysis, createDemoPlan, createDemoProject, DEMO_DURATION } from "../stage/demo";
-import type { RGB } from "../stage/color";
+import { parseHex, type RGB } from "../stage/color";
+import { STILL, type Groove, type Posed } from "../stage/groove";
 import { HALF_AT, TORN, type PaperEdge } from "../stage/poster/edge";
 import { LIBRARY_IDS } from "../stage/sculpture/library";
 import { barsOf } from "../audio/bars";
@@ -14,6 +15,7 @@ import { poseSculpture, stageRoom } from "../stage/sculpture/pose";
 import type { LyricLine, LyricSafeArea, Project } from "../types";
 import { DOT_PITCH, fieldColor, markColor, photoFit, posterFrame, PRINT_FPS, printedModel, slender, WIPE_SECONDS, type PosterDraw, posterRoom, splitOf } from "./frame";
 import { apart, INK_SET_IDS, INK_SETS, INK_STATES } from "./inks";
+import { AT_REST, REACH } from "./moves";
 import { giantDress, NEAR, plateAt, WHOLE, WIDE } from "./plates";
 import { POSTER_STYLES, type Poster } from "./spec";
 import { posterProject, posterViewOf } from "./view";
@@ -28,13 +30,13 @@ function shown(lines: LyricLine[], poster: Partial<Poster>, lyricSafe?: LyricSaf
   return posterProject({ ...p, meta, ...(lyricSafe ? { output: { ...DEFAULT_OUTPUT, lyricSafe } } : {}), lyrics: { source: "user", synced: true, lines }, plan: { ...PLAN, poster: { on: true, style: "print", inks: "ember", subject: LIBRARY_IDS[0], glyph: "", vary: 0, ...poster } } });
 }
 /** One frame as the stage asks for it (the words are there while their line is). */
-function frameAt(p: Project, t: number, over: { off?: boolean; master?: number; title?: boolean; clock?: number; held?: boolean; section?: number; crossed?: boolean; muted?: boolean; bars?: boolean; still?: boolean; running?: boolean; card?: boolean } = {}): PosterDraw | null {
+function frameAt(p: Project, t: number, over: { up?: { at: number; now: number }; off?: boolean; master?: number; title?: boolean; clock?: number; held?: boolean; section?: number; crossed?: boolean; muted?: boolean; bars?: boolean; still?: boolean; running?: boolean; card?: boolean; groove?: Groove } = {}): PosterDraw | null {
   const plan = p.plan!;
   const line = over.off ? null : lineIndexAt(p.lyrics, t, T);
   const beatIndex = Math.max(0, BEATS.beats.findLastIndex((b) => b <= t));
   // (`bars`: on the song's own clock, as a stage that plays the track is)
   const bars = over.bars ? barsOf(BEATS, plan.sections) : null;
-  return posterFrame({ bars, still: over.still, running: over.running, view: posterViewOf(plan)!, plan, sectionIndex: over.section ?? sectionIndexAt(plan, t), lineIndex: line, t, clock: over.clock, held: over.held, crossed: over.crossed, muted: over.muted, title: over.title, beat: beatPhaseAt(BEATS, t), beatIndex, master: over.master ?? 1 });
+  return posterFrame({ groove: over.groove, up: over.up, bars, still: over.still, running: over.running, view: posterViewOf(plan)!, plan, sectionIndex: over.section ?? sectionIndexAt(plan, t), lineIndex: line, t, clock: over.clock, held: over.held, crossed: over.crossed, muted: over.muted, title: over.title, beat: beatPhaseAt(BEATS, t), beatIndex, master: over.master ?? 1 });
 }
 const lum = (c: RGB) => {
   const [r, g, b] = c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -742,5 +744,75 @@ describe("posterFrame: the plates of a wall nobody sings on", () => {
     expect(turned.near).toBeLessThanOrEqual(13);
     expect(turned.whole).toBeGreaterThan(13);
     expect(turned.whole).toBeLessThanOrEqual(32);
+  });
+});
+
+describe("律動: what the music's hits do to the sheet (round 46)", () => {
+  // (a low hit that struck a pose a moment ago, and what it has thrown out)
+  const struck = (t: number, over: Partial<Posed> = {}): Posed => ({ t, weight: 1, low: 1, high: 0, side: 1, loud: 1, attack: 0, swing: 1, next: t + 2, ...over });
+  const hitAt = (t: number, poses = [struck(t - 0.05)]): Groove => ({ ...STILL, press: 0.7, thrown: 0.9, stamp: 0.9, since: 0.05, loud: 0.5, pose: 3, swing: 1, poses });
+  const words = () => shown(auditLyrics(AUDIT_SONGS[0]).lines, { style: "print" });
+  /** A line that stays long enough to be turned, and a moment well inside it. */
+  const held = (p: ReturnType<typeof words>) => {
+    const line = p.lyrics!.lines.find((l) => l.text.trim() && l.start != null && l.end != null && l.end - l.start! > 3)!;
+    return { line, t: line.start! + 1.5 };
+  };
+
+  it("a frame carries them, further where the picture is alone; a wall that hears nothing rests, and so does a picture that stands for its section", () => {
+    const p = words();
+    const { t } = held(p);
+    const hit = hitAt(t);
+    const beside = frameAt(p, t, { groove: hit })!;
+    const alone = frameAt(p, t, { groove: hit, off: true })!;
+    expect(beside.words).toBe(true);
+    expect(alone.alone).toBe(true);
+    expect(beside.moves.zoom).toBeGreaterThan(1.02);
+    expect(alone.moves.zoom).toBeGreaterThan(beside.moves.zoom);
+    expect(beside.moves.pose[0]).not.toBe(0);
+    expect(Math.hypot(...alone.moves.trail)).toBeGreaterThan(Math.hypot(...beside.moves.trail));
+    expect(frameAt(p, t)!.moves).toBe(AT_REST);
+    expect(frameAt(p, t, { groove: hit, still: true })!.moves).toBe(AT_REST);
+    // everything else of the frame is the same with and without them (but the ink of what is thrown out, and, in a song
+    // without bars, how the picture is cropped: that goes with its poses)
+    expect({ ...beside, moves: null, trail: null, crop: null }).toEqual({ ...frameAt(p, t)!, moves: null, trail: null, crop: null });
+  });
+
+  it("a sheet that has just come is not turned at once, and comes with the hit it comes on", () => {
+    const p = words();
+    const { line } = held(p);
+    const t = line.start! + 0.2;
+    // (the bar begins 0.15 s after the line did: too near its coming)
+    const near = frameAt(p, t, { groove: hitAt(t, [struck(line.start! + 0.15)]) })!;
+    expect(near.moves.pose).toEqual([0, 0, 0]);
+    expect(near.moves.zoom).toBeLessThan(1.02);
+    const on = frameAt(p, t, { groove: hitAt(t, [struck(line.start! + 0.02)]) })!;
+    expect(on.moves.pose).toEqual([0, 0, 0]);
+    expect(on.moves.zoom).toBeGreaterThan(1.02);
+    // …and on a live stage it is as old as the wall says, whatever the song's clock is
+    const live = frameAt(p, t, { groove: hitAt(503, [struck(502)]), up: { at: 500, now: 503 } })!;
+    expect(live.moves.pose[0]).not.toBe(0);
+    expect(frameAt(p, t, { groove: hitAt(503, [struck(502)]), up: { at: 501.5, now: 503 } })!.moves.pose).toEqual([0, 0, 0]);
+  });
+
+  it("what is thrown out is printed in an ink the sheet has, seen on its ground", () => {
+    const p = words();
+    const { t } = held(p);
+    const f = frameAt(p, t, { groove: hitAt(t) })!;
+    expect(f.moves.trailInk).not.toBeNull();
+    expect(f.trail).toEqual(parseHex(f.moves.trailInk!));
+    expect(f.trail).not.toEqual(f.ground);
+  });
+
+  it("one large character takes the smallest step", () => {
+    const p = shown([], { style: "print", subject: undefined, glyph: "海" });
+    const f = frameAt(p, 20, { groove: { ...STILL, stamp: 1, loud: 0.5, poses: [struck(19.98)] } })!;
+    expect(f.moves.zoom).toBeGreaterThan(1);
+    expect(f.moves.zoom).toBeLessThanOrEqual(1 + REACH.letter + 1e-9);
+  });
+
+  it("the designer's own number says how much (audioReactivity 0: nothing)", () => {
+    const p = words();
+    const quiet = { ...p, plan: { ...p.plan!, sections: p.plan!.sections.map((s) => ({ ...s, sceneParams: { ...s.sceneParams, audioReactivity: 0 } })) } };
+    expect(frameAt(quiet, 20, { groove: hitAt(20) })!.moves).toBe(AT_REST);
   });
 });

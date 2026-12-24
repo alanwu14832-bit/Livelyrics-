@@ -26,6 +26,8 @@ import { SCENE_IDS } from "@/lib/schema";
 import { parseHex, type RGB } from "@/lib/stage/color";
 import type { SceneSlot } from "@/lib/stage/director";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
+import { cameraOf, surged } from "@/lib/stage/camera";
+import { grooveAt, type Groove } from "@/lib/stage/groove";
 import { StageRenderer, type MediaDraw, type MediaLayerDraw, type ProgramDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { mediaLayerDraw, mediaLyricBox, mediaVideoTime, printedTime } from "@/lib/stage/media/draw";
@@ -187,6 +189,8 @@ export class OfflineStage {
   private wantBackground = false;
   private media: ExactMedia;
   private mixer = new AudioFeatureMixer();
+  /** 律動 (round 46): what the music does to the wall on this frame */
+  private groove: Groove | null = null;
   private clock: SceneClock;
   private typography: StageTypography;
   private assetMap: Map<string, Asset>;
@@ -351,6 +355,7 @@ export class OfflineStage {
       // (the export runs on the song's clock throughout, as a stage that plays the track does; a still stands for its section)
       songAt: t,
       still: this.whole,
+      groove: this.groove,
     });
     // 音樂祭看板: the song's character, alone on the wall or on a board of its own
     if (draw?.poster) draw.poster.glyphImage = this.type.glyphImage(this.project, draw.poster.glyph);
@@ -450,6 +455,8 @@ export class OfflineStage {
     const project = this.project;
     const frame = offlineSceneFrame(project, t, this.clock);
     const audio = { ...this.mixer.update(project.analysis, frame.state, t, dt, { safe: this.safety.on, hold: !!this.limiter?.damping }) };
+    // 律動 (round 46): the song's hits on this frame; held while the flash limiter has to step in, as live
+    if (!this.limiter?.damping) this.groove = grooveAt(project.analysis, project.plan, t);
     const { state, lyricLook } = frame;
     const lines = project.lyrics?.lines ?? [];
     const line = typeof state.lineIndex === "number" ? lines[state.lineIndex] : undefined;
@@ -475,6 +482,7 @@ export class OfflineStage {
         height: this.height,
         output: this.output,
         whole: this.whole,
+        groove: this.groove,
         transition: frame.transition && sec ? { kind: TRANSITION_CODE[frame.transition.kind], progress: frame.transition.progress, sectionStart: sec.start, seconds: TRANSITION_SECONDS[frame.transition.kind] } : null,
       });
       // type mode: the type layer's words of this frame (as live)
@@ -614,6 +622,7 @@ export class OfflineStage {
         })
       : null;
     const pacer = this.pacer;
+    const finish = this.finishDraw(frame, chain);
     const ok = r.render({
       current: { ...this.slotDraw(frame.current, audio, t, beatIndex), program: noType(pd) },
       previous: frame.previous ? { ...this.slotDraw(frame.previous, audio, t, beatIndex), program: noType(prevPd) } : null,
@@ -624,7 +633,8 @@ export class OfflineStage {
       // paced (the preview): the grid comes back through the fenced read, waited for off the main thread
       safety: s.on ? { soften: s.soften, gain: s.gain, alpha: limiter ? null : 1, measure: limiter ? { ...this.grid, sync: !pacer } : null, chain } : null,
       type: typeDraw,
-      finish: finishEnabled(this.project.output) ? this.finishDraw(frame, chain) : null,
+      finish: finishEnabled(this.project.output) ? finish : null,
+      camera: cameraOf({ groove: this.groove, reactivity: frame.look.params.reactivity, drive: this.groove?.drive ?? 0, words: { box: finish.lyricBox, amount: finish.lyricAmount } }),
     });
     if (!ok) throw new Error(this.rendererError ?? "WebGL 繪製失敗");
     let measured = limiter ? r.lastGrid : null;
@@ -665,6 +675,7 @@ export class OfflineStage {
   renderLoopFrame(u: number, loop: { kind: LoopKind; waves: number }): boolean {
     const r = this.renderer;
     const sections = this.project.plan?.sections ?? [];
+    this.groove = null;
     if (!r || r.lost || !sections.length) return false;
     const by = (f: (e: number, best: number) => boolean) => sections.reduce((a, b) => (f(b.energy, a.energy) ? b : a));
     const at = loop.kind === "quiet" ? (sections.find((s) => s.kind === "verse") ?? by((e, m) => e < m)) : (sections.find((s) => s.kind === "chorus") ?? by((e, m) => e > m));
@@ -721,7 +732,7 @@ export class OfflineStage {
       scene: target.scene,
       lookKey: target.lookKey,
       uniforms: {
-        time: slot.clock,
+        time: surged(slot.clock, this.groove?.drive ?? 0, target.params.reactivity),
         clock: t % 3600,
         bg: this.color(target.colorway[0]),
         primary: this.color(target.colorway[1]),

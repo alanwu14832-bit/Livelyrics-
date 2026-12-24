@@ -133,7 +133,7 @@ uniform float uMirror;
 uniform float uFade;
 uniform float uPrint; // 0, or 1 + how far the eye is from the middle of the model
 // 音樂祭看板: what only accompanies the model ends where the paper under the picture does (poster/edge.ts)
-uniform float uAside; // this part does
+uniform float uAside; // this part does: 1 + which print of the sheet it is
 uniform vec4 uHalf;   // the wall (px), the words' side of it, where its halves meet
 uniform vec4 uEdge;   // the paper's edge: its normal, its distance, how it is torn (below 0: cut straight)
 ${NOISE_GLSL}${EDGE_GLSL}
@@ -185,7 +185,7 @@ vec3 lampOn(vec4 lamp, vec3 lc, vec3 n, vec3 p, vec3 v, float thru) {
 void main() {
   if (uAside > 0.5) {
     vec2 q = halvesOf((gl_FragCoord.xy - 0.5 * uHalf.xy) / uHalf.y, uHalf.xy, uHalf.z, uHalf.w);
-    if ((uEdge.w < 0.0 ? dot(q, uEdge.xy) - uEdge.z : tear(q, uEdge.xy, uEdge.z, uEdge.w)) > 0.0) discard;
+    if ((uEdge.w < 0.0 ? dot(q, uEdge.xy) - uEdge.z : tear(q, uEdge.xy, uEdge.z, uEdge.w, uAside - 1.0)) > 0.0) discard;
   }
   // vFeel: x roughness, y glow, z material kind, w how metallic
   float kind = floor(vFeel.z + 0.5);

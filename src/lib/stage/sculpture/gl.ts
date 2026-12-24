@@ -56,7 +56,7 @@ const isPart = (w: WallPart | PaperEdge): w is WallPart => Array.isArray(w);
 
 /** What a tone picture depends on besides the model itself: with the same key the last one is shown again. */
 export function toneKey(s: Pick<Sculpture, "camera" | "size">, q: PoseInput, width: number, height: number, within: WallPart | PaperEdge | null = null): string {
-  return `${width}x${height}|${s.camera.yaw.toFixed(2)}|${s.camera.pitch.toFixed(2)}|${s.size.toFixed(3)}|${q.time.toFixed(3)}|${q.open}|${q.turn}|${q.songProgress}|${q.zone.join()}|${q.aspect.toFixed(4)}|${q.fill?.join() ?? ""}|${!within ? "" : isPart(within) ? within.join() : Object.values(within).join()}`;
+  return `${width}x${height}|${s.camera.yaw.toFixed(2)}|${s.camera.pitch.toFixed(2)}|${s.size.toFixed(3)}|${q.time.toFixed(3)}|${q.open}|${q.turn}|${q.songProgress}|${q.zone.join()}|${q.aspect.toFixed(4)}|${q.fill?.join() ?? ""}|${!within ? "" : isPart(within) ? within.join() : Object.values(within).join()}|${q.strike?.join() ?? ""}`;
 }
 
 /** The pixels of a part of the wall, as a scissor box: x, y, width, height. */
@@ -323,7 +323,7 @@ export class SculpturePass {
         // petals in the air throw no shadow on the subject: small soft ones read as stains
         if (casts && n.aside && n.moves.length) return;
         const cut = !casts && n.aside && box;
-        if (edge && !casts) gl.uniform1f(aside, n.aside ? 1 : 0);
+        if (edge && !casts) gl.uniform1f(aside, n.aside ? 1 + edge.print : 0);
         if (cut) {
           gl.enable(gl.SCISSOR_TEST);
           gl.scissor(cut[0], cut[1], cut[2], cut[3]);

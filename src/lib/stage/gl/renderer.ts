@@ -29,6 +29,7 @@ import {
   SAFETY_PRESENT_UNIFORMS,
 } from "../scenes/safety";
 import { TYPE_FRAGMENT, TYPE_TARGETS, TYPE_UNIFORMS } from "../scenes/type";
+import { afterSafety, contrastRatio } from "../scenes/legibility";
 import { FINISH_BLUR_FRAGMENT, FINISH_BLUR_UNIFORMS, FINISH_CENTER_FRAGMENT, FINISH_CENTER_UNIFORMS, FINISH_SHAFT_FRAGMENT, FINISH_SHAFT_UNIFORMS, FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DOWN_FRAGMENT, FINISH_DOWN_UNIFORMS } from "../scenes/finish";
 import type { FinishDraw } from "../finish";
 import { UNIFORM_NAMES, buildFragmentWithHeader, buildSceneFragment, buildVertex } from "../scenes/common";
@@ -41,6 +42,10 @@ import { SculpturePass } from "../sculpture/gl";
 import { LAY_FRAGMENT, LAY_UNIFORMS } from "../sculpture/shader";
 import type { Sculpture } from "../sculpture/spec";
 import { photoFit, posterRoom, SIGN_SPLIT, type PosterDraw } from "../../poster/frame";
+import { MOST_BOARDS, RIM, runOf, type SignsDraw } from "../../poster/signs";
+import { MOST_STRIPS, type StripsDraw } from "../../poster/strips";
+import type { CameraDraw } from "../camera";
+import { CAMERA_FRAGMENT, CAMERA_UNIFORMS } from "../scenes/camera";
 import { POSTER_UNIFORMS, posterFragment, posterVertex, programStyle } from "../poster/shader";
 import { MODE_CUT, blendProgramDraw, blendSlotColors, sameProgram } from "../program/runtime";
 
@@ -251,7 +256,17 @@ export interface TypeDraw {
    * 音樂祭看板 (round 43): printed type — the plates are flat inks over the sheet — and how its rows are
    * shown (edges in uv, y up, top first), or by the lamps of a board (`dots`, px)
    */
-  poster?: { dots: number; print?: [number, number, number, number] | null; warp: { base: number[]; shown: number[]; open: number[]; box: [number, number]; wave: [number, number, number] } | null } | null;
+  poster?: {
+    dots: number;
+    print?: [number, number, number, number] | null;
+    warp: { base: number[]; shown: number[]; open: number[]; box: [number, number]; wave: [number, number, number] } | null;
+    /** 律動 (round 46): what the hits have thrown in behind the words; it is the sheet under them that draws it (null = nothing) */
+    bars?: StripsDraw | null;
+    /** …and what runs on street signs (null = their lines stand as they are painted) */
+    signs?: SignsDraw | null;
+    /** the sheet's own second colour, chosen to be read on (poster/inks.ts `under`): letters get no edge of the ground there */
+    under?: RGB | null;
+  } | null;
 }
 
 export interface RenderRequest {
@@ -270,6 +285,8 @@ export interface RenderRequest {
   type?: TypeDraw | null;
   /** 後製 (round 35): glow, mist and grade over the picture, under the words; null = none */
   finish?: FinishDraw | null;
+  /** 律動 (round 46): what the music does to the finished picture (not to a poster, which has its own); null = nothing */
+  camera?: CameraDraw | null;
 }
 
 interface PendingRead {
@@ -344,7 +361,7 @@ export class StageRenderer {
    * ping-pong; 6: scene + media under the type; 7: the type layer alone (export); 8, 9: the second
    * safety chain; 10: the picture before the finish
    */
-  private targets: Array<Target | null> = [null, null, null, null, null, null, null, null, null, null, null];
+  private targets: Array<Target | null> = [null, null, null, null, null, null, null, null, null, null, null, null];
   /** 後製: the small targets the spread light is blurred in (two a quarter of the frame, two a sixteenth) */
   private finishTargets: Array<Target | null> = [null, null, null, null, null, null];
   private typeTex: WebGLTexture | null = null;
@@ -584,6 +601,10 @@ export class StageRenderer {
     return this.entryFor("lay", () => this.compile("lay", buildFragmentWithHeader(LAY_FRAGMENT, this.gl2), LAY_UNIFORMS));
   }
 
+  private cameraProgram(): ProgramEntry | null {
+    return this.entryFor("camera", () => this.compile("camera", buildFragmentWithHeader(CAMERA_FRAGMENT, this.gl2), CAMERA_UNIFORMS));
+  }
+
   private typeProgram(): ProgramEntry | null {
     return this.entryFor("type", () => this.compile("type", buildFragmentWithHeader(TYPE_FRAGMENT, this.gl2), TYPE_UNIFORMS));
   }
@@ -779,6 +800,7 @@ export class StageRenderer {
     else if (key === "media") this.mediaProgram();
     else if (key === "type") this.typeProgram();
     else if (key === "lay") this.layProgram();
+    else if (key === "camera") this.cameraProgram();
     else if ((SAFETY_PROGRAMS as readonly string[]).includes(key)) this.safetyProgram(key as (typeof SAFETY_PROGRAMS)[number]);
     else if ((FINISH_PROGRAMS as readonly string[]).includes(key)) this.finishProgram(key as (typeof FINISH_PROGRAMS)[number]);
     else this.sceneProgram(key.slice(6) as SceneId);
@@ -794,7 +816,8 @@ export class StageRenderer {
 
   /** Queue the finish passes (後製) right behind the safety passes: the first frames already carry them. */
   prewarmFinish() {
-    for (const key of [...FINISH_PROGRAMS].reverse()) {
+    // (律動 is the pass after them)
+    for (const key of ["camera", ...[...FINISH_PROGRAMS].reverse()]) {
       this.warm.add(key);
       if (!this.queue.includes(key) && !this.programs.has(key)) this.queue.unshift(key);
     }
@@ -1084,7 +1107,7 @@ export class StageRenderer {
     return t;
   }
 
-  private target(i: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10): Target | null {
+  private target(i: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11): Target | null {
     const existing = this.targets[i];
     if (existing && existing.w === this.width && existing.h === this.height) return existing;
     if (existing) this.deleteTarget(existing);
@@ -1309,6 +1332,7 @@ export class StageRenderer {
             pulse: u.pulse,
             zone: pd.zone,
             aspect: this.width / Math.max(1, this.height),
+            strike: this.turned,
           },
           colors: { bg: u.bg, pri: u.primary, acc: u.accent, ink: pd.ink, palette: pd.palette },
         },
@@ -1409,7 +1433,7 @@ export class StageRenderer {
     let tex: WebGLTexture | null = null;
     const aspect = this.width / Math.max(1, this.height);
     try {
-      tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: p.zone, aspect, fill: p.fill }, this.width, this.height, p.aside);
+      tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: p.zone, aspect, fill: p.fill, strike: p.moves.pose.some((d) => d !== 0) ? p.moves.pose : null }, this.width, this.height, p.aside);
     } catch (e) {
       this.broken.add(s.parts);
       this.report("sculpture", `看板的主角無法繪製：${e instanceof Error ? e.message : String(e)}`);
@@ -1485,14 +1509,60 @@ export class StageRenderer {
     f1("uPitch", Math.max(2.5, p.pitch * this.height));
     // the lamps are counted on the output's canvas, so a small preview shows the same board as its words
     f1("uBoard", p.lamp * this.height);
-    f3("uCrop", p.crop as RGB);
+    // 律動: the picture comes nearer from the middle of its own part of the wall; a character, from the wall's
+    const m = p.moves;
+    const part = boards ? (p.flip ? [1 - sign, 0, 1, 1] : [0, 0, sign, 1]) : posterRoom(p.side, this.width / Math.max(1, this.height), p.split).free;
+    f3("uZoom", [m.zoom, (part[0] + part[2]) / 2, (part[1] + part[3]) / 2]);
+    f3("uCrop", p.crop.map((v) => v * m.zoom) as unknown as RGB);
+    const f2 = (n: string, x: number, y: number) => {
+      const l = L.get(n);
+      if (l) gl.uniform2f(l, x, y);
+    };
+    const f4 = (n: string, v: readonly number[]) => {
+      const l = L.get(n);
+      if (l) gl.uniform4f(l, v[0], v[1], v[2], v[3]);
+    };
+    f2("uSlip", m.slip[0] * this.height, m.slip[1] * this.height);
+    f2("uTrail", m.trail[0] * this.height, m.trail[1] * this.height);
+    f3("uTrailC", p.trail);
+    // (a picture with its own outline is not cut anew: it only comes a little nearer)
+    f3("uCut", photo && (this.posterPhoto?.logo || this.posterPhoto?.contain) ? [1 + 0.3 * (m.cut[0] - 1), 0, 0] : m.cut);
+    f2("uHop", m.hop[0], m.hop[1]);
+    f1("uDisc", m.disc);
+    f1("uDots", m.dots);
+    f1("uTilt", (m.tilt * Math.PI) / 180);
+    f1("uPrint", m.print % 97);
+    f1("uDrive", m.drive - Math.floor(m.drive));
+    f1("uSwell", m.swell);
+    f1("uBroad", m.broad);
+    // (street signs beside a picture: their lines run, and the chevrons on the empty one)
+    const run = runOf(this.width / Math.max(1, this.height));
+    f4("uMarch", m.march == null ? [run.thick, 0, 1, 0] : [run.thick, run.period, RIM.dash, m.march]);
+    f4("uBeats", m.beats);
+    // …and under its words
+    const bars = p.words ? this.bars : null;
+    const n = Math.min(MOST_STRIPS, bars?.strips.length ?? 0);
+    f1("uBarN", n);
+    if (bars && n) {
+      bars.strips.slice(0, n).forEach((b, i) => {
+        this.barAt.set([b.x, b.y, b.w, b.h], i * 4);
+        this.barTurn.set([Math.cos(b.turn), Math.sin(b.turn), b.top, b.bottom], i * 4);
+      });
+      const at = L.get("uBar[0]");
+      if (at) gl.uniform4fv(at, this.barAt);
+      const turn = L.get("uBarT[0]");
+      if (turn) gl.uniform4fv(turn, this.barTurn);
+      f3("uBarC", bars.color);
+      f3("uBarW", bars.wave);
+      f2("uBarX", bars.box[0], bars.box[1]);
+    }
     f1("uMaster", p.master);
     f1("uPicOn", pic || photo ? 1 : 0);
     f1("uPhotoOn", !photo ? 0 : this.posterPhoto?.logo ? 2 : 1);
     f3("uMark", p.mark);
     if (photo && this.posterPhoto) {
       // the wall, or the half the words leave free (torn paper takes a little more of it: its edge is not straight)
-      const box = boards ? (p.flip ? [1 - sign, 0, 1, 1] : [0, 0, sign, 1]) : posterRoom(p.side, this.width / Math.max(1, this.height), p.split).free;
+      const box = part;
       const more = p.style === "collage" && !this.posterPhoto.logo ? 0.07 : 0;
       const [x0, y0, x1, y1] = [Math.max(0, box[0] - more), Math.max(0, box[1] - more), Math.min(1, box[2] + more), Math.min(1, box[3] + more)];
       const room = ((x1 - x0) * this.width) / Math.max(1, (y1 - y0) * this.height);
@@ -1595,6 +1665,12 @@ export class StageRenderer {
     }
   }
 
+  /** 律動: how far the model stands turned in this frame (degrees), or null; and the bands under a poster's words */
+  private turned: [number, number, number] | null = null;
+  private bars: StripsDraw | null = null;
+  private barAt = new Float32Array(4 * MOST_STRIPS);
+  private barTurn = new Float32Array(4 * MOST_STRIPS);
+
   /** Scene (+ transition), media and the type layer into `dest` (null = the screen). */
   private renderLayers(req: RenderRequest, dest: Target | null): boolean {
     const poster = req.current.program?.poster ?? null;
@@ -1612,7 +1688,15 @@ export class StageRenderer {
     const type = req.type && req.type.alpha > 0.001 ? req.type : null;
     const typeProg = type ? this.typeProgram() : null;
     const under = typeProg?.program ? this.target(6) : null;
-    const out = under ?? dest;
+    const shown = under ?? dest;
+    // 律動: the finished picture goes into its own target first, and the camera lays it into `shown`. A poster has the
+    // music in its own drawing; the lit piece is never enlarged (its slow gesture is the movement), it takes the light.
+    const camera = !poster && req.camera ? (piece ? { ...req.camera, zoom: 1 } : req.camera) : null;
+    this.turned = camera ? camera.turn : null;
+    this.bars = (poster && type?.poster?.bars) || null;
+    const lens = camera && (camera.zoom > 1.0005 || camera.light > 0.003) ? this.cameraProgram() : null;
+    const seen = lens?.program ? this.target(11) : null;
+    const out = seen ?? shown;
     // a scene program reads the lyric's type mask: upload this frame's plates before the scene
     this.typeReady = false;
     if (req.type && (req.current.program || req.previous?.program)) this.typeReady = this.typeTexture(req.type);
@@ -1632,9 +1716,38 @@ export class StageRenderer {
       if (later) this.drawSculpture(later, pre);
     } else this.drawSceneLayer(req, pre);
     if (picture && finishReady && finish) this.drawFinish(finishReady, picture, finish, out);
+    if (seen && lens && camera) this.drawCamera(lens, seen, camera, shown);
     // the legibility guarantee aims at the contrast after the safety pass (its soften and cap)
     if (under && typeProg && type) this.drawType(typeProg, under, type, dest, false, req.safety?.soften ?? 0, req.safety?.gain ?? 1);
     return true;
+  }
+
+  /** 律動: `picture` as the camera sees it, with the light the last hit has opened, into `dest` (null = the screen). See src/lib/stage/scenes/camera.ts. */
+  private drawCamera(p: ProgramEntry, picture: Target, c: CameraDraw, dest: Target | null) {
+    const gl = this.gl;
+    const L = p.locations;
+    const f1 = (n: string, v: number) => {
+      const l = L.get(n);
+      if (l) gl.uniform1f(l, Number.isFinite(v) ? v : 0);
+    };
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dest ? dest.fbo : null);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(p.program);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, picture.tex);
+    const us = L.get("uSrc");
+    if (us) gl.uniform1i(us, 1);
+    const ur = L.get("uRes");
+    if (ur) gl.uniform2f(ur, this.width, this.height);
+    f1("uZoom", Math.min(1.12, Math.max(1, c.zoom)));
+    f1("uLight", Math.min(1, Math.max(0, c.light)));
+    f1("uSide", c.side);
+    const ub = L.get("uBox");
+    if (ub) gl.uniform4f(ub, c.box[0], c.box[1], c.box[2], c.box[3]);
+    f1("uBoxAmt", c.boxAmount);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   /** 後製: the passes and the small targets, or null while any of them is missing. */
@@ -1887,7 +2000,32 @@ export class StageRenderer {
       const ww = L.get("uWarpWave");
       if (ww) gl.uniform3f(ww, warp.wave[0], warp.wave[1], warp.wave[2]);
     }
-    f1("uTarget", TYPE_TARGETS.readable);
+    const signs = poster?.signs ?? null;
+    f1("uSignN", signs ? Math.min(MOST_BOARDS, signs.boards.length) : 0);
+    f3("uChevN", signs?.row ? [signs.row.n, signs.row.way, signs.row.cut ? 1 : 0] : [0, 1, 0]);
+    if (signs) {
+      const at = new Float32Array(MOST_BOARDS * 4);
+      const paper = new Float32Array(MOST_BOARDS);
+      signs.boards.slice(0, MOST_BOARDS).forEach((b, i) => {
+        at.set(b.at, i * 4);
+        paper[i] = b.paper;
+      });
+      const sa = L.get("uSign[0]");
+      if (sa) gl.uniform4fv(sa, at);
+      const sp = L.get("uSignP[0]");
+      if (sp) gl.uniform1fv(sp, paper);
+      const f4 = (n: string, v: readonly number[]) => {
+        const l = L.get(n);
+        if (l) gl.uniform4f(l, v[0], v[1], v[2], v[3]);
+      };
+      f4("uMarch", signs.march);
+      if (signs.row) {
+        f4("uChevAt", signs.row.at);
+        f4("uChevB", signs.row.broad);
+      }
+    }
+    const post = { soften, gain };
+    f1("uTarget", poster?.under ? Math.min(TYPE_TARGETS.readable, 0.97 * contrastRatio(afterSafety(t.ink, post), afterSafety(poster.under, post))) : TYPE_TARGETS.readable);
     f1("uDisplayTarget", TYPE_TARGETS.display);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     for (const unit of [3, 6, 7]) {

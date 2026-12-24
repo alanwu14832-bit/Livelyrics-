@@ -287,7 +287,12 @@ export class TypePainter {
         ctx.setTransform(scale, 0, 0, scale, (r.x + r.w / 2) * scale, (r.y + r.h / 2) * scale);
         if (p.tilt) ctx.rotate(p.tilt);
         ctx.fillStyle = p.knockout ? ground : colorOf(p.plate);
-        ctx.fillRect(-r.w / 2, -r.h / 2, r.w, r.h);
+        if (p.chevron) {
+          const [x, y, broad] = [(p.chevron.way * r.w) / 2, r.h / 2, p.chevron.way * p.chevron.broad * r.w];
+          ctx.beginPath();
+          for (const [px, py] of [[-x, -y], [broad - x, -y], [x, 0], [broad - x, y], [-x, y], [x - broad, 0]]) ctx.lineTo(px, py);
+          ctx.fill();
+        } else ctx.fillRect(-r.w / 2, -r.h / 2, r.w, r.h);
       }
       if (!p.glyphs.length) continue;
       for (const g of p.glyphs) {

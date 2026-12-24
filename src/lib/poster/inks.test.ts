@@ -2,11 +2,11 @@
 // the flash rules call saturated red (such a ground could not change with the lines, inks.ts).
 
 import { describe, expect, it } from "vitest";
-import { contrast, INK_SET_IDS, INK_SETS, INK_STATES, inksFor, printsOn, saturatedRed, type InkSetId, type InkState, type Pair } from "./inks";
+import { apart, contrast, INK_SET_IDS, INK_SETS, INK_STATES, inksFor, luminance, printsOn, saturatedRed, type InkSetId, type InkState, type Pair } from "./inks";
 import { POSTER_STYLES } from "./spec";
 
 const PAIRS: { at: string; id: InkSetId; state: InkState; p: Pair }[] = INK_SET_IDS.flatMap((id) => INK_STATES.map((state) => ({ at: `${id}.${state}`, id, state, p: INK_SETS[id][state] })));
-const COLOURS = ["ground", "ink", "light", "dark", "accent"] as const;
+const COLOURS = ["ground", "ink", "light", "dark", "accent", "under"] as const;
 
 const linear = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
 /** The two numbers of the saturated red rule: red's share of the light, and how much more red there is than the rest. */
@@ -35,7 +35,7 @@ describe("ink sets", () => {
   });
 
   /** the parts that become large areas or words; the dots of the picture (`dark`) have their own test */
-  const LARGE = ["ground", "ink", "light", "accent"] as const;
+  const LARGE = ["ground", "ink", "light", "accent", "under"] as const;
   it("no ground, ink, paper or accent is a saturated red", () => {
     for (const { at, p } of PAIRS) for (const c of LARGE) expect(saturatedRed(p[c]), `${at}.${c} ${p[c]}`).toBe(false);
   });
@@ -73,6 +73,21 @@ describe("ink sets", () => {
       expect(onLabel(p, "accent"), `${at}.accent ${p.accent}`).toBeGreaterThanOrEqual(4.5);
       expect(onLabel(p, "light"), `${at}.light ${p.light}`).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  /**
+   * 律動: what is thrown in under the words. They are read on it, it is seen on the ground, and it changes the wall the
+   * way the letters do, or hardly at all: a band the other way and a row of letters would be light and dark by turns.
+   */
+  const thrownUnder = (at: string, p: Pair) => {
+    expect(contrast(p.under, p.ink), `${at} ${p.under} under ${p.ink}`).toBeGreaterThanOrEqual(4.5);
+    expect(apart(p.under, p.ground), `${at} ${p.under} on ${p.ground}`).toBeGreaterThanOrEqual(0.15);
+    const by = luminance(p.under) - luminance(p.ground);
+    expect(Math.abs(by) <= 0.092 || by * (luminance(p.ink) - luminance(p.ground)) > 0, `${at} ${p.under}: ${by.toFixed(3)}`).toBe(true);
+  };
+  it("the bands the music throws in: the words read on them, they are seen, and they go the letters' way", () => {
+    for (const { at, p } of PAIRS) thrownUnder(at, p);
+    for (const id of INK_SET_IDS) for (const state of INK_STATES) thrownUnder(`matrix ${id}.${state}`, inksFor("matrix", id)[state]);
   });
 
   it("every set has a sheet its picture can be printed on alone: the dark side is seen on the ground", () => {

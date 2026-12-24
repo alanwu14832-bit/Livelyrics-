@@ -1,0 +1,624 @@
+// 律動 (round 46): what the wall does with the music from moment to moment. The words come with the voice and
+// the plates with the bars, but nothing answered the drums: measured on three recordings the wall changed on a
+// strong hit no more often than at any other time. Here every hit of the song (audio/hits.ts) is something to
+// see: it throws out what stands behind the picture, a low one presses, a high one knocks sideways; the first of a
+// bar strikes a new pose; the bar before a louder section steps nearer. When the music stops, nothing moves. All of
+// it is a function of the song's clock, so the live stage and the export show the same thing at the same moment. Pure.
+
+import { barAt, barsOf, type Bars } from "../audio/bars";
+import { hitsOf } from "../audio/hits";
+import type { AudioAnalysis, DesignPlan } from "../types";
+
+export interface Groove {
+  /** 0–1: how deep the last low hit still presses: all of it on the hit, gone within a quarter of a second */
+  press: number;
+  /** -1…1: how far the last high hit has knocked things aside, to the left and to the right in turn */
+  knock: number;
+  /**
+   * 0–1: how far the hits have thrown out what may be thrown (the prints behind a picture): there at once, adding to
+   * what is left of the one before, and drawn in again slowly and evenly. To the eye, and to the LED flash rules, that
+   * is one thing going out and none coming back, however often it happens.
+   */
+  thrown: number;
+  /** how many poses have been struck: the wall turns with the bar, on its first beat */
+  pose: number;
+  /** 0–1: how far this pose may go from rest (the same as long as it stands) */
+  swing: number;
+  /**
+   * 0–1: the hit that struck this pose, letting go slowly and evenly all the way to the next one. What is large on the
+   * wall follows this: there at once and slowly back is one change to the eye, there and back at once would be two.
+   */
+  stamp: number;
+  /** -1…1: the same, aside, as far as that hit was a high one */
+  shove: number;
+  /** s since this pose was struck (NEVER = none has been) */
+  since: number;
+  /** everything struck so far, added up: goes on with each hit and stands still between them */
+  drive: number;
+  /** 0–1: how loud the music is here, between this song's own quiet and its own loud */
+  loud: number;
+  /** 0–1: the last bar before a louder section, a step nearer with every beat */
+  lift: number;
+  /** the poses struck so far, for one that stands only a while (`standing`) */
+  poses: readonly Posed[];
+  /** the hits of the last moments (RECENT), the oldest first: each of them is still to be seen somewhere (poster/strips.ts) */
+  recent: readonly Accent[];
+}
+
+/** No pose has been struck yet: a number all the same. */
+export const NEVER = 1e6;
+
+/** A wall that hears nothing. */
+export const STILL: Groove = { press: 0, knock: 0, thrown: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, drive: 0, loud: 0, lift: 0, poses: [], recent: [] };
+
+/** Two accents are never nearer than this (s): quicker ones would be a tremble, and the LED flash rules count them. */
+export const ACCENT_GAP = 0.24;
+/**
+ * A pose changes the whole picture at once, and the flash rules count that as two. So the wall turns with the bars: the
+ * shortest part of one (a half, one, two, four) that lasts at least this long, in the loudest and in the quietest
+ * music (s)…
+ */
+export const TURN = { loud: 1.15, calm: 2.3 } as const;
+/** …and never nearer than this to another one, or to the coming and going of the sheet it stands on (s). */
+export const TURN_GAP = 1.1;
+/** Where a song has no bars: the strongest hits, this far apart (s). */
+export const TURN_FREE = { loud: 1.5, calm: 3 } as const;
+/** A hit this near a bar line is on it (s). */
+const ON = 0.075;
+/** A full hit throws out this much of what there is to throw, and all of it is drawn in again within this long (s). */
+export const THROW = 0.78;
+export const DRAWN_IN = { loud: 0.72, calm: 1.15 } as const;
+/** How long a press takes to be gone (s): short where it is loud, as long as a chord rings where it is quiet. */
+export const RELEASE = { loud: 0.27, calm: 0.6 } as const;
+/** …and a stamp, where no other follows (s). */
+export const HOLD = { loud: 0.62, calm: 1.2 } as const;
+/** …and, in the quietest music, to be there (s). */
+export const SWELL = 0.07;
+/** For this long a hit is still to be seen somewhere (s): a bar of a slow song. */
+export const RECENT = 2.6;
+/** A hit at least this strong throws something of its own. */
+export const STRONG = 0.3;
+
+export interface Accent {
+  /** s, on the clock the accents are asked with */
+  t: number;
+  weight: number;
+  low: number;
+  high: number;
+  /** which way a high one knocks */
+  side: 1 | -1;
+  loud: number;
+  /** how long it takes to be there (s): a drum in loud music at once, a chord in a quiet verse swells */
+  attack: number;
+  /** the next accent (s; Infinity = none known) */
+  next: number;
+  /** how many strong ones there have been, this one counted (0-based), and the beat of the bar it falls on (0–3; without bars, the fourth of them is the last) */
+  n: number;
+  beat: number;
+  /** what the wall has from here on */
+  thrown: number;
+  pose: number;
+  swing: number;
+  drive: number;
+  /** the hit that struck this pose */
+  posed: Posed | null;
+}
+
+export interface Posed {
+  t: number;
+  weight: number;
+  low: number;
+  high: number;
+  side: 1 | -1;
+  loud: number;
+  attack: number;
+  swing: number;
+  /** when the next one is struck (s; Infinity = none known) */
+  next: number;
+}
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+
+// ---- how loud a moment is, for this song
+
+interface Loudness {
+  rate: number;
+  curve: Float32Array;
+}
+
+/** A song mastered loud keeps its verse within a tenth of its chorus: what counts is where a moment lies between the song's own quiet and loud. */
+function loudnessOf(a: AudioAnalysis): Loudness {
+  const rate = a.envelopeRate > 0 ? a.envelopeRate : 20;
+  const e = Array.isArray(a.energy) ? a.energy : [];
+  const n = e.length;
+  const curve = new Float32Array(n);
+  if (!n) return { rate, curve };
+  // (a second of it: a phrase, not a syllable)
+  const half = Math.max(1, Math.round(rate / 2));
+  const sum = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) sum[i + 1] = sum[i] + clamp(num(e[i]), 0, 1);
+  const mean = (i: number) => {
+    const from = Math.max(0, i - half);
+    const to = Math.min(n, i + half + 1);
+    return (sum[to] - sum[from]) / (to - from);
+  };
+  for (let i = 0; i < n; i++) curve[i] = mean(i);
+  const heard = Array.from(curve).filter((v) => v > 0.02).sort((x, y) => x - y);
+  if (!heard.length) return { rate, curve: new Float32Array(n) };
+  const q = (p: number) => heard[Math.min(heard.length - 1, Math.floor(p * heard.length))];
+  const lo = q(0.1);
+  const hi = Math.max(q(0.9), lo + 0.06);
+  // (a song that never changes is loud all through, as far as it is loud at all)
+  const flat = clamp(1 - (q(0.9) - lo) / 0.12, 0, 1);
+  for (let i = 0; i < n; i++) curve[i] = curve[i] <= 0.02 ? 0 : lerp(clamp((curve[i] - lo) / (hi - lo), 0, 1), clamp(curve[i] * 1.3, 0, 1), flat);
+  return { rate, curve };
+}
+
+function loudAt(l: Loudness, t: number): number {
+  const n = l.curve.length;
+  if (!n) return 0;
+  const x = clamp(t * l.rate, 0, n - 1);
+  const i = Math.floor(x);
+  return lerp(l.curve[i], l.curve[Math.min(n - 1, i + 1)], x - i);
+}
+
+// ---- the song's accents
+
+type Section = Pick<DesignPlan["sections"][number], "start" | "end" | "kind" | "energy">;
+
+/** How much of it a section's designer wants (`audioReactivity`, 0–1): nothing at 0, all at about 0.75. */
+export function amountOf(reactivity: number | null | undefined): number {
+  const r = typeof reactivity === "number" && Number.isFinite(reactivity) ? reactivity : 0.4;
+  return r <= 0 ? 0 : clamp(0.55 + 0.6 * r, 0, 1);
+}
+
+/** How much a section lets the drums move the wall: a chorus and a solo all of it. */
+export function sectionGain(s: Pick<Section, "kind" | "energy"> | null | undefined): number {
+  if (!s) return 0.85;
+  if (s.kind === "chorus" || s.kind === "solo") return 1;
+  return 0.7 + 0.3 * clamp(num(s.energy), 0, 1);
+}
+
+interface Strike {
+  t: number;
+  weight: number;
+  low: number;
+  high: number;
+}
+
+/** A kick on the beat is at least this strong, however softly it stands in the curves beside a snare or a crash… */
+const KICK = 0.62;
+/** …and what lies between two beats and not low (a hat, a strummed string) counts for this much of itself, where the beats are quick and where they are slow. */
+const BETWEEN = { quick: 0.3, slow: 0.7 } as const;
+
+/**
+ * What a listener's foot does with them. In the curves a hat between two beats is as strong as the snare and twice as
+ * strong as the kick, so a wall that took them as they are trembled in eighths and showed no beat at all. Where the
+ * song's grid can be trusted the beat leads: its kicks are full hits, and what is played between is less than it is.
+ */
+function felt(a: AudioAnalysis, hits: readonly Strike[]): Strike[] {
+  const beats = Array.isArray(a.beats) ? a.beats : [];
+  if (beats.length < 8 || !(a.bpmConfidence >= 0.45) || !hits.length) return [...hits];
+  const every = (beats[beats.length - 1] - beats[0]) / (beats.length - 1);
+  let j = 0;
+  const on = hits.map((h) => {
+    while (j + 1 < beats.length && Math.abs(beats[j + 1] - h.t) <= Math.abs(beats[j] - h.t)) j++;
+    return Math.abs(beats[j] - h.t) <= 0.06;
+  });
+  // (a grid that lies between the drums: more of what is low falls off it than on it)
+  let [onLow, offLow] = [0, 0];
+  hits.forEach((h, i) => {
+    if (h.low < 0.3) return;
+    if (on[i]) onLow += h.low * h.weight;
+    else offLow += h.low * h.weight;
+  });
+  if (offLow > onLow) return [...hits];
+  const between = lerp(BETWEEN.quick, BETWEEN.slow, clamp((every - 0.5) / 0.4, 0, 1));
+  return hits.map((h, i) => (on[i] ? { ...h, weight: h.low >= 0.5 ? Math.max(h.weight, KICK * h.low) : h.weight } : h.low < 0.3 ? { ...h, weight: h.weight * between } : h));
+}
+
+/** The strongest first: none within ACCENT_GAP of one that is taken. */
+function thin(all: readonly Strike[]): Strike[] {
+  const order = all.map((_, i) => i).sort((a, b) => all[b].weight - all[a].weight || a - b);
+  const taken = new Uint8Array(all.length);
+  const kept = new Uint8Array(all.length);
+  for (const i of order) {
+    if (taken[i]) continue;
+    kept[i] = 1;
+    for (let j = i - 1; j >= 0 && all[i].t - all[j].t < ACCENT_GAP; j--) taken[j] = 1;
+    for (let j = i + 1; j < all.length && all[j].t - all[i].t < ACCENT_GAP; j++) taken[j] = 1;
+  }
+  return all.filter((_, i) => kept[i]);
+}
+
+/**
+ * Where guitars fill every gap the drums hardly show in the curves, though everybody hears the beat: in loud music
+ * whose grid the found hits do agree with, the beats without one are struck as well, more lightly, low and high in
+ * turn as the others around them are.
+ */
+function withBeats(a: AudioAnalysis, strikes: readonly Strike[], loud: Loudness, gain: (t: number) => number): Strike[] {
+  const beats = Array.isArray(a.beats) ? a.beats : [];
+  if (beats.length < 8 || !(a.bpmConfidence >= 0.45)) return [...strikes];
+  const near = new Int32Array(beats.length).fill(-1);
+  let j = 0;
+  for (let i = 0; i < beats.length; i++) {
+    while (j < strikes.length && strikes[j].t < beats[i] - ACCENT_GAP) j++;
+    for (let k = j; k < strikes.length && strikes[k].t < beats[i] + ACCENT_GAP; k++) {
+      if (near[i] < 0 || Math.abs(strikes[k].t - beats[i]) < Math.abs(strikes[near[i]].t - beats[i])) near[i] = k;
+    }
+  }
+  const on = (i: number) => near[i] >= 0 && Math.abs(strikes[near[i]].t - beats[i]) < 0.06;
+  const added: Strike[] = [];
+  for (let i = 0; i < beats.length; i++) {
+    if (near[i] >= 0) continue;
+    const l = loudAt(loud, beats[i]);
+    if (l < 0.5) continue;
+    // (on both sides of it: before the drums come in, and in a break, there are none to be hidden)
+    const agree = [0, 0];
+    const lean = [0, 0];
+    for (let k = Math.max(0, i - 8); k <= Math.min(beats.length - 1, i + 8); k++) {
+      if (!on(k)) continue;
+      agree[k < i ? 0 : 1]++;
+      lean[k & 1] += strikes[near[k]].high - strikes[near[k]].low;
+    }
+    if (Math.min(agree[0], agree[1]) < 3) continue;
+    const snare = lean[i & 1] > lean[1 - (i & 1)] + 0.5;
+    added.push({ t: beats[i], weight: 0.55 * heardAt(l) * gain(beats[i]), low: snare ? 0.2 : 1, high: snare ? 1 : 0.2 });
+  }
+  return added.length ? [...strikes, ...added].sort((x, y) => x.t - y.t) : [...strikes];
+}
+
+/** Which of them strike a pose: the first of the bar, wherever something is struck there. */
+function turnsOf(strikes: readonly Strike[], loudOf: (t: number) => number, bars: Bars | null, sections: readonly Section[]): Uint8Array {
+  const kept = new Uint8Array(strikes.length);
+  if (!strikes.length) return kept;
+  const strong = (i: number) => strikes[i].weight >= 0.2;
+  if (!bars) {
+    // nothing to count: the strongest first, and none within the gap of one that is taken
+    const gap = (i: number) => lerp(TURN_FREE.calm, TURN_FREE.loud, Math.sqrt(loudOf(strikes[i].t)));
+    for (const i of strikes.map((_, k) => k).filter(strong).sort((x, y) => strikes[y].weight - strikes[x].weight || x - y)) {
+      let free = true;
+      for (let j = i - 1; free && j >= 0 && strikes[i].t - strikes[j].t < TURN_FREE.calm; j--) if (kept[j] && strikes[i].t - strikes[j].t < Math.min(gap(i), gap(j)) - 1e-6) free = false;
+      for (let j = i + 1; free && j < strikes.length && strikes[j].t - strikes[i].t < TURN_FREE.calm; j++) if (kept[j] && strikes[j].t - strikes[i].t < Math.min(gap(i), gap(j)) - 1e-6) free = false;
+      if (free) kept[i] = 1;
+    }
+    return kept;
+  }
+  const { starts, length } = bars;
+  // (counted from the bar its section begins on: two bars are the first two of a chorus, not its second and third)
+  const first = sections.map((s) => barAt(bars, s.start + 0.35 * length));
+  let at = -1;
+  let k = 0;
+  let last = -1;
+  for (let b = 0; b < starts.length - 1; b++) {
+    while (at + 1 < first.length && first[at + 1] <= b) at++;
+    const from = at >= 0 ? first[at] : 0;
+    for (const half of [0, 0.5]) {
+      const line = starts[b] + half * (starts[b + 1] - starts[b]);
+      while (k < strikes.length && strikes[k].t < line - ON) k++;
+      let hit = -1;
+      for (let i = k; i < strikes.length && strikes[i].t <= line + ON; i++) if (strong(i) && (hit < 0 || strikes[i].weight > strikes[hit].weight)) hit = i;
+      if (hit < 0) continue;
+      const least = lerp(TURN.calm, TURN.loud, Math.sqrt(loudOf(strikes[hit].t)));
+      let every = 0.5;
+      while (every < 4 && every * length < least) every *= 2;
+      if ((b - from + half) % every !== 0) continue;
+      if (last >= 0 && strikes[hit].t - strikes[last].t < TURN_GAP) {
+        // (a section that begins in the middle of a count begins it anew)
+        if (b !== from || half) continue;
+        kept[last] = 0;
+      }
+      kept[hit] = 1;
+      last = hit;
+    }
+  }
+  return kept;
+}
+
+/** How much a hit counts for where the song is this loud: a soft one is still a hit. */
+const heardAt = (loud: number) => 0.45 + 0.55 * Math.sqrt(clamp(loud, 0, 1));
+
+/** The beat of its bar a moment falls on (0–3; null = there are no bars). */
+function beatOf(bars: Bars | null, t: number): number | null {
+  if (!bars) return null;
+  const b = barAt(bars, t);
+  const long = (bars.starts[b + 1] ?? bars.starts[b] + bars.length) - bars.starts[b];
+  return ((Math.round((4 * (t - bars.starts[b])) / Math.max(0.1, long)) % 4) + 4) % 4;
+}
+
+/** (in eighths: a pose is drawn once, not with every frame) */
+const swingOf = (weight: number) => Math.max(1, Math.round(8 * clamp(0.25 + 0.95 * weight, 0, 1))) / 8;
+const attackOf = (loud: number) => SWELL * (1 - clamp(loud * 1.6, 0, 1));
+
+/** How much is still thrown out `x` seconds after `from` of it was: it is drawn in evenly, and comes to rest softly. */
+function drawnIn(from: number, x: number, loud: number): number {
+  if (!(from > 0)) return 0;
+  const k = 1 - Math.max(0, x) / lerp(DRAWN_IN.calm, DRAWN_IN.loud, loud);
+  return k > 0 ? from * k * (0.55 + 0.45 * k) : 0;
+}
+
+/** The strikes with everything that goes on from one to the next. */
+export function accentsFrom(strikes: readonly Strike[], loudOf: (t: number) => number, bars: Bars | null = null, sections: readonly Section[] = NO_SECTIONS): Accent[] {
+  const poses = turnsOf(strikes, loudOf, bars, sections);
+  let side: 1 | -1 = -1;
+  let thrown = 0;
+  let pose = 0;
+  let swing = 0;
+  let posed: Posed | null = null;
+  let drive = 0;
+  let n = -1;
+  return strikes.map((s, i) => {
+    const loud = loudOf(s.t);
+    const attack = attackOf(loud);
+    if (s.high > 0.5) side = side === 1 ? -1 : 1;
+    if (poses[i]) {
+      pose++;
+      swing = swingOf(s.weight);
+      if (posed) posed.next = s.t;
+      posed = { t: s.t, weight: s.weight, low: s.low, high: s.high, side, loud, attack, swing, next: Infinity };
+    }
+    if (s.weight >= STRONG) n++;
+    drive += s.weight;
+    thrown = Math.min(1, (i ? drawnIn(thrown, s.t - strikes[i - 1].t, loudOf(strikes[i - 1].t)) : 0) + THROW * s.weight);
+    return { ...s, side, loud, attack, next: strikes[i + 1]?.t ?? Infinity, n: Math.max(0, n), beat: beatOf(bars, s.t) ?? Math.max(0, n) % 4, thrown, pose, swing, drive, posed };
+  });
+}
+
+// ---- one song, worked out once
+
+interface Song {
+  sections: readonly Section[];
+  loudness: Loudness;
+  accents: Accent[];
+  poses: Posed[];
+  /** the bars before a louder section: when each of their steps falls (s), and the section's start */
+  lifts: { steps: number[]; end: number }[];
+}
+
+const songs = new WeakMap<object, Song>();
+
+function liftsOf(a: AudioAnalysis, sections: readonly Section[], loudness: Loudness): Song["lifts"] {
+  const beats = Array.isArray(a.beats) ? a.beats : [];
+  const mean = (from: number, to: number) => {
+    let s = 0;
+    for (let i = 0; i < 16; i++) s += loudAt(loudness, from + ((to - from) * (i + 0.5)) / 16);
+    return s / 16;
+  };
+  const out: Song["lifts"] = [];
+  for (let i = 1; i < sections.length; i++) {
+    const s = sections[i];
+    const p = sections[i - 1];
+    if (!(s.start - p.start > 4)) continue;
+    const louder = s.kind === "chorus" && p.kind !== "chorus" ? 0.02 : 0.22;
+    if (mean(s.start, s.start + 4) - mean(s.start - 6, s.start - 1.5) < louder && !(s.kind === "chorus" && p.kind === "pre-chorus")) continue;
+    // four beats of it (eight quick ones), or two seconds in quarters
+    const before = beats.filter((b) => b < s.start - 0.08 && b > s.start - 6);
+    const beat = before.length > 1 ? (before[before.length - 1] - before[0]) / (before.length - 1) : 0;
+    const every = beat > 0 && beat < 0.36 ? 2 : 1;
+    const steps: number[] = [];
+    if (before.length >= 4 * every) for (let k = 4; k >= 1; k--) steps.push(before[before.length - k * every]);
+    else for (let k = 4; k >= 1; k--) steps.push(s.start - k * 0.5);
+    out.push({ steps, end: s.start });
+  }
+  return out;
+}
+
+function songOf(analysis: AudioAnalysis, sections: readonly Section[]): Song {
+  const had = songs.get(analysis);
+  if (had && had.sections === sections) return had;
+  const loudness = had?.loudness ?? loudnessOf(analysis);
+  let at = 0;
+  const gain = (t: number) => {
+    if (!sections.length) return sectionGain(null);
+    if (sections[at].start > t) at = 0;
+    while (at + 1 < sections.length && sections[at + 1].start <= t) at++;
+    return sectionGain(sections[at]);
+  };
+  const heard = felt(analysis, hitsOf(analysis).map((h) => ({ t: h.t, low: h.low, high: h.high, weight: h.force }))).map((h) => ({ ...h, weight: h.weight * heardAt(loudAt(loudness, h.t)) * gain(h.t) }));
+  const strikes = thin(withBeats(analysis, thin(heard.filter((h) => h.weight >= 0.1)), loudness, gain));
+  const accents = accentsFrom(strikes, (t) => loudAt(loudness, t), analysis.bpmConfidence >= 0.45 ? barsOf(analysis, sections) : null, sections);
+  const poses = [...new Set(accents.map((a) => a.posed))].filter((p): p is Posed => p != null);
+  const song: Song = { sections, loudness, accents, poses, lifts: liftsOf(analysis, sections, loudness) };
+  songs.set(analysis, song);
+  return song;
+}
+
+/** Index of the last accent that has fallen by `t` (-1 = none). */
+function lastAt(accents: readonly Accent[], t: number): number {
+  let lo = 0;
+  let hi = accents.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (accents[mid].t <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+
+/** What there is of an accent `x` seconds after it: it lets go quickly at first. */
+function left(a: Accent, x: number): number {
+  if (x < 0) return 0;
+  // it is over before the next one, so that each is seen by itself
+  const release = Math.max(0.12, Math.min(lerp(RELEASE.calm, RELEASE.loud, a.loud), 0.92 * (a.next - a.t)));
+  if (x >= release) return 0;
+  const k = 1 - x / release;
+  return k * k * (a.attack > 0 ? clamp(x / a.attack, 0, 1) : 1);
+}
+
+/** …and of the hit that struck the pose: evenly, until just before the next one (at first a little quicker). */
+function holding(p: Posed, x: number): number {
+  if (x < 0) return 0;
+  const release = Math.max(0.2, Math.min(lerp(HOLD.calm, HOLD.loud, p.loud), 0.96 * (p.next - p.t)));
+  if (x >= release) return 0;
+  const k = 1 - x / release;
+  return k * (0.6 + 0.4 * k) * (p.attack > 0 ? clamp(x / p.attack, 0, 1) : 1);
+}
+
+/** (a crash on the kick knocks as well as it presses, but one of the two leads) */
+const aside = (h: { low: number; high: number }) => Math.max(0, h.high - 0.4 * h.low);
+
+const stampOf = (p: Posed, t: number) => clamp(holding(p, t - p.t) * p.weight * p.low, 0, 1);
+const shoveOf = (p: Posed, t: number) => clamp(holding(p, t - p.t) * p.weight * aside(p), 0, 1) * p.side || 0;
+
+/** The wall's motion at `t` from a run of accents (the song's, or the ones a microphone has heard). */
+export function grooveFrom(accents: readonly Accent[], t: number): Omit<Groove, "loud" | "lift" | "poses"> {
+  const i = lastAt(accents, t);
+  if (i < 0) return { press: 0, knock: 0, thrown: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, drive: 0, recent: [] };
+  let first = i;
+  while (first > 0 && t - accents[first - 1].t < RECENT) first--;
+  const a = accents[i];
+  const k = left(a, t - a.t) * a.weight;
+  const step = 1 - clamp((t - a.t) / 0.34, 0, 1);
+  const p = a.posed;
+  // (a chord in a quiet verse swells: it is not there at once)
+  const swell = a.attack > 0 ? clamp((t - a.t) / a.attack, 0, 1) : 1;
+  const was = swell < 1 && i > 0 ? drawnIn(accents[i - 1].thrown, t - accents[i - 1].t, accents[i - 1].loud) : 0;
+  return {
+    press: clamp(k * a.low, 0, 1),
+    knock: clamp(k * aside(a), 0, 1) * a.side || 0,
+    thrown: lerp(was, drawnIn(a.thrown, t - a.t, a.loud), swell),
+    pose: a.pose,
+    swing: a.swing,
+    stamp: p ? stampOf(p, t) : 0,
+    shove: p ? shoveOf(p, t) : 0,
+    since: p ? Math.max(0, t - p.t) : NEVER,
+    drive: a.drive - a.weight * step * step * step,
+    recent: t - a.t < RECENT ? accents.slice(first, i + 1) : [],
+  };
+}
+
+/** What the poses do to a sheet that is up only for a while. */
+export interface Stand {
+  /** how many it has taken since it came (0 = it stands as it arrived) */
+  n: number;
+  swing: number;
+  stamp: number;
+  shove: number;
+  since: number;
+}
+
+/**
+ * The pose of a sheet that came at `from` and goes at `to` (s, on the groove's own clock), at `t`. What comes on a hit
+ * comes with its force; after that only a pose well inside its time turns it, since its own coming and going change
+ * the whole wall as well.
+ */
+export function standing(g: Groove | null | undefined, t: number, from = -Infinity, to = Infinity): Stand {
+  const out: Stand = { n: 0, swing: 0, stamp: 0, shove: 0, since: NEVER };
+  let last: Posed | null = null;
+  let came: Posed | null = null;
+  for (const p of g?.poses ?? []) {
+    if (p.t > t) break;
+    if (p.t >= from + TURN_GAP && p.t <= to - TURN_GAP) {
+      out.n++;
+      last = p;
+    } else if (Math.abs(p.t - from) < 0.1) came = p;
+  }
+  const by = last ?? came;
+  if (last) out.swing = last.swing;
+  if (by) Object.assign(out, { stamp: stampOf(by, t), shove: shoveOf(by, t), since: Math.max(0, t - by.t) });
+  return out;
+}
+
+/**
+ * The song's groove at `t`. Null without an analysis: a wall that cannot hear stands still. `running` false (the
+ * song stands): nothing is pressed or knocked, the pose it had stays.
+ */
+export function grooveAt(analysis: AudioAnalysis | null | undefined, plan: Pick<DesignPlan, "sections"> | null | undefined, t: number, running = true): Groove | null {
+  if (!analysis || !Array.isArray(analysis.onset) || !analysis.onset.length || !Number.isFinite(t)) return null;
+  const song = songOf(analysis, plan?.sections ?? NO_SECTIONS);
+  const g = grooveFrom(song.accents, t);
+  let lift = 0;
+  for (const l of song.lifts) {
+    if (t < l.steps[0] || t >= l.end) continue;
+    for (const s of l.steps) if (t >= s) lift += 1 / l.steps.length;
+  }
+  return { ...g, ...(running ? {} : { press: 0, knock: 0, thrown: 0, stamp: 0, shove: 0, recent: [] }), loud: loudAt(song.loudness, t), lift, poses: song.poses };
+}
+
+const NO_SECTIONS: readonly Section[] = [];
+
+/** The accents of a song (tests, tools). */
+export const accentsOf = (analysis: AudioAnalysis, plan?: Pick<DesignPlan, "sections"> | null): readonly Accent[] => songOf(analysis, plan?.sections ?? NO_SECTIONS).accents;
+
+// ---- a band on stage: what the microphone hears (or its MIDI clock counts)
+
+export interface LiveSound {
+  level: number;
+  bass: number;
+  onset: number;
+  /** 0–1 inside the beat, and whether it is the band's own clock */
+  beat?: number;
+  clock?: boolean;
+}
+
+/**
+ * The same motion from what is heard now: a rise of the onset (or of the bass) is a hit. Nothing is known in
+ * advance here, so a hit is as strong as it is when it is noticed, and there at once: it is late as it is.
+ */
+export class LiveGroove {
+  private accents: Accent[] = [];
+  private low: { at: number; bass: number; onset: number }[] = [];
+  private lastBeat = 0;
+  private loud = 0;
+  private side: 1 | -1 = -1;
+  private pose = 0;
+  private swing = 0;
+  private posed: Posed | null = null;
+  private poses: readonly Posed[] = [];
+  private drive = 0;
+  private n = -1;
+
+  reset() {
+    Object.assign(this, new LiveGroove());
+  }
+
+  /** `now`: the stage's own clock (s). Null while nothing is heard: no microphone, no clock. */
+  update(sound: LiveSound | null | undefined, now: number): Groove | null {
+    if (!sound) return null;
+    const level = clamp(num(sound.level), 0, 1);
+    const bass = clamp(num(sound.bass), 0, 1);
+    const onset = clamp(num(sound.onset), 0, 1);
+    const beat = clamp(num(sound.beat), 0, 1);
+    const clocked = sound.clock === true;
+    if (level <= 0.005 && !clocked) {
+      this.low = [];
+      return this.accents.length ? { ...grooveFrom(this.accents, now), loud: 0, lift: 0, poses: this.poses } : null;
+    }
+    const last = this.accents[this.accents.length - 1];
+    const dt = this.low.length ? Math.max(0, now - this.low[this.low.length - 1].at) : 0;
+    this.loud += (level - this.loud) * (1 - Math.exp(-dt / 0.8));
+    this.low = this.low.filter((p) => now - p.at <= 0.12 && p.at <= now);
+    const under = (k: "bass" | "onset") => Math.min(1, ...this.low.map((p) => p[k]));
+    const up = this.low.length ? onset - under("onset") : 0;
+    const boom = this.low.length ? bass - under("bass") : 0;
+    const tick = clocked && beat < this.lastBeat - 0.5;
+    this.lastBeat = beat;
+    this.low.push({ at: now, bass, onset });
+    if (last && now < last.t) this.accents = [];
+    if ((!last || now - last.t >= ACCENT_GAP || now < last.t) && (tick || (up > 0.16 && onset > 0.24) || (boom > 0.22 && bass > 0.35))) {
+      const low = clamp(tick && up <= 0 ? 0.8 : boom / 0.25, 0, 1);
+      const high = Math.max(1 - low, clamp((up - boom) / 0.4, 0, 1));
+      const weight = clamp(tick ? Math.max(0.6, onset) : Math.max(onset, bass * 0.9), 0, 1) * (0.45 + 0.55 * (clocked && level <= 0.005 ? 0.8 : this.loud));
+      if (high > 0.5) this.side = this.side === 1 ? -1 : 1;
+      // (nothing is known in advance here: the first strong enough one after the gap)
+      if (weight >= 0.2 && (!this.posed || now < this.posed.t || now - this.posed.t >= lerp(TURN_FREE.calm, TURN_FREE.loud, Math.sqrt(this.loud)))) {
+        this.pose++;
+        this.swing = swingOf(weight);
+        if (this.posed && now < this.posed.t) this.poses = [];
+        this.posed = { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, swing: this.swing, next: Infinity };
+        // (a minute of them: no sheet without words stands longer in one pose than that)
+        this.poses = [...this.poses.slice(-40), this.posed];
+      }
+      this.drive += weight;
+      if (weight >= STRONG) this.n++;
+      const n = Math.max(0, this.n);
+      const thrown = Math.min(1, (last && now >= last.t ? drawnIn(last.thrown, now - last.t, last.loud) : 0) + THROW * weight);
+      if (last) last.next = now;
+      this.accents = [...this.accents.filter((a) => now - a.t < RECENT).slice(-11), { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, next: Infinity, n, beat: n % 4, thrown, pose: this.pose, swing: this.swing, drive: this.drive, posed: this.posed }];
+      this.low = [];
+    }
+    return { ...grooveFrom(this.accents, now), loud: this.loud, lift: 0, poses: this.poses };
+  }
+}

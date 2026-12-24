@@ -24,6 +24,8 @@ export interface PoseInput {
   aspect: number;
   /** 音樂祭看板, nobody singing: the whole frame is the model's, its outline in the middle and as large as either of these lets it be (of the frame's width and height; over 1 = the frame crops it) */
   fill?: readonly [number, number] | null;
+  /** 律動 (round 46): turned this far from where its camera has it — to the side, up, and leaning (degrees) */
+  strike?: readonly [number, number, number] | null;
 }
 
 export interface SculpturePose {
@@ -58,6 +60,7 @@ export const ease = (x: number) => {
   return t * t * (3 - 2 * t);
 };
 const RAD = Math.PI / 180;
+const REST = [0, 0, 0] as const;
 
 /** uParams.x 0.3 (a verse) – 0.85 (a chorus) → 0–1. */
 export const openOf = (x: number): number => ease((x - 0.3) / 0.5);
@@ -132,22 +135,27 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   // the camera: a slow orbit that never jumps (nothing here reads the section's own clock), over the
   // whole song a little way round the model, lower in a chorus (it looms)
   const room = stageRoom(p.zone, p.aspect);
-  const yaw = (s.camera.yaw * (room.side < 0 && !s.camera.keep ? -1 : 1) + 7 * Math.sin(p.time * 0.13) + 36 * (p.songProgress - 0.5) + 26 * turn) * RAD;
-  const pitch = clamp(s.camera.pitch - 3 * open + 1.6 * Math.sin(p.time * 0.09 + 1), -20, 75) * RAD;
+  const strike = p.strike ?? REST;
+  const yaw = (s.camera.yaw * (room.side < 0 && !s.camera.keep ? -1 : 1) + 7 * Math.sin(p.time * 0.13) + 36 * (p.songProgress - 0.5) + 26 * turn + strike[0]) * RAD;
+  const pitch = clamp(s.camera.pitch - 3 * open + 1.6 * Math.sin(p.time * 0.09 + 1) + strike[1], -20, 75) * RAD;
   const focal = s.camera.focal;
   const dist = radius * focal * 1.15 + radius;
   const back: V3 = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
   const eye: V3 = [centre[0] + back[0] * dist, centre[1] + back[1] * dist, centre[2] + back[2] * dist];
   const right: V3 = [Math.cos(yaw), 0, -Math.sin(yaw)];
   const up: V3 = [-Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), -Math.cos(yaw) * Math.sin(pitch)];
+  // (a camera held at a slant: what it sees leans, and is framed as it leans)
+  const lean = strike[2] * RAD;
+  const across = right.map((x, k) => Math.cos(lean) * x + Math.sin(lean) * up[k]) as V3;
+  const above = up.map((x, k) => Math.cos(lean) * x - Math.sin(lean) * right[k]) as V3;
   const view = identity();
   for (let k = 0; k < 3; k++) {
-    view[k * 4] = right[k];
-    view[k * 4 + 1] = up[k];
+    view[k * 4] = across[k];
+    view[k * 4 + 1] = above[k];
     view[k * 4 + 2] = back[k];
   }
-  view[12] = -(right[0] * eye[0] + right[1] * eye[1] + right[2] * eye[2]);
-  view[13] = -(up[0] * eye[0] + up[1] * eye[1] + up[2] * eye[2]);
+  view[12] = -(across[0] * eye[0] + across[1] * eye[1] + across[2] * eye[2]);
+  view[13] = -(above[0] * eye[0] + above[1] * eye[1] + above[2] * eye[2]);
   view[14] = -(back[0] * eye[0] + back[1] * eye[1] + back[2] * eye[2]);
 
   // where the model reaches on screen (in units of the frame's height), spinning parts at rest

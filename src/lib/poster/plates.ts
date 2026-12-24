@@ -100,8 +100,11 @@ function barStart(bars: Bars, i: number): number {
  * that near each other are a flicker —, so a picture that comes back just before a cut comes with the new plate.
  * A section the operator holds goes on past its planned end in phrases of eight; until then it is the same section.
  */
-export function plateAt(bars: Bars | null | undefined, span: AloneSpan, pace: Pace, t: number, letters = 0): Plate {
-  if (!bars || !(bars.length > 0.2) || !Number.isFinite(span.opens) || !Number.isFinite(span.from)) return HOME;
+export const plateAt = (bars: Bars | null | undefined, span: AloneSpan, pace: Pace, t: number, letters = 0): Plate => plateOn(bars, span, pace, t, letters).plate;
+
+/** …and since when it has been up, until when it stays (s of the song; what is struck while it stands turns it: moves.ts). */
+export function plateOn(bars: Bars | null | undefined, span: AloneSpan, pace: Pace, t: number, letters = 0): { plate: Plate; from: number; to: number } {
+  if (!bars || !(bars.length > 0.2) || !Number.isFinite(span.opens) || !Number.isFinite(span.from)) return { plate: HOME, from: span.from, to: span.to };
   const k = barsPerUnit(bars.length);
   // the section's first bar: one that began a moment before it was marked is its own
   const slack = Math.min(0.35, bars.length * 0.2);
@@ -116,6 +119,7 @@ export function plateAt(bars: Bars | null | undefined, span: AloneSpan, pace: Pa
   const last = span.to - BREATH;
   const ends = Math.min(span.to, span.closes) - BREATH;
   let now = HOME;
+  let came = span.from;
   let n = 0;
   for (let j = 0, phrase = 0; phrase < 4096; phrase++) {
     const over = j >= units;
@@ -129,15 +133,16 @@ export function plateAt(bars: Bars | null | undefined, span: AloneSpan, pace: Pa
     const whole = spelt > 0 && cuts[shape.length - 1] <= ends && cuts[begins + 1] >= due;
     for (let step = 0; step < shape.length; step++, n++) {
       const cut = cuts[step];
-      if (n > 0 && cut >= due && (cut > t || cut > last)) return now;
+      if (n > 0 && cut >= due && (cut > t || cut > last)) return { plate: now, from: came, to: cut > last || (cut > ends && cut < span.closes) ? span.to : cut };
       // (held: the last moment of the section as it was planned gets no plate either, and past that end a picture
       // that has just come back keeps the one it came with)
       if (n > 0 && (cut < due ? over : cut > ends && cut < span.closes)) continue;
       now = { n, phrase, step, of: shape.length, turn: pace !== "calm" && shape.length > 1 && step === shape.length - 1, letter: whole && step >= begins ? (step - begins) % letters : -1 };
+      came = Math.max(span.from, cut);
     }
     j += size;
   }
-  return now;
+  return { plate: now, from: came, to: span.to };
 }
 
 /** A view of the giant character: where its middle lies (heights, from the wall's), and how many walls high its square is. */
