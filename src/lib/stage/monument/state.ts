@@ -1,8 +1,9 @@
 // 雕塑畫面: how the piece follows the song. One scene in four states — it rests (verse), it gathers (the
 // way to a chorus), it opens in one gesture (the chorus, once), it comes back down — as one continuous
 // curve over the whole song, so any moment looks the same however it was reached (playing, seeking, the
-// export). The big moves belong to the sections; the music's own signals stir the reflections, and with every hit the
-// lamps swing on, the folds swell a little and the air around the piece lights up (律動, camera.ts).
+// export). The big moves belong to the sections; the music's own signals stir the reflections. With the beat (律動,
+// stage/camera.ts) the piece swings a few degrees over and back, the light that runs through its metal goes on by a hand's
+// width, and with every hit its lamps burn up, its folds open a little and the air around it lights up.
 
 import type { CameraDraw } from "../camera";
 import { hashString } from "../motif";
@@ -27,6 +28,10 @@ export interface MonumentState {
   swing: number;
   /** 0..1 how much of the far piece shows */
   far: number;
+  /** 0..1: how much the last hit still burns in the lamps and in the light that runs through the metal */
+  hit: number;
+  /** how far the beat has turned the piece, degrees: to one side with one beat, to the other with the next */
+  turn: number;
 }
 
 /** What the sections decide (the rest comes from the clocks). */
@@ -39,6 +44,8 @@ export interface MonumentPose {
 
 /** One turn of the slow phase, in seconds of the scene clock. */
 export const PHASE_SECONDS = 22;
+/** What the beat and the hits do to the piece: how far it swings (degrees), how much brighter its lamps burn, how far it opens, how much of the air lights up. */
+export const STRUCK = { turn: 3, lamps: 0.45, open: 0.04, air: 0.34 } as const;
 
 const clamp01 = (x: number) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0);
 const ease = (x: number) => {
@@ -182,25 +189,36 @@ export function monumentPose(plan: Pick<DesignPlan, "sections">, index: number |
   return track.at(t);
 }
 
-/** The whole state of a frame: the pose, the scene clock, the beats, and what the music stirs. `hits`: how hard the last ones still press, and how far they have turned the light. */
-export function monumentState(pose: MonumentPose, c: { clock: number; beats: number; energy: number; bass: number; seed: number; hits?: Pick<CameraDraw, "low" | "high" | "turn"> | null }): MonumentState {
+/** The beats as something struck goes through them: most of the way in the first third of each, then it waits for the next. */
+export function stepped(beats: number): number {
+  const whole = Math.floor(beats);
+  const left = 1 - (beats - whole);
+  return whole + 1 - left * left * left;
+}
+
+/** The whole state of a frame: the pose, the scene clock, the beats, and what the music stirs. `hits`: how hard the last ones still press, how far they have turned the light and which way the beat has sent the piece. */
+export function monumentState(pose: MonumentPose, c: { clock: number; beats: number; energy: number; bass: number; seed: number; hits?: Pick<CameraDraw, "low" | "high" | "turn" | "sway"> | null }): MonumentState {
   const low = clamp01(c.hits?.low ?? 0);
   const high = clamp01(c.hits?.high ?? 0);
+  const hit = Math.max(low, 0.7 * high);
   const phase = (c.clock / PHASE_SECONDS) % 1;
   const now = clamp01(pose.open);
   // the far piece is there now and then: it comes and goes over about a minute
   const drift = 0.5 + 0.5 * Math.sin(((c.clock / (PHASE_SECONDS * 2.6)) % 1) * Math.PI * 2 + (c.seed % 628) / 100);
   return {
     phase: phase < 0 ? phase + 1 : phase,
-    open: now,
-    // one run of light every two bars, arriving with the beat
-    wave: (((c.beats / 8) % 1) + 1) % 1,
+    // (between the hits it stands a little less open than its section has it, so that there is somewhere to go)
+    open: c.hits ? now * (1 - STRUCK.open * (1 - hit)) : now,
+    // one run of light every two bars, arriving with the beat, and where the music is answered going on with every one of them
+    wave: ((((c.hits ? stepped(c.beats) : c.beats) / 8) % 1) + 1) % 1,
     lit: pose.lit,
     back: pose.back,
-    surge: clamp01(pose.surge + 0.22 * low + 0.12 * high),
+    surge: clamp01(pose.surge + STRUCK.air * hit),
     kick: clamp01(clamp01(0.55 * c.energy + 0.45 * c.bass) * 0.8 + 0.3 * low),
     swing: lerp(-0.13, 0.13, now) + 0.012 * (c.hits?.turn[0] ?? 0),
     far: (0.18 + 0.62 * now) * (0.35 + 0.65 * drift),
+    hit,
+    turn: STRUCK.turn * Math.min(1.2, Math.max(-1.2, c.hits?.sway ?? 0)),
   };
 }
 
@@ -231,6 +249,8 @@ export function loopState(kind: LoopKind, u: number, waves: number): MonumentSta
     kick: 0.15,
     swing: lerp(-0.13, 0.13, pose.open),
     far: (0.18 + 0.62 * pose.open) * (0.68 + 0.32 * Math.sin(x * Math.PI * 2)),
+    hit: 0,
+    turn: 0,
   };
 }
 

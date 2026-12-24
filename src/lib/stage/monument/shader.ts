@@ -167,7 +167,7 @@ uniform vec4 uLc[${LAMPS}];   // colour x power, half its height
 uniform vec4 uLv[${LAMPS}];   // its short axis
 uniform vec3 uCeil;
 uniform vec3 uEye;
-uniform float uPh; uniform float uE; uniform float uWave; uniform float uLit; uniform float uKick;
+uniform float uPh; uniform float uE; uniform float uWave; uniform float uLit; uniform float uKick; uniform float uHit;
 // one lamp seen in direction d by a surface of roughness r: one hard edge, one that falls away
 float lamp(int i, vec3 d, float r) {
   float z = dot(d, uLd[i].xyz);
@@ -243,8 +243,9 @@ vec3 metal(vec3 P, vec3 n, vec3 v, float nv, float s, float open, float r, vec4 
     for (int i = 0; i < ${LAMPS}; i++) { float k = max(dot(n, uLd[i].xyz) * 0.88 + 0.12, 0.0); lit += uLc[i].rgb * min(uLu[i].w * uLc[i].w, 0.5) * k * k * 1.5; }
     c += (uBody + uSheen * pow(1.0 - nv, 3.0)) * lit * open * open;
   }
-  // light that runs through the metal
-  return c * (1.0 + 0.85 * uE * wave(s));
+  // light that runs through the metal: what it reflects burns brighter there. (Nothing is laid over the whole skin with
+  // it: on folds as large as these that brightens and darkens a quarter of the wall with every beat.)
+  return c * (1.0 + (0.25 + 0.60 * uE) * wave(s));
 }
 float rough(float s) { return uRough * (1.0 + 0.35 * sin(TAU * s + 1.0)); }`;
 
@@ -380,7 +381,7 @@ vec3 inside(vec3 n, vec3 v, float nv, vec2 sa, float open) {
   // it is not an outline: the light comes and goes along the edge
   float some = 0.22 + 0.78 * smoothstep(-0.35, 0.95, sin(TAU * (sa.x + uPh) + 2.0) * 0.7 + sin(TAU * (2.0 * sa.x - uPh)) * 0.4);
   vec3 c = uGlow * (through * (0.02 + 0.05 * rim + 0.26 * edge * some) + lens * (0.03 + 0.52 * edge * some)) * (0.4 + 0.6 * open);
-  c += uEdge * wave(sa.x) * (0.010 + 0.22 * uE) * (0.03 + 0.70 * edge + 0.08 * rim);
+  c += uEdge * wave(sa.x) * (0.010 + 0.22 * uE + 0.12 * uHit) * (0.03 + 0.70 * edge + 0.08 * rim);
   return c;
 }`;
 

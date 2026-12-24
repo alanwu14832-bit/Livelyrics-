@@ -1,5 +1,6 @@
 // 雕塑畫面: where one looks from. A long lens far back, almost still: it breathes a little with the slow
-// phase and comes closer as the piece opens. On a tall canvas the piece takes the half the words leave.
+// phase and comes closer as the piece opens. What swings with the beat is the piece, seen from here: the lens goes round
+// it by those degrees, the room behind and the words stay. On a tall canvas the piece takes the half the words leave.
 
 import type { V3 } from "./light";
 import type { MonumentState } from "./state";
@@ -26,15 +27,17 @@ const mul = (a: Float32Array, b: Float32Array): Float32Array => {
  * `aspect` = width / height. `mirror` puts the piece on the left. On a tall canvas a mirrored piece
  * stands in the upper half (the words' zone is then the lower one, program/model.ts canvasZone).
  */
-export function camera(s: Pick<MonumentState, "phase" | "open">, aspect: number, mirror: boolean): MonumentCamera {
+export function camera(s: Pick<MonumentState, "phase" | "open"> & { turn?: number }, aspect: number, mirror: boolean): MonumentCamera {
   const p = s.phase * Math.PI * 2;
   const tall = aspect < 0.8;
   const half = Math.tan(HALF_FOV);
   // a very wide wall comes closer instead of showing where the piece ends
   const wide = Math.min(1, 8.6 / (half * DISTANCE * aspect));
   const far = tall ? 1.42 : wide;
-  const eye: V3 = [0.55 * Math.sin(p) - 0.4, 0.25 * Math.cos(p) - 0.35, (DISTANCE - 1.2 * s.open) * far];
   const at: V3 = [0.1, 0.1, 0];
+  const rest: V3 = [0.55 * Math.sin(p) - 0.4, 0.25 * Math.cos(p) - 0.35, (DISTANCE - 1.2 * s.open) * far];
+  const w = ((s.turn ?? 0) * Math.PI) / 180;
+  const eye: V3 = [at[0] + (rest[0] - at[0]) * Math.cos(w) + rest[2] * Math.sin(w), rest[1], rest[2] * Math.cos(w) - (rest[0] - at[0]) * Math.sin(w)];
   const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
   const cr = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const nm = (v: V3): V3 => {
