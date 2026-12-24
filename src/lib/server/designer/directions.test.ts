@@ -3,7 +3,7 @@ import type { BetaContentBlockParam } from "@anthropic-ai/sdk/resources/beta/mes
 import { defaultBible } from "@/lib/band";
 import type { InkSetId } from "@/lib/poster/inks";
 import { DesignPlanSchema } from "@/lib/schema";
-import type { BandBible, MoodImage } from "@/lib/types";
+import type { BandBible, MoodImage, RecentLook } from "@/lib/types";
 import { designParams, userContent } from "./claude";
 import { hexToHsl, hueDistance } from "./color";
 import { buildDirections, DirectionDraftSchema, expandDirection, normalizeDirectionDrafts, offlineDirectionSpecs } from "./directions";
@@ -12,6 +12,7 @@ import { moodPalette, visionContent } from "./moodboard";
 import { givenInks } from "./poster-choice";
 import { jsonOutputFormat } from "./output-schema";
 import { offlineDesign } from "./offline";
+import { lookOfPlan } from "./recent";
 import { fakeTransport, message, text } from "./testing/fake-claude";
 import { demoInput } from "./testing/fixtures";
 import type { DesignRequest } from "./types";
@@ -68,6 +69,27 @@ describe("offline directions", () => {
     });
     // red and green on the board, and the green one is not wanted
     for (let i = 0; i < 6; i++) for (const id of inks([mood("a00000000001", colours[0]), mood("a00000000002", colours[3], "不要這個顏色")], i)) expect(["moss", "acid", "teal"], `song ${i}`).not.toContain(id);
+  }, 30_000);
+
+  it("…also for the band's next songs, whose library wears that colour last: the first direction is another one, one of the three is it (round 46)", () => {
+    const green = "#2f9e44";
+    const own = givenInks({ given: [green] })!;
+    for (const others of [["#e8590c", "#1c7ed6"], ["#1c7ed6", "#c2255c"], ["#c2255c"], ["#e8590c"]]) {
+      const board = [green, ...others].map((c, j) => mood(`a0000000000${j}`, [c, "#15151c"], j ? undefined : "喜歡這個顏色"));
+      const looks: RecentLook[] = [];
+      for (let i = 0; i < 4; i++) {
+        const r = req({ moodboard: board, songId: `next-${i}`, analysis: null, recentLooks: [...looks] });
+        const three = buildDirections(offlineDirectionSpecs(r), r, { engine: "offline", now: "2026-09-29T00:00:00.000Z" }).map((d) => d.plan);
+        const inks = three.map((p) => p.poster!.inks as InkSetId);
+        const at = `${others.join(" ")}, song ${i}: ${inks.join(" ")}`;
+        expect(new Set(inks).size, at).toBe(3);
+        if (looks.length) expect(inks[0], at).not.toBe(looks[0].inks);
+        // (the band takes the green one every time)
+        const took = three.find((p) => own.has(p.poster!.inks as InkSetId));
+        if (!took) expect.fail(`none is green: ${at}`);
+        looks.unshift(lookOfPlan({ ...took, poster: { ...took.poster!, on: true } }));
+      }
+    }
   }, 30_000);
 
   it("are three valid, clearly different plans (palette, scenes, lyric styles, type)", () => {

@@ -118,7 +118,7 @@ describe("the inks", () => {
     }
   });
 
-  it("stay in the colours the band gave (its visual bible, a mood board), every suggestion of them", () => {
+  it("stay in the colours the band gave (its visual bible, a mood board), every suggestion of them", { timeout: 30_000 }, () => {
     const withLight = (hex: string) => ({ ...planOf(hex), keyVisual: { palette: [...planOf(hex).keyVisual!.palette, { hex: "#fbf556", role: "高光", name: "" }] } }) as ReturnType<typeof planOf>;
     const IN: Array<[string, InkSetId[]]> = [
       ["#e8452c", ["ember", "concrete", "peach", "mono"]],

@@ -108,6 +108,8 @@ export type SectionRange = readonly [first: number, last: number];
 
 /** Whether a line of section `of` is among those (null = it has no time, and is nobody's). */
 export const isAmong = (of: number | null | undefined, among: SectionRange | null | undefined): boolean => !among || of == null || (of >= among[0] && of <= among[1]);
+/** Whether a line of section `of` is after those. Its time may have come (a word before the bar line), the line has not: a loop goes round before it. */
+export const isAhead = (of: number | null | undefined, among: SectionRange | null | undefined): boolean => !!among && of != null && of > among[1];
 
 /**
  * The line on screen at `t` where only the sections `among` are played: the one that goes round (循環段落), or the one

@@ -7,7 +7,7 @@ import { testLyrics, testPlan } from "@/lib/console/test-fixtures";
 import { StageEar } from "@/lib/stage/ear";
 import { initialStageState, listen, type StageMessage, type StageState, type StageStore } from "@/lib/stage/protocol";
 import type { Project } from "@/lib/types";
-import { mount, settle, stubDocument } from "../test-dom";
+import { elements, mount, settle, stubDocument } from "../test-dom";
 import { ProjectionOutput } from "./ProjectionOutput";
 
 const on = vi.hoisted(() => ({ project: null as unknown, store: null as unknown }));
@@ -71,6 +71,21 @@ afterEach(async () => {
   Object.assign(on, { project: null, store: null });
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("the waiting pill", () => {
+  it("is on the wall for the first five seconds, and never again", async () => {
+    const pill = () => elements(page!.host).find((e) => e.hasAttribute("data-waiting-hint"))?.getAttribute("data-waiting-hint");
+    expect(pill()).toBe("on");
+    await settle(4900);
+    expect(pill()).toBe("on");
+    await settle(200);
+    expect(pill()).toBe("off");
+    for (let i = 0; i < 6; i++) {
+      await settle(10_000);
+      expect(pill()).toBe("off");
+    }
+  });
 });
 
 describe("a band and two windows", () => {

@@ -40,7 +40,7 @@ import {
   type WritableStageStore,
 } from "@/lib/stage/protocol";
 import { DEAF } from "@/lib/stage/groove";
-import { beatPhaseAt, envelopeAt, lineAmong, lineIndexAt, sectionIndexAt, type SectionRange } from "@/lib/timeline";
+import { beatPhaseAt, envelopeAt, isAhead, lineAmong, lineIndexAt, sectionIndexAt, sectionIndexForLine, type SectionRange } from "@/lib/timeline";
 import { timingEstimated } from "@/lib/lyrics/lrc";
 import { outputPatchOf, patchOutput, type OutputPatch } from "@/lib/output";
 import { movedBy, offsetIn } from "@/lib/shift";
@@ -64,6 +64,7 @@ import {
   timedRatio,
   trackNextLine,
   trackPrevLine,
+  type StillToCome,
 } from "./navigation";
 import { computeWaveformPeaks } from "./peaks";
 import { adoptShared, patchSection, samePart, sceneBank, withoutPoster, type SectionPatch } from "./plan-edit";
@@ -332,7 +333,7 @@ export class ConsoleController {
    * a pickup sung just before the boundary). Cleared by any other seek, cue or mode change.
    */
   private sectionPin: { index: number; until: number } | null = null;
-  /** TRACK section jump: the section somebody went to, while the song is still inside it (its words are the first there are) */
+  /** TRACK: the section somebody went to, or a loop went back to, while the song is still inside it (its words are the first there are) */
   private landed: number | null = null;
   /** the only sections whose lines are played now (null = all; amongAt) */
   private among: SectionRange | null = null;
@@ -807,7 +808,7 @@ export class ConsoleController {
           // a loop on the song's last section: back to its start and keep playing
           const s = this.settings.mode === "track" && this.loop != null ? this.inTime()?.plan?.sections[this.loop] : undefined;
           if (s) {
-            this.seekTo(s.start + 0.001);
+            this.seekTo(s.start + 0.001, this.loop);
             void el.play().catch(() => {});
           }
           sync();
@@ -989,16 +990,27 @@ export class ConsoleController {
   }
 
   /**
-   * TRACK: the sections whose lines are part of what is played at `t` (null = all of them). The one that goes round
-   * (循環段落): a singer who comes in before the next section's bar line is not heard to go on, and a line sung over from
-   * the one before is not sung. Or the one somebody went to, and what follows it.
+   * TRACK: the sections whose lines are part of what is played at `t` (null = all of them). From the one somebody went
+   * to on: a line sung over from the one before it was not sung. A section that goes round (循環段落) begins that way
+   * from its second round on (in the first, that line is still being sung when the key is pressed), and it is the last:
+   * a singer who comes in before the next one's bar line is not heard to go on.
    */
   private amongAt(t: number): SectionRange | null {
     const sections = this.settings.mode === "track" && !this.following ? this.inTime()?.plan?.sections : null;
     const inside = (i: number | null) => i != null && !!sections?.[i] && t >= sections[i].start && t < sections[i].end;
-    if (inside(this.loop)) return [this.loop!, this.loop!];
     if (this.landed != null && !inside(this.landed)) this.landed = null;
+    if (inside(this.loop)) return [this.landed === this.loop ? this.loop! : 0, this.loop!];
     return this.landed != null ? [this.landed, sections!.length - 1] : null;
+  }
+
+  /** TRACK: the lines that are still to come although their time has: those after the sections that are played. */
+  private toCome(): StillToCome {
+    const project = this.inTime();
+    const { among } = this;
+    if (!project?.lyrics || !among) return () => false;
+    const { lines } = project.lyrics;
+    const d = this.duration();
+    return (i) => isAhead(sectionIndexForLine(project.plan, lines, i, d), among);
   }
 
   /** The section playback is in (ignores a hold): a LIVE section jump's pin, else the section at t. */
@@ -1165,6 +1177,8 @@ export class ConsoleController {
     // a running song is drawn for the moment it is seen (lead.ts); a clock that waits for cues shows what is cued
     this.lead = this.leadNow();
     const { t, playing, heard, starting } = this.onWall(now, this.lead);
+    // (a wall that is ahead of the sound goes round that much before it: lead.ts)
+    if (this.loop != null && this.lead > 0 && this.settings.mode === "track" && !this.following && t < this.songTime(now) - 0.05) this.landed = this.loop;
     this.computeIndices(t, now);
     const state: StageState = {
       projectId: this.id,
@@ -1232,7 +1246,7 @@ export class ConsoleController {
     if (this.loop == null || this.following || this.settings.mode !== "track" || !this.isPlaying()) return;
     const section = this.inTime()?.plan?.sections[this.loop];
     const target = loopSeekTarget(section, this.songTime());
-    if (target != null) this.seekTo(target + 0.001);
+    if (target != null) this.seekTo(target + 0.001, this.loop);
   }
 
   // -------------------------------------------------------------------------
@@ -1577,7 +1591,7 @@ export class ConsoleController {
       if (i != null) this.cueLine(i);
       return;
     }
-    const i = trackNextLine(project.lyrics, t);
+    const i = trackNextLine(project.lyrics, t, this.toCome());
     if (i != null) this.jumpToLine(i);
   }
 
@@ -1590,7 +1604,9 @@ export class ConsoleController {
       if (i != null) this.cueLine(i);
       return;
     }
-    const i = trackPrevLine(project.lyrics, t, this.duration());
+    // (from the line on the wall: a loop, or a section somebody went to, may keep another one off it)
+    const on = lineAmong(project.plan, project.lyrics, t + 1e-6, this.duration(), this.among);
+    const i = trackPrevLine(project.lyrics, t, on, this.toCome());
     if (i != null) this.jumpToLine(i);
     else this.seek(0);
   }
@@ -1605,7 +1621,7 @@ export class ConsoleController {
       const wrap = loopLines.length ? loopNextLine(loopLines, this.liveLine ?? this.lastCued) : null;
       return wrap ?? liveNextLine(lyrics.lines, this.liveLine, this.lastCued, t);
     }
-    const next = trackNextLine(lyrics, t);
+    const next = trackNextLine(lyrics, t, this.toCome());
     // TRACK: the loop jumps back before the next section's first line is reached
     if (loopLines.length && (next == null || !loopLines.includes(next))) return loopLines.find((i) => lyrics.lines[i]?.start != null) ?? next;
     return next;
@@ -1792,7 +1808,7 @@ export class ConsoleController {
       const looped = this.loop != null ? project.plan?.sections[this.loop] : undefined;
       if (looped) this.clock.capHold(looped.end - LOOP_HOLD_MARGIN);
       this.liveLine = current;
-      this.lastCued = current ?? lastStartedLine(lines, t);
+      this.lastCued = current ?? lastStartedLine(lines, t, this.toCome());
     } else {
       this.clock.stop(now);
       this.liveLine = null;

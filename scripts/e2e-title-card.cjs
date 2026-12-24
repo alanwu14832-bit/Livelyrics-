@@ -86,7 +86,8 @@ function watch(page, label) {
 const STILL = "&freeze=1";
 
 /** The stage lab on a stored song at song time `t` (frozen clock): what the type layer says it shows, the loaded web faces, and the frame. */
-async function stageAt(page, id, t, extra = "") {
+/** `face`: a typeface this frame needs, which is waited for (its files take a while on a busy machine). */
+async function stageAt(page, id, t, extra = "", face = null) {
   await page.goto(`${BASE}/stage-lab?chrome=0&play=0&aq=0&project=${id}&program=plan&t=${t}${extra}`, { waitUntil: "load", timeout: WAIT });
   await page.waitForFunction(
     () => {
@@ -96,6 +97,10 @@ async function stageAt(page, id, t, extra = "") {
     null,
     { timeout: WAIT },
   );
+  if (face) {
+    const there = (source) => [...document.fonts].some((f) => f.status === "loaded" && new RegExp(source, "i").test(f.family));
+    await page.waitForFunction(there, face.source, { timeout: 60_000 }).catch(() => {});
+  }
   await page.waitForTimeout(5000);
   const info = await page.evaluate(() => {
     const el = document.querySelector("[data-type-layer]");
@@ -254,7 +259,7 @@ async function exportPage(context, id) {
     let previous = card.png;
     for (const [font, family] of FACES) {
       await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, typeSystem: { ...plan.typeSystem, fonts: { ...plan.typeSystem.fonts, cjk: font } } } });
-      const shown = await stageAt(lab, id, 4, STILL);
+      const shown = await stageAt(lab, id, 4, STILL, family);
       const loaded = shown.faces.filter((f) => family.test(f));
       const changed = await difference(lab, previous, shown.png, 6);
       check(`${font}: the face is loaded and the card is redrawn in it`, shown.text === TITLE && loaded.length > 0 && changed.mean > 1.5 * calm, `${loaded[0] ?? "not loaded"}, ${fmt(changed)}, noise ${calm.toFixed(3)}`);

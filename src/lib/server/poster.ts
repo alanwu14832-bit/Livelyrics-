@@ -92,7 +92,8 @@ async function looksAround(id: string): Promise<RecentLook[]> {
       [library[at - 1], library[at + 1]]
         .filter((s) => s && !s.look?.poster)
         .map(async (s) => {
-          const plan = (await getProject(s.id))?.plan;
+          // (one whose file cannot be read says nothing about its own look, and must not keep this song from changing)
+          const plan = (await getProject(s.id).catch(() => null))?.plan;
           const poster = normalizePoster(plan?.poster);
           return [s.id, plan && poster ? lookOfPlan({ ...plan, poster: { ...poster, on: true } }) : undefined] as const;
         }),

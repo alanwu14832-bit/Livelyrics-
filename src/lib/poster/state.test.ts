@@ -447,6 +447,30 @@ describe("posterLookAt", () => {
     expect(at(24.2, [2, 5]).up).toBeNull();
   });
 
+  it("pressing 循環段落 changes nothing on the wall: what is up was planned with the next section's early word, and stays when that does not come (round 46)", () => {
+    // the chorus is 24 to 40 s; the section after it is sung a second before its bar line
+    const early = line(1, "再靠近一點", 39, 44);
+    const wall = (song: LyricLine[]) => {
+      const tab = posterTable(PLAN, song, T, poster("print"));
+      return (t: number, among: [number, number] | null) => {
+        const sung = lineAmong(PLAN, { source: "user", synced: true, lines: song }, t, T, among);
+        return posterLookAt(tab, song, T, 2, sheetLine(tab, song, T, { section: 2, among }, sung, t), t, { among });
+      };
+    };
+    // nobody sings in it: one picture, whose plates are counted until that word
+    const bare = wall([line(0, "把燈調暗", 12, 15), early]);
+    expect(bare(30, null).alone).toMatchObject({ opens: 24, from: 24, to: 39 });
+    for (const among of [[0, 2], [2, 2]] as Array<[number, number]>) {
+      for (let t = 24; t < 39; t += 0.25) expect(bare(t, among), String(t)).toEqual(bare(t, null));
+      for (const t of [39, 39.3, 39.99]) expect(bare(t, among), String(t)).toEqual(bare(38.9, null));
+    }
+    // a line whose sheet has made way for the picture before that word would have come: so it does
+    const sung = wall([line(0, "把燈調暗", 25, 27), early]);
+    expect(sung(38, null)).toMatchObject({ line: null, alone: { to: 39 } });
+    for (let t = 24; t < 39; t += 0.25) expect(sung(t, [0, 2]), String(t)).toEqual(sung(t, null));
+    for (const t of [39, 39.3, 39.99]) expect(sung(t, [0, 2]), String(t)).toEqual(sung(38.9, null));
+  });
+
   it("whoever looks at any moment of a song sees words or a picture, never a sheet its words have left", { timeout: 60_000 }, () => {
     for (const style of POSTER_STYLES)
       for (const { key, lines: song } of SONGS) {

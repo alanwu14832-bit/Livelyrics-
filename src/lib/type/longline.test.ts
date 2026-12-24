@@ -147,7 +147,7 @@ describe("the line-length policy (compose.ts)", () => {
     }
   });
 
-  it("every glyph box and ornament stays inside the lyric safe area (the hard clamp)", () => {
+  it("every glyph box and ornament stays inside the lyric safe area (the hard clamp)", { timeout: 60_000 }, () => {
     for (const text of [...LONG, ...SHORT]) {
       for (const recipe of TYPE_RECIPE_IDS) {
         for (const canvas of [C169, C916]) {

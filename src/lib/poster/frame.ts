@@ -438,7 +438,9 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     while (b >= 0 && !hasSheet(view.table, view.lines, b, f.among)) b--;
     const early = start > opens && start - opens < BREATH && (b < 0 || view.table.sectionOf[b] !== own);
     const from = early ? Math.min(start, Math.max(opens, b < 0 ? opens : (sheetEnd(view.table, view.lines, view.duration, b, f.held, f.among) ?? opens))) : start;
-    return [from, sheetEnd(view.table, view.lines, view.duration, i, f.held, f.among) ?? Infinity];
+    // (its poses are counted by the end it was planned with, whether a loop keeps the next line off the wall or not:
+    // pressing 循環段落 must not turn it)
+    return [from, sheetEnd(view.table, view.lines, view.duration, i, f.held) ?? Infinity];
   };
   const coming = view.lines.findIndex((l, i) => hasSheet(view.table, view.lines, i, f.among) && (l.start as number) > (f.read ?? t));
   // 律動: what the music does to it. This sheet, or this plate, takes the poses that are struck well inside its own time

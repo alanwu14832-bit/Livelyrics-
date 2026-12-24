@@ -117,7 +117,7 @@ export const PROGRAM_CONTRACT_DOC = `你寫的是一段 GLSL 函式本體（GLSL
 
 uniform（全部由系統提供，不能自己宣告）：
   vec2  uRes              畫布像素（寬, 高）
-  float uTime             場景時鐘（秒，依段落速度與能量累積，凍結時停止）
+  float uTime             場景時鐘（秒，依段落速度與能量累積，凍結時停止）；每一下鼓點把它往前推一步、兩下之間放慢，所以主角與場景的動作都跟著 uTime 走，就會踩在拍子上
   float uClock            牆上時鐘（秒，給顆粒用）
   float uSongTime         歌曲時間（秒）
   float uSongProgress     整首歌進度 0–1
@@ -136,7 +136,7 @@ uniform（全部由系統提供，不能自己宣告）：
   float uSectionKind      段落種類：0 intro 1 verse 2 pre-chorus 3 chorus 4 bridge 5 solo 6 breakdown 7 outro 8 interlude
   float uSectionEnergy    段落能量 0–1
   float uSectionProgress  段落內進度 0–1
-  float uMode             這一段的模式（整數 0–3，由你在 sections 裡指定）
+  float uMode             這一段的模式（整數 0–3，由你在 sections 裡指定）；換段時會經過中間值：進 2（副歌）從第一拍起由 1.5 走到 2，主角用 smoothstep(1.5, 2.0, uMode) 打開，不要用 == 判斷
   vec4  uParams           這一段的四個參數 0–1（由你在 sections 裡指定）
   vec3  uBg, uPri, uAcc   這一段的配色：背景、主色、點綴
   vec3  uInk              這一段的歌詞色

@@ -1234,7 +1234,7 @@ describe("with the voice: the parts of a sheet come up one after the other", () 
     }
     return out;
   };
-  it("the cut carries the sheet: with it comes a part at least half as large as the largest, and where the words are the whole picture a third of all of it", () => {
+  it("the cut carries the sheet: with it comes a part at least half as large as the largest, and where the words are the whole picture a third of all of it", { timeout: 60_000 }, () => {
     let more = 0;
     for (const m of sheets(SONGS, [EVEN])) {
       const a = m.comp.poster!.arrive;

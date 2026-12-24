@@ -39,7 +39,7 @@ export interface PosterInput {
   taken?: { styles: readonly PosterStyle[]; inks: readonly InkSetId[] };
   /** colours the band itself gave (its visual bible, its mood board): the inks stay in them. [] = black, white and greys */
   given?: readonly string[];
-  /** …and the ones a note on the mood board likes best (「喜歡這個顏色」): one of a song's directions wears them, the first choice does */
+  /** …and the ones a note on the mood board likes best (「喜歡這個顏色」): the first choice, or where the song beside this one wears them, a later one of its directions */
   favourite?: readonly string[];
 }
 
@@ -314,8 +314,12 @@ function inksOf(input: PosterInput, song: Song, style: PosterStyle): InkSetId[] 
   /** the band's own colours first, other directions' sets last */
   const rank = (id: InkSetId) => (taken.has(id) ? 3 : !own || own.has(id) ? 0 : own === COLOURLESS && id === "concrete" ? 1 : 2);
   const beside = wornBeside(input.looks, "inks");
-  /** the liked one before the band's others: after what the songs beside this one wear, or a whole library is in it */
+  /**
+   * The liked one before the band's others: after what the songs beside this one wear, or a whole library is in it. Of a
+   * song's directions the first may be another one, but the liked one is always among them.
+   */
   const fond = (id: InkSetId) => (leads?.has(id) ? 0 : 1);
+  const later = taken.size > 0;
   const pool = INK_SET_IDS.filter((id) => !song.grave || SOBER.includes(id));
   const ranked = pool
     .map((id) => {
@@ -331,7 +335,7 @@ function inksOf(input: PosterInput, song: Song, style: PosterStyle): InkSetId[] 
       if (song.quiet) x *= CALM_INKS.has(id) ? 1.4 : set.heat > 0.6 ? 0.45 : 1;
       return { id, x: x * wornFactor(input.looks, "inks", id) * (0.93 + 0.14 * hashUnit(`inks|${seed}|${id}`)) };
     })
-    .sort((a, b) => rank(a.id) - rank(b.id) || beside(a.id) - beside(b.id) || fond(a.id) - fond(b.id) || b.x - a.x);
+    .sort((a, b) => rank(a.id) - rank(b.id) || (later ? fond(a.id) - fond(b.id) : 0) || beside(a.id) - beside(b.id) || fond(a.id) - fond(b.id) || b.x - a.x);
   return ranked.map((r) => r.id);
 }
 

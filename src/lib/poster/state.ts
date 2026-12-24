@@ -5,7 +5,7 @@
 // once per plan and lyric from the sections, the line's place in its section and its length; no clock, no
 // randomness beyond the song's own `vary`. Pure.
 
-import { isAmong, lineSpan, sectionIndexForLine, type SectionRange } from "../timeline";
+import { isAhead, isAmong, lineSpan, sectionIndexForLine, type SectionRange } from "../timeline";
 import { hash32 } from "../type/rng";
 import { hasDarkWord } from "../type/sensitive";
 import type { DesignPlan, LyricLine, SectionKind, TypeRecipeId } from "../types";
@@ -363,11 +363,21 @@ export const hasSheet = (table: PosterTable, lines: readonly LyricLine[], index:
  * that is near, else a while after it is sung. A section the operator holds does not end.
  */
 export function sheetEnd(table: PosterTable, lines: readonly LyricLine[], duration: number, index: number, held = false, among: SectionRange | null = null): number | null {
+  let after = index + 1;
+  while (after < lines.length && !hasSheet(table, lines, after)) after++;
+  const next = lines[after]?.start ?? Infinity;
+  const off = goneBy(table, lines, duration, index, held, next);
+  if (off == null || off < next || !isAhead(table.sectionOf[after], among)) return off;
+  // (the line it was to make way for does not come, a loop goes round before it: the sheet stays until then. All that
+  // was planned before that moment stays as it was, for pressing 循環段落 must not change what is on the wall)
+  return Math.max(off, held ? Infinity : (table.spans[table.sectionOf[index] ?? -1]?.[1] ?? Infinity));
+}
+
+/** …where the next sheet comes at `next`. */
+function goneBy(table: PosterTable, lines: readonly LyricLine[], duration: number, index: number, held: boolean, next: number): number | null {
   const span = table.lines[index] ? lineSpan(lines as LyricLine[], index, duration) : null;
   if (!span) return null;
   const end = span[1];
-  let next = Infinity;
-  for (let i = index + 1; i < lines.length && next === Infinity; i++) if (hasSheet(table, lines, i, among)) next = lines[i].start as number;
   if (next <= end) return next;
   const closes = held ? Infinity : (table.spans[table.sectionOf[index] ?? -1]?.[1] ?? Infinity);
   // (a sheet came with a change of the whole wall: only another line's sheet takes it off again within a breath, not
@@ -476,8 +486,11 @@ export function posterLookAt(
   let to = until;
   if (card && t < card[0]) to = Math.min(to, card[0]);
   else if (card && t >= card[1]) from = Math.max(from, card[1]);
-  for (let i = after; i >= 0 && i < lines.length; i++) {
-    if (!hasSheet(table, lines, i, among) || !lineShown(table, i, stage)) continue;
+  // (the next one as the song is written, whether it comes or a loop goes round before it: what the picture goes
+  // through is counted by it, and pressing 循環段落 must not turn the print over either)
+  for (let i = 0; i < lines.length; i++) {
+    if (!hasSheet(table, lines, i) || !lineShown(table, i, stage)) continue;
+    if ((lines[i].start as number) <= t && !isAhead(table.sectionOf[i], among)) continue;
     to = Math.min(to, lines[i].start as number);
     break;
   }
