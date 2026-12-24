@@ -193,6 +193,8 @@ const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, `${name}.p
     const cur = await page.locator('[role="option"][aria-current="true"]').first().innerText().catch(() => "");
     const tAfter = await popup.evaluate(() => window.__last?.t ?? -1);
     const outText = await popup.locator("body").innerText();
+    // (on a busy machine the next line can have come before its words were read)
+    const tRead = await popup.evaluate(() => window.__last?.t ?? -1);
     console.log("t after 10 s:", t, "console current:", cur.replace(/\s+/g, " "), "| output:", outText.replace(/\s+/g, " ").slice(0, 80));
     const lines = project.lyrics.lines;
     const expected = lines.filter((l) => l.start != null && l.start <= t).at(-1);
@@ -203,7 +205,9 @@ const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, `${name}.p
       (!!expected && cur.includes(expected.text)) || (!!expectedAfter && cur.includes(expectedAfter.text)),
       `expected「${expected?.text}」`,
     );
-    check("output shows the lyric line", !!expected && outText.replace(/\s+/g, "").includes(expected.text.replace(/\s+/g, "").slice(0, 4)), outText.slice(0, 60));
+    const flat = (text) => text.replace(/\s+/g, "");
+    const sung = [expected, ...lines.filter((l) => l.start != null && l.start > t && l.start <= tRead)].filter((l) => l?.text);
+    check("output shows the lyric line", sung.some((l) => flat(outText).includes(flat(l.text).slice(0, 4))), `${outText.slice(0, 60)} (${t.toFixed?.(2)}–${tRead.toFixed?.(2)} s)`);
     await shot(popup, "06-output-playing");
     await shot(page, "07-console-playing");
 
