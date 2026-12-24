@@ -11,6 +11,7 @@
 import { glyphFrame, pieceFrame, type GlyphFrame, type TypeClock } from "@/lib/type/animate";
 import type { Composition, FontRole, GlyphBox, Measure, Piece, PlateId } from "@/lib/type/model";
 import { hashUnit } from "@/lib/type/rng";
+import { lightAt, type Lights } from "@/lib/type/sung";
 import { drawnWeight, type TypeFamilies } from "./fonts";
 
 export type PaintMode = "plates" | "color";
@@ -30,6 +31,8 @@ export interface PaintItem {
   parts?: number;
   /** …and of a sheet in rows, where those lie that have not begun (`coveredRows`): the type pass covers them, but a tall letter reaches over its row's edge, so theirs are not drawn */
   covered?: readonly [from: number, to: number] | null;
+  /** 電影感: when each of the line's units lights up, where the voice is now (s from the line's start) and how strongly a unit is printed before its turn; undefined = all of them are up */
+  lights?: { at: Lights; t: number; ahead: number };
 }
 
 interface Sprite {
@@ -413,10 +416,12 @@ export class TypePainter {
     const ex = p.echo ? p.echo.dx * pf.spread : 0;
     const ey = p.echo ? p.echo.dy * pf.spread : 0;
     const gf = this.gf;
+    // (the ground a word stands on is there from the start: only the letters come up)
+    const lights = kind === "plate" ? it.lights : undefined;
     for (let i = 0; i < p.glyphs.length; i++) {
       const g = p.glyphs[i];
       glyphFrame(comp, p, g, i, it.clock, gf);
-      const alpha = pa * gf.alpha;
+      const alpha = pa * gf.alpha * (lights && g.unit >= 0 ? lightAt(lights.at[g.unit] ?? 0, lights.t, lights.ahead) : 1);
       if (alpha <= 0.002 || gf.reveal <= 0.001) continue;
       const px = g.size * scale;
       // round 22 (m7): an echo is a trail — each step back a softer sprite (cached, no per-frame filter)

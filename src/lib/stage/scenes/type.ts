@@ -44,6 +44,7 @@ export const TYPE_UNIFORMS = [
   "uSeed",
   "uGlitch",
   "uBleed",
+  "uAhead",
   "uDry",
   "uWobble",
   "uRgb",
@@ -99,6 +100,7 @@ uniform float uTime;
 uniform float uSeed;
 uniform float uGlitch;
 uniform float uBleed;
+uniform float uAhead;     // 電影感 (round 46): how strongly the words to come are printed (1 = the whole line is up)
 uniform float uDry;
 uniform float uWobble;
 uniform float uRgb;
@@ -349,13 +351,15 @@ void main() {
   // ink bleed: blur, then a noisy threshold (the edge feathers like wet ink on paper)
   if (uBleed > 0.001) {
     vec2 r1 = 1.6 * s * px;
-    float b = ink * 0.36;
-    b += plates(tuv + vec2(r1.x, 0.0)).r * 0.16;
-    b += plates(tuv - vec2(r1.x, 0.0)).r * 0.16;
-    b += plates(tuv + vec2(0.0, r1.y)).r * 0.16;
-    b += plates(tuv - vec2(0.0, r1.y)).r * 0.16;
+    float n0 = plates(tuv + vec2(r1.x, 0.0)).r;
+    float n1 = plates(tuv - vec2(r1.x, 0.0)).r;
+    float n2 = plates(tuv + vec2(0.0, r1.y)).r;
+    float n3 = plates(tuv - vec2(0.0, r1.y)).r;
+    float b = ink * 0.36 + n0 * 0.16 + n1 * 0.16 + n2 * 0.16 + n3 * 0.16;
+    // (a word still to come is the same wet ink, only thinner: its edge is found at its own strength, or it falls into patches)
+    float full = uAhead < 1.0 ? clamp(max(ink, max(max(n0, n1), max(n2, n3))), uAhead, 1.0) : 1.0;
     float th = 0.5 + (vnoise(fc / (5.0 * s)) - 0.5) * 0.5;
-    float bled = smoothstep(th - 0.22, th + 0.16, b * 1.25);
+    float bled = smoothstep(th - 0.22, th + 0.16, b * 1.25 / full) * full;
     ink = mix(ink, max(ink * 0.85, bled), uBleed);
     inkR = mix(inkR, ink, uBleed);
     inkB = mix(inkB, ink, uBleed);

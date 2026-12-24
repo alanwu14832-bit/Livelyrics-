@@ -234,6 +234,8 @@ export interface TypeDraw {
   seed: number;
   vertical: number;
   halo: number;
+  /** 電影感 (round 46): how strongly the words still to come are printed; absent = the whole line is up */
+  ahead?: number;
   /** canvas px per output px */
   px: number;
   time: number;
@@ -1966,6 +1968,7 @@ export class StageRenderer {
     f1("uSeed", t.seed % 997);
     f1("uGlitch", t.glitch);
     f1("uBleed", t.bleed);
+    f1("uAhead", t.ahead ?? 1);
     f1("uDry", t.dry);
     f1("uWobble", t.wobble);
     f1("uRgb", t.rgb);

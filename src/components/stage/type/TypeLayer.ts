@@ -33,6 +33,7 @@ import { amountOf, type Groove } from "@/lib/stage/groove";
 import { BOIL_FPS, boiled, boils, coveredRows, holdSheet, partAt, partsUp, posterEdges, type SheetClock, type SheetHeld } from "@/lib/type/poster";
 import { composeProjectLine } from "@/lib/type/prepare";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
+import { AHEAD, AHEAD_SOFT, lightsKey, lightsOf, litByVoice, type Lights } from "@/lib/type/sung";
 import { SEAL_COLOR } from "@/lib/type/vocab";
 import type { AudioAnalysis, Project, ProjectOutput } from "@/lib/types";
 import { TITLE_CARD_INDEX, TITLE_CARD_SCALES, titleCardEnabled, titleCardLine, titleCardShowing, titleCardText, titleCardWindow } from "@/lib/type/title-card";
@@ -98,8 +99,10 @@ interface Active {
   delay: number;
   /** it came up inside a section change with nothing else on the wall: the change reveals it */
   revealed: boolean;
-  /** 音樂祭看板: the sheet that is up (a long line has two) */
+  /** 音樂祭看板: the sheet that is up (a long line has two); 電影感: the line, for its words that light up with the voice */
   sheet?: SheetHeld;
+  /** 電影感: when its words light up, seconds from `start` (worked out once, and again when the song is changed) */
+  lights?: { of: Project; start: number; at: Lights | null };
 }
 
 /** A player that seeks says for a moment that it stands still: a stop counts once it has lasted this long (ms). */
@@ -566,6 +569,29 @@ export class TypeLayer {
     return (a.enterAt != null ? f.t - a.enterAt : (f.nowEpoch - a.cueAt) / 1000) - a.delay;
   }
 
+  /**
+   * 電影感: the line's words light up as they are sung (src/lib/type/sung.ts). Only while the song brings its lines by
+   * itself: a line cued by hand, and one that is gone to while the song stands still, is up whole.
+   */
+  private lightsNow(a: Active, f: TypeLayerFrame): PaintItem["lights"] {
+    const { project, state, now } = f;
+    const groove = project.output?.groove;
+    if (f.whole || groove === "off" || a.index < 0 || a.enterAt == null || !litByVoice(a.comp)) return undefined;
+    if (a.lights?.of !== project) {
+      const lines = project.lyrics?.lines ?? [];
+      const duration = project.meta?.duration || project.analysis?.duration || 0;
+      // (a word a hair before a beat is on it)
+      const at = lightsOf(lines, a.index, { duration, beat: (t) => beatAt(project.analysis, t + 0.03)?.start ?? null });
+      a.lights = { of: project, start: lineSpan(lines, a.index, duration)?.[0] ?? 0, at };
+    }
+    const { at, start } = a.lights;
+    if (!at) return undefined;
+    const t = f.t - start;
+    const byItself = state.mode === "track";
+    a.sheet = holdSheet(a.sheet, a.key, t, byItself && state.playing, !byItself || now - this.playedAt >= STOPPED);
+    return a.sheet.voice ? { at, t, ahead: groove === "soft" ? AHEAD_SOFT : AHEAD } : undefined;
+  }
+
   private frame(f: TypeLayerFrame): TypeDraw | null {
     const { project, state, now } = f;
     const plan = project.plan;
@@ -686,7 +712,7 @@ export class TypeLayer {
         if (mark && !mark.rows && mark.arrive) held.up = parts = partsUp(mark, sheetClock);
         alpha = f.visible ? 1 : 0;
       }
-      items.push({ comp, clock, alpha, parts });
+      items.push({ comp, clock, alpha, parts, lights: this.lightsNow(a, f) });
       uniforms.push(compositionUniforms(comp, clock, sys.params.texture, sys.color === "overprint"));
     }
 
@@ -723,7 +749,7 @@ export class TypeLayer {
     // its rows' edges as they are now (the letters of the rows that have not begun are not on the wall yet)
     const edges = sheet && sheetClock ? posterEdges(shown, sheetClock) : null;
     if (edges) last.covered = coveredRows(edges);
-    const staticKey = this.isStatic(items) ? `${items.map((i) => `${i.comp.key}${i.parts != null ? `+${i.parts}` : ""}${i.covered ? `-${i.covered[0]}` : ""}`).join(",")}|${W}x${H}|${this.visibleAmt.toFixed(3)}` : "";
+    const staticKey = this.isStatic(items) ? `${items.map((i) => `${i.comp.key}${i.parts != null ? `+${i.parts}` : ""}${i.covered ? `-${i.covered[0]}` : ""}${i.lights ? `*${lightsKey(i.lights.at, i.lights.t)}` : ""}`).join(",")}|${W}x${H}|${this.visibleAmt.toFixed(3)}` : "";
     if (!staticKey || staticKey !== this.staticKey) {
       this.painter.resize(W, H);
       this.painter.paint(items, scale, "plates");
@@ -822,6 +848,7 @@ export class TypeLayer {
       // the lyrics switched off)
       windowFill: u.windowFill * ease(this.visibleAmt),
       halo: 0.62,
+      ahead: last.lights?.ahead,
       px: scale,
       time: f.t,
     };
