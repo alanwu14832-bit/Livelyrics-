@@ -1866,6 +1866,8 @@ export class StageRenderer {
     f1("uGlow", lit.glow);
     f1("uMist", lit.mist);
     f1("uShaft", lit.shaft);
+    const um = L.get("uMore");
+    if (um) gl.uniform3f(um, lit.more[0], lit.more[1], lit.more[2]);
     f1("uHit", lit.hit);
     f1("uGrade", f.grade);
     const ut = L.get("uTint");

@@ -12,7 +12,7 @@
 // Silver has no colour of its own: it is the lamps it reflects, beside black. Everything about the look
 // is therefore in the lamps (light.ts) and in what is left dark.
 
-import { WORDS_MASK } from "../scenes/words-mask";
+import { wordsMaskGlsl } from "../scenes/words-mask";
 import { FAR_FORM, FORM_KIT, FORMS, type FormId } from "./forms";
 
 export const LAMPS = 6;
@@ -517,7 +517,7 @@ export const FINISH_FRAGMENT = `${HEAD}
 in vec2 uv; layout(location = 0) out vec4 o;
 uniform sampler2D tSrc; uniform sampler2D tNear; uniform sampler2D tWide; uniform vec3 uShade; uniform float uMaster; uniform vec4 uTypeBox; uniform float uTypeAmt; uniform float uSpread;
 uniform vec2 uPx;
-${PACK}${WORDS_MASK}
+${PACK}${wordsMaskGlsl("uPx.y / uPx.x")}
 // a highlight a pixel wide is broken into dots along its way: read along the edge, not across it (FXAA, on the squeezed light)
 vec3 along(vec2 at) {
   const vec3 L = vec3(0.299, 0.587, 0.114);
@@ -546,7 +546,7 @@ void main() {
   c += (texture(tNear, uv).rgb * 0.055 + texture(tWide, uv).rgb * 0.095) * uSpread;
   c *= 1.0 - 0.30 * smoothstep(0.45, 1.05, length((uv - 0.5) * vec2(1.12, 1.0)) * 1.25);
   // the words stand on quiet ground
-  c *= 1.0 - 0.72 * wordsMask(uv, 0.10);
+  c *= 1.0 - 0.72 * wordsMask(uv, 0.02);
   c = pow(max(tone(c * uMaster), 0.0), vec3(1.0 / 2.2));
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(c, c * uShade, 0.65 * (1.0 - smoothstep(0.35, 0.9, l)));

@@ -249,7 +249,7 @@ vec3 behindScene(vec3 scene, vec2 uv) {
   // added by luma headroom: a scene pixel as bright as the ink keeps its colour, a darker one is
   // lifted toward the ink's luma and never past it (monotonic, the scene's hue is kept)
   float room = clamp(1.0 - luma(scene) / max(luma(ink), 1e-3), 0.0, 1.0);
-  float clearance = 1.0 - wordsMask(uv, ${glslFloat(BACKGROUND_FEATHER)});
+  float clearance = 1.0 - wordsMask(uv, 0.0);
   float shown = clearance * photo.a * clamp(uBackgroundAmt, 0.0, 1.0);
   vec3 texture = scene + ink * (room * shown);
   if (uBackgroundPlate < 0.001) return texture;

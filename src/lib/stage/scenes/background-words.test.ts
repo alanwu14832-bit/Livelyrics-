@@ -161,7 +161,7 @@ describe("AI 背景圖: the still never fights the words (the media shader on th
   it("reads the compositor's own GLSL", () => {
     expect(found).not.toBeNull();
     expect(BEHIND).toContain("photoAt(photoUv)");
-    expect(BEHIND).toContain("wordsMaskShader(uv, 0.055)");
+    expect(BEHIND).toContain("wordsMaskShader(uv, 0.0)");
     expect(BEHIND).toContain("uIntensity");
     expect(MEDIA_FRAGMENT).toContain(WORDS_MASK);
     expect(BACKGROUND_FEATHER).toBe(0.055);
@@ -194,13 +194,13 @@ describe("AI 背景圖: the still never fights the words (the media shader on th
     }
   });
 
-  it("with the old feather (starting inside the text box) a short word fails that check: the test can see it", () => {
-    // the box as sent before (not grown by the feather): the rim keeps the still inside the measured box
+  it("with a box that is not grown first the still leaks into the words' margin: the test can see it", () => {
+    // the bare box: the light is on its way back inside the padded box that is measured
     const box = BOXES.shortWord;
     const old = `${PHOTO.checker}\n${MASK}\n${BEHIND}\nvec3 scene(vec2 fc) { vec2 uv = fc / uRes; return behindScene(vec3(0.0), uv); }\n`;
     const prog = compileForCpu(old, uniforms({ uTypeBox: [box[0], 1 - box[3], box[2], 1 - box[1]], uTypeAmt: 1 }));
     const r = boxMetric((u, v) => prog.scene([u * W, (1 - v) * H]).color, box);
-    expect(r.max).toBeGreaterThan(0.05);
+    expect(r.max).toBeGreaterThan(0.02);
   });
 
   it("mid-attack (the first frames of a line) the still is already mostly gone under the words", () => {

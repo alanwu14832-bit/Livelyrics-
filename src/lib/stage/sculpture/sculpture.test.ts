@@ -18,9 +18,10 @@ import { scissorOf, toneKey } from "./gl";
 import { LIBRARY_IDS, MODELS, libraryModel } from "./library";
 import { invert, mul, placed, point } from "./math";
 import { sculptureMesh, triangulate, VERTEX_FLOATS } from "./mesh";
-import { LIT, openOf, poseSculpture, stageRoom, swingOf, type PoseInput } from "./pose";
+import { LIT, LIT_ROOM, openOf, poseSculpture, stageRoom, swingOf, type PoseInput } from "./pose";
 import { rasterSculpture } from "./raster";
 import { SETS, setSource } from "./sets";
+import { FLOOR_UNIFORMS, floorShader, SCULPTURE_UNIFORMS, sculptureShader } from "./shader";
 import { LIMITS, parseSculpture, type Sculpture } from "./spec";
 import { normalizeStored, sculptureKey, storedSculpture } from "./stored";
 
@@ -265,12 +266,22 @@ describe("the pose", () => {
     const by = (low: number, high: number) => poseSculpture(s, pose({ dance: { sway: 0, low, high } }));
     const [none, kick, snare] = [by(0, 0), by(1, 0), by(0, 1)];
     expect(none).toEqual(poseSculpture(s, pose()));
-    expect(kick.keyPower / none.keyPower).toBeCloseTo(1 + LIT.key, 6);
-    expect(snare.keyPower).toBe(none.keyPower);
-    expect(snare.rimPower / none.rimPower).toBeCloseTo(1 + LIT.rimHigh, 6);
-    expect(kick.rimPower / none.rimPower).toBeCloseTo(1 + LIT.rimLow, 6);
-    expect(kick.glow).toBeGreaterThan(1.3 * none.glow);
-    expect(by(1, 1).glow).toBe(kick.glow);
+    expect(kick.struck).toEqual([LIT.key, LIT.rimLow, LIT.own]);
+    expect(snare.struck).toEqual([0, LIT.rimHigh, 0.6 * LIT.own]);
+    expect(by(1, 1).struck[2]).toBe(LIT.own);
+    // the lamps themselves stand as they stood: the shader adds the hits, and holds what falls on a broad surface to what a wall may do
+    for (const p of [kick, snare]) expect([p.keyPower, p.rimPower, p.glow, p.fill]).toEqual([none.keyPower, none.rimPower, none.glow, none.fill]);
+    const { fs } = sculptureShader(true);
+    const bound = `float room = ${LIT_ROOM.most.toFixed(3)} * (1.0 - ${LIT_ROOM.less.toFixed(2)} * smoothstep(${LIT_ROOM.from.toFixed(2)}, ${LIT_ROOM.to.toFixed(2)}, dot(lit, w)));
+  return hit * min(1.0, room / max(dot(hit, w), 0.00001));`;
+    expect(fs).toContain(bound);
+    expect(fs).toContain("col += held(hit, col);");
+    // and so does the floor it stands on: the pool of light under it is as broad as the model
+    const ground = floorShader(true).fs;
+    expect(ground).toContain(bound);
+    expect(ground).toContain("lit += held(hit, lit);");
+    expect(FLOOR_UNIFORMS).toContain("uStruck");
+    for (const u of SCULPTURE_UNIFORMS) expect(`${fs}${sculptureShader(true).vs}`, u).toMatch(new RegExp(`uniform \\w+ ${u.replace(/\[0\]$/, "\\[")}`));
   });
 
   it("the model stands on the other side of the words, or over / under a wide or tall layout's band", () => {

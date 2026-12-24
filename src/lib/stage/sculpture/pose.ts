@@ -43,6 +43,8 @@ export interface SculpturePose {
   /** ambient light and how strongly the model's own lamps burn */
   fill: number;
   glow: number;
+  /** 律動: how much more light the last hits get out of the key lamp, the rim lamp and the model's own (a share of each; the shader holds what of it falls on a broad surface to `LIT_ROOM`) */
+  struck: V3;
   /** each node's matrix from the rest pose */
   nodes: M4[];
   /** the model's own lamps in the world */
@@ -73,6 +75,15 @@ const SWING = 6;
 
 /** What the hits do to the stage's lamps on it and to its own: a low one opens the key, a high one runs along its edge. */
 export const LIT = { key: 0.45, rimLow: 0.3, rimHigh: 1.5, own: 0.45 } as const;
+/**
+ * The most light (linear) they add to a pixel, but for the thin edge: `most` on a dim surface, less by `less` of it on
+ * one that is as bright as `to` without them. A model may be a paper lantern a third of the wall wide: burning up by
+ * half with every beat it moved a field of the wall by more than a tenth of its light four times a second, and the flash
+ * limiter stepped in. With this, the finish's hit on an even field (0.017) and the camera's side light (0.032) it stays
+ * under that tenth; and in a chorus, where it burns brightly anyway and swings with the beat, what it does at its edges
+ * by swinging has room beside it.
+ */
+export const LIT_ROOM = { most: 0.04, less: 0.65, from: 0.12, to: 0.35 } as const;
 
 /** uParams.x 0.3 (a verse) – 0.85 (a chorus) → 0–1. */
 export const openOf = (x: number): number => ease((x - 0.3) / 0.5);
@@ -240,10 +251,11 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
     eye,
     key,
     rim,
-    keyPower: lerp(0.8, 1.32, open) * (0.55 + 0.75 * l) * (1 - 0.55 * turn) * s.light.key * (1 + LIT.key * low),
-    rimPower: lerp(0.9, 1.5, open) * (0.6 + 0.6 * l) * (1 + 0.7 * turn) * s.light.rim * (1 + LIT.rimLow * low + LIT.rimHigh * high),
+    keyPower: lerp(0.8, 1.32, open) * (0.55 + 0.75 * l) * (1 - 0.55 * turn) * s.light.key,
+    rimPower: lerp(0.9, 1.5, open) * (0.6 + 0.6 * l) * (1 + 0.7 * turn) * s.light.rim,
     fill: lerp(0.09, 0.2, open) * (0.7 + 0.5 * l) * (1 - 0.3 * turn) * s.light.fill,
-    glow: lerp(0.5, 1, open) * (0.7 + 0.4 * l) * (1 + 0.06 * p.pulse + LIT.own * Math.min(1, low + 0.6 * high)),
+    glow: lerp(0.5, 1, open) * (0.7 + 0.4 * l) * (1 + 0.06 * p.pulse),
+    struck: [LIT.key * low, LIT.rimLow * low + LIT.rimHigh * high, LIT.own * Math.min(1, low + 0.6 * high)],
     nodes,
     lamps: s.lights.map((q) => {
       const g = q.group ? s.groups.findIndex((x) => x.id === q.group) : -1;

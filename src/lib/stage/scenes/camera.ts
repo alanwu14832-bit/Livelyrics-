@@ -14,12 +14,12 @@
 // The picture is enlarged by a few hundredths at most, with a filter that keeps it as sharp as it was (Catmull–Rom in
 // five fetches). At rest the pass is not run at all.
 
+import { CLEAR_OF_WORDS } from "./words-mask";
+
 /** How much a pixel is lifted on the light's side: at most this much of itself, and `at` ÷ its light where it is bright. */
 export const LIGHT_UP = { most: 0.5, at: 0.032 } as const;
 /** …and how much the other side closes. */
 export const LIGHT_DOWN = { most: 0.24, at: 0.026 } as const;
-/** The light keeps off the words within this far of their box (uv). */
-export const LIGHT_FEATHER = 0.08;
 /**
  * The two lamps: where they hang (heights of the frame from its middle to the light's side, as a share of its width, and
  * up), which way each looks (radians from straight down, toward the other side), how wide its beam is, how bright, how
@@ -27,8 +27,10 @@ export const LIGHT_FEATHER = 0.08;
  * to black.
  */
 export const LAMPS = { x: 0.4, y: 1.3, look: [0.26, 0.6], wide: [0.12, 0.07], power: [1, 0.7], away: [0.07, 0.2], near: 0.3, reach: 2.6, most: 0.1 } as const;
-/** What is left of the picture (display) at the end of the beat before a louder section. */
+/** What is left of the picture (display) at the end of the beat before a louder section… */
 export const HUSH = 0.55;
+/** …and the most light (linear) it takes from a pixel: a large bright thing would otherwise sink by more than that tenth. What is dark round it sinks all the way. */
+export const HUSH_MOST = 0.04;
 /** How much of the lamps' light is kept off the words. */
 export const LAMPS_CLEAR = 0.55;
 
@@ -69,6 +71,8 @@ vec4 sharp(vec2 uv) {
   return clamp(c / (n + s + w + e + m), 0.0, 1.0);
 }
 
+${CLEAR_OF_WORDS}
+
 float lightGain(float l, vec2 uv, float clear) {
   float near = 0.78 * (0.5 + uSide * (uv.x - 0.5)) + 0.22 * uv.y;
   float lin = l * l + 0.004;
@@ -92,8 +96,7 @@ void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
   vec4 c = uZoom > 1.0002 ? sharp((uv - 0.5) / uZoom + 0.5) : TEX(uSrc, uv);
   if (uLight > 0.002 || uBeam > 0.002) {
-    vec2 out2 = max(uBox.xy - uv, uv - uBox.zw);
-    float clear = 1.0 - uBoxAmt * (1.0 - smoothstep(0.0, ${LIGHT_FEATHER.toFixed(3)}, max(out2.x, out2.y)));
+    float clear = clearOf(uv);
     float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
     c.rgb *= lightGain(l, uv, clear);
     float air = uBeam * lamps(uv) * ${LAMPS.most.toFixed(3)} * ${LAMPS.most.toFixed(3)} / (l * l + ${LAMPS.most.toFixed(3)});
@@ -102,7 +105,8 @@ void main() {
     float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     c.rgb += (ign - 0.5) * (1.0 / 255.0) * step(0.003, l + air);
   }
-  c.rgb *= mix(1.0, ${HUSH.toFixed(3)}, uHush);
+  float lit = dot(c.rgb * c.rgb, vec3(0.2126, 0.7152, 0.0722));
+  c.rgb *= sqrt(1.0 - uHush * min(${(1 - HUSH * HUSH).toFixed(4)}, ${HUSH_MOST.toFixed(3)} / max(lit, 0.00001)));
   FRAG = clamp(c, 0.0, 1.0);
 }
 `;

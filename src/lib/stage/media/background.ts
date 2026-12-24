@@ -38,7 +38,7 @@ import { fitScale } from "./model";
 /** x0, y0, x1, y1 as fractions of the canvas (y down unless a name says uv). */
 export type Box = [number, number, number, number];
 
-/** The feather the media shader's wordsMask gets for the still (uv); the box is grown by it on the CPU. */
+/** The words' box is grown by this (uv) on the CPU before the media shader's wordsMask falls away from it. */
 export const BACKGROUND_FEATHER = 0.055;
 /** The still's brightest contribution (sRGB luma): the scene programs' knockout level, under the wall's "lit" 0.2. */
 export const BACKGROUND_LUMA_CAP = 0.16;
@@ -221,7 +221,7 @@ export function stepClearance(prev: Clearance, textBox: Box | null, showing: boo
 
 /**
  * The clearance for the shader: uv (y up), grown by BACKGROUND_FEATHER on every side, so the
- * feather starts outside the text box and full clearance covers it ± 0.02 (wordsMask's own pad).
+ * light only starts to come back well outside the text box (wordsMask is 1 over all of this box).
  */
 export function clearanceUv(c: Clearance): { box: Box; amount: number } {
   if (!c.box || !(c.amount >= 0.002)) return { box: [0, 0, 0, 0], amount: 0 };

@@ -375,6 +375,7 @@ export class SculpturePass {
       v("uRimDir", pose.rim);
       v("uKeyCol", lamps.key, pose.keyPower);
       v("uRimCol", lamps.rim, pose.rimPower);
+      v("uStruck", pose.struck);
       v("uFillCol", lamps.fill, pose.fill);
       v("uBgLin", lamps.bg);
       v("uEye", pose.eye);

@@ -6,6 +6,7 @@
 
 import { EDGE_GLSL, NOISE_GLSL } from "../poster/edge";
 import { WORDS_MASK } from "../scenes/words-mask";
+import { LIT_ROOM } from "./pose";
 
 export const MAX_MATERIALS = 10;
 
@@ -59,9 +60,16 @@ uniform vec4 uLampB;
 uniform vec3 uLampColA;
 uniform vec3 uLampColB;
 uniform float uGlowK;
+uniform vec3 uStruck; // 律動: how much more light the last hits get out of the key lamp, the rim lamp, the model's own
 uniform float uSize;
 uniform float uAmt;
 ${PACK}
+// what they add to a broad surface, held to what a wall may do: the brighter it is without them, the less
+vec3 held(vec3 hit, vec3 lit) {
+  const vec3 w = vec3(0.2126, 0.7152, 0.0722);
+  float room = ${LIT_ROOM.most.toFixed(3)} * (1.0 - ${LIT_ROOM.less.toFixed(2)} * smoothstep(${LIT_ROOM.from.toFixed(2)}, ${LIT_ROOM.to.toFixed(2)}, dot(lit, w)));
+  return hit * min(1.0, room / max(dot(hit, w), 0.00001));
+}
 float hash21(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float hash31(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 float noise3(vec3 p) {
@@ -144,8 +152,8 @@ VARY vec4 vBase;
 VARY vec4 vFeel;
 VARY vec4 vX;
 // what a polished surface mirrors: a soft box overhead on the key's side, a tall strip on the rim's,
-// a low horizon; a rough surface sees them blurred
-vec3 studio(vec3 d, float rough) {
+// a low horizon; a rough surface sees them blurred. struck: what the last hits add to it
+vec3 studio(vec3 d, float rough, out vec3 struck) {
   float b = 0.04 + 0.5 * rough;
   vec3 kx = normalize(vec3(uKeyDir.x, 0.0, uKeyDir.z));
   vec3 rx = normalize(vec3(uRimDir.x, 0.0, uRimDir.z));
@@ -157,7 +165,10 @@ vec3 studio(vec3 d, float rough) {
   float sky = smoothstep(-0.15 - b, 0.9, d.y);
   float horizon = exp(-abs(d.y) * mix(9.0, 2.5, rough));
   float soft = 1.0 / (1.0 + 2.2 * rough);
-  return uKeyCol * (box * 0.95 + bar * 0.5) * soft + uRimCol * (strip * 0.9 + side * 0.22) * soft + uFillCol * (0.7 * sky + 0.9 * horizon) + uBgLin * 0.35;
+  vec3 key = uKeyCol * (box * 0.95 + bar * 0.5) * soft;
+  vec3 rim = uRimCol * (strip * 0.9 + side * 0.22) * soft;
+  struck = key * uStruck.x + rim * uStruck.y;
+  return key + rim + uFillCol * (0.7 * sky + 0.9 * horizon) + uBgLin * 0.35;
 }
 float ggx(vec3 n, vec3 v, vec3 l, float rough) {
   vec3 h = normalize(v + l);
@@ -234,29 +245,39 @@ void main() {
   }
   float nl = dot(n, uKeyDir);
   float wrap = kind < 1.5 || thru > 0.0 ? 0.22 : 0.08;
-  vec3 dif = uKeyCol * max((nl + wrap) / (1.0 + wrap), 0.0) * mix(sh, 1.0, 0.06);
-  dif += uKeyCol * thru * max(-nl, 0.0) * 0.55 * mix(sh, 1.0, 0.35);
-  dif += uRimCol * (max(dot(n, uRimDir), 0.0) * 0.7 + thru * max(-dot(n, uRimDir), 0.0) * 0.5) * mix(0.5, 1.0, ao);
-  dif += uFillCol * mix(0.35, 1.0, n.y * 0.5 + 0.5) * open;
-  dif += (lampOn(uLampA, uLampColA, n, vP, v, thru) + lampOn(uLampB, uLampColB, n, vP, v, thru)) * uGlowK * mix(0.5, 1.0, ao);
+  vec3 key = uKeyCol * (max((nl + wrap) / (1.0 + wrap), 0.0) * mix(sh, 1.0, 0.06) + thru * max(-nl, 0.0) * 0.55 * mix(sh, 1.0, 0.35));
+  vec3 rim = uRimCol * (max(dot(n, uRimDir), 0.0) * 0.7 + thru * max(-dot(n, uRimDir), 0.0) * 0.5) * mix(0.5, 1.0, ao);
+  vec3 own = (lampOn(uLampA, uLampColA, n, vP, v, thru) + lampOn(uLampB, uLampColB, n, vP, v, thru)) * uGlowK * mix(0.5, 1.0, ao);
+  vec3 dif = key + rim + own + uFillCol * mix(0.35, 1.0, n.y * 0.5 + 0.5) * open;
   vec3 f0 = mix(vec3(0.045), base, metal);
   float nv = max(dot(n, v), 0.0);
   vec3 fr = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
-  vec3 col = base * dif * (1.0 - metal) * (1.0 - fr);
+  vec3 face = base * (1.0 - metal) * (1.0 - fr);
+  vec3 col = face * dif;
+  // what the last hits add is kept apart, and held to what a wall may do, at the end
+  vec3 hit = face * (key * uStruck.x + rim * uStruck.y + own * uStruck.z);
   float gleam = kind < 0.5 || (kind > 4.5 && kind < 7.5) ? 0.25 : 1.0;
-  col += (uKeyCol * ggx(n, v, uKeyDir, rough) * sh + uRimCol * ggx(n, v, uRimDir, max(rough, 0.2)) * 0.8) * fr * gleam;
-  col += studio(reflect(-v, n), rough) * fr * mix(0.35, 1.0, open) * mix(gleam, 1.0, metal) * mix(1.0, 1.9, metal);
-  // an edge the rim lamp grazes
-  col += uRimCol * base * pow(1.0 - nv, 3.5) * smoothstep(-0.2, 0.7, dot(n, uRimDir)) * 0.7;
+  col += (uKeyCol * ggx(n, v, uKeyDir, rough) * sh + uRimCol * ggx(n, v, uRimDir, max(rough, 0.2)) * 0.8 * (1.0 + uStruck.y)) * fr * gleam;
+  vec3 more;
+  vec3 mirrored = studio(reflect(-v, n), rough, more);
+  vec3 shine = fr * mix(0.35, 1.0, open) * mix(gleam, 1.0, metal) * mix(1.0, 1.9, metal);
+  col += mirrored * shine;
+  hit += more * shine;
+  // an edge the rim lamp grazes (a thin one: it flares with the hits as far as they send it)
+  col += uRimCol * (1.0 + uStruck.y) * base * pow(1.0 - nv, 3.5) * smoothstep(-0.2, 0.7, dot(n, uRimDir)) * 0.7;
   // light of its own: full facing the viewer, and it does not flatten the shape
-  col += base * vFeel.y * uGlowK * (0.55 + 0.75 * nv) * mix(0.7, 1.0, ao);
+  vec3 self = base * vFeel.y * uGlowK * (0.55 + 0.75 * nv) * mix(0.7, 1.0, ao);
+  col += self;
+  hit += self * uStruck.z;
   float a = 1.0;
   if (kind > 3.5 && kind < 4.5) {
     // glass: its edges and what it mirrors; the middle lets the picture through
     float edge = pow(1.0 - nv, 2.2);
     a = clamp(0.1 + 0.75 * edge + 0.5 * max(fr.r, max(fr.g, fr.b)), 0.0, 0.92);
-    col = base * (uFillCol * 0.5 + uRimCol * edge * 0.55 + uKeyCol * edge * 0.2) + studio(reflect(-v, n), rough) * (fr + 0.05) * 1.3 + (uKeyCol * ggx(n, v, uKeyDir, 0.12) * sh + uRimCol * ggx(n, v, uRimDir, 0.12)) * 0.12;
+    col = base * (uFillCol * 0.5 + uRimCol * edge * 0.55 * (1.0 + uStruck.y) + uKeyCol * edge * 0.2) + mirrored * (fr + 0.05) * 1.3 + (uKeyCol * ggx(n, v, uKeyDir, 0.12) * sh + uRimCol * ggx(n, v, uRimDir, 0.12)) * 0.12;
+    hit = more * (fr + 0.05) * 1.3;
   }
+  col += held(hit, col);
   if (uMirror > 0.5) {
     if (vP.y < 0.0) discard;
     float keep = uFade * exp(-vP.y / uSize * 1.7);
@@ -270,7 +291,7 @@ void main() {
 export const SCULPTURE_UNIFORMS = [
   "uView", "uNode", "uMirror", "uRipple", "uFade", "uBase[0]", "uTip[0]", "uFeel[0]",
   "uKeyMap", "uTopMap", "uKeyLight", "uTopLight", "uKeyDir", "uRimDir", "uKeyCol", "uRimCol", "uFillCol", "uBgLin",
-  "uEye", "uLampA", "uLampB", "uLampColA", "uLampColB", "uGlowK", "uSize", "uAmt", "uPrint", "uAside", "uHalf", "uEdge",
+  "uEye", "uLampA", "uLampB", "uLampColA", "uLampColB", "uGlowK", "uSize", "uAmt", "uPrint", "uAside", "uHalf", "uEdge", "uStruck",
 ] as const;
 
 /** The floor under the model: its shadow, the lamps' pool of light, and (over a mirrored model) the sheen that hides it with distance. */
@@ -301,7 +322,10 @@ void main() {
   float pool = exp(-r * r * 0.95);
   vec3 tint = mix(uKeyCol, uFillCol * (uKeyCol.g / max(uFillCol.g, 0.001)), 0.6);
   float grain = 0.85 + 0.3 * noise3(vec3(q * 9.0, uTime * 0.05));
-  vec3 lit = tint * key * (0.004 + 0.105 * pool) * max(uKeyDir.y, 0.0) * grain + uFillCol * 0.2 * top * pool;
+  vec3 thrown = tint * key * (0.004 + 0.105 * pool) * max(uKeyDir.y, 0.0) * grain;
+  vec3 lit = thrown + uFillCol * 0.2 * top * pool;
+  // (what the last hits add to it is kept apart, as on the model)
+  vec3 hit = thrown * uStruck.x;
   vec3 up = vec3(0.0, 1.0, 0.0);
   if (uFloor > 1.5 && uFloor < 2.5) {
     // water: the lamps glitter on it
@@ -310,12 +334,18 @@ void main() {
     up = normalize(vec3(e * 0.35, 1.0, f * 0.35));
     vec3 h1 = normalize(v + uRimDir);
     vec3 h2 = normalize(v + uKeyDir);
-    lit += (uRimCol * pow(max(dot(up, h1), 0.0), 90.0) * 0.8 + uKeyCol * pow(max(dot(up, h2), 0.0), 120.0) * 0.5) * edge;
+    vec3 g1 = uRimCol * pow(max(dot(up, h1), 0.0), 90.0) * 0.8 * edge;
+    vec3 g2 = uKeyCol * pow(max(dot(up, h2), 0.0), 120.0) * 0.5 * edge;
+    lit += g1 + g2;
+    hit += g1 * uStruck.y + g2 * uStruck.x;
   }
   vec3 la = uLampA.xyz - vP;
   vec3 lb = uLampB.xyz - vP;
   float s2 = uSize * uSize;
-  lit += (uLampColA * uLampA.w * 0.05 / (0.06 + dot(la, la) / s2) + uLampColB * uLampB.w * 0.05 / (0.06 + dot(lb, lb) / s2)) * uGlowK * mix(0.5, 1.0, top);
+  vec3 own = (uLampColA * uLampA.w * 0.05 / (0.06 + dot(la, la) / s2) + uLampColB * uLampB.w * 0.05 / (0.06 + dot(lb, lb) / s2)) * uGlowK * mix(0.5, 1.0, top);
+  lit += own;
+  hit += own * uStruck.z;
+  lit += held(hit, lit);
   // how much of what is behind (the backdrop, the mirrored model) the floor hides: its shadow, its tone
   float shade = (1.0 - top) * 0.72 + (1.0 - key) * 0.22;
   float body = uFloor > 2.5 ? 0.55 : 0.12;
@@ -327,7 +357,7 @@ void main() {
 
 export const FLOOR_UNIFORMS = [
   "uView", "uDisc", "uFloor", "uTime", "uKeyMap", "uTopMap", "uKeyLight", "uTopLight", "uKeyDir", "uRimDir", "uKeyCol", "uRimCol", "uFillCol", "uBgLin",
-  "uEye", "uLampA", "uLampB", "uLampColA", "uLampColB", "uGlowK", "uSize", "uAmt",
+  "uEye", "uLampA", "uLampB", "uLampColA", "uLampColB", "uGlowK", "uSize", "uAmt", "uStruck",
 ] as const;
 
 /** How many motes hang in the air round a model. */
@@ -398,7 +428,7 @@ uniform float uTypeAmt;
 ${WORDS_MASK}
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
-  vec4 c = TEX(uTex, uv) * (1.0 - 0.9 * wordsMask(uv, 0.05));
+  vec4 c = TEX(uTex, uv) * (1.0 - 0.9 * wordsMask(uv, 0.02));
   float d = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
   FRAG = vec4(max(c.rgb + d * (1.5 / 255.0) * step(0.002, c.a), 0.0), c.a);
 }

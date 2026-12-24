@@ -3,7 +3,8 @@
 // spilling off it and one tone curve over the whole frame reads as something lit and photographed.
 //
 //   down      the picture → a quarter-size target, keeping only its light above a soft knee
-//             (linear light, stored as a square root so 8 bits hold the dark end)
+//             (linear light, stored as a square root so 8 bits hold the dark end). The alpha channel
+//             carries all of its light, the dim part too, through the same blurs (round 46)
 //   blur      a separable 9-tap Gaussian (5 bilinear fetches), run on the quarter-size target (the
 //             glow: tight, around the lit shapes) and again on a sixteenth-size copy (the mist:
 //             wide, soft light across the frame)
@@ -19,21 +20,21 @@
 //             left as it was. Where light is already dense the spread backs off (FINISH_DENSITY).
 //             A thin bright thing (a tube, a rim) gets a hotter core, a wide field does not.
 //             律動 (round 46): on every hit what is lit burns brighter, the more the less light there
-//             is around it (a neon line by half, a bright field hardly), and throws more of it.
+//             is around it (a neon line by half, a broad body hardly, however dim), and throws more of it.
 //             The spread light leans to the look's accent; then the grade: a toe that
 //             deepens the low tones, the shadows leaning to the look's ground colour, a little
 //             more saturation in the mids, and a dither against banding in the soft light
 //
 // The words stay out of it: the type pass and the DOM lyrics come after, and inside the lyric box
-// the added light is taken out (feathered), so nothing gets brighter behind them. The LED safety
+// the added light is taken out (it comes back round and wide outside it, words-mask.ts), so nothing gets brighter behind them. The LED safety
 // pass comes after everything, as before.
 //
 // `finishPixel` in src/lib/stage/finish.ts mirrors the compose maths for the unit tests.
 
+import { CLEAR_OF_WORDS } from "./words-mask";
+
 /** Linear luma where the picture starts and finishes to give light to the glow (sRGB about 0.19 and 0.55). */
 export const FINISH_KNEE: readonly [number, number] = [0.035, 0.3];
-/** The feather of the words' clearance, in uv. */
-export const FINISH_FEATHER = 0.07;
 /** How far the spread light leans to the tint (0 = its own colour). */
 export const FINISH_TINT_MIX = 0.35;
 /**
@@ -60,16 +61,18 @@ export const FINISH_SHAFT_SPREAD: readonly [number, number] = [0.14, 0.38];
 export const FINISH_CORE = 0.28;
 /**
  * 律動: how much brighter what is lit burns on a full hit (of its own linear light), and how much light there may be
- * around it for that (the wide blur's luma; beyond it less, in the same measure). An LED wall may not flash: a field
- * of the wall counts as changed when its light moves by a tenth, and this moves none by more than about 0.055, the
- * camera's side light (scenes/camera.ts) by 0.032 on top. A lone line in the dark is hardly any light for its field,
- * and takes all of it.
+ * around it for that and for the light the hit throws (the luma of all the light around, wide; beyond it both are
+ * less, in the same measure). An LED wall may not flash: a field of the wall counts as changed when its light moves by
+ * a tenth, and an even one is burnt up here by no more than most × room = 0.017; the camera's side light, the model's
+ * own hits and the last beat's hush come on top. The light around is measured with the dim part in it, not as the glow
+ * has it (only what is above the knee): a broad lantern at 0.15 gives hardly any glow, and used to take the whole of
+ * this as if it hung in the dark. A lone line in the dark is hardly any light for its field, and does take the whole.
  */
 export const FINISH_HIT = { most: 0.42, room: 0.04 } as const;
 
 export const FINISH_DOWN_UNIFORMS = ["uSrc", "uDst", "uTexel", "uBright"] as const;
 
-/** Four bilinear taps one source texel out: the mean of a 4 × 4 block. uBright 1: the display picture's light above the knee; 0: an encoded glow, averaged. */
+/** Four bilinear taps one source texel out: the mean of a 4 × 4 block. uBright 1: the display picture's light above the knee, all of its light in alpha; 0: an encoded glow, averaged. */
 export const FINISH_DOWN_FRAGMENT = /* glsl */ `
 uniform sampler2D uSrc;
 uniform vec2 uDst;
@@ -78,34 +81,36 @@ uniform float uBright;
 void main() {
   vec2 uv = gl_FragCoord.xy / uDst;
   vec3 acc = vec3(0.0);
+  float all = 0.0;
   for (int j = 0; j < 2; j++) {
     for (int i = 0; i < 2; i++) {
       vec2 o = (vec2(float(i), float(j)) * 2.0 - 1.0) * uTexel;
-      vec3 c = TEX(uSrc, uv + o).rgb;
-      vec3 lin = c * c;
+      vec4 c = TEX(uSrc, uv + o);
+      vec3 lin = c.rgb * c.rgb;
       float l = dot(lin, vec3(0.2126, 0.7152, 0.0722));
       float w = mix(1.0, smoothstep(${FINISH_KNEE[0].toFixed(4)}, ${FINISH_KNEE[1].toFixed(4)}, l), uBright);
       acc += lin * w;
+      all += mix(c.a * c.a, l, uBright);
     }
   }
-  FRAG = vec4(sqrt(acc * 0.25), 1.0);
+  FRAG = vec4(sqrt(acc * 0.25), sqrt(all * 0.25));
 }
 `;
 
 export const FINISH_BLUR_UNIFORMS = ["uSrc", "uDst", "uDir"] as const;
 
-/** One axis of a 9-tap Gaussian in linear light; uDir = the step along the axis in uv. */
+/** One axis of a 9-tap Gaussian in linear light, all four channels; uDir = the step along the axis in uv. */
 export const FINISH_BLUR_FRAGMENT = /* glsl */ `
 uniform sampler2D uSrc;
 uniform vec2 uDst;
 uniform vec2 uDir;
-vec3 tap(vec2 uv) { vec3 c = TEX(uSrc, uv).rgb; return c * c; }
+vec4 tap(vec2 uv) { vec4 c = TEX(uSrc, uv); return c * c; }
 void main() {
   vec2 uv = gl_FragCoord.xy / uDst;
-  vec3 acc = tap(uv) * 0.2270270270;
+  vec4 acc = tap(uv) * 0.2270270270;
   acc += (tap(uv + uDir * 1.3846153846) + tap(uv - uDir * 1.3846153846)) * 0.3162162162;
   acc += (tap(uv + uDir * 3.2307692308) + tap(uv - uDir * 3.2307692308)) * 0.0702702703;
-  FRAG = vec4(sqrt(acc), 1.0);
+  FRAG = sqrt(acc);
 }
 `;
 
@@ -172,7 +177,7 @@ void main() {
 }
 `;
 
-export const FINISH_COMPOSE_UNIFORMS = ["uRes", "uSrc", "uGlowTex", "uMistTex", "uShaftTex", "uShaft", "uGlow", "uMist", "uHit", "uGrade", "uTint", "uShadow", "uBox", "uBoxAmt"] as const;
+export const FINISH_COMPOSE_UNIFORMS = ["uRes", "uSrc", "uGlowTex", "uMistTex", "uShaftTex", "uShaft", "uGlow", "uMist", "uMore", "uHit", "uGrade", "uTint", "uShadow", "uBox", "uBoxAmt"] as const;
 
 export const FINISH_COMPOSE_FRAGMENT = /* glsl */ `
 uniform vec2 uRes;
@@ -183,31 +188,34 @@ uniform sampler2D uShaftTex;
 uniform float uShaft;
 uniform float uGlow;
 uniform float uMist;
-uniform float uHit;    // 0..1 how hard the last hit still presses
+uniform vec3 uMore;    // what the last hits add to the glow, the mist and the shafts
+uniform float uHit;    // 0..1 how hard the last one still presses
 uniform float uGrade;
 uniform vec3 uTint;    // the spread light's lean, luma 1
 uniform vec3 uShadow;  // the shadows' lean, luma 1
 uniform vec4 uBox;     // the words' box in uv (x0, y0, x1, y1; y up)
 uniform float uBoxAmt; // 0..1 how much of the added light the box takes out
 const vec3 W = vec3(0.2126, 0.7152, 0.0722);
+${CLEAR_OF_WORDS}
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
   vec3 base = TEX(uSrc, uv).rgb;
   vec3 a = TEX(uGlowTex, uv).rgb;
-  vec3 b = TEX(uMistTex, uv).rgb;
+  vec4 mist = TEX(uMistTex, uv);
+  vec3 b = mist.rgb;
   vec3 s = TEX(uShaftTex, uv).rgb;
   vec3 lin = base * base;
-  // the words' clearance: nothing gets brighter inside their box, feathered outside it
-  vec2 d = max(uBox.xy - uv, uv - uBox.zw);
-  float clear = mix(1.0, smoothstep(0.0, ${FINISH_FEATHER.toFixed(3)}, max(d.x, d.y)), uBoxAmt);
-  // the hit: what is lit burns brighter, the more the less light there is around it
+  // the words' clearance: nothing gets brighter inside their box, and the light comes back softly outside it
+  float clear = clearOf(uv);
+  // the hit: what is lit burns brighter, the more the less light there is around it (all of it, not only the glow's)
   float around = dot(b * b, W);
-  lin = min(lin * (1.0 + uHit * clear * ${FINISH_HIT.most.toFixed(3)} * min(1.0, ${FINISH_HIT.room.toFixed(4)} / (around + 0.0005)) * smoothstep(0.003, 0.05, dot(lin, W))), 1.0);
+  float alone = min(1.0, ${FINISH_HIT.room.toFixed(4)} / (mist.a * mist.a + 0.0005));
+  lin = min(lin * (1.0 + uHit * clear * ${FINISH_HIT.most.toFixed(3)} * alone * smoothstep(0.003, 0.05, dot(lin, W))), 1.0);
   // a thin light (much brighter than what surrounds it) burns hotter in its core
   float core = smoothstep(0.08, 0.5, dot(lin, W) - 1.6 * around);
   lin = mix(lin, vec3(max(lin.r, max(lin.g, lin.b))), ${FINISH_CORE.toFixed(2)} * uGrade * core);
   // only the light this pixel does not already have: a flat field gains nothing
-  vec3 spread = max(a * a - lin, 0.0) * uGlow + max(b * b - lin, 0.0) * uMist + max(s * s - lin, 0.0) * uShaft;
+  vec3 spread = max(a * a - lin, 0.0) * (uGlow + uMore.x * alone) + max(b * b - lin, 0.0) * (uMist + uMore.y * alone) + max(s * s - lin, 0.0) * (uShaft + uMore.z * alone);
   // busy light backs off: with a lot of light around, the spread lifts the dark less
   spread /= 1.0 + ${FINISH_DENSITY.toFixed(1)} * around;
   // faint tails fade to nothing: black stays black away from the lit shapes

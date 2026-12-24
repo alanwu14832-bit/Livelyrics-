@@ -1,10 +1,12 @@
 // 律動 for the cinema look: what the music does to a finished picture, and that no light moves far enough to flash.
 
 import { describe, expect, it } from "vitest";
-import { cameraOf, driven, lampColour, lampLight, lampsAt, lightGain, LULL, NEAR, seen, struckBy, SURGE, surged, TURN, UNSTRUCK, type CameraInput } from "./camera";
+import { cameraOf, driven, hushGain, lampColour, lampLight, lampsAt, lightGain, LULL, NEAR, seen, struckBy, SURGE, surged, TURN, UNSTRUCK, type CameraInput } from "./camera";
 import { accentsFrom, grooveFrom, LEVELS, REST, STILL, type Groove } from "./groove";
 import { compileForCpu, type Uniforms } from "./program/glsl-eval";
-import { CAMERA_FRAGMENT, CAMERA_UNIFORMS, HUSH, LAMPS } from "./scenes/camera";
+import { CAMERA_FRAGMENT, CAMERA_UNIFORMS, HUSH, HUSH_MOST, LAMPS, LIGHT_DOWN, LIGHT_UP } from "./scenes/camera";
+import { FINISH_HIT } from "./scenes/finish";
+import { LIT_ROOM } from "./sculpture/pose";
 
 const at = (g: Partial<Groove>, over: Partial<CameraInput> = {}) => cameraOf({ groove: { ...STILL, ...g }, reactivity: 1, drive: 0, ...over });
 const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
@@ -70,6 +72,21 @@ describe("cameraOf", () => {
     expect(at({ sway: 1, loud: 1 }, { level: "soft" })!.sway).toBeCloseTo(LEVELS.soft, 9);
     expect(at({ hush: 1 })!.hush).toBe(1);
     expect(at({ hush: 5 }, { level: "soft" })!.hush).toBeCloseTo(LEVELS.soft, 9);
+  });
+
+  it("puts its lamps out on the last beat before a louder section: what the drums still play there lights nothing", () => {
+    const before = at({ loud: 1, lift: 0.75, stamp: 0.4, press: 1, knock: 1 })!;
+    expect([before.low, before.high]).toEqual([1, 1]);
+    const on = at({ loud: 1, lift: 1, hush: 0, stamp: 0.4, press: 1, knock: 1 })!;
+    const soon = at({ loud: 1, lift: 1, hush: 0.4, stamp: 0.4, press: 1, knock: 1 })!;
+    // (what burns from the bar's first beat goes out with it, not in one step)
+    expect([on.low, on.high]).toEqual([0, 0]);
+    expect(on.light).toBe(before.light);
+    expect([soon.low, soon.high, soon.light, soon.beam]).toEqual([0, 0, 0, 0]);
+    // the camera has come near, and stays
+    expect(soon.zoom).toBeCloseTo(on.zoom, 9);
+    expect(soon.zoom).toBeGreaterThan(before.zoom);
+    expect(soon.fan).toBe(before.fan);
   });
 
   it("turns the model with what has been struck, to and fro and never far", () => {
@@ -241,6 +258,13 @@ describe("the camera pass", () => {
     for (const [u, v] of [[0.2, 0.8], [0.45, 0.4], [0.9, 0.1]]) expect(lampsAt(u, v, 2, { side: 1, fan: 0.3 })).toBeCloseTo(lampsAt(1 - u, v, 2, { side: -1, fan: 0.3 }), 9);
   });
 
+  it("all the light the hits put on one bright field together stays under that tenth, with the last beat before a louder section or with the camera's side light", () => {
+    const even = FINISH_HIT.most * FINISH_HIT.room;
+    expect(LIT_ROOM.most + even + HUSH_MOST).toBeLessThan(0.1);
+    expect(LIT_ROOM.most + even + LIGHT_UP.at).toBeLessThan(0.1);
+    expect(LIT_ROOM.most + even + LIGHT_DOWN.at).toBeLessThan(0.1);
+  });
+
   it("the shader's lamps are the mirror's", () => {
     for (const side of [1, -1] as const)
       for (const fan of [0, 0.6]) {
@@ -254,7 +278,17 @@ describe("the camera pass", () => {
   it("leaves enough of the picture to be seen before a louder section, and none of its own light where nothing is asked", () => {
     expect(HUSH).toBeGreaterThan(0.4);
     expect(HUSH).toBeLessThan(0.75);
-    expect(CAMERA_FRAGMENT).toContain(`c.rgb *= mix(1.0, ${HUSH.toFixed(3)}, uHush)`);
+    // what is dark sinks as far as that, a large bright thing by no more light than a wall may lose without a flash
+    expect(hushGain(0.1, 1)).toBeCloseTo(HUSH, 6);
+    expect(hushGain(0.2, 1)).toBeCloseTo(HUSH, 6);
+    expect(hushGain(0.6, 1)).toBeGreaterThan(0.9);
+    for (let l = 0; l <= 1.0001; l += 1 / 64) {
+      expect(hushGain(l, 0)).toBe(1);
+      expect(linear(l) - linear(l * hushGain(l, 1)), `${l}`).toBeLessThan(HUSH_MOST * 1.15);
+    }
+    const code = [`vec3 scene(vec2 fc) { vec4 c = vec4(vec3(fc.x / uRes.x), 1.0); ${part(/float lit = dot[\s\S]*?;\n[^\n]*uHush[^\n]*/).replace(/uHush/g, "0.7")} return c.rgb; }`].join("\n");
+    const prog = compileForCpu(code, UNIFORMS);
+    for (const u of [0.05, 0.2, 0.31, 0.6, 0.95]) for (const c of prog.scene([u * W, 10]).color) expect(c, `${u}`).toBeCloseTo(u * hushGain(u, 0.7), 4);
     expect(lampLight(0, 0.5, 0.9, 16 / 9, { beam: 0, side: 1, fan: 0 })).toBe(0);
     expect(LAMPS.most).toBeLessThanOrEqual(0.1);
   });

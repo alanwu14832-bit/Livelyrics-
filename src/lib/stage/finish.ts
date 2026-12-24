@@ -4,7 +4,8 @@
 
 import type { ProjectOutput } from "@/lib/types";
 import type { CameraDraw } from "./camera";
-import { FINISH_CORE, FINISH_DENSITY, FINISH_FEATHER, FINISH_FLOOR, FINISH_HIT, FINISH_KNEE, FINISH_TINT_MIX } from "./scenes/finish";
+import { FINISH_CORE, FINISH_DENSITY, FINISH_FLOOR, FINISH_HIT, FINISH_KNEE, FINISH_TINT_MIX } from "./scenes/finish";
+import { clearOfWords } from "./scenes/words-mask";
 
 type RGB = readonly [number, number, number];
 
@@ -97,7 +98,9 @@ export function finishFor(opts: {
 
 /** What the light does in this moment. */
 export interface FinishLight extends Pick<FinishDraw, "glow" | "mist" | "shaft"> {
-  /** 0..1 how much brighter what is lit burns */
+  /** …and what the hits add to those three where there is little light around (scenes/finish.ts, FINISH_HIT) */
+  more: [number, number, number];
+  /** 0..1 how much brighter what is lit burns, likewise */
   hit: number;
 }
 
@@ -110,9 +113,10 @@ export function litBy(f: Pick<FinishDraw, "glow" | "mist" | "shaft">, music: Pic
   const low = of(music?.low);
   const high = of(music?.high);
   return {
-    glow: f.glow * (1 + 0.8 * low + 0.9 * high),
-    mist: f.mist * (1 + 1.6 * low + 0.3 * high),
-    shaft: f.shaft * (1 + 0.8 * low + 1.2 * high),
+    glow: f.glow,
+    mist: f.mist,
+    shaft: f.shaft,
+    more: [f.glow * (0.8 * low + 0.9 * high), f.mist * (1.6 * low + 0.3 * high), f.shaft * (0.8 * low + 1.2 * high)],
     hit: clamp01(low + high),
   };
 }
@@ -122,22 +126,22 @@ export function brightShare(linearLuma: number): number {
   return smoothstep(FINISH_KNEE[0], FINISH_KNEE[1], linearLuma);
 }
 
-/** How much of the added light survives at `uv` (1 outside the words' box and its feather, 1 − amount inside). */
-export function clearanceAt(f: Pick<FinishDraw, "lyricBox" | "lyricAmount">, u: number, v: number): number {
-  const [x0, y0, x1, y1] = f.lyricBox;
-  const d = Math.max(Math.max(x0 - u, u - x1), Math.max(y0 - v, v - y1));
-  const outside = smoothstep(0, FINISH_FEATHER, d);
-  return 1 + (outside - 1) * f.lyricAmount;
+/** How much of the added light survives at `uv` (1 well away from the words' box, 1 − amount on it) on a wall `aspect` wide. */
+export function clearanceAt(f: Pick<FinishDraw, "lyricBox" | "lyricAmount">, u: number, v: number, aspect = 16 / 9): number {
+  return clearOfWords([u, v], f.lyricBox, f.lyricAmount, aspect);
 }
 
 /**
  * The compose pass for one pixel (without the dither): `base` is the picture (display sRGB),
- * `glow`, `mist` and `shaft` the blurred and carried light there (linear), `clear` the words' clearance (clearanceAt).
+ * `glow`, `mist` and `shaft` the blurred and carried light there (linear), `clear` the words' clearance (clearanceAt),
+ * `all` the luma of all the light around it (the mist holds only what is above the knee).
  */
-export function finishPixel(base: RGB, glow: RGB, mist: RGB, f: Pick<FinishDraw, "glow" | "mist" | "shaft" | "grade" | "tint" | "shadow"> & { hit?: number }, clear = 1, shaft: RGB = [0, 0, 0]): [number, number, number] {
+export function finishPixel(base: RGB, glow: RGB, mist: RGB, f: Pick<FinishDraw, "glow" | "mist" | "shaft" | "grade" | "tint" | "shadow"> & Partial<Pick<FinishLight, "hit" | "more">>, clear = 1, shaft: RGB = [0, 0, 0], all = luma(mist)): [number, number, number] {
   // the hit: what is lit burns brighter, the more the less light there is around it
   const still = base.map((v) => v * v) as [number, number, number];
-  const burn = 1 + (f.hit ?? 0) * clear * FINISH_HIT.most * Math.min(1, FINISH_HIT.room / (luma(mist) + 0.0005)) * smoothstep(0.003, 0.05, luma(still));
+  const alone = Math.min(1, FINISH_HIT.room / (all + 0.0005));
+  const burn = 1 + (f.hit ?? 0) * clear * FINISH_HIT.most * alone * smoothstep(0.003, 0.05, luma(still));
+  const [glows, mists, shafts] = [f.glow, f.mist, f.shaft].map((v, i) => v + (f.more?.[i] ?? 0) * alone);
   const own0 = still.map((v) => Math.min(1, v * burn)) as [number, number, number];
   // a thin light burns hotter in its core
   const core = smoothstep(0.08, 0.5, luma(own0) - 1.6 * luma(mist)) * FINISH_CORE * f.grade;
@@ -147,7 +151,7 @@ export function finishPixel(base: RGB, glow: RGB, mist: RGB, f: Pick<FinishDraw,
   let spread: number[] = [0, 1, 2].map((i) => {
     const own = lin0[i];
     // busy light backs off (the wide blur's luma): with a lot of light around, the spread lifts the dark less
-    return ((Math.max(glow[i] - own, 0) * f.glow + Math.max(mist[i] - own, 0) * f.mist + Math.max(shaft[i] - own, 0) * f.shaft) * clear) / (1 + FINISH_DENSITY * luma(mist));
+    return ((Math.max(glow[i] - own, 0) * glows + Math.max(mist[i] - own, 0) * mists + Math.max(shaft[i] - own, 0) * shafts) * clear) / (1 + FINISH_DENSITY * luma(mist));
   });
   // faint tails fade to nothing: black stays black away from the lit shapes
   const gate = smoothstep(0, FINISH_FLOOR, luma(spread as unknown as RGB));

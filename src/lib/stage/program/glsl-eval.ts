@@ -16,6 +16,7 @@
 
 import { PRELUDE_NAMES } from "./contract";
 import { withSpaceKit } from "./space";
+import { wordsMaskAt } from "../scenes/words-mask";
 
 // ---------------------------------------------------------------------------
 // values
@@ -528,8 +529,7 @@ function preludeBuiltins(u: Uniforms): Record<string, Builtin> {
     zoneMask: ([a, b]) => zone(asVec(a, "zoneMask"), num(b), [u.uZone[0], u.uZone[1]], [u.uZone[2], u.uZone[3]]),
     zoneCenter: () => [0.5 * (u.uZone[0] + u.uZone[2]), 0.5 * (u.uZone[1] + u.uZone[3])],
     wordsMask: ([a, b]) => {
-      if (u.uTypeAmt < 0.002 || u.uTypeBox[2] <= u.uTypeBox[0] || u.uTypeBox[3] <= u.uTypeBox[1]) return 0;
-      return zone(asVec(a, "wordsMask"), num(b), [u.uTypeBox[0] - 0.02, u.uTypeBox[1] - 0.02], [u.uTypeBox[2] + 0.02, u.uTypeBox[3] + 0.02]) * u.uTypeAmt;
+      return wordsMaskAt(asVec(a, "wordsMask"), num(b), u.uTypeBox, u.uTypeAmt, u.uRes[0] / Math.max(u.uRes[1], 1));
     },
     typeMask: () => 0,
     typeGlow: () => 0,

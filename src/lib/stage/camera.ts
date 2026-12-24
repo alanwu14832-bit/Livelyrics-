@@ -9,7 +9,7 @@
 
 import type { RGB } from "./color";
 import { amountOf, LEVELS, type Groove, type GrooveLevel } from "./groove";
-import { LAMPS, LIGHT_DOWN, LIGHT_UP } from "./scenes/camera";
+import { HUSH, HUSH_MOST, LAMPS, LIGHT_DOWN, LIGHT_UP } from "./scenes/camera";
 
 export interface CameraDraw {
   /** the picture is shown this many times its size (1 = all of it is seen) */
@@ -73,15 +73,19 @@ export function cameraOf(c: CameraInput): CameraDraw | null {
   const g = c.groove;
   const k = amountOf(c.reactivity, c.level);
   if (!g || k <= 0) return null;
+  // the last beat before a louder section: the lamps go out on it and strike no more, whatever the drums still play;
+  // the first beat of the new one has them all back
+  const last = clamp(g.lift, 0, 1) > 0.99;
+  const on = last ? clamp(1 - 3 * clamp(g.hush, 0, 1), 0, 1) : 1;
   const open = clamp(g.stamp + Math.abs(g.shove), 0, 1);
-  const low = clamp(g.press, 0, 1);
-  const high = clamp(Math.abs(g.knock), 0, 1);
+  const low = last ? 0 : clamp(g.press, 0, 1);
+  const high = last ? 0 : clamp(Math.abs(g.knock), 0, 1);
   const at = Number.isFinite(c.drive) ? c.drive * TURN.step : 0;
   return {
     zoom: 1 + k * (NEAR.loud * clamp(g.loud, 0, 1) + NEAR.hit * k * open + NEAR.lift * clamp(g.lift, 0, 1)),
-    light: k * seen(open),
+    light: k * seen(open * on),
     side: g.pose % 2 ? 1 : -1,
-    beam: k * (0.6 + 0.4 * clamp(g.loud, 0, 1)) * seen(Math.max(open, 0.7 * low + 0.5 * high)),
+    beam: k * (0.6 + 0.4 * clamp(g.loud, 0, 1)) * seen(Math.max(open * on, 0.7 * low + 0.5 * high)),
     fan: 1 - open,
     hush: k * clamp(g.hush, 0, 1),
     low: k * seen(low),
@@ -149,6 +153,9 @@ export function lampColour(colour: RGB): RGB {
 
 /** The light (linear) the lamps add to a pixel whose luma (display) is `l`. */
 export const lampLight = (l: number, u: number, v: number, aspect: number, d: Pick<CameraDraw, "beam" | "side" | "fan">): number => (d.beam * lampsAt(u, v, aspect, d) * LAMPS.most * LAMPS.most) / (l * l + LAMPS.most);
+
+/** What the last beat before a louder section leaves of a pixel (display) whose luma is `l` (a mirror of the shader for the tests). */
+export const hushGain = (l: number, hush: number): number => Math.sqrt(1 - hush * Math.min(1 - HUSH * HUSH, HUSH_MOST / Math.max(l * l, 1e-5)));
 
 /**
  * What the pass does to a pixel's light (a mirror of the shader for the tests): `l` its luma (display), `u`, `v` where
