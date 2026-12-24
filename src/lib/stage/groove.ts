@@ -1,9 +1,10 @@
 // 律動 (round 46): what the wall does with the music from moment to moment. The words come with the voice and
 // the plates with the bars, but nothing answered the drums: measured on three recordings the wall changed on a
 // strong hit no more often than at any other time. Here every hit of the song (audio/hits.ts) is something to
-// see: it throws out what stands behind the picture, a low one presses, a high one knocks sideways; the first of a
-// bar strikes a new pose; the bar before a louder section steps nearer. When the music stops, nothing moves. All of
-// it is a function of the song's clock, so the live stage and the export show the same thing at the same moment. Pure.
+// see: it sets one more print out behind the picture, a low one presses, a high one knocks sideways; the first of a
+// bar strikes a new pose, and the count begins anew; the bar before a louder section steps nearer. When the music
+// stops, nothing moves. All of it is a function of the song's clock, so the live stage and the export show the same
+// thing at the same moment. Pure.
 
 import { barAt, barsOf, type Bars } from "../audio/bars";
 import { hitsOf } from "../audio/hits";
@@ -14,19 +15,13 @@ export interface Groove {
   press: number;
   /** -1…1: how far the last high hit has knocked things aside, to the left and to the right in turn */
   knock: number;
-  /**
-   * 0–1: how far the hits have thrown out what may be thrown (the prints behind a picture): there at once, adding to
-   * what is left of the one before, and drawn in again slowly and evenly. To the eye, and to the LED flash rules, that
-   * is one thing going out and none coming back, however often it happens.
-   */
-  thrown: number;
   /** how many poses have been struck: the wall turns with the bar, on its first beat */
   pose: number;
   /** 0–1: how far this pose may go from rest (the same as long as it stands) */
   swing: number;
   /**
-   * 0–1: the hit that struck this pose, letting go slowly and evenly all the way to the next one. What is large on the
-   * wall follows this: there at once and slowly back is one change to the eye, there and back at once would be two.
+   * 0–1: the hit that struck this pose, letting go slowly and evenly all the way to the next one (the camera on a
+   * finished picture, camera.ts: light and distance, no edges)
    */
   stamp: number;
   /** -1…1: the same, aside, as far as that hit was a high one */
@@ -39,8 +34,9 @@ export interface Groove {
   loud: number;
   /** 0–1: the last bar before a louder section, a step nearer with every beat */
   lift: number;
-  /** the poses struck so far, for one that stands only a while (`standing`) */
+  /** the poses and the hits that are known, for a sheet that is up only a while (`standing`): all of a song's, the ones still to come as well; of a band on stage the last ones */
   poses: readonly Posed[];
+  accents: readonly Accent[];
   /** the hits of the last moments (RECENT), the oldest first: each of them is still to be seen somewhere (poster/strips.ts) */
   recent: readonly Accent[];
 }
@@ -49,7 +45,7 @@ export interface Groove {
 export const NEVER = 1e6;
 
 /** A wall that hears nothing. */
-export const STILL: Groove = { press: 0, knock: 0, thrown: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, drive: 0, loud: 0, lift: 0, poses: [], recent: [] };
+export const STILL: Groove = { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, drive: 0, loud: 0, lift: 0, poses: [], accents: [], recent: [] };
 
 /** Two accents are never nearer than this (s): quicker ones would be a tremble, and the LED flash rules count them. */
 export const ACCENT_GAP = 0.24;
@@ -65,9 +61,10 @@ export const TURN_GAP = 1.1;
 export const TURN_FREE = { loud: 1.5, calm: 3 } as const;
 /** A hit this near a bar line is on it (s). */
 const ON = 0.075;
-/** A full hit throws out this much of what there is to throw, and all of it is drawn in again within this long (s). */
-export const THROW = 0.78;
-export const DRAWN_IN = { loud: 0.72, calm: 1.15 } as const;
+/** The hits of a pose fill it (`Stand.out`) when all of them have fallen: together at least this much of a full one, and this much where nobody knows what is still to come. */
+export const FULL = { least: 1.6, open: 3.2 } as const;
+/** A sheet that comes this soon after a hit comes on it (s). */
+const ARRIVES = 0.1;
 /** How long a press takes to be gone (s): short where it is loud, as long as a chord rings where it is quiet. */
 export const RELEASE = { loud: 0.27, calm: 0.6 } as const;
 /** …and a stamp, where no other follows (s). */
@@ -96,7 +93,6 @@ export interface Accent {
   n: number;
   beat: number;
   /** what the wall has from here on */
-  thrown: number;
   pose: number;
   swing: number;
   drive: number;
@@ -168,10 +164,14 @@ function loudAt(l: Loudness, t: number): number {
 
 type Section = Pick<DesignPlan["sections"][number], "start" | "end" | "kind" | "energy">;
 
-/** How much of it a section's designer wants (`audioReactivity`, 0–1): nothing at 0, all at about 0.75. */
-export function amountOf(reactivity: number | null | undefined): number {
+/** 跟著節奏動, a song's own setting (output.groove): what is left of it. */
+export const LEVELS = { soft: 0.45, off: 0 } as const;
+export type GrooveLevel = keyof typeof LEVELS;
+
+/** How much of it a section's designer wants (`audioReactivity`, 0–1): nothing at 0, all at about 0.75. The operator's setting is on top of that. */
+export function amountOf(reactivity: number | null | undefined, level?: GrooveLevel | null): number {
   const r = typeof reactivity === "number" && Number.isFinite(reactivity) ? reactivity : 0.4;
-  return r <= 0 ? 0 : clamp(0.55 + 0.6 * r, 0, 1);
+  return r <= 0 ? 0 : clamp(0.55 + 0.6 * r, 0, 1) * (level ? LEVELS[level] : 1);
 }
 
 /** How much a section lets the drums move the wall: a chorus and a solo all of it. */
@@ -332,18 +332,10 @@ function beatOf(bars: Bars | null, t: number): number | null {
 const swingOf = (weight: number) => Math.max(1, Math.round(8 * clamp(0.25 + 0.95 * weight, 0, 1))) / 8;
 const attackOf = (loud: number) => SWELL * (1 - clamp(loud * 1.6, 0, 1));
 
-/** How much is still thrown out `x` seconds after `from` of it was: it is drawn in evenly, and comes to rest softly. */
-function drawnIn(from: number, x: number, loud: number): number {
-  if (!(from > 0)) return 0;
-  const k = 1 - Math.max(0, x) / lerp(DRAWN_IN.calm, DRAWN_IN.loud, loud);
-  return k > 0 ? from * k * (0.55 + 0.45 * k) : 0;
-}
-
 /** The strikes with everything that goes on from one to the next. */
 export function accentsFrom(strikes: readonly Strike[], loudOf: (t: number) => number, bars: Bars | null = null, sections: readonly Section[] = NO_SECTIONS): Accent[] {
   const poses = turnsOf(strikes, loudOf, bars, sections);
   let side: 1 | -1 = -1;
-  let thrown = 0;
   let pose = 0;
   let swing = 0;
   let posed: Posed | null = null;
@@ -361,8 +353,7 @@ export function accentsFrom(strikes: readonly Strike[], loudOf: (t: number) => n
     }
     if (s.weight >= STRONG) n++;
     drive += s.weight;
-    thrown = Math.min(1, (i ? drawnIn(thrown, s.t - strikes[i - 1].t, loudOf(strikes[i - 1].t)) : 0) + THROW * s.weight);
-    return { ...s, side, loud, attack, next: strikes[i + 1]?.t ?? Infinity, n: Math.max(0, n), beat: beatOf(bars, s.t) ?? Math.max(0, n) % 4, thrown, pose, swing, drive, posed };
+    return { ...s, side, loud, attack, next: strikes[i + 1]?.t ?? Infinity, n: Math.max(0, n), beat: beatOf(bars, s.t) ?? Math.max(0, n) % 4, pose, swing, drive, posed };
   });
 }
 
@@ -465,59 +456,80 @@ const shoveOf = (p: Posed, t: number) => clamp(holding(p, t - p.t) * p.weight * 
 /** The wall's motion at `t` from a run of accents (the song's, or the ones a microphone has heard). */
 export function grooveFrom(accents: readonly Accent[], t: number): Omit<Groove, "loud" | "lift" | "poses"> {
   const i = lastAt(accents, t);
-  if (i < 0) return { press: 0, knock: 0, thrown: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, drive: 0, recent: [] };
+  if (i < 0) return { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, drive: 0, accents, recent: [] };
   let first = i;
   while (first > 0 && t - accents[first - 1].t < RECENT) first--;
   const a = accents[i];
   const k = left(a, t - a.t) * a.weight;
   const step = 1 - clamp((t - a.t) / 0.34, 0, 1);
   const p = a.posed;
-  // (a chord in a quiet verse swells: it is not there at once)
-  const swell = a.attack > 0 ? clamp((t - a.t) / a.attack, 0, 1) : 1;
-  const was = swell < 1 && i > 0 ? drawnIn(accents[i - 1].thrown, t - accents[i - 1].t, accents[i - 1].loud) : 0;
   return {
     press: clamp(k * a.low, 0, 1),
     knock: clamp(k * aside(a), 0, 1) * a.side || 0,
-    thrown: lerp(was, drawnIn(a.thrown, t - a.t, a.loud), swell),
     pose: a.pose,
     swing: a.swing,
     stamp: p ? stampOf(p, t) : 0,
     shove: p ? shoveOf(p, t) : 0,
     since: p ? Math.max(0, t - p.t) : NEVER,
     drive: a.drive - a.weight * step * step * step,
+    accents,
     recent: t - a.t < RECENT ? accents.slice(first, i + 1) : [],
   };
 }
 
-/** What the poses do to a sheet that is up only for a while. */
+/** How a sheet that is up only for a while stands: the same from one pose to the next, but for what the hits add. */
 export interface Stand {
-  /** how many it has taken since it came (0 = it stands as it arrived) */
+  /** how many poses it has taken since it came (0 = it stands as it arrived) */
   n: number;
   swing: number;
-  stamp: number;
-  shove: number;
-  since: number;
+  /** how loud the music was when this pose was struck, or when the sheet came */
+  loud: number;
+  /**
+   * 0–1: how much of all that falls while it stands so has fallen. It grows with every hit, by as much as the hit is
+   * worth, and never comes back before the next pose: to the LED flash rules (safety.ts) that is one change of the
+   * wall however many hits there are, where anything that went out and came back with each would be two of them.
+   */
+  out: number;
+}
+
+/** What had been struck by `t`, all added up. */
+function struckBy(accents: readonly Accent[], t: number): number {
+  const i = lastAt(accents, t);
+  return i >= 0 ? accents[i].drive : accents.length ? accents[0].drive - accents[0].weight : 0;
 }
 
 /**
- * The pose of a sheet that came at `from` and goes at `to` (s, on the groove's own clock), at `t`. What comes on a hit
- * comes with its force; after that only a pose well inside its time turns it, since its own coming and going change
- * the whole wall as well.
+ * How a sheet that came at `from` and goes at `to` (s, on the groove's own clock) stands at `t`. Only a pose well
+ * inside its time turns it, since its own coming and going change the whole wall as well; the hit it came on is its
+ * first.
  */
 export function standing(g: Groove | null | undefined, t: number, from = -Infinity, to = Infinity): Stand {
-  const out: Stand = { n: 0, swing: 0, stamp: 0, shove: 0, since: NEVER };
+  const out: Stand = { n: 0, swing: 0, loud: 0.5, out: 0 };
+  if (!g) return out;
   let last: Posed | null = null;
-  let came: Posed | null = null;
-  for (const p of g?.poses ?? []) {
-    if (p.t > t) break;
-    if (p.t >= from + TURN_GAP && p.t <= to - TURN_GAP) {
-      out.n++;
-      last = p;
-    } else if (Math.abs(p.t - from) < 0.1) came = p;
+  let next = to;
+  for (const p of g.poses) {
+    if (p.t < from + TURN_GAP || p.t > to - TURN_GAP) continue;
+    if (p.t > t) {
+      next = p.t;
+      break;
+    }
+    out.n++;
+    last = p;
   }
-  const by = last ?? came;
   if (last) out.swing = last.swing;
-  if (by) Object.assign(out, { stamp: stampOf(by, t), shove: shoveOf(by, t), since: Math.max(0, t - by.t) });
+  const hits = g.accents;
+  const begin = (last ? last.t : from - ARRIVES) - 1e-6;
+  const came = lastAt(hits, last ? last.t : from + ARRIVES);
+  const heard = last ?? (came >= 0 && from - hits[came].t < RECENT ? hits[came] : (hits[came + 1] ?? hits[came]));
+  if (heard) out.loud = heard.loud;
+  const a = hits[lastAt(hits, t)];
+  if (!a || a.t < begin) return out;
+  const before = struckBy(hits, begin);
+  const all = Math.max(next < Infinity ? FULL.least : FULL.open, struckBy(hits, next - 1e-6) - before);
+  // (a chord in a quiet verse swells: it is not there at once)
+  const swell = a.attack > 0 ? clamp((t - a.t) / a.attack, 0, 1) : 1;
+  out.out = clamp((a.drive - a.weight * (1 - swell) - before) / all, 0, 1);
   return out;
 }
 
@@ -534,7 +546,7 @@ export function grooveAt(analysis: AudioAnalysis | null | undefined, plan: Pick<
     if (t < l.steps[0] || t >= l.end) continue;
     for (const s of l.steps) if (t >= s) lift += 1 / l.steps.length;
   }
-  return { ...g, ...(running ? {} : { press: 0, knock: 0, thrown: 0, stamp: 0, shove: 0, recent: [] }), loud: loudAt(song.loudness, t), lift, poses: song.poses };
+  return { ...g, ...(running ? {} : { press: 0, knock: 0, stamp: 0, shove: 0, recent: [] }), loud: loudAt(song.loudness, t), lift, poses: song.poses };
 }
 
 const NO_SECTIONS: readonly Section[] = [];
@@ -614,9 +626,9 @@ export class LiveGroove {
       this.drive += weight;
       if (weight >= STRONG) this.n++;
       const n = Math.max(0, this.n);
-      const thrown = Math.min(1, (last && now >= last.t ? drawnIn(last.thrown, now - last.t, last.loud) : 0) + THROW * weight);
       if (last) last.next = now;
-      this.accents = [...this.accents.filter((a) => now - a.t < RECENT).slice(-11), { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, next: Infinity, n, beat: n % 4, thrown, pose: this.pose, swing: this.swing, drive: this.drive, posed: this.posed }];
+      // (as many as fall on one sheet: what has fallen on it before that is not counted again)
+      this.accents = [...this.accents.slice(-63), { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, next: Infinity, n, beat: n % 4, pose: this.pose, swing: this.swing, drive: this.drive, posed: this.posed }];
       this.low = [];
     }
     return { ...grooveFrom(this.accents, now), loud: this.loud, lift: 0, poses: this.poses };

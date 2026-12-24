@@ -748,9 +748,13 @@ describe("posterFrame: the plates of a wall nobody sings on", () => {
 });
 
 describe("律動: what the music's hits do to the sheet (round 46)", () => {
-  // (a low hit that struck a pose a moment ago, and what it has thrown out)
-  const struck = (t: number, over: Partial<Posed> = {}): Posed => ({ t, weight: 1, low: 1, high: 0, side: 1, loud: 1, attack: 0, swing: 1, next: t + 2, ...over });
-  const hitAt = (t: number, poses = [struck(t - 0.05)]): Groove => ({ ...STILL, press: 0.7, thrown: 0.9, stamp: 0.9, since: 0.05, loud: 0.5, pose: 3, swing: 1, poses });
+  // (low hits half a second apart, the last of them a moment ago; one of them has struck a pose)
+  const struck = (t: number): Posed => ({ t, weight: 1, low: 1, high: 0, side: 1, loud: 0.5, attack: 0, swing: 1, next: t + 2 });
+  const hitAt = (t: number, poses = [struck(t - 0.05)]): Groove => {
+    const last = poses[poses.length - 1].t;
+    const accents = [-3, -2, -1, 0, 1, 2, 3].map((k, n) => ({ ...struck(last + k / 2), n, beat: (k + 4) % 4, pose: 3, drive: n + 1, posed: poses[0] }));
+    return { ...STILL, press: 0.7, loud: 0.5, pose: 3, swing: 1, poses, accents, recent: accents.filter((a) => a.t <= t) };
+  };
   const words = () => shown(auditLyrics(AUDIT_SONGS[0]).lines, { style: "print" });
   /** A line that stays long enough to be turned, and a moment well inside it. */
   const held = (p: ReturnType<typeof words>) => {
@@ -767,7 +771,7 @@ describe("律動: what the music's hits do to the sheet (round 46)", () => {
     expect(beside.words).toBe(true);
     expect(alone.alone).toBe(true);
     expect(beside.moves.zoom).toBeGreaterThan(1.02);
-    expect(alone.moves.zoom).toBeGreaterThan(beside.moves.zoom);
+    expect(beside.moves.out).toBeGreaterThan(0.35);
     expect(beside.moves.pose[0]).not.toBe(0);
     expect(Math.hypot(...alone.moves.trail)).toBeGreaterThan(Math.hypot(...beside.moves.trail));
     expect(frameAt(p, t)!.moves).toBe(AT_REST);
@@ -777,7 +781,7 @@ describe("律動: what the music's hits do to the sheet (round 46)", () => {
     expect({ ...beside, moves: null, trail: null, crop: null }).toEqual({ ...frameAt(p, t)!, moves: null, trail: null, crop: null });
   });
 
-  it("a sheet that has just come is not turned at once, and comes with the hit it comes on", () => {
+  it("a sheet that has just come is not turned at once; the hit it comes on, and every one after it, sets out a print", () => {
     const p = words();
     const { line } = held(p);
     const t = line.start! + 0.2;
@@ -785,9 +789,9 @@ describe("律動: what the music's hits do to the sheet (round 46)", () => {
     const near = frameAt(p, t, { groove: hitAt(t, [struck(line.start! + 0.15)]) })!;
     expect(near.moves.pose).toEqual([0, 0, 0]);
     expect(near.moves.zoom).toBeLessThan(1.02);
-    const on = frameAt(p, t, { groove: hitAt(t, [struck(line.start! + 0.02)]) })!;
-    expect(on.moves.pose).toEqual([0, 0, 0]);
-    expect(on.moves.zoom).toBeGreaterThan(1.02);
+    expect(near.moves.out).toBeGreaterThan(0.35);
+    const outs = [0, 0.5, 1, 1.5].map((k) => frameAt(p, t + k, { groove: hitAt(t + k, [struck(line.start! + 0.02)]) })!.moves.out);
+    outs.slice(1).forEach((o, i) => expect(o).toBeGreaterThan(outs[i] + 0.3));
     // …and on a live stage it is as old as the wall says, whatever the song's clock is
     const live = frameAt(p, t, { groove: hitAt(503, [struck(502)]), up: { at: 500, now: 503 } })!;
     expect(live.moves.pose[0]).not.toBe(0);
@@ -805,9 +809,9 @@ describe("律動: what the music's hits do to the sheet (round 46)", () => {
 
   it("one large character takes the smallest step", () => {
     const p = shown([], { style: "print", subject: undefined, glyph: "海" });
-    const f = frameAt(p, 20, { groove: { ...STILL, stamp: 1, loud: 0.5, poses: [struck(19.98)] } })!;
+    const f = frameAt(p, 20, { groove: hitAt(20, [struck(19.98)]) })!;
     expect(f.moves.zoom).toBeGreaterThan(1);
-    expect(f.moves.zoom).toBeLessThanOrEqual(1 + REACH.letter + 1e-9);
+    expect(f.moves.zoom).toBeLessThanOrEqual(1 + REACH.near.letter + 0.01);
   });
 
   it("the designer's own number says how much (audioReactivity 0: nothing)", () => {

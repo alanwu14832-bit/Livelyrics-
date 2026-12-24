@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { AudioAnalysis, DesignPlan } from "../types";
-import { ACCENT_GAP, accentsOf, DRAWN_IN, grooveAt, LiveGroove, NEVER, RELEASE, sectionGain, standing, STILL, SWELL, TURN_FREE, TURN_GAP } from "./groove";
+import { ACCENT_GAP, accentsOf, FULL, grooveAt, LiveGroove, RELEASE, sectionGain, standing, STILL, SWELL, TURN_FREE, TURN_GAP } from "./groove";
 
 const RATE = 20;
 interface Stroke {
@@ -67,9 +67,9 @@ describe("grooveAt", () => {
   });
   it("before the first hit, and after the music, nothing moves", () => {
     const a = song(rock(2, 10));
-    expect(at(a, 1)).toEqual({ ...STILL, loud: expect.any(Number), poses: expect.any(Array) });
+    expect(at(a, 1)).toEqual({ ...STILL, loud: expect.any(Number), poses: expect.any(Array), accents: expect.any(Array) });
     const after = at(a, 15);
-    expect([after.press, after.knock, after.thrown, after.stamp, after.shove]).toEqual([0, 0, 0, 0, 0]);
+    expect([after.press, after.knock, after.stamp, after.shove]).toEqual([0, 0, 0, 0]);
     expect(after.drive).toBe(at(a, 20).drive);
   });
   it("two accents are never nearer than a moment: of a roll the strongest is seen", () => {
@@ -78,25 +78,6 @@ describe("grooveAt", () => {
     expect(all.length).toBeGreaterThan(8);
     all.slice(1).forEach((x, i) => expect(x.t - all[i].t).toBeGreaterThanOrEqual(ACCENT_GAP - 1e-6));
     expect(all.some((x) => Math.abs(x.t - 5.2) < 1e-6)).toBe(true);
-  });
-  it("every hit throws something out at once, and it is drawn in slowly and evenly, never quicker than that", () => {
-    const a = song(rock(2, 12));
-    const hits = accentsOf(a).map((x) => x.t);
-    let last = at(a, 6.99).thrown;
-    let out = 0;
-    for (let t = 7; t < 11.9; t += 1 / 120) {
-      const { thrown } = at(a, t);
-      expect(thrown).toBeLessThanOrEqual(1);
-      if (thrown > last + 1e-9) {
-        // (out only on a hit, and all of it in that frame)
-        expect(hits.some((h) => t - h >= -1e-6 && t - h < 1 / 119), `${t}`).toBe(true);
-        out++;
-      } else expect(last - thrown, `${t}`).toBeLessThan(1.46 / (DRAWN_IN.loud * 120));
-      last = thrown;
-    }
-    expect(out).toBe(hits.filter((h) => h >= 6.995 && h < 11.9).length);
-    // …the stronger the hit, the further
-    expect(at(song([{ t: 4, v: 0.9, kind: "kick" }]), 4).thrown).toBeGreaterThan(1.15 * at(song([{ t: 4, v: 0.9, kind: "kick" }, { t: 8, v: 0.45, kind: "kick" }]), 8).thrown);
   });
   it("the wall turns with the bar, on its first beat, and more seldom where it is quiet", () => {
     const a = song([...rock(0, 12), ...rock(12, 23)], (t) => (t < 12 ? 0.12 : 0.9));
@@ -194,7 +175,7 @@ describe("grooveAt", () => {
     expect(playing.press).toBeGreaterThan(0.5);
     expect(playing.stamp).toBeGreaterThan(0.5);
     expect(playing.recent.length).toBeGreaterThan(0);
-    expect(paused).toEqual({ ...playing, press: 0, knock: 0, thrown: 0, stamp: 0, shove: 0, recent: [] });
+    expect(paused).toEqual({ ...playing, press: 0, knock: 0, stamp: 0, shove: 0, recent: [] });
   });
   it("the same moment is the same, whatever was asked before; without an analysis there is nothing", () => {
     const a = song(rock(2, 20));
@@ -213,9 +194,9 @@ describe("grooveAt", () => {
     const a = song(rock(2, 20));
     const broken = { ...a, energy: a.energy.map((v, i) => (i % 7 ? v : (null as unknown as number))), envelopeRate: 0 } as AudioAnalysis;
     for (const t of [0, 2, 5.3, 30]) {
-      const { poses, recent, ...rest } = at(broken, t);
-      expect(poses).toEqual(expect.any(Array));
-      for (const r of recent) for (const v of Object.values(r)) expect(typeof v !== "number" || Number.isFinite(v), `${t}`).toBe(true);
+      const { poses, accents, recent, ...rest } = at(broken, t);
+      expect(recent.length).toBeLessThanOrEqual(accents.length);
+      for (const r of [...poses, ...accents]) for (const v of Object.values(r)) expect(typeof v !== "number" || Number.isFinite(v) || v === Infinity, `${t}`).toBe(true);
       for (const v of Object.values(rest)) expect(Number.isFinite(v), `${t}`).toBe(true);
     }
   });
@@ -227,28 +208,59 @@ describe("standing", () => {
   // (turns at 0, 2, 4, 6 …)
   const stand = (t: number, from: number, to: number) => standing(at(a, t, p), t, from, to);
   it("a sheet that comes between two turns stands as it arrived until one falls well inside its time", () => {
-    expect(stand(5.5, 5, 12)).toEqual({ n: 0, swing: 0, stamp: 0, shove: 0, since: NEVER });
-    // (the next comes 1 s after it did: too near its own coming)
-    expect(stand(6.1, 5, 12).n).toBe(0);
-    const turned = stand(8.1, 5, 12);
-    expect(turned).toMatchObject({ n: 1, swing: at(a, 8.1, p).swing });
-    expect(turned.stamp).toBeGreaterThan(0.4);
-    expect(turned.since).toBeCloseTo(0.1, 6);
+    expect(stand(5.4, 5.15, 12)).toEqual({ n: 0, swing: 0, loud: expect.any(Number), out: 0 });
+    // (the next comes 0.9 s after it did: too near its own coming)
+    expect(stand(6.1, 5.15, 12).n).toBe(0);
+    expect(stand(8.1, 5.15, 12)).toMatchObject({ n: 1, swing: at(a, 8.1, p).swing });
     // …and none so near its going
-    expect(stand(10.2, 5, 11).n).toBe(1);
-    expect(stand(10.2, 5, 11.2).n).toBe(2);
+    expect(stand(10.2, 5.15, 11).n).toBe(1);
+    expect(stand(10.2, 5.15, 11.2).n).toBe(2);
   });
-  it("one that comes on a hit comes with its force, and has not turned yet", () => {
-    const came = stand(4.05, 4, 12);
-    expect(came.n).toBe(0);
-    expect(came.swing).toBe(0);
-    expect(came.stamp).toBeGreaterThan(0.5);
-    expect(stand(4.05, 4.02, 12).stamp).toBeGreaterThan(0.5);
-    expect(stand(4.3, 3.8, 12).stamp).toBe(0);
+  it("every hit adds to what is out, at once, and nothing comes back before the next turn", () => {
+    const hits = accentsOf(a, p).map((x) => x.t);
+    let last = stand(5.1499, 5.15, 14.3);
+    let grown = 0;
+    for (let i = 0; i < 9.2 * 120; i++) {
+      const t = 5.15 + i / 120;
+      const s = stand(t, 5.15, 14.3);
+      expect(s.out).toBeLessThanOrEqual(1);
+      if (s.n !== last.n) expect(s.out, `${t}`).toBeLessThan(0.45);
+      else if (s.out !== last.out) {
+        expect(s.out, `${t}`).toBeGreaterThan(last.out);
+        expect(hits.some((h) => t - h >= -1e-6 && t - h < 1 / 119), `${t}`).toBe(true);
+        grown++;
+      }
+      expect(s.loud).toBe(s.n === last.n ? last.loud : s.loud);
+      last = s;
+    }
+    // (four beats between two turns, the first of them the turn itself)
+    expect(grown).toBeGreaterThanOrEqual(12);
+    // all of it is out when the last hit before the turn, or before it goes, has fallen
+    expect(stand(9.9, 5.15, 14.3).out).toBeCloseTo(1, 9);
+    expect(stand(14.2, 5.15, 14.3).out).toBeCloseTo(1, 9);
+    expect(stand(8.1, 5.15, 14.3).out).toBeGreaterThan(0.15);
   });
-  it("a wall that hears nothing stands still", () => {
-    expect(standing(null, 3)).toEqual({ n: 0, swing: 0, stamp: 0, shove: 0, since: NEVER });
+  it("one that comes on a hit comes with it, and has not turned yet", () => {
+    for (const from of [4, 4.02, 4.09]) {
+      const came = stand(from + 0.01, from, 12);
+      expect(came.n).toBe(0);
+      expect(came.swing).toBe(0);
+      expect(came.out, `${from}`).toBeGreaterThan(0.1);
+    }
+    expect(stand(4.3, 4.2, 12).out).toBe(0);
+  });
+  it("a few soft hits do not fill it", () => {
+    const soft = song([{ t: 5, v: 0.5, kind: "kick" }], () => 0.1, { bpmConfidence: 0 });
+    const s = standing(at(soft, 5.2), 5.2, 4, 8);
+    expect(s.out).toBeGreaterThan(0);
+    expect(s.out).toBeLessThan(1 / FULL.least);
+  });
+  it("a wall that hears nothing stands still, and a song that is held keeps what is out", () => {
+    expect(standing(null, 3)).toEqual({ n: 0, swing: 0, loud: 0.5, out: 0 });
     expect(standing(STILL, 3)).toEqual(standing(null, 3));
+    const held = standing(at(a, 8.7, p, false), 8.7, 5.15, 14.3);
+    expect(held.out).toBeGreaterThan(0.3);
+    expect(held).toEqual(stand(8.7, 5.15, 14.3));
   });
 });
 
@@ -301,5 +313,19 @@ describe("LiveGroove", () => {
     expect(g.update({ level: 0.6, bass: 0.1, onset: 0.05 }, 1.52)!.pose).toBe(1);
     g.reset();
     expect(g.update({ level: 0.6, bass: 0.1, onset: 0.05 }, 1.6)!).toEqual({ ...STILL, loud: expect.any(Number) });
+  });
+  it("a sheet that has been up for a while counts its hits as far as it goes, and takes none of them back", () => {
+    const out = play(Array.from({ length: 60 }, (_, i) => ({ t: 1 + i * 0.4, onset: 0.9, bass: 0.8 })), 26);
+    let last = { n: 0, out: 0 };
+    let most = 0;
+    for (const { t, g } of out) {
+      const s = standing(g, 100 + t, 100, Infinity);
+      if (s.n === last.n) expect(s.out, `${t}`).toBeGreaterThanOrEqual(last.out);
+      else expect(s.n).toBe(last.n + 1);
+      most = Math.max(most, s.out);
+      last = s;
+    }
+    expect(last.n).toBeGreaterThan(6);
+    expect(most).toBeGreaterThan(0.6);
   });
 });

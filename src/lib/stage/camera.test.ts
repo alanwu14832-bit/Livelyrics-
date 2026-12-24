@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { cameraOf, driven, lightGain, NEAR, SURGE, surged, TURN, type CameraInput } from "./camera";
-import { STILL, type Groove } from "./groove";
+import { LEVELS, STILL, type Groove } from "./groove";
 import { compileForCpu, type Uniforms } from "./program/glsl-eval";
 import { CAMERA_FRAGMENT, CAMERA_UNIFORMS } from "./scenes/camera";
 
@@ -61,6 +61,10 @@ describe("a scene's clock with the hits in it", () => {
     expect(surged(10, 4, 1)).toBeCloseTo(10 + 4 * SURGE, 9);
     expect(surged(10, 4, 0)).toBe(10);
     expect(surged(10, Number.NaN, 1)).toBe(10);
+    // (跟著節奏動: less of it, or none)
+    expect(surged(10, 4, 1, "soft")).toBeCloseTo(10 + 4 * SURGE * LEVELS.soft, 9);
+    expect(surged(10, 4, 1, "off")).toBe(10);
+    expect(at({ stamp: 1, loud: 1 }, { level: "off" })).toBeNull();
     for (const [clock, drive] of [[3599, 40], [0, 9000], [3000, 7000.5]]) {
       const t = surged(clock, drive, 0.6);
       expect(t).toBeGreaterThanOrEqual(0);

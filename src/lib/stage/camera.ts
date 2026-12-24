@@ -4,7 +4,7 @@
 // from the other, and lets go of it slowly; the model turns with them. As the music gets louder the camera comes a
 // little nearer. Built the same way by the live stage and by the export. Pure. The pass: scenes/camera.ts.
 
-import { amountOf, type Groove } from "./groove";
+import { amountOf, LEVELS, type Groove, type GrooveLevel } from "./groove";
 import { LIGHT_DOWN, LIGHT_UP } from "./scenes/camera";
 
 export interface CameraDraw {
@@ -34,6 +34,8 @@ export interface CameraInput {
   groove: Groove | null | undefined;
   /** the section's reactivity as the stage resolved it (0 = the music does nothing to this picture) */
   reactivity: number | null | undefined;
+  /** …and as much of it as the operator left */
+  level?: GrooveLevel | null;
   /** everything struck so far (the export: the groove's `drive`; the live stage: `driven`) */
   drive: number;
   words?: { box: [number, number, number, number]; amount: number } | null;
@@ -42,7 +44,7 @@ export interface CameraInput {
 /** What the music does to the finished picture now; null = nothing. */
 export function cameraOf(c: CameraInput): CameraDraw | null {
   const g = c.groove;
-  const k = amountOf(c.reactivity);
+  const k = amountOf(c.reactivity, c.level);
   if (!g || k <= 0) return null;
   const light = clamp(g.stamp + Math.abs(g.shove), 0, 1) * k;
   const at = Number.isFinite(c.drive) ? c.drive * TURN.step : 0;
@@ -60,9 +62,9 @@ export function cameraOf(c: CameraInput): CameraDraw | null {
 const CLOCK_WRAP = 3600;
 
 /** A scene's clock with the hits that have fallen. A picture the music does nothing to runs on its own clock. */
-export function surged(clock: number, drive: number, reactivity: number | null | undefined): number {
-  if (amountOf(reactivity) <= 0 || !Number.isFinite(drive)) return clock;
-  const x = (clock + SURGE * drive) % CLOCK_WRAP;
+export function surged(clock: number, drive: number, reactivity: number | null | undefined, level?: GrooveLevel | null): number {
+  if (amountOf(reactivity, level) <= 0 || !Number.isFinite(drive)) return clock;
+  const x = (clock + SURGE * (level ? LEVELS[level] : 1) * drive) % CLOCK_WRAP;
   return x < 0 ? x + CLOCK_WRAP : x;
 }
 

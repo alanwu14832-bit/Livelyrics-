@@ -27,8 +27,8 @@ export interface Pair {
   accent: string;
   /**
    * What the music throws in under the words (strips.ts): a flat colour the words stay printed on, so it
-   * stands on the words' side of the ground or is as light as it — never the other way, where a band thrown
-   * in and a row of letters arriving would make the wall go light and dark by turns.
+   * stands on the words' side of the ground or is as light as it (within a twentieth of the light) — never the
+   * other way, where a band thrown in and a row of letters arriving would make the wall go light and dark by turns.
    */
   under: string;
   /** …and where no letter stands on it: on a board of lamps the same colour, fully lit (elsewhere `under` itself) */
@@ -87,7 +87,7 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
     label: "鈷藍", heat: 0.45,
     calm: pair("#0a0d1f", "#f3f0e8", "#5670ff", "#0a0d1f", "#ff8a3d", "#2a41f5"),
     rise: pair("#ece8dc", "#0a0d1f", "#2a41f5", "#0a0d1f", "#ff8a3d", "#ff8a3d"),
-    loud: pair("#2036f5", "#f7f4ec", "#f7f4ec", "#0a0d1f", "#0a0d1f", "#10143a"),
+    loud: pair("#2036f5", "#f7f4ec", "#f7f4ec", "#0a0d1f", "#0a0d1f", "#7d34ee"),
     flip: pair("#ff8a3d", "#0a0d1f", "#f7f4ec", "#0a0d1f", "#f7f4ec", "#5670ff"),
   },
   acid: {
@@ -101,7 +101,7 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
     label: "桃紅", heat: 0.75,
     calm: pair("#160710", "#ffd9e8", "#ff3d8b", "#160710", "#ff3d8b", "#a8185e"),
     rise: pair("#c3c7ce", "#160710", "#ffffff", "#160710", "#ff4d95", "#ff4d95"),
-    loud: pair("#ff4d95", "#160710", "#ffe21a", "#160710", "#ffe21a", "#ff8040"),
+    loud: pair("#ff4d95", "#160710", "#ffe21a", "#160710", "#ffe21a", "#e8743c"),
     flip: pair("#ffe21a", "#160710", "#ff5a9d", "#160710", "#ff5a9d", "#ff5a9d"),
   },
   sky: {
@@ -115,7 +115,7 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
     label: "粉與酒紅", heat: 0.55,
     calm: pair("#430815", "#ffc6da", "#ff8fb4", "#430815", "#ff8fb4", "#9c2455"),
     rise: pair("#ffc6da", "#430815", "#fff3f6", "#430815", "#ff8fb4", "#ff6a9c"),
-    loud: pair("#ff6a9c", "#2f0712", "#ffe3ec", "#2f0712", "#ffe3ec", "#ff8a3d"),
+    loud: pair("#ff6a9c", "#2f0712", "#ffe3ec", "#2f0712", "#ffe3ec", "#f5803a"),
     flip: pair("#ffc021", "#2f0712", "#ff8fb4", "#2f0712", "#ff9dbd", "#ff6a9c"),
   },
   moss: {
@@ -143,7 +143,7 @@ export const INK_SETS: Record<InkSetId, InkSet> = {
     label: "水泥", heat: 0.2,
     calm: pair("#141617", "#fbfaf6", "#c2c5c6", "#141617", "#ff8040", "#5e6466"),
     rise: pair("#c2c5c6", "#141617", "#fbfaf6", "#141617", "#ff8457", "#ff8457"),
-    loud: pair("#ff8040", "#141617", "#fbfaf6", "#141617", "#fbfaf6", "#b0b4b5"),
+    loud: pair("#ff8040", "#141617", "#fbfaf6", "#141617", "#fbfaf6", "#9a9ea0"),
     flip: pair("#eceae3", "#141617", "#ff8457", "#141617", "#ff8457", "#ff8457"),
   },
   teal: {

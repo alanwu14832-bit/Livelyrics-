@@ -781,7 +781,7 @@ export class StageEngine {
       scene: t.scene,
       lookKey: t.lookKey,
       uniforms: {
-        time: surged(slot.clock, this.struck, t.params.reactivity),
+        time: surged(slot.clock, this.struck, t.params.reactivity, this.project?.output?.groove),
         clock: this.clock,
         bg: this.color(t.colorway[0]),
         primary: this.color(t.colorway[1]),
@@ -1172,7 +1172,7 @@ export class StageEngine {
           safety: safety.on ? { soften: safety.soften, gain: safety.gain, alpha, measure: limiter ? { ...grid, sync: false } : null } : null,
           type: typeDraw ? { ...typeDraw, relation: pd ? pd.relation : 0 } : null,
           finish: finishEnabled(project.output) ? finish : null,
-          camera: cameraOf({ groove: this.groove, reactivity: look.params.reactivity, drive: this.struck, words: { box: finish.lyricBox, amount: finish.lyricAmount } }),
+          camera: cameraOf({ groove: this.groove, reactivity: look.params.reactivity, level: project.output?.groove, drive: this.struck, words: { box: finish.lyricBox, amount: finish.lyricAmount } }),
         });
         this.checkProgram(project, look, pd, dt);
         if (!ok) backend = "lost";

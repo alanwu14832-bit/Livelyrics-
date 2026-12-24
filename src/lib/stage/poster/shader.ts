@@ -5,16 +5,20 @@
 // FRAG come from the header).
 
 import { FIELD_TOP, FIELD_TOP_TALL } from "../../poster/frame";
+import { REACH } from "../../poster/moves";
 import { CHEVRON, RIM } from "../../poster/signs";
 import type { PosterStyle } from "../../poster/spec";
 import { MOST_STRIPS, WAVE_CREST } from "../../poster/strips";
 import { EDGE_GLSL, HALF_AT, NOISE_GLSL, TORN } from "./edge";
 import { SIGNS_GLSL } from "./signs";
 
+/** The most prints there can be behind a picture. */
+const PRINTS = REACH.prints.full + REACH.prints.lift;
+
 export const POSTER_UNIFORMS = [
   "uRes", "uT", "uBeat", "uBeatN", "uGround", "uFrom", "uWipe", "uInk", "uLight", "uDark", "uAcc", "uShapeC", "uShape", "uLean", "uField", "uFieldOn", "uRim", "uSide", "uSplit", "uWords", "uAlone",
   "uCopies", "uSign", "uFlip", "uVary", "uPitch", "uPic", "uPicOn", "uPhoto", "uPhotoOn", "uPhotoFit", "uPhotoBox", "uMark", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
-  "uZoom", "uCut", "uDisc", "uSlip", "uTrail", "uTrailC", "uHop", "uTilt", "uPrint", "uDrive", "uSwell", "uBroad", "uMarch", "uBeats", "uDots",
+  "uZoom", "uCut", "uDisc", "uSlip", "uTrail", "uThrown", "uTrailC", "uHop", "uTilt", "uPrint", "uDrive", "uSwell", "uBroad", "uMarch", "uBeats", "uDots",
   "uBar[0]", "uBarT[0]", "uBarN", "uBarC", "uBarW", "uBarX",
 ] as const;
 
@@ -116,7 +120,8 @@ uniform vec3 uZoom;      // the picture is this many times larger, and grows fro
 uniform vec3 uCut;       // …a photograph is cut anew: this much nearer, and how far aside of what that leaves free (-1…1)
 uniform float uDisc;     // …and the disc behind it
 uniform vec2 uSlip;      // how far its paper lies beside its ink (px)
-uniform vec2 uTrail;     // the prints thrown out behind it: how far off the last of them lies (px)…
+uniform vec2 uTrail;     // the prints thrown out behind it: from each to the next (px)…
+uniform float uThrown;   // …how many there are (the last may lie nearer)…
 uniform vec3 uTrailC;    // …and their ink
 uniform vec2 uHop;       // …on a board of lamps, whole lamps
 uniform float uTilt;     // the large character leans (radians)
@@ -287,18 +292,23 @@ vec3 plates(vec2 fc, vec3 col, vec3 paper) {
   vec2 k = picture(whole ? fc - uSlip : fc);
   return mix(col, uDark, k.x * k.y);
 }
-// ---- the prints thrown out behind it: the same outline four times over, flat, the furthest first, and between two of
+// ---- the prints thrown out behind it: the same outline over and over, flat, the furthest first, and between two of
 // them a thin line of the ground (one ink on itself would be one shape). A whole photograph has no outline
-bool thrown() { return dot(uTrail, uTrail) > 1.0; }
-float parting() { return min(0.0065 * uRes.y, 0.09 * length(uTrail)); }
+bool thrown() { return uThrown > 0.35 && dot(uTrail, uTrail) > 1.0; }
+float parting() { return min(0.0065 * uRes.y, 0.36 * length(uTrail)); }
+// where the print j lies, in steps (0: there is none): each in its place, and the last as far as the hits have thrown it
+float printOf(float j) { return uThrown > j + 0.35 ? j : uThrown > j - 0.65 ? uThrown : 0.0; }
 float outline(vec2 fc) { return smoothstep(0.35, 0.65, coverAt(fc / uRes)); }
 vec3 trailed(vec2 fc, vec3 col) {
   if (!thrown() || (uPhotoOn > 0.5 && vPhoto.z < 0.02)) return col;
   vec2 part = normalize(uTrail) * parting();
-  for (int i = 0; i < 4; i++) {
-    vec2 o = uTrail * (4.0 - float(i)) * 0.25;
-    col = mix(col, uTrailC, outline(fc - o));
-    col = mix(col, uGround, outline(fc - o + 0.25 * uTrail - part));
+  for (int i = 0; i < ${PRINTS}; i++) {
+    float j = ${PRINTS.toFixed(1)} - float(i);
+    float o = printOf(j);
+    if (o > 0.0) {
+      col = mix(col, uTrailC, outline(fc - o * uTrail));
+      col = mix(col, uGround, outline(fc - (j - 1.0) * uTrail - part));
+    }
   }
   return col;
 }
@@ -322,10 +332,13 @@ vec3 lettered(vec2 p, vec3 col, vec3 ink) {
   if (thrown()) {
     vec2 far = uTrail / uRes.y;
     vec2 part = normalize(far) * parting() / uRes.y;
-    for (int i = 0; i < 4; i++) {
-      vec2 o = far * (4.0 - float(i)) * 0.25;
-      col = mix(col, uTrailC, bigGlyph(p - o));
-      col = mix(col, uGround, bigGlyph(p - o + 0.25 * far - part));
+    for (int i = 0; i < ${PRINTS}; i++) {
+      float j = ${PRINTS.toFixed(1)} - float(i);
+      float o = printOf(j);
+      if (o > 0.0) {
+        col = mix(col, uTrailC, bigGlyph(p - o * far));
+        col = mix(col, uGround, bigGlyph(p - (j - 1.0) * far - part));
+      }
     }
   }
   return mix(col, ink, bigGlyph(p));
@@ -472,10 +485,11 @@ vec3 sheet(vec2 fc) {
   } else k = bigGlyph(at(mid)) > 0.45 ? 1.0 : 0.0;
   // (what is thrown out behind it goes by whole lamps, and is lit the less the further it is)
   if (k == 0.0 && uPhotoOn < 1.5 && thrown() && !(uPhotoOn > 0.5 && vPhoto.z < 0.02)) {
-    for (int i = 0; i < 4; i++) {
-      float n = (4.0 - float(i));
-      vec2 q = mid - floor(uTrail * n * 0.25 / b + 0.5) * b;
-      if ((uPicOn > 0.5 ? coverAt(q / uRes) : bigGlyph(at(q))) > 0.5) k = 0.5 - 0.09 * n;
+    for (int i = 0; i < ${PRINTS}; i++) {
+      float j = ${PRINTS.toFixed(1)} - float(i);
+      float o = printOf(j);
+      vec2 q = mid - floor(o * uTrail / b + 0.5) * b;
+      if (o > 0.0 && (uPicOn > 0.5 ? coverAt(q / uRes) : bigGlyph(at(q))) > 0.5) k = 0.5 - 0.08 * j;
     }
   }
   // (the lamps that are off are only just seen)

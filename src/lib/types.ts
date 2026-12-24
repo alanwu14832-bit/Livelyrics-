@@ -559,6 +559,8 @@ export interface ProjectOutput {
    * sung line (src/lib/type/title-card.ts); absent = no card (every song before round 38).
    */
   titleCard?: boolean;
+  /** 跟著節奏動 (round 46): how much of what the drums do is seen on the wall; absent = all of it (src/lib/stage/groove.ts) */
+  groove?: "soft" | "off";
 }
 
 export interface Project {

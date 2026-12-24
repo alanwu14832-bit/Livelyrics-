@@ -303,6 +303,7 @@ const OutputPatchSchema = z.object({
   finish: z.boolean().optional(),
   backdrop: z.enum(["texture", "plate"]).optional(),
   titleCard: z.boolean().optional(),
+  groove: z.enum(["full", "soft", "off"]).optional(),
 });
 
 /** Apply a PATCH `output` object on top of the current canvas. */

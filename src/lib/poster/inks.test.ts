@@ -2,7 +2,9 @@
 // the flash rules call saturated red (such a ground could not change with the lines, inks.ts).
 
 import { describe, expect, it } from "vitest";
-import { apart, contrast, INK_SET_IDS, INK_SETS, INK_STATES, inksFor, luminance, printsOn, saturatedRed, type InkSetId, type InkState, type Pair } from "./inks";
+import { parseHex } from "../stage/color";
+import { activeSafety, luminance as wallLight, transformRgb } from "../stage/safety";
+import { apart, contrast, INK_SET_IDS, INK_SETS, INK_STATES, inksFor, printsOn, saturatedRed, type InkSetId, type InkState, type Pair } from "./inks";
 import { POSTER_STYLES } from "./spec";
 
 const PAIRS: { at: string; id: InkSetId; state: InkState; p: Pair }[] = INK_SET_IDS.flatMap((id) => INK_STATES.map((state) => ({ at: `${id}.${state}`, id, state, p: INK_SETS[id][state] })));
@@ -82,8 +84,13 @@ describe("ink sets", () => {
   const thrownUnder = (at: string, p: Pair) => {
     expect(contrast(p.under, p.ink), `${at} ${p.under} under ${p.ink}`).toBeGreaterThanOrEqual(4.5);
     expect(apart(p.under, p.ground), `${at} ${p.under} on ${p.ground}`).toBeGreaterThanOrEqual(0.15);
-    const by = luminance(p.under) - luminance(p.ground);
-    expect(Math.abs(by) <= 0.092 || by * (luminance(p.ink) - luminance(p.ground)) > 0, `${at} ${p.under}: ${by.toFixed(3)}`).toBe(true);
+    // (on the wall: as the LED safety pass leaves the colours, softened as it is by default and not at all)
+    for (const soften of [0, 0.25]) {
+      const safe = activeSafety({ enabled: true, preset: "custom", brightness: 1, flashLimit: true, redProtect: true, soften });
+      const onWall = (hex: string) => wallLight(...transformRgb(parseHex(hex), safe));
+      const by = onWall(p.under) - onWall(p.ground);
+      expect(Math.abs(by) <= 0.05 || by * (onWall(p.ink) - onWall(p.ground)) > 0, `${at} ${p.under}: ${by.toFixed(3)} (soften ${soften})`).toBe(true);
+    }
   };
   it("the bands the music throws in: the words read on them, they are seen, and they go the letters' way", () => {
     for (const { at, p } of PAIRS) thrownUnder(at, p);

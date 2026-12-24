@@ -1524,6 +1524,7 @@ export class StageRenderer {
     };
     f2("uSlip", m.slip[0] * this.height, m.slip[1] * this.height);
     f2("uTrail", m.trail[0] * this.height, m.trail[1] * this.height);
+    f1("uThrown", m.out);
     f3("uTrailC", p.trail);
     // (a picture with its own outline is not cut anew: it only comes a little nearer)
     f3("uCut", photo && (this.posterPhoto?.logo || this.posterPhoto?.contain) ? [1 + 0.3 * (m.cut[0] - 1), 0, 0] : m.cut);

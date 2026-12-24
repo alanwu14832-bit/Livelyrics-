@@ -634,7 +634,7 @@ export class OfflineStage {
       safety: s.on ? { soften: s.soften, gain: s.gain, alpha: limiter ? null : 1, measure: limiter ? { ...this.grid, sync: !pacer } : null, chain } : null,
       type: typeDraw,
       finish: finishEnabled(this.project.output) ? finish : null,
-      camera: cameraOf({ groove: this.groove, reactivity: frame.look.params.reactivity, drive: this.groove?.drive ?? 0, words: { box: finish.lyricBox, amount: finish.lyricAmount } }),
+      camera: cameraOf({ groove: this.groove, reactivity: frame.look.params.reactivity, level: this.project.output?.groove, drive: this.groove?.drive ?? 0, words: { box: finish.lyricBox, amount: finish.lyricAmount } }),
     });
     if (!ok) throw new Error(this.rendererError ?? "WebGL 繪製失敗");
     let measured = limiter ? r.lastGrid : null;
@@ -732,7 +732,7 @@ export class OfflineStage {
       scene: target.scene,
       lookKey: target.lookKey,
       uniforms: {
-        time: surged(slot.clock, this.groove?.drive ?? 0, target.params.reactivity),
+        time: surged(slot.clock, this.groove?.drive ?? 0, target.params.reactivity, this.project.output?.groove),
         clock: t % 3600,
         bg: this.color(target.colorway[0]),
         primary: this.color(target.colorway[1]),

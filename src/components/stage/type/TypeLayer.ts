@@ -711,7 +711,7 @@ export class TypeLayer {
     const lanes = sheet && sheetClock && groove ? lanesOf(shown, edges, sheetClock, canvas, fieldFoot(canvas.width / canvas.height)) : [];
     const hits =
       sheetClock && groove
-        ? { recent: groove.recent, now: heard, start: heard - sheetClock.since, amount: amountOf(plan.sections?.[state.sectionIndex ?? -1]?.sceneParams?.audioReactivity), lift: groove.lift }
+        ? { recent: groove.recent, now: heard, start: heard - sheetClock.since, amount: amountOf(plan.sections?.[state.sectionIndex ?? -1]?.sceneParams?.audioReactivity, project.output?.groove), lift: groove.lift }
         : null;
     const strips = hits ? stripsOf({ lanes, ...hits }) : [];
     const poster = sheet

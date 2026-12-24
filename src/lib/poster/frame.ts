@@ -4,7 +4,7 @@
 // alone and larger than the wall — never a tint behind them. Pure: the live stage and the export share it.
 
 import { parseHex, type RGB } from "../stage/color";
-import { standing, type Groove } from "../stage/groove";
+import { standing, type Groove, type GrooveLevel } from "../stage/groove";
 import { HALF_AT, TORN, type PaperEdge } from "../stage/poster/edge";
 import type { Sculpture } from "../stage/sculpture/spec";
 import { QUIET_FLOOR, QUIET_FLOOR_TALL } from "../type/poster";
@@ -300,8 +300,9 @@ export interface PosterFrameInput {
   picked?: number;
   /** one picture that stands for the section (a thumbnail, a cover): its first plate */
   still?: boolean;
-  /** what the music does at this moment (stage/groove.ts; null = nothing is heard) */
+  /** what the music does at this moment (stage/groove.ts; null = nothing is heard), and how much of it the operator left */
   groove?: Groove | null;
+  level?: GrooveLevel | null;
   /** a live stage, where no sheet's time is known in advance: since when this one has been up, and the time now, on the clock the groove is heard with (s) */
   up?: { at: number; now: number } | null;
   master: number;
@@ -443,6 +444,7 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     now: heard,
     from: up[0],
     reactivity: section?.sceneParams?.audioReactivity,
+    level: f.level,
     style: look.style,
     pair: p,
     alone,
@@ -453,6 +455,7 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     side: look.side,
     tall: aspect < 0.8,
     copies,
+    aspect,
     seed,
   });
   // (without the song's bars the picture turns with its poses, or with the stage's own count of beats)
