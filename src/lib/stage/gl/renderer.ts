@@ -84,6 +84,8 @@ export interface ProgramDraw {
   key: string;
   /** validated program body */
   code: string;
+  /** the composer wrote it: it can be shown between a build and its release (program/between.ts) */
+  composed?: boolean;
   songTime: number;
   songProgress: number;
   bar: number;
@@ -280,7 +282,7 @@ export interface RenderRequest {
   current: SceneDraw;
   previous: SceneDraw | null;
   /** round 22: `look` = the song's own character for this change (transition-look.ts); absent = the kind's legacy look */
-  transition: { kind: ActiveTransitionKind; progress: number; look?: TransitionLook | null } | null;
+  transition: { kind: ActiveTransitionKind; progress: number; /** the new picture came with the first beat (change.ts) */ arrives?: boolean; look?: TransitionLook | null } | null;
   clock: number;
   /** band media over the scene (null / no layers = scene only) */
   media?: MediaDraw | null;
@@ -2372,7 +2374,7 @@ export class StageRenderer {
       ? {
           ...req.current,
           uniforms: blendSlotColors(prev.uniforms, req.current.uniforms, tr.progress),
-          program: blendProgramDraw(prev.program!, req.current.program!, tr.progress, MODE_CUT[TRANSITION_CODE[tr.kind]]),
+          program: blendProgramDraw(prev.program!, req.current.program!, tr.progress, tr.arrives ? 0 : MODE_CUT[TRANSITION_CODE[tr.kind]]),
         }
       : req.current;
     // one thing in one room: a section change moves it, and (round 46) nothing sweeps over it. The band of light the

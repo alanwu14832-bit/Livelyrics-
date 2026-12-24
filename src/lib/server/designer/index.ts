@@ -12,7 +12,7 @@
 // Only cancellation (cb.signal) propagates.
 
 import Anthropic from "@anthropic-ai/sdk";
-import { formatTimeShort } from "@/lib/timeline";
+import { formatTimeShort, linesOfSection } from "@/lib/timeline";
 import { coerceBible, sanitizeFonts } from "@/lib/band";
 import type { BandBible, DesignPlan, DirectionSet, Research, SceneProgram, SceneProgramCheck, SceneProgramReview, ShowArc } from "@/lib/types";
 import { checkLine, critiqueBlock, critiqueProgram, reviewRegression } from "@/lib/stage/program/critique";
@@ -42,6 +42,7 @@ import { normalizeSceneProgram } from "@/lib/stage/program/model";
 import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import { pieceWish } from "./piece-choice";
 import { isNearlySilent, SILENT_TITLE } from "@/lib/silence";
+import { resolveDuration } from "./structure";
 import { offlineDesign } from "./offline";
 import { freeResearch, type FreeResearchOptions } from "./free-research";
 import type { FetchLike } from "@/lib/server/research/http";
@@ -337,8 +338,13 @@ const wordsForDesign = (instruction: string, req: DesignRequest, poster: Poster 
 
 /** All that a poster takes from an edited design: the sections that show their words, and those that show nothing at all. */
 function sheetsOf(req: DesignRequest, plan: DesignPlan): string {
-  const sung = (s: DesignPlan["sections"][number]) => (req.lyrics?.lines ?? []).some((l) => l?.text?.trim() && (l.start == null || (l.start >= s.start - 0.05 && l.start < s.end)));
-  return plan.sections.map((s) => `${s.scene === "blackout"}/${s.lyricStyle === "hidden" || !sung(s)}`).join();
+  const lines = req.lyrics?.lines ?? [];
+  const duration = resolveDuration(req);
+  const said = (l: (typeof lines)[number]) => !!l?.text?.trim();
+  // (a line without a time may be anywhere)
+  const untimed = lines.some((l) => said(l) && l.start == null);
+  const sung = (i: number) => untimed || linesOfSection(plan, lines, i, duration).some(said);
+  return plan.sections.map((s, i) => `${s.scene === "blackout"}/${s.lyricStyle === "hidden" || !sung(i)}`).join();
 }
 
 /** What the operator wrote. */

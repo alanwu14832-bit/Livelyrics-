@@ -280,8 +280,9 @@ const BACKDROP = `vec3 scene(vec2 fc) {
       const line = (k) => Object.entries(at).map(([n, v]) => `${n} ${v[k].toFixed(k === "lit" ? 3 : 1)}`).join(", ");
       check("the stage draws the piece", Object.values(at).every((v) => v.piece === "drawn" && v.program === "ready"), `${at.open.backend} / ${at.open.piece}`);
       check("it rests, gathers, opens in the chorus, holds, and comes back down", at.verse.lit < at.build.lit && at.build.lit < at.open.lit && at.held.lit > at.verse.lit * 1.3 && at.last.lit > at.verse.lit * 1.3 && at.outro.lit < at.verse.lit, `lit ${line("lit")}`);
-      // (just after the opening the air is lit for a few seconds)
-      check("the words' side stays dark through all of it", Object.entries(at).every(([n, v]) => v.box < (n === "open" ? 24 : 16)) && at.open[other] > at.open[side] * 2.5, `words ${line("box")}`);
+      // (just after the opening the air is lit for a few seconds; and since round 46 the lamps answer the drums, so
+      // the darkest corner of a held chorus is a grey level or two lighter on a hit: 15.0–15.2 before, 16.6–16.8 now)
+      check("the words' side stays dark through all of it", Object.entries(at).every(([n, v]) => v.box < (n === "open" ? 24 : 18)) && at.open[other] > at.open[side] * 2.5, `words ${line("box")}`);
       const sung = await stageAt(lab, id, 27);
       check("the lyric is on it", sung.text.length > 0 && sung.piece === "drawn", sung.text.slice(0, 20));
       if (SHOTS) fs.writeFileSync(path.join(SHOTS, "piece-lyric.png"), sung.png);

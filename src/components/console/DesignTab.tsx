@@ -23,7 +23,7 @@ import { sectionColors } from "@/lib/poster/colors";
 import { INK_STATES, swatch } from "@/lib/poster/inks";
 import { projectSafety } from "@/lib/stage/safety";
 import { LYRIC_PLACEMENTS, LYRIC_STYLE_IDS, MEDIA_TREATMENTS, SCENE_IDS } from "@/lib/schema";
-import { formatTimeShort } from "@/lib/timeline";
+import { formatTimeShort, linesOfSection } from "@/lib/timeline";
 import type { Asset, DesignPlan, LyricPlacement, LyricStyleId, MediaTreatment, Project, SceneId, SectionDesign, SectionMedia } from "@/lib/types";
 import { hasTypeSystem } from "@/lib/type/resolve";
 import { COLOR_TREATMENTS, RECIPES, VOICES } from "@/lib/type/vocab";
@@ -470,8 +470,8 @@ function DesignTabImpl({
   const sectionIndex = useStageValue(controller.store, selectSectionIndex);
   const sampleText = useMemo(() => {
     const lines = project.lyrics?.lines ?? [];
-    const chorus = plan?.sections.find((s) => s.kind === "chorus");
-    const inChorus = chorus ? lines.find((l) => l.start != null && l.start >= chorus.start && l.start < chorus.end && l.text.trim()) : undefined;
+    const chorus = plan ? plan.sections.findIndex((s) => s.kind === "chorus") : -1;
+    const inChorus = plan && chorus >= 0 ? linesOfSection(plan, lines, chorus, plan.sections[plan.sections.length - 1].end).find((l) => l.text.trim()) : undefined;
     return (inChorus ?? lines.find((l) => l.text.trim()))?.text.trim() || plan?.keyVisual.title || "舞台上的每一句歌詞";
   }, [project.lyrics, plan]);
 

@@ -121,6 +121,22 @@ export function ProjectionOutput({ channel, projectId, title }: { channel: strin
     limiterRef.current = s.safety;
   }, []);
 
+  /** send on the console link (null while it is closed): what is not an answer to a message of the console's uses it */
+  const postRef = useRef<((msg: StageMessage) => void) | null>(null);
+  /**
+   * What the console has heard of the song on stage, `id`: the wall goes on from there. A console that was reloaded in
+   * the middle of the song has heard less of it than the wall has, and is told: its preview, and a window that opens
+   * later, would strike other poses and print other plates than this wall for the rest of the song.
+   */
+  const hearWith = useCallback(
+    (id: string, heard: EarMemory | undefined) => {
+      store.ear.recall(heard);
+      const own = store.ear.memory();
+      if (own?.id === id && !(heard?.id === id && heard.since <= own.since)) postRef.current?.({ type: "ear", outputId, ear: own });
+    },
+    [outputId, store],
+  );
+
   // ---- project swaps and takes --------------------------------------------
   const setFade = useCallback((opacity: 0 | 1, ms: number) => {
     const el = fadeRef.current;
@@ -172,7 +188,7 @@ export function ProjectionOutput({ channel, projectId, title }: { channel: strin
       // only a take carries a transition (edits never do), so a re-take of the same item fades too
       const fade = transition?.kind === "fade" && transition.ms > 0;
       // what the console has heard of it: for the song that is on stage, else for when it comes
-      if (!fade && takeRef.current?.phase !== "out" && committedRef.current === next.id && shown?.id === next.id) store.ear.recall(heard);
+      if (!fade && takeRef.current?.phase !== "out" && committedRef.current === next.id && shown?.id === next.id) hearWith(next.id, heard);
       else {
         pendingEar.current = { id: next.id, ear: new StageEar() };
         pendingEar.current.ear.recall(heard);
@@ -206,7 +222,7 @@ export function ProjectionOutput({ channel, projectId, title }: { channel: strin
       setFade(1, outMs);
       takeTimer.current = window.setTimeout(() => finishTake(seq), outMs);
     },
-    [finishTake, setFade, store, swap],
+    [finishTake, hearWith, setFade, swap],
   );
 
   // the StageView has the new project (child effects run first): now its state may drive it
@@ -254,8 +270,6 @@ export function ProjectionOutput({ channel, projectId, title }: { channel: strin
   );
 
   // ---- console link -------------------------------------------------------
-  /** send on the console link (null while it is closed): the key forwarding below uses it */
-  const postRef = useRef<((msg: StageMessage) => void) | null>(null);
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;
     const ch = new BroadcastChannel(channel);
@@ -288,7 +302,7 @@ export function ProjectionOutput({ channel, projectId, title }: { channel: strin
             gotProject = true;
             fromChannel.current = true;
             shownRef.current = msg.project;
-            store.ear.recall(msg.ear);
+            hearWith(msg.project.id, msg.ear);
             setProject(msg.project);
             setStatus("ready");
             break;
@@ -354,7 +368,7 @@ export function ProjectionOutput({ channel, projectId, title }: { channel: strin
       ch.onmessage = null;
       ch.close();
     };
-  }, [channel, fixed, outputId, projectId, receiveProject, receiveState, store]);
+  }, [channel, fixed, hearWith, outputId, projectId, receiveProject, receiveState, store]);
 
   useEffect(
     () => () => {

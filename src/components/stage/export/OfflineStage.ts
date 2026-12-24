@@ -26,7 +26,7 @@ import { SCENE_IDS } from "@/lib/schema";
 import { parseHex, type RGB } from "@/lib/stage/color";
 import type { SceneSlot } from "@/lib/stage/director";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
-import { cameraOf, pictureOf, punchOf, surged } from "@/lib/stage/camera";
+import { cameraOf, clearOf, OneShot, pictureOf, punchOf, surged, type CameraDraw } from "@/lib/stage/camera";
 import { grooveAt, shareOf, type Groove } from "@/lib/stage/groove";
 import { StageRenderer, type MediaDraw, type MediaLayerDraw, type ProgramDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
@@ -191,6 +191,10 @@ export class OfflineStage {
   private mixer = new AudioFeatureMixer();
   /** 律動 (round 46): what the music does to the wall on this frame */
   private groove: Groove | null = null;
+  /** …the camera, stepped once for a frame however often that is drawn, and where the music was heard in the last one (as live) */
+  private shot = new OneShot();
+  private camera: CameraDraw | null = null;
+  private heardIn: { section: number | null; held: boolean; reactivity: number } | null = null;
   private clock: SceneClock;
   private typography: StageTypography;
   private assetMap: Map<string, Asset>;
@@ -339,8 +343,8 @@ export class OfflineStage {
     return { line: seen ? idx : null, title: !seen && titleCardShowing(this.project, t, idx) };
   }
 
-  /** The program's draw for a look at song time t (null = the built-in scene). */
-  private programDraw(look: StageLook | null | undefined, t: number, audio: StageAudioFrame, beatIndex: number, words: { line: number | null; title: boolean } | null): ProgramDraw | null {
+  /** The program's draw for a look at song time t (null = the built-in scene); `leaving`: the one that goes in a change. */
+  private programDraw(look: StageLook | null | undefined, t: number, audio: StageAudioFrame, beatIndex: number, words: { line: number | null; title: boolean } | null, leaving = false): ProgramDraw | null {
     if (!look) return null;
     const draw = programFrame({
       project: this.project,
@@ -357,6 +361,7 @@ export class OfflineStage {
       // (the export runs on the song's clock throughout, as a stage that plays the track does; a still stands for its section)
       songAt: t,
       still: this.whole,
+      leaving,
       groove: this.groove,
     });
     // 音樂祭看板: the song's character, alone on the wall or on a board of its own
@@ -458,7 +463,9 @@ export class OfflineStage {
     const frame = offlineSceneFrame(project, t, this.clock);
     const audio = { ...this.mixer.update(project.analysis, frame.state, t, dt, { safe: this.safety.on, hold: !!this.limiter?.damping }) };
     // 律動 (round 46): the song's hits on this frame; held while the flash limiter has to step in, as live
-    if (!this.limiter?.damping) this.groove = grooveAt(project.analysis, project.plan, t);
+    const holds = !!this.limiter?.damping;
+    if (!holds) this.groove = grooveAt(project.analysis, project.plan, t);
+    this.stepCamera(frame, holds, dt);
     const { state, lyricLook } = frame;
     const lines = project.lyrics?.lines ?? [];
     const line = typeof state.lineIndex === "number" ? lines[state.lineIndex] : undefined;
@@ -515,6 +522,26 @@ export class OfflineStage {
   }
 
   /**
+   * The camera for this frame (the words it keeps its light off are the drawing's own, `renderScene`). In a file the
+   * song's clock is never cut; into a section that dissolves in slowly the camera goes as slowly as it does live, and
+   * it goes on from where the flash limiter held it.
+   */
+  private stepCamera(frame: OfflineSceneFrame, holds: boolean, dt: number) {
+    const before = this.heardIn;
+    const section = frame.look.sectionIndex;
+    const reactivity = holds && before ? before.reactivity : frame.look.params.reactivity;
+    this.heardIn = { section, held: holds, reactivity };
+    const camera = cameraOf({
+      groove: this.groove,
+      reactivity,
+      level: this.project.output?.groove,
+      picture: pictureOf(frame.current.target.scene, frame.transition ? frame.previous?.target.scene : null, frame.transition?.progress),
+      drive: this.groove?.drive ?? 0,
+    });
+    this.camera = this.shot.go(camera, before != null && !holds && (before.held || (before.section !== section && !frame.look.change.arrives)), holds ? 0 : dt);
+  }
+
+  /**
    * The pixels of the still on screen at song time t: its motion clip where it has one (the exact
    * frame, dissolved to the still around the loop point), else the still.
    */
@@ -565,6 +592,9 @@ export class OfflineStage {
     this.bgLegacyBox = null;
     this.bgLegacyAt = null;
     this.lastT = null;
+    this.shot = new OneShot();
+    this.camera = null;
+    this.heardIn = null;
     this.resetLimiter();
     const dt = 1 / fps;
     const start = Math.max(0, t - PREROLL_SECONDS);
@@ -608,7 +638,7 @@ export class OfflineStage {
     // file is the sheet the line stands on, without its words, so that 背景 + 歌詞 give the full picture
     const words = this.wordsOf(frame, t);
     const pd = this.programDraw(frame.look, t, audio, beatIndex, words);
-    const prevPd = frame.previous ? this.programDraw(frame.previousLook, t, audio, beatIndex, words) : null;
+    const prevPd = frame.previous ? this.programDraw(frame.previousLook, t, audio, beatIndex, words, true) : null;
     let typeDraw: TypeDraw | null = this.typeMode && chain === 0 && this.typeDraw ? { ...this.typeDraw, relation: pd ? pd.relation : 0 } : null;
     // 字卡質感: the same rule as the live stage (the material's layout key is the card's on screen)
     if (typeDraw) typeDraw = await this.withMaterial(typeDraw);
@@ -639,14 +669,7 @@ export class OfflineStage {
       safety: s.on ? { soften: s.soften, gain: s.gain, alpha: limiter ? null : 1, measure: limiter ? { ...this.grid, sync: !pacer } : null, chain } : null,
       type: typeDraw,
       finish: finishEnabled(this.project.output) ? finish : null,
-      camera: cameraOf({
-        groove: this.groove,
-        reactivity: frame.look.params.reactivity,
-        level: this.project.output?.groove,
-        picture: pictureOf(frame.current.target.scene, frame.transition ? frame.previous?.target.scene : null, frame.transition?.progress),
-        drive: this.groove?.drive ?? 0,
-        words: finish,
-      }),
+      camera: this.camera && { ...this.camera, ...clearOf(finish) },
       // (the background file leaves the words out, not what the hits print behind them)
       bars: chain === 1 && this.typeMode ? (this.typeDraw?.poster?.bars ?? null) : null,
     });

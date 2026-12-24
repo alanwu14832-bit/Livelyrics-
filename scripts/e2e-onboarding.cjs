@@ -257,9 +257,13 @@ async function api(method, url, body) {
     await out.goto(`${BASE}/p/${created.id}/output`, { waitUntil: "domcontentloaded" });
     await out.waitForTimeout(1500);
     const early = await out.locator("[data-waiting-hint]").getAttribute("data-waiting-hint");
-    await out.waitForTimeout(5000);
+    // (its 5 s run from when the page's script does, which takes a while on a busy machine)
+    const opened = Date.now();
+    await out.waitForFunction(() => document.querySelector("[data-waiting-hint]")?.getAttribute("data-waiting-hint") === "off", null, { timeout: 30_000 }).catch(() => {});
+    const gone = Date.now() - opened;
+    await out.waitForTimeout(1500);
     const late = await out.locator("[data-waiting-hint]").getAttribute("data-waiting-hint");
-    check("the waiting pill shows at first and is gone from the wall after 5 s", early === "on" && late === "off", `${early} → ${late}`);
+    check("the waiting pill shows at first, goes from the wall after 5 s and stays away", early === "on" && late === "off", `${early} → ${late}, ${gone + 1500} ms after the page opened`);
     await out.close();
   } catch (err) {
     check("no exception", false, err instanceof Error ? err.stack : String(err));

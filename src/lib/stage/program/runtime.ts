@@ -5,6 +5,7 @@ import { parseHex, type RGB } from "../color";
 import type { ProgramDraw } from "../gl/renderer";
 import type { Groove, LiveCount } from "../groove";
 import type { StageLook } from "../resolve";
+import type { SectionRange } from "../../timeline";
 import type { Project } from "../../types";
 import { barsOf } from "../../audio/bars";
 import { RELATION_CODE, SECTION_KIND_CODE } from "./contract";
@@ -14,6 +15,7 @@ import { storedSculpture } from "../sculpture/stored";
 import { posterFrame } from "../../poster/frame";
 import { posterViewOf } from "../../poster/view";
 import { handOver, NO_PLACE, type WordsPlace } from "../words-place";
+import { stateBetween } from "./between";
 import { activeProgram, canvasZone, planSection, programCode } from "./model";
 
 export interface ProgramFrameInput {
@@ -35,6 +37,14 @@ export interface ProgramFrameInput {
   /** …the operator holds the section on stage, or switched the words off */
   held?: boolean;
   muted?: boolean;
+  /** …the section is held or goes round (保持段落, 循環段落): a 雕塑 comes after itself in it, whatever comes before it in the song */
+  kept?: boolean;
+  /** …the moment of the song the picture itself stands at, where that is not `t` (a frozen stage) */
+  at?: number;
+  /** …it is the picture that leaves in a change: the song's clock has run out of its section already, and it goes as it was */
+  leaving?: boolean;
+  /** …only these sections' lines are part of what is played (循環段落, a section somebody went to) */
+  among?: SectionRange | null;
   /** …the song played into this section (false after a jump, on a loop's pass and while it stands still) */
   crossed?: boolean;
   /** …when the line and the section were read (a live stage draws a little later), and whether the song brings its lines by itself now */
@@ -78,7 +88,8 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
   const s = planSection(plan, program, f.look.section, f.look.sectionIndex);
   const duration = f.project.meta?.duration || f.project.analysis?.duration || plan.sections[plan.sections.length - 1]?.end || 1;
   const sec = f.look.section;
-  const progress = sec ? clamp01((f.t - sec.start) / Math.max(0.001, sec.end - sec.start)) : clamp01(f.t / duration);
+  const at = f.at ?? f.t;
+  const progress = sec ? clamp01((at - sec.start) / Math.max(0.001, sec.end - sec.start)) : clamp01(at / duration);
   const hexes = (plan.keyVisual?.palette ?? []).map((p) => p?.hex).filter((h): h is string => typeof h === "string" && /^#[0-9a-f]{6}$/i.test(h));
   const pal = hexes.length ? hexes : [...f.look.colorway];
   const palette = [0, 1, 2, 3, 4, 5].map((i) => color(pal[Math.min(i, pal.length - 1)])) as ProgramDraw["palette"];
@@ -91,8 +102,9 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
   return {
     key: code.key,
     code: code.code,
-    songTime: f.t,
-    songProgress: clamp01(f.t / Math.max(1, duration)),
+    composed: code.composed,
+    songTime: at,
+    songProgress: clamp01(at / Math.max(1, duration)),
     bar: ((((f.beatIndex % 4) + 4) % 4) + clamp01(f.beat)) / 4,
     tempo: typeof bpm === "number" && bpm > 0 ? bpm / 60 : 2,
     master: f.master,
@@ -120,7 +132,7 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
 function posterOf(f: ProgramFrameInput, plan: NonNullable<Project["plan"]>): ProgramDraw["poster"] {
   const view = posterViewOf(plan);
   if (!view) return null;
-  return posterFrame({ groove: f.groove, level: f.share ?? f.project.output?.groove, up: f.up, bars: f.songAt != null ? barsOf(f.project.analysis, plan.sections) : null, picked: f.songAt ?? undefined, still: f.still, view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, muted: f.muted, crossed: f.crossed, t: f.t, read: f.read, running: f.running, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.beatIndex, master: f.master, title: f.title, color: f.color });
+  return posterFrame({ groove: f.groove, level: f.share ?? f.project.output?.groove, up: f.up, bars: f.songAt != null ? barsOf(f.project.analysis, plan.sections) : null, picked: f.songAt ?? undefined, still: f.still, view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, muted: f.muted, among: f.among, crossed: f.crossed, t: f.t, read: f.read, running: f.running, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.beatIndex, master: f.master, title: f.title, color: f.color });
 }
 
 /** 雕塑畫面 (round 42): the piece and where the song has it now (null = the program's own picture). */
@@ -129,8 +141,10 @@ function monumentOf(f: ProgramFrameInput, program: NonNullable<ReturnType<typeof
   if (!piece) return null;
   const bpm = f.project.analysis?.bpm;
   // the beats of the song's grid; without one, its tempo (or 100 a minute) on the song clock
-  const beats = f.project.analysis?.beats?.length ? f.beatIndex + clamp01(f.beat) : (f.t * (typeof bpm === "number" && bpm > 0 ? bpm : 100)) / 60;
-  return { piece, pose: monumentPose(plan, f.look.sectionIndex ?? null, f.t), beats, seed: monumentSeed(f.project.id ?? "") };
+  const at = f.at ?? f.t;
+  const beats = f.project.analysis?.beats?.length ? f.beatIndex + clamp01(f.beat) : (at * (typeof bpm === "number" && bpm > 0 ? bpm : 100)) / 60;
+  const t = f.leaving && f.look.section ? Math.min(at, f.look.section.end) : at;
+  return { piece, pose: monumentPose(plan, f.look.sectionIndex ?? null, t, f.kept === true), beats, seed: monumentSeed(f.project.id ?? "") };
 }
 
 const blendPose = (a: MonumentPose, b: MonumentPose, t: number): MonumentPose => ({ open: lerp(a.open, b.open, t), lit: lerp(a.lit, b.lit, t), back: lerp(a.back, b.back, t), surge: lerp(a.surge, b.surge, t) });
@@ -144,24 +158,25 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const lerpRgb = (a: RGB, b: RGB, t: number): RGB => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 const lerp4 = (a: readonly number[], b: readonly number[], t: number): [number, number, number, number] => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t), lerp(a[3], b[3], t)];
 
-/** Where in a transition a mode that cannot be tweened switches: behind the flash's peak, else mid-sweep. */
+/** Where in a transition that lets go a mode that cannot be tweened switches: behind the flash's peak, else mid-sweep. (Where the music arrives it switches with the first beat: 0.) */
 export const MODE_CUT: Record<number, number> = { 1: 0.5, 2: 0.12, 3: 0.5, 4: 0.5 };
 
 /**
  * Round 18 (M1): a section change between two states of the *same* program is one render, not a
  * cross-fade of two (which showed the planet / sun / slab twice where the composition has one).
  * The zone, the parameters, the section energy and the colours tween (eased) from the outgoing state
- * to the incoming one; the mode tweens between the open-ended modes 0–2 and otherwise switches at
- * `cut` (behind the transition's flash / sweep); the clocks and the words are the incoming state's.
+ * to the incoming one; the mode and how far the section has come go the way between.ts says (what
+ * cannot be halfway switches at `cut`: with the first beat, or behind the transition's flash / sweep);
+ * the clocks and the words are the incoming state's.
  */
 export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: number, cut = 0.5): ProgramDraw {
   const p = clamp01(progress);
+  if (p >= 1) return cur;
   const e = p * p * (3 - 2 * p);
-  const tweenMode = prev.mode <= 2 && cur.mode <= 2;
   return {
     ...cur,
+    ...stateBetween(prev, cur, p, cut, cur.composed === true),
     sectionEnergy: lerp(prev.sectionEnergy, cur.sectionEnergy, e),
-    mode: tweenMode ? lerp(prev.mode, cur.mode, e) : p < cut ? prev.mode : cur.mode,
     params: lerp4(prev.params, cur.params, e),
     ink: lerpRgb(prev.ink, cur.ink, e),
     palette: cur.palette.map((c, i) => lerpRgb(prev.palette[i] ?? c, c, e)) as ProgramDraw["palette"],

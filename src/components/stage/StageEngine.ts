@@ -11,13 +11,14 @@ import { parseHex, rgba, type RGB } from "@/lib/stage/color";
 import { clockRate, SceneDirector, type SceneSlot, type SceneTarget } from "@/lib/stage/director";
 import { TRANSITION_CODE } from "@/lib/stage/scenes/composite";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
-import { cameraOf, driven, OneShot, pictureOf, punchOf, struckBy, surged, takes, UNSTRUCK, type Struck } from "@/lib/stage/camera";
+import { cameraOf, Carried, driven, OneShot, pictureOf, punchOf, struckBy, surged, takes, UNSTRUCK, type Struck } from "@/lib/stage/camera";
 import { grooveAt, shareOf, type Groove, type LiveCount } from "@/lib/stage/groove";
 import { StageRenderer, type BackgroundDraw, type GridReadback, type MediaDraw, type MediaLayerDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { placementBox, writingModeFor } from "@/lib/stage/lyrics/layout";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo, type MediaLayerState } from "@/lib/stage/media/model";
 import { movedBy } from "@/lib/shift";
+import type { SectionRange } from "@/lib/timeline";
 import { titleMaterialOf } from "@/lib/title-material";
 import { backgroundDraw, backgroundsCanShow, heldBackgrounds, initialLiveBackground, motionDuration, motionSeam, motionTime, shouldMeasure, stageBackgrounds, stepLiveBackground, stepPlate, type Box, type LiveBackground } from "@/lib/stage/media/background";
 import { stageMotionOf } from "@/lib/ai-background";
@@ -189,8 +190,13 @@ export class StageEngine {
   private share: number | null = null;
   private heardStruck: Struck | null = null;
   /** where the music was heard in the last frame: the picture goes on from there where its clock is cut (camera.ts) */
-  private heardIn: { t: number; byEar: boolean; looping: boolean; offset: number; section: number | null; held: boolean } | null = null;
+  private heardIn: { t: number; byEar: boolean; looping: boolean; offset: number; section: number | null; held: boolean; kept: boolean } | null = null;
   private shot = new OneShot();
+  /** …and so do the numbers a picture reads off that clock: how far the song has come, and how far its section has (with a 雕塑 in it) */
+  private far = new Carried();
+  private within = new Carried();
+  /** the moment of the song the picture stands at: a frozen one stays where it was frozen while the song goes on, until the section is another */
+  private stands: { t: number; section: number | null; kept: boolean } | null = null;
   /** the reactivity the camera goes by: a held picture keeps the one it was held with */
   private react: number | null = null;
   /** …and, for a band, since when what is on the wall has been there, on the ear's clock (s): a pose waits until a sheet has been up a while */
@@ -384,6 +390,9 @@ export class StageEngine {
     this.heardStruck = null;
     this.heardIn = null;
     this.shot = new OneShot();
+    this.far = new Carried();
+    this.within = new Carried();
+    this.stands = null;
     this.react = null;
     this.share = null;
     this.sheetUp = NO_SHEET;
@@ -828,7 +837,7 @@ export class StageEngine {
   }
 
   /** 專屬畫面: this frame's program values (null = the built-in scene). */
-  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, words: { line: number | null; title: boolean; held: boolean; muted?: boolean; crossed?: boolean; read?: number; running?: boolean; songAt?: number | null; up?: { at: number; now: number } | null } = { line: null, title: false, held: false }): ProgramDraw | null {
+  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, words: { line: number | null; title: boolean; held: boolean; muted?: boolean; among?: SectionRange; crossed?: boolean; read?: number; running?: boolean; songAt?: number | null; up?: { at: number; now: number } | null; at?: number; kept?: boolean; leaving?: boolean } = { line: null, title: false, held: false }): ProgramDraw | null {
     if (!activeProgram(project.plan)) return null;
     const draw = programFrame({
       project,
@@ -845,10 +854,14 @@ export class StageEngine {
       title: words.title,
       held: words.held,
       muted: words.muted,
+      among: words.among,
       crossed: words.crossed,
       read: words.read,
       running: words.running,
       songAt: words.songAt,
+      at: words.at,
+      kept: words.kept,
+      leaving: words.leaving,
       clock: this.printClock,
       groove: this.groove,
       share: this.share,
@@ -861,8 +874,34 @@ export class StageEngine {
     return draw && this.opts.hideModel ? { ...draw, sculpture: null, monument: null } : draw;
   }
 
+  /** The lab and the layout editor ask for one moment of the song and get that moment: nothing is on its way there. */
+  private get asked(): boolean {
+    return this.inspect || this.settled;
+  }
+
+  /**
+   * Where the song's clock is cut (another place is gone to, a looped section begins again, a line is cued by hand) what
+   * the picture reads off it would be somewhere else in one frame: a model turned away, a piece fallen shut. It goes there
+   * instead, as the camera does: how far the song has come at every cut (`goes`), how far the section has as long as it is
+   * the same one (`same`; into another one its change brings it), also where the piece turns out to come after itself.
+   */
+  private carry(pd: ProgramDraw | null, how: { goes: boolean; same: boolean; turns: boolean; dt: number }): ProgramDraw | null {
+    if (!pd) {
+      this.far.at(null);
+      this.within.at(null);
+      return null;
+    }
+    const asked = this.asked;
+    const pose = pd.monument?.pose;
+    const far = [pd.songProgress];
+    const within = pose ? [pd.sectionProgress, pose.open, pose.lit, pose.back, pose.surge] : [pd.sectionProgress];
+    const [songProgress] = asked ? this.far.at(far) : this.far.go(far, how.goes, how.dt);
+    const [sectionProgress, open, lit, back, surge] = asked || !how.same ? this.within.at(within) : this.within.go(within, how.goes || how.turns, how.dt);
+    return { ...pd, songProgress, sectionProgress, ...(pd.monument ? { monument: { ...pd.monument, pose: { open, lit, back, surge } } } : {}) };
+  }
+
   /** After a render: a program that failed to compile, or runs over budget, is switched off here. */
-  private checkProgram(project: Project, look: StageLook, pd: ProgramDraw | null, dt: number) {
+  private checkProgram(project: Project, look: StageLook, pd: ProgramDraw | null, dt: number, leaves = false) {
     const r = this.renderer;
     const program = activeProgram(project.plan);
     if (!program || !r) {
@@ -897,7 +936,8 @@ export class StageEngine {
     // a probe runs: the built-in scene for a moment, to see whether the program is what is slow
     const probe = this.probe;
     if (probe && probe.key === code.key) {
-      if (dt > 0 && dt < 0.25) {
+      // (not while it still fades out: that is both of them)
+      if (dt > 0 && dt < 0.25 && !leaves) {
         probe.sum += dt;
         probe.n++;
       }
@@ -1038,10 +1078,14 @@ export class StageEngine {
     const holds = frozen || !!limiter?.damping;
     const before = this.heardIn;
     const looping = state.looping === true;
-    const cut = before != null && !holds && (before.held || before.byEar !== byEar || before.looping !== looping || before.offset !== this.offset || (!byEar && Math.abs(t - before.t - (state.playing ? elapsed : 0)) > CLOCK_CUT));
+    // (a cue by hand moves the song's clock as well, and what the picture reads off it, though the wall goes by ear)
+    const jumped = before != null && !holds && Math.abs(t - before.t - (state.playing ? elapsed : 0)) > CLOCK_CUT;
+    const cut = before != null && !holds && (before.held || before.byEar !== byEar || before.looping !== looping || before.offset !== this.offset || (!byEar && jumped));
     // (…and into a section that dissolves in slowly it goes as slowly, where one that arrives brings its own)
     const dissolves = before != null && !holds && before.section !== look.sectionIndex && !look.change.arrives;
-    this.heardIn = { t, byEar, looping, offset: this.offset, section: look.sectionIndex, held: holds };
+    if (!frozen || this.stands?.section !== look.sectionIndex) this.stands = { t, section: look.sectionIndex, kept: looping || state.sectionHeld === true };
+    const { t: at, kept } = this.stands;
+    this.heardIn = { t, byEar, looping, offset: this.offset, section: look.sectionIndex, held: holds, kept };
     if (!holds || this.react == null) this.react = look.params.reactivity;
     if (!holds) {
       this.groove = heard;
@@ -1081,14 +1125,22 @@ export class StageEngine {
       title: line == null && ov?.lyricsVisible !== false && titleCardShowing(project, read, state.lineIndex),
       held: state.sectionHeld === true,
       muted: ov?.lyricsVisible === false,
+      among: state.among,
       crossed: run.crossed,
       read,
       running: now - this.playedAt < PLAYS_ON_MS && !live,
       songAt: run.at,
+      at,
+      kept,
     };
 
     // 專屬畫面: the song's program for this frame (null = the section's built-in scene)
-    const pd = this.renderer && !this.renderer.lost ? this.programDraw(project, look, t, audio, words) : null;
+    const pd = this.carry(this.renderer && !this.renderer.lost ? this.programDraw(project, look, t, audio, words) : null, {
+      goes: cut || jumped,
+      same: before?.section === look.sectionIndex,
+      turns: before != null && before.kept !== kept,
+      dt: holds ? 0 : dt,
+    });
     // round 12: in track playback the section transition follows the song clock (a seek into the
     // first second of a section, a frame capture and the export show the same moment of it); a
     // stage that opens inside the window gets the previous section as its outgoing slot
@@ -1101,7 +1153,7 @@ export class StageEngine {
         anchor = elapsed;
         if (!this.director.started) {
           const prevLook = resolveLook(project, { ...state, sectionIndex: look.sectionIndex - 1 }, t);
-          const ppd = this.renderer && !this.renderer.lost ? this.programDraw(project, prevLook, t, audio) : null;
+          const ppd = this.renderer && !this.renderer.lost ? this.programDraw(project, prevLook, t, audio, { line: null, title: false, held: false, leaving: true }) : null;
           previousTarget = { scene: prevLook.scene, params: prevLook.params, colorway: prevLook.colorway, lookKey: programLookKey(prevLook.lookKey, ppd), program: ppd };
         }
       }
@@ -1127,7 +1179,7 @@ export class StageEngine {
     // at a few fps reaches full black 0.4 s after B is pressed
     const bTarget = ov?.blackout ? 1 : 0;
     const bStep = elapsed / BLACKOUT_SECONDS;
-    this.blackAmt = bTarget > this.blackAmt ? Math.min(1, this.blackAmt + bStep) : Math.max(0, this.blackAmt - bStep);
+    this.blackAmt = bTarget > this.blackAmt ? Math.min(1, this.blackAmt + bStep) : Math.max(bTarget, this.blackAmt - bStep);
     if (elapsed === 0) this.blackAmt = bTarget;
     const b = this.blackAmt;
     this.overlay.style.opacity = String(Math.round(b * b * (3 - 2 * b) * 1000) / 1000);
@@ -1214,6 +1266,14 @@ export class StageEngine {
         }
         const alpha = limiter ? limiter.alphaFor(dt) : 1;
         const finish = this.finishDraw(df, look, dt);
+        const camera = cameraOf({
+          groove: this.groove,
+          reactivity: this.react,
+          level: this.share,
+          picture: pictureOf(df.current.target.scene, df.transition ? df.previous?.target.scene : null, df.transition?.progress, this.masterIntensity),
+          drive: this.struck.drive,
+          words: finish,
+        });
         const ok = r.render({
           current: this.slotDraw(df.current, audio),
           previous: df.previous ? this.slotDraw(df.previous, audio) : null,
@@ -1226,21 +1286,9 @@ export class StageEngine {
           safety: safety.on ? { soften: safety.soften, gain: safety.gain, alpha, measure: limiter ? { ...grid, sync: false } : null } : null,
           type: typeDraw ? { ...typeDraw, relation: pd ? pd.relation : 0 } : null,
           finish: finishEnabled(project.output) ? finish : null,
-          camera: this.shot.go(
-            cameraOf({
-              groove: this.groove,
-              reactivity: this.react,
-              level: this.share,
-              picture: pictureOf(df.current.target.scene, df.transition ? df.previous?.target.scene : null, df.transition?.progress, this.masterIntensity),
-              drive: this.struck.drive,
-              words: finish,
-            }),
-            // (a stage that is asked for one moment of the song shows that moment)
-            (cut || dissolves) && !this.inspect && !this.settled,
-            dt,
-          ),
+          camera: this.asked ? this.shot.at(camera) : this.shot.go(camera, cut || dissolves, holds ? 0 : dt),
         });
-        this.checkProgram(project, look, pd, dt);
+        this.checkProgram(project, look, pd, dt, df.previous?.target.program != null);
         if (!ok) backend = "lost";
         else if (limiter) {
           this.pendingAlpha.set(r.frameSerial, { t: now / 1000, alpha, lyric: this.lyricEstimate(lyricLook, now) });

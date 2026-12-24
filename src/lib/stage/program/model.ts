@@ -9,6 +9,7 @@ import type { DesignPlan, LyricLine, SceneProgram, SceneProgramSection, SectionD
 import { hasDarkWord } from "../../type/sensitive";
 import { normalizeMonument, storedMonument } from "../monument/spec";
 import { normalizeStored, storedSculpture } from "../sculpture/stored";
+import { composedCode } from "./between";
 import { programKey, validateProgram } from "./validate";
 
 const clamp = (x: unknown, lo: number, hi: number, fb: number) => (typeof x === "number" && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : fb);
@@ -178,21 +179,21 @@ export function planSection(plan: DesignPlan | null | undefined, program: SceneP
   return { ...s, ...(ov.zone ? { zone: normalizeZone(ov.zone) } : {}), ...(ov.relation ? { relation: relationOf(ov.relation) } : {}) };
 }
 
-/** A section's program state as a key ("" without an active program): two sections with the same key look alike. */
-export function programModeKey(plan: DesignPlan | null | undefined, section: Pick<SectionDesign, "id" | "kind"> | null | undefined, index: number | null): string {
-  const program = activeProgram(plan);
-  if (!program) return "";
-  const s = programSection(program, section, index);
-  return `${s.mode}:${s.params.map((v) => v.toFixed(2)).join(",")}`;
+export interface ProgramCode {
+  code: string;
+  key: string;
+  /** one of the composer's pictures: it can be shown between a build and its release (between.ts) */
+  composed: boolean;
 }
 
-const compiled = new WeakMap<object, { code: string; key: string } | null>();
+const compiled = new WeakMap<object, ProgramCode | null>();
 
 /** The program's compilable code and its cache key (validated again: it came over a channel), or null. */
-export function programCode(program: SceneProgram): { code: string; key: string } | null {
+export function programCode(program: SceneProgram): ProgramCode | null {
   if (compiled.has(program)) return compiled.get(program) ?? null;
   const v = validateProgram(program.source);
-  const out = v.ok ? { code: v.code, key: programKey(v.code) } : null;
+  const composed = v.ok ? composedCode(v.code) : null;
+  const out = v.ok ? { code: composed ?? v.code, key: programKey(v.code), composed: composed != null } : null;
   compiled.set(program, out);
   return out;
 }

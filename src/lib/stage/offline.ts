@@ -21,7 +21,7 @@ import { clamp, lyricLookAt, resolveLook, type StageLook } from "./resolve";
 import { posterState } from "../poster/view";
 import { lineIndexAt, sectionIndexAt } from "../timeline";
 import type { Project } from "../types";
-import { programModeKey } from "./program/model";
+import { activeProgram, programCode } from "./program/model";
 
 /** The console's published state while TRACK playback passes song time t. */
 export function trackStateAt(project: Project, t: number): StageState {
@@ -136,7 +136,7 @@ function targetOf(look: StageLook): SceneTarget {
  * The director's frame at song time t during continuous playback: the section's look, and
  * while its change (look.change, change.ts) still runs, the previous section as the outgoing
  * slot. Same rules as SceneDirector: a cut never transitions, an unchanged look only
- * transitions for "flash", the first section never does.
+ * transitions for "flash" or where the song has a picture of its own, the first section never does.
  */
 export function offlineSceneFrame(project: Project, t: number, clock: SceneClock): OfflineSceneFrame {
   const state = posterState(project, trackStateAt(project, t), t);
@@ -155,12 +155,13 @@ export function offlineSceneFrame(project: Project, t: number, clock: SceneClock
     const elapsed = t - start;
     if (elapsed >= 0 && elapsed < duration) {
       const prevLook = resolveLook(project, { ...state, sectionIndex: idx - 1 }, t);
-      const programChanged = programModeKey(project.plan, prevLook.section, prevLook.sectionIndex) !== programModeKey(project.plan, look.section, look.sectionIndex);
-      if (prevLook.lookKey !== look.lookKey || programChanged || kind === "flash") {
+      const program = activeProgram(project.plan);
+      const own = program != null && programCode(program) != null && prevLook.scene !== "blackout" && look.scene !== "blackout";
+      if (own || prevLook.lookKey !== look.lookKey || kind === "flash") {
         const prevClock = clock.raw(start) + elapsed * clockRate(prevLook.params.speed, clock.energyAt(t));
         previous = { target: targetOf(prevLook), clock: ((prevClock % CLOCK_WRAP) + CLOCK_WRAP) % CLOCK_WRAP };
         previousLook = prevLook;
-        transition = { kind, progress: changeProgress(elapsed / duration, look.change.arrives) };
+        transition = { kind, progress: changeProgress(elapsed / duration, look.change.arrives), arrives: look.change.arrives };
       }
     }
   }

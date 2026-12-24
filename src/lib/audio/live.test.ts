@@ -65,6 +65,64 @@ describe("TapTempo", () => {
     expect(slow.bpm).toBeGreaterThan(124);
   });
 
+  it("a band that goes on at half the speed is not one that leaves out every other beat (round 46)", () => {
+    for (const [from, to] of [[120, 60], [120, 66], [120, 72], [90, 54], [136, 70]]) {
+      const t = new TapTempo();
+      let at = 0;
+      for (let i = 0; i < 12; i++) t.tap((at += 60 / from));
+      for (let i = 0; i < 3; i++) t.tap((at += 60 / to));
+      expect(t.bpm! / to, `${from} to ${to}`).toBeCloseTo(1, 1);
+      // (…with the beat where the hand is, the bar counted on)
+      expect(t.on!, `${from} to ${to}`).toBeCloseTo(at, 1);
+      t.tap((at += 60 / to));
+      expect(t.bpm! / to, `${from} to ${to}`).toBeCloseTo(1, 3);
+    }
+  });
+
+  it("a beat or two that somebody leaves out while tapping are still counted", () => {
+    for (const out of [2, 3]) {
+      const t = new TapTempo();
+      for (const i of [0, 1, 2, 3, 4, 5, 5 + out, 6 + out, 7 + out]) t.tap(i * 0.5);
+      expect(t.bpm).toBeCloseTo(120, 6);
+      expect(t.beat).toBe((7 + out) % 4);
+    }
+    // (one left out right after the first two, by somebody who taps four times)
+    const four = new TapTempo();
+    for (const i of [0, 1, 3, 4]) four.tap(i * 0.5);
+    expect(four.bpm).toBeCloseTo(120, 6);
+  });
+
+  it("a run that begins with a slip has the tempo by its fourth tap (round 46)", () => {
+    // the first tap late or early by up to half a beat, struck twice, or two false starts
+    for (const late of [-0.2, 0.15, 0.2, 0.25]) {
+      const t = new TapTempo();
+      for (const at of [late, 0.5, 1, 1.5]) t.tap(at);
+      expect(Math.abs(t.bpm! / 120 - 1), `first tap ${late}`).toBeLessThan(0.05);
+      for (const at of [2, 2.5, 3, 3.5]) t.tap(at);
+      expect(t.bpm! / 120, `first tap ${late}`).toBeCloseTo(1, 2);
+    }
+    const twice = new TapTempo();
+    for (const at of [0, 0.17, 0.5, 1, 1.5, 2]) twice.tap(at);
+    expect(twice.bpm! / 120).toBeCloseTo(1, 2);
+  });
+
+  it("whatever is tapped, it never says a tempo that is none (round 46)", () => {
+    // (three gaps that go with no beat at all used to leave a single tap on it: nothing to measure)
+    let x = 7;
+    const next = () => (x = (x * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+    const runs = [[0, 0.46, 1.06, 1.73], ...Array.from({ length: 400 }, () => { let at = 0; return Array.from({ length: 7 }, () => (at += 0.15 + 1.8 * next())); })];
+    for (const run of runs) {
+      const t = new TapTempo();
+      for (const at of run) {
+        const bpm = t.tap(at);
+        if (bpm == null) continue;
+        expect(bpm, run.join(" ")).toBeGreaterThan(20);
+        expect(bpm, run.join(" ")).toBeLessThan(500);
+        expect(Number.isFinite(t.on), run.join(" ")).toBe(true);
+      }
+    }
+  });
+
   it("starts over after a gap longer than 2 s and ignores bounces", () => {
     const t = new TapTempo();
     t.tap(0);

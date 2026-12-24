@@ -247,6 +247,20 @@ describe("program normalization and composition", () => {
     expect(posterAt(mid, 40, false).subject).not.toEqual(posterAt(mid, 8, false).subject);
     expect(programFrame({ project, look, t, beat: 0, beatIndex: 0, master: 1, place: NO_PLACE, typeAmt: 0, disabled: new Set([pd.key]) })).toBeNull();
   });
+
+  it("a picture that is frozen has the song's numbers of the moment it stands at, and one that goes on has the song's (round 46)", () => {
+    const project = { ...demo, plan: { ...demo.plan!, sceneProgram: instantiateExample(EXAMPLE_PROGRAMS[0], demo.plan!) } };
+    const i = sections.findIndex((s) => s.kind === "chorus");
+    const s = sections[i];
+    const look = resolveLook(project, { ...initialStageState(project.id), t: s.start + 9, sectionIndex: i }, s.start + 9);
+    const of = (t: number, at?: number) => {
+      const pd = programFrame({ project, look, t, at, beat: 0, beatIndex: 0, master: 1, place: NO_PLACE, typeAmt: 0 })!;
+      return [pd.songTime, pd.songProgress, pd.sectionProgress];
+    };
+    expect(of(s.start + 9)[2]).toBeCloseTo(9 / (s.end - s.start), 6);
+    expect(of(s.start + 9, s.start + 2)).toEqual(of(s.start + 2));
+    expect(of(s.start + 9, s.start + 2)).not.toEqual(of(s.start + 9));
+  });
 });
 
 import { KIND_DEFAULTS } from "./model";

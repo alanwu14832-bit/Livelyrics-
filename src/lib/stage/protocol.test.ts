@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { StageEar } from "./ear";
 import {
   BEAT_AHEAD_MAX,
   DEFAULT_OVERRIDES,
@@ -74,6 +75,14 @@ describe("sanitizeStageState", () => {
     // (a loop's window waits for the song to go round: it has to be told)
     expect(sanitizeStageState({ projectId: "p1", looping: true })!.looping).toBe(true);
     for (const looping of [false, 1, "true", null]) expect(sanitizeStageState({ projectId: "p1", looping })).not.toHaveProperty("looping");
+  });
+
+  it("which sections' lines are played: two section numbers in order, and only where the song brings the lines", () => {
+    const of = (among: unknown, mode = "track") => sanitizeStageState({ projectId: "p1", mode, among })!;
+    expect(of([1, 1]).among).toEqual([1, 1]);
+    expect(of([2, 5]).among).toEqual([2, 5]);
+    expect(of([1, 1], "live")).not.toHaveProperty("among");
+    for (const among of [undefined, null, 1, "1,1", {}, [], [1], [1, 2, 3], [2, 1], [-1, 1], [0.5, 1], ["0", 1], [null, 1], [0, NaN], [0, Infinity]]) expect(of(among)).not.toHaveProperty("among");
   });
 
   it("the operator's offset says how much of the time is the words' (older consoles never send it)", () => {
@@ -198,5 +207,28 @@ describe("a key pressed in the projection window", () => {
     expect(parseStageMessage({ type: "key", id: "k", key })).toBeNull();
     expect(parseStageMessage({ type: "key", outputId: "o", id: "k", key: { key: 1, code: "KeyB" } })).toBeNull();
     expect(parseStageMessage({ type: "key", outputId: "o", id: "k", key: { key: "x".repeat(40), code: "KeyB" } })).toBeNull();
+  });
+});
+
+describe("what a wall has heard of the band, told to a console that was reloaded (round 46)", () => {
+  const memory = () => {
+    const ear = new StageEar();
+    for (let i = 0; i < 40; i++) ear.hear("p1", { level: 0.5, bass: i % 10 ? 0.1 : 0.8, onset: i % 10 ? 0.05 : 0.9 }, 1000 + i / 30);
+    return ear.memory()!;
+  };
+  it("comes through the channel as it is, and an ear goes on from it", () => {
+    const ear = memory();
+    const msg = parseStageMessage(structuredClone({ type: "ear", outputId: "o1", ear, extra: 1 }));
+    expect(msg).toEqual({ type: "ear", outputId: "o1", ear });
+    const told = new StageEar();
+    if (msg?.type === "ear") told.recall(msg.ear);
+    expect(told.memory()).toEqual(ear);
+  });
+  it("drops what is not one, or says not whose", () => {
+    const ear = memory();
+    expect(parseStageMessage({ type: "ear", ear })).toBeNull();
+    expect(parseStageMessage({ type: "ear", outputId: 3, ear })).toBeNull();
+    expect(parseStageMessage({ type: "ear", outputId: "o1" })).toBeNull();
+    for (const bad of [null, "ear", [], {}, { ...ear, id: "" }, { ...ear, since: "1" }, { ...ear, heard: null }]) expect(parseStageMessage({ type: "ear", outputId: "o1", ear: bad })).toBeNull();
   });
 });

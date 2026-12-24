@@ -239,6 +239,25 @@ describe("POST /api/projects/[id]/poster { look }: one song of 整批換風格",
     }
   });
 
+  it("…nor the ones of a poster that is switched off beside it: the run brings that one back a moment later (round 46)", async () => {
+    // (the songs are made alike: only what is beside it keeps the upper one from the very same poster)
+    for (let i = 0; i < 6; i++) {
+      const below = await makeSong();
+      await tick();
+      const above = await makeSong();
+      await tick();
+      await turn(below.id, "poster");
+      await turn(below.id, "cinema");
+      expect((await listProjects()).slice(0, 2).map((p) => [p.id, p.look?.poster])).toEqual([[above.id, undefined], [below.id, undefined]]);
+      await turn(above.id, "poster");
+      await turn(below.id, "poster");
+      const [a, b] = (await listProjects()).map((p) => p.look!);
+      expect([a.poster, a.inks].every(Boolean)).toBe(true);
+      expect(a.poster, `pair ${i}`).not.toBe(b.poster);
+      expect(a.inks, `pair ${i}`).not.toBe(b.inks);
+    }
+  });
+
   it("is a pick by hand: no paid look at the picture starts on its own afterwards", async () => {
     const song = await claudeDesigns((await makeSong({ ...bare, poster: worn })).id, { ...bare, poster: worn });
     expect(auto(song)).toBe(true);

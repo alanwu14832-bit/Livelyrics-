@@ -23,6 +23,31 @@ const zoomOf = (s: Shot) => (s.of("camera")?.uniforms.uZoom as number | undefine
 const text = (letters: Letter[], from = 0.02) => [...new Set(letters.filter((l) => l.alpha > from).map((l) => l.ch))].join("");
 /** the letters that stand at less than `to` of the strongest one on the wall */
 const dim = (letters: Letter[], to = 0.9) => letters.filter((l) => l.alpha < to * Math.max(...letters.map((m) => m.alpha)));
+/** How a frame stands: the camera (px at the edge of a full HD wall), the way round a 3D model (degrees), how far a 雕塑 is open. */
+const stand = (s: Shot) => {
+  const eye = s.all("model")[0]?.uniforms.uEye as number[] | undefined;
+  const piece = s.draws.find((d) => d.program === "other" && "uWave" in d.uniforms && "uE" in d.uniforms)?.uniforms;
+  return { zoom: 960 * (zoomOf(s) - 1), yaw: eye ? (Math.atan2(eye[0], eye[2]) * 180) / Math.PI : 0, open: (piece?.uE as number | undefined) ?? 0 };
+};
+type Stand = ReturnType<typeof stand>;
+/** The largest change from one frame to the next, of each. */
+const leaps = (seen: readonly Stand[]): Stand => {
+  const most = { zoom: 0, yaw: 0, open: 0 };
+  for (let i = 1; i < seen.length; i++) {
+    const turn = Math.abs(seen[i].yaw - seen[i - 1].yaw) % 360;
+    most.zoom = Math.max(most.zoom, Math.abs(seen[i].zoom - seen[i - 1].zoom));
+    most.yaw = Math.max(most.yaw, Math.min(turn, 360 - turn));
+    most.open = Math.max(most.open, Math.abs(seen[i].open - seen[i - 1].open));
+  }
+  return most;
+};
+/** (a hit alone opens a 雕塑 by up to 0.04 in a frame, and turns a model by a few hundredths of a degree) */
+const steady = (seen: readonly Stand[], what: string) => {
+  const most = leaps(seen);
+  expect(most.zoom, `${what}: zoom`).toBeLessThan(4);
+  expect(most.yaw, `${what}: yaw`).toBeLessThan(1);
+  expect(most.open, `${what}: open`).toBeLessThan(0.05);
+};
 
 describe("歌詞偏移 (round 46)", () => {
   /** the frame a console sends `offset` s of 歌詞偏移 with, at the song's own time t */
@@ -135,6 +160,148 @@ describe("where the song's clock is cut (round 46)", () => {
     run(chorus.start, chorus.start + 3, true);
     run(12, 14);
     expect(most * 960).toBeLessThan(4);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+});
+
+describe("a song's own picture where the clock is cut, held or frozen (round 46)", () => {
+  const D = 1 / 60;
+  const chorusOf = (p: Project) => p.plan!.sections.findIndex((x) => x.kind === "chorus");
+
+  for (const [name, song] of [["雕塑", pieceSong], ["3D 模型", modelSong]] as const) {
+    it(`${name}: 循環段落, a jump inside the section, and the section's first line cued again`, async () => {
+      const p = song();
+      const s = await open(p);
+      const i = chorusOf(p);
+      const { start, end } = p.plan!.sections[i];
+      const seen: Stand[] = [];
+      const play = (from: number, to: number, more: Partial<StageState> = {}) => {
+        for (let t = from; t < to - 1e-6; t += D) seen.push(stand(s.frame({ t, ...placeAt(p, t), ...more }, D)));
+      };
+      play(end - 2, end, { looping: true, among: [i, i] });
+      const [seam] = [seen.length];
+      play(start, start + 2, { looping: true, among: [i, i] });
+      steady(seen, "the seam");
+      // (it had opened by the end of the chorus, and it is as open when the chorus comes round)
+      if (name === "雕塑") for (const k of [seam - 1, seam, seam + 60]) expect(seen[k].open).toBeGreaterThan(0.6);
+      play(end - 1.5, end - 0.5);
+      steady(seen, "a jump");
+      play(start + 0.01, start + 1.5, { mode: "live" });
+      steady(seen, "a cue");
+      expect(s.errors).toEqual([]);
+    }, 60000);
+
+    it(`${name}: 凍結畫面 holds it as it stands, three frames after a jump, and lets it go on from there`, async () => {
+      const p = song();
+      const s = await open(p);
+      const seen: Stand[] = [];
+      const play = (from: number, to: number, freeze = false) => {
+        for (let t = from; t < to - 1e-6; t += D) seen.push(stand(s.frame({ t, ...placeAt(p, t), overrides: { ...DEFAULT_OVERRIDES, freeze } }, D)));
+      };
+      play(37, 39);
+      play(25, 25 + 3 * D);
+      const held = seen.length;
+      play(25 + 3 * D, 27, true);
+      const still = leaps(seen.slice(held + 1));
+      expect([still.zoom, still.yaw, still.open]).toEqual([0, 0, 0]);
+      const on = seen.length;
+      play(27, 28);
+      steady(seen.slice(on - 1), "let go");
+      expect(s.errors).toEqual([]);
+    }, 60000);
+  }
+
+  it("保持段落: a 雕塑 stays as the section left it, however far the song runs on", async () => {
+    const p = pieceSong();
+    const s = await open(p);
+    const i = chorusOf(p);
+    const { end } = p.plan!.sections[i];
+    const seen: Stand[] = [];
+    for (let t = end - 1; t < end + 2; t += D) seen.push(stand(s.frame({ t, lineIndex: placeAt(p, t).lineIndex, sectionIndex: i, sectionHeld: true }, D)));
+    steady(seen, "held");
+    expect(Math.min(...seen.map((x) => x.open))).toBeGreaterThan(0.6);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("手動切換: the first beat that is told after a silence moves nothing at once", async () => {
+    const p = modelSong();
+    const s = await open(p);
+    const seen: Stand[] = [];
+    const none = { level: 0, bass: 0, onset: 0, beatPhase: 1 };
+    for (let k = 0; k < 360; k++) {
+      const beats = ((k - 240) * D) / 0.5;
+      const audio = k < 240 ? none : { ...none, beatPhase: beats - Math.floor(beats), clock: true, bar: Math.floor(beats) % 4, expect: 0.8 };
+      seen.push(stand(s.frame({ mode: "live", t: 30, ...placeAt(p, 30), audio } as Partial<StageState> & { t: number }, D)));
+    }
+    steady(seen, "the first told beat");
+    // (it does take the beat, once it is there)
+    expect(Math.max(...seen.slice(280).map((x) => x.zoom)) - seen[239].zoom).toBeGreaterThan(4);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("the scene key of the section itself takes the song's own picture away by a fade, and 0 gives it back by one", async () => {
+    const p = pieceSong();
+    const s = await open(p);
+    const own = p.plan!.sections[placeAt(p, 18).sectionIndex!].scene;
+    const rows: { faded: boolean; piece: boolean }[] = [];
+    for (let k = 0; k < 180; k++) {
+      const t = 18 + k * D;
+      const shot = s.frame({ t, ...placeAt(p, t), overrides: { ...DEFAULT_OVERRIDES, scene: k >= 60 && k < 120 ? own : null } }, D);
+      rows.push({ faded: !!shot.of("composite"), piece: stand(shot).open > 0 });
+    }
+    const about = (k: number) => rows.slice(k, k + 45).filter((x) => x.faded).length;
+    expect(rows[59]).toEqual({ faded: false, piece: true });
+    for (const k of [60, 120]) {
+      expect(about(k)).toBeGreaterThan(30);
+      expect(about(k)).toBeLessThan(40);
+    }
+    // (gone in the end, and back in the end)
+    expect(rows[110]).toEqual({ faded: false, piece: false });
+    expect(rows[179]).toEqual({ faded: false, piece: true });
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("循環段落 on a 看板: the words of the sections around it stay away", async () => {
+    // (a word at the very end of the verse, whose sheet stands for a breath, and the next section's first one before the chorus is over)
+    const base = posterSong("print");
+    const line = (id: string, text: string, start: number, end: number) => ({ id, text, start, end });
+    const p = { ...base, lyrics: { ...base.lyrics, lines: [line("a", "把燈調暗", 23.2, 23.6), line("b", "等待有人", 26, 29), line("c", "跟著我唱", 34, 37), line("d", "再靠近一點", 39.2, 44)] } };
+    const s = await open(p);
+    const i = chorusOf(p);
+    const { start, end } = p.plan!.sections[i];
+    const words = (more: Partial<StageState>) => {
+      const seen = new Set<string>();
+      // (twice round, and only the second time is looked at: the first has the song before it)
+      for (const round of [0, 1]) for (let t = round ? start : end - 3; t < end - 1e-6; t += F) for (const ch of text(s.frame({ t, ...placeAt(p, t), lineIndex: t >= 26 && t < 29 ? 1 : t >= 34 && t < 37 ? 2 : null, ...more }, F).letters, 0.3)) if (round) seen.add(ch);
+      return [...seen].join("");
+    };
+    const round = words({ looping: true, among: [i, i] });
+    for (const ch of "等待有人跟著我唱") expect(round).toContain(ch);
+    for (const ch of "把燈調暗再靠近") expect(round).not.toContain(ch);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("the exported file moves as the live stage does, also where a section lets go", async () => {
+    const p = modelSong();
+    const secs = p.plan!.sections;
+    const at = secs.find((x, i) => i > 0 && secs[i - 1].energy - x.energy >= 0.12)!.start;
+    const from = at - 0.8;
+    const n = 100;
+    const file: Stand[] = [];
+    const e = await openExport(p);
+    for (let k = 0; k < n; k++) file.push(stand(await e.frame(from + k * D, 60)));
+    expect(e.errors).toEqual([]);
+    await e.close();
+    const live: Stand[] = [];
+    const s = await open(p);
+    // (…which has played for three seconds before)
+    for (let k = -180; k < n; k++) {
+      const now = stand(s.frame({ t: from + k * D, ...placeAt(p, from + k * D) }, D));
+      if (k >= 0) live.push(now);
+    }
+    // (the way round the model goes by the stage's own clock as well, and that of a file begins with the song)
+    expect(leaps(file).zoom).toBeLessThan(4);
+    expect(Math.max(...file.map((x, k) => Math.abs(x.zoom - live[k].zoom)))).toBeLessThan(0.5);
     expect(s.errors).toEqual([]);
   }, 60000);
 });

@@ -10,6 +10,7 @@
 
 import { readableLabels } from "@/lib/section-names";
 import { onBars } from "@/lib/section-starts";
+import { linesOfSection } from "@/lib/timeline";
 import { normalizePoster } from "@/lib/poster/spec";
 import { normalizeSceneProgram } from "@/lib/stage/program/model";
 import {
@@ -488,13 +489,9 @@ export function repairTimeline<T extends { start: number; end: number }>(items: 
   return secs;
 }
 
-function linesIn(lines: readonly LyricLine[], start: number, end: number): LyricLine[] {
-  return lines.filter((l) => l.start != null && l.start >= start && l.start < end);
-}
-
-function finishSection(d: Draft, lines: readonly LyricLine[]): Omit<SectionDesign, "id"> {
+/** `sung`: the lines of this section (timeline.ts linesOfSection). */
+function finishSection(d: Draft, sung: readonly LyricLine[]): Omit<SectionDesign, "id"> {
   let { lyricStyle, lyricPlacement } = d;
-  const sung = linesIn(lines, d.start, d.end);
   const latinOnly = sung.length > 0 && cjkShare(sung.map((l) => l.text)) < 0.3;
   const verticalPlacement = lyricPlacement === "vertical-right" || lyricPlacement === "vertical-left";
   if (latinOnly && (lyricStyle === "vertical" || verticalPlacement)) {
@@ -696,7 +693,7 @@ export function normalizePlanWithReport(raw: unknown, input: DesignerInput, opti
 
   // round 24 (m6): no raw 「Verse 1」 reaches the operator
   const sections: SectionDesign[] = readableLabels(
-    drafts.map((d, i) => ({ id: `s${i}`, ...finishSection(d, lyricsLines) })),
+    drafts.map((d, i) => ({ id: `s${i}`, ...finishSection(d, linesOfSection({ sections: drafts }, lyricsLines, i, duration)) })),
     { sung: lyricsLines.length > 0 },
   );
   const lines = normalizeLines(root.lines, lyricsLines, repairs, fill);

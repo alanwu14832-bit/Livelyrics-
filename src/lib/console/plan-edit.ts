@@ -1,6 +1,7 @@
 // Pure helpers for the console's quick plan edits and the 1–9 scene bank.
 
 import { LYRIC_PLACEMENTS, LYRIC_STYLE_IDS, MEDIA_BLENDS, MEDIA_FITS, MEDIA_TREATMENTS, SCENE_IDS } from "@/lib/schema";
+import { linesOfSection } from "@/lib/timeline";
 import type { DesignPlan, LyricPlacement, LyricStyleId, Project, SceneId, SectionDesign, SectionMedia } from "@/lib/types";
 
 export type SectionPatch = Partial<Pick<SectionDesign, "scene" | "lyricStyle" | "lyricPlacement" | "lyricScale" | "transitionIn" | "media">>;
@@ -140,8 +141,10 @@ export function offeredLyricStyles(
   project: Pick<Project, "lyrics" | "plan">,
   opts: { text?: boolean; sectionIndex?: number | null; current?: LyricStyleId | null } = {},
 ): LyricStyleId[] {
-  const section = opts.sectionIndex != null ? project.plan?.sections[opts.sectionIndex] : undefined;
-  const lines = (project.lyrics?.lines ?? []).filter((l) => l.text.trim() && (!section || (l.start != null && l.start >= section.start - 0.05 && l.start < section.end)));
+  const plan = project.plan;
+  const all = project.lyrics?.lines ?? [];
+  const own = plan && opts.sectionIndex != null && plan.sections[opts.sectionIndex] ? linesOfSection(plan, all, opts.sectionIndex, plan.sections[plan.sections.length - 1].end) : all;
+  const lines = own.filter((l) => l.text.trim());
   const timed = !opts.text && lines.length > 0 && lines.every((l) => typeof l.start === "number" && !l.estimated);
   return LYRIC_STYLE_IDS.filter((s) => s !== "karaoke" || timed || s === opts.current);
 }

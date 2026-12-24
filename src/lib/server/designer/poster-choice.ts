@@ -311,9 +311,11 @@ function inksOf(input: PosterInput, song: Song, style: PosterStyle): InkSetId[] 
   // (a colour somebody likes leads one direction, not all of them)
   const liked = input.favourite?.length ? givenInks({ given: input.favourite }) : null;
   const leads = liked && ![...taken].some((id) => liked.has(id)) ? liked : null;
-  /** the band's own colours first, the liked one before the others; other directions' sets last */
-  const rank = (id: InkSetId) => (taken.has(id) ? 4 : !own || own.has(id) ? (leads?.has(id) ? 0 : 1) : own === COLOURLESS && id === "concrete" ? 2 : 3);
+  /** the band's own colours first, other directions' sets last */
+  const rank = (id: InkSetId) => (taken.has(id) ? 3 : !own || own.has(id) ? 0 : own === COLOURLESS && id === "concrete" ? 1 : 2);
   const beside = wornBeside(input.looks, "inks");
+  /** the liked one before the band's others: after what the songs beside this one wear, or a whole library is in it */
+  const fond = (id: InkSetId) => (leads?.has(id) ? 0 : 1);
   const pool = INK_SET_IDS.filter((id) => !song.grave || SOBER.includes(id));
   const ranked = pool
     .map((id) => {
@@ -329,7 +331,7 @@ function inksOf(input: PosterInput, song: Song, style: PosterStyle): InkSetId[] 
       if (song.quiet) x *= CALM_INKS.has(id) ? 1.4 : set.heat > 0.6 ? 0.45 : 1;
       return { id, x: x * wornFactor(input.looks, "inks", id) * (0.93 + 0.14 * hashUnit(`inks|${seed}|${id}`)) };
     })
-    .sort((a, b) => rank(a.id) - rank(b.id) || beside(a.id) - beside(b.id) || b.x - a.x);
+    .sort((a, b) => rank(a.id) - rank(b.id) || beside(a.id) - beside(b.id) || fond(a.id) - fond(b.id) || b.x - a.x);
   return ranked.map((r) => r.id);
 }
 

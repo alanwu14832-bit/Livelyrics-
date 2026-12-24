@@ -153,7 +153,9 @@ describe("same-program section transitions (round 18)", () => {
     expect(sameProgram(null, { program: cur })).toBe(false);
     const mid = blendProgramDraw(prev, cur, 0.5);
     expect(mid.zone[0]).toBeCloseTo(0.31, 2);
-    expect(mid.mode).toBeCloseTo(1, 5);
+    // round 46: a verse opens into its chorus without passing through a build (between.test.ts)
+    expect(mid.mode).toBeGreaterThan(1.5);
+    expect(mid.mode).toBeLessThan(2);
     expect(blendProgramDraw(prev, { ...cur, mode: 3 }, 0.4).mode).toBe(0);
     expect(blendProgramDraw(prev, { ...cur, mode: 3 }, 0.6).mode).toBe(3);
     expect(blendProgramDraw(prev, cur, 1)).toEqual(cur);

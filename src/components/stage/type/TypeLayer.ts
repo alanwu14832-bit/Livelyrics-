@@ -721,7 +721,7 @@ export class TypeLayer {
       if (comp.poster) {
         const timed = a.enterAt != null && a.index >= 0;
         const view = timed ? posterViewOf(plan) : null;
-        const gone = view ? Math.max(0, (sheetEnd(view.table, view.lines, view.duration, a.index, state.sectionHeld === true) ?? Infinity) - f.t) : Infinity;
+        const gone = view ? Math.max(0, (sheetEnd(view.table, view.lines, view.duration, a.index, state.sectionHeld === true, state.among) ?? Infinity) - f.t) : Infinity;
         const part = partAt(comp, clock.since);
         comp = part.comp;
         clock = { ...clock, since: part.since };

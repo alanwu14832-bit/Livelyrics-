@@ -397,6 +397,31 @@ describe("LiveGroove", () => {
     expect(by(1.5).press).toBeLessThan(0.1);
     expect(by(1).pose).toBe(1);
   });
+  it("the first hit after the band has stopped is answered as any other (round 46)", () => {
+    // (three seconds of nothing at all, then everybody at once: what everybody waits for)
+    const drums = [{ t: 1, onset: 0.8, bass: 0.7 }, { t: 5, onset: 0.8, bass: 0.7 }];
+    const out = play(drums, 6, (t) => (t > 2 && t < 5 - 1e-6 ? { level: 0, bass: 0, onset: 0 } : {}));
+    const by = (t: number) => out.find((o) => Math.abs(o.t - t) < 1e-6)!.g;
+    expect(by(4)?.press ?? 0).toBe(0);
+    expect(by(5)!.press).toBeGreaterThan(0.3);
+    expect(by(5)!.pose).toBe(2);
+  });
+  it("hears the drums also where the sound comes a few times a second (a console's window behind another one)", () => {
+    const hits = Array.from({ length: 12 }, (_, i) => ({ t: 1 + i, onset: 0.8, bass: 0.7 }));
+    const ring = (t: number, k: "onset" | "bass") => hits.reduce((m, h) => (t >= h.t - 1e-6 ? Math.max(m, h[k] * Math.exp(-(t - h.t) / 0.06)) : m), 0.05);
+    for (const every of [1 / 30, 0.15, 0.25]) {
+      const g = new LiveGroove();
+      let heard = 0;
+      let last = 0;
+      for (let t = 0; t < 13; t += every) {
+        const now = g.update({ level: 0.5, bass: ring(t, "bass"), onset: ring(t, "onset") }, 100 + t)!.accents.length;
+        if (now > last) heard++;
+        last = now;
+      }
+      // (what falls between two readings is not there to be heard)
+      expect(heard, `${every} s apart`).toBeGreaterThan(every < 0.1 ? 11 : 4);
+    }
+  });
   it("a held chord is one hit, and a roll no tremble", () => {
     const held = play([{ t: 1, onset: 0.8, bass: 0.7 }], 3, (t) => (t >= 1 ? { onset: 0.8, bass: 0.7 } : {}));
     const poses = new Set(held.map((o) => o.g!.pose));

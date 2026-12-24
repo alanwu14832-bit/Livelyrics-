@@ -5,6 +5,7 @@
 // lyrics. The wording says how the wall goes into the section (stage/change.ts; 「閃白」 only with LED
 // 安全模式 off) and never asks a calm song to flash.
 
+import { linesOfSection } from "@/lib/timeline";
 import type { CueNote, LyricLine, SectionDesign } from "@/lib/types";
 import type { MotionEnergy } from "./lexicon/genres";
 import { hasDarkWord } from "@/lib/type/sensitive";
@@ -83,7 +84,7 @@ export function suggestCues(sections: readonly SectionDesign[], duration: number
     const rise = prev ? s.energy - prev.energy : 0;
     // round 17 / 22: a chorus that sings a dark line (blood, a weapon, ending one's life…) is never shouted
     // from the wall and never handed to the crowd: its cue says so, without inviting anyone to sing
-    const darkChorus = hasLyrics && s.kind === "chorus" && lines.some((l) => typeof l.start === "number" && l.start >= s.start - 0.05 && l.start < s.end && hasDarkWord(l.text ?? ""));
+    const darkChorus = hasLyrics && s.kind === "chorus" && linesOfSection({ sections }, lines, i, duration).some((l) => hasDarkWord(l.text ?? ""));
     if (prev && rise >= DROP_RISE) {
       const how = transitionWording(s.transitionIn, ledSafe);
       cues.push({

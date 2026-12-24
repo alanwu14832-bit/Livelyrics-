@@ -1,7 +1,7 @@
 // 律動 for the cinema look: what the music does to a finished picture, and that no light moves far enough to flash.
 
 import { describe, expect, it } from "vitest";
-import { cameraOf, driven, GOES, hushGain, lampColour, lampLight, lampsAt, lightGain, LULL, NEAR, OneShot, pictureOf, punchOf, seen, sharesOf, struckBy, SURGE, surged, takes, TURN, underLens, UNSTRUCK, type CameraInput } from "./camera";
+import { cameraOf, Carried, clearOf, driven, GOES, hushGain, lampColour, lampLight, lampsAt, lightGain, LULL, NEAR, OneShot, pictureOf, punchOf, seen, sharesOf, struckBy, SURGE, surged, takes, TURN, underLens, UNSTRUCK, type CameraInput } from "./camera";
 import { clockRate } from "./director";
 import { accentsFrom, grooveFrom, LEVELS, REST, shareOf, STILL, type Groove } from "./groove";
 import { compileForCpu, type Uniforms } from "./program/glsl-eval";
@@ -401,7 +401,107 @@ describe("OneShot", () => {
   it("does nothing where nothing was cut: a hit is answered in its own frame", () => {
     const shot = new OneShot();
     for (const p of [near, far, near]) expect(shot.go(pose(p), false, FRAME)).toEqual(pose(p));
-    expect(shot.go(null, false, FRAME)).toBeNull();
+  });
+
+  it("goes there as well where the music sets in or stops altogether, though nothing cut the clock", () => {
+    // (the first beat somebody counts, a section the music does nothing to: the model used to leap up to 21 px)
+    const shot = new OneShot();
+    for (let i = 0; i < 5; i++) expect(shot.go(null, false, FRAME)).toBeNull();
+    const first = shot.go(pose(near), false, FRAME)!;
+    expect(first).toMatchObject({ zoom: 1, sway: 0, share: 0, low: seen(0.4) });
+    first.turn.forEach((a) => expect(a).toBeCloseTo(0, 9));
+    for (let t = 0; t < GOES; t += FRAME) shot.go(pose(near), false, FRAME);
+    expect(shot.go(pose(near), false, FRAME)).toEqual(pose(near));
+    const gone = shot.go(null, false, FRAME)!;
+    expect(gone).toMatchObject({ zoom: near.zoom, share: pose(near).share, low: 0 });
+  });
+
+  it("carries over how much of all this there is: a piece that stands less open where it is answered does not step", () => {
+    const shot = new OneShot();
+    shot.go({ ...pose(near), share: 1 }, false, FRAME);
+    let was = 1;
+    for (let t = 0; t < GOES + FRAME; t += FRAME) {
+      const now = shot.go({ ...pose(near), share: 0.3 }, t === 0, FRAME)!.share;
+      expect(now).toBeLessThanOrEqual(was + 1e-12);
+      expect(was - now).toBeLessThan(0.05);
+      was = now;
+    }
+    expect(was).toBe(0.3);
+  });
+
+  it("asked for one moment of the song it shows that moment, and nothing is on its way afterwards", () => {
+    const shot = new OneShot();
+    shot.go(pose(near), false, FRAME);
+    shot.go(pose(far), true, FRAME);
+    expect(shot.at(pose(near))).toEqual(pose(near));
+    expect(shot.go(pose(far), false, FRAME)).toEqual(pose(far));
+    shot.go(pose(near), true, FRAME);
+    expect(shot.at(null)).toBeNull();
+    // (it is known that there was nothing: the music sets in after it)
+    expect(shot.go(pose(far), false, FRAME)!.zoom).toBe(1);
+  });
+
+  it("stands still with a picture that is held: no time goes by in it", () => {
+    const shot = new OneShot();
+    shot.go(pose(near), false, FRAME);
+    const cut = shot.go(pose(far), true, FRAME)!;
+    for (let i = 0; i < 30; i++) expect(shot.go(pose(far), false, 0)).toEqual(cut);
+    expect(shot.go(pose(far), false, FRAME)!.zoom).toBeLessThan(cut.zoom);
+  });
+});
+
+describe("Carried", () => {
+  const FRAME = 1 / 60;
+
+  it("numbers read off the song's clock go to their new place from the old one, all of them together", () => {
+    const c = new Carried();
+    expect(c.go([0.2, 0.9], false, FRAME)).toEqual([0.2, 0.9]);
+    expect(c.go([0.201, 0.9], false, FRAME)).toEqual([0.201, 0.9]);
+    let was = c.go([0.7, 0.1], true, FRAME);
+    expect(was[0]).toBeCloseTo(0.201, 9);
+    expect(was[1]).toBeCloseTo(0.9, 9);
+    let most = 0;
+    for (let t = FRAME; t < GOES + FRAME; t += FRAME) {
+      const now = c.go([0.7, 0.1], false, FRAME);
+      expect(now[0]).toBeGreaterThanOrEqual(was[0] - 1e-12);
+      expect(now[1]).toBeLessThanOrEqual(was[1] + 1e-12);
+      most = Math.max(most, now[0] - was[0]);
+      was = now;
+    }
+    expect(was).toEqual([0.7, 0.1]);
+    expect(most).toBeLessThan(0.499 / 15);
+    // (without a cut it is where it is said to be)
+    expect(c.go([0, 0], false, FRAME)).toEqual([0, 0]);
+  });
+
+  it("another cut half way starts from what is shown", () => {
+    const c = new Carried();
+    c.go([0], false, FRAME);
+    c.go([1], true, FRAME);
+    const mid = c.go([1], false, GOES / 2);
+    expect(mid[0]).toBeCloseTo(0.5, 6);
+    expect(c.go([0.2], true, FRAME)[0]).toBeCloseTo(mid[0], 9);
+  });
+
+  it("has nothing to come from in its first frame, after a picture without numbers, and in a picture with others", () => {
+    const c = new Carried();
+    expect(c.go([0.4], true, FRAME)).toEqual([0.4]);
+    c.at(null);
+    expect(c.go([0.9], true, FRAME)).toEqual([0.9]);
+    expect(c.go([0.1, 0.2], true, FRAME)).toEqual([0.1, 0.2]);
+    c.go([0.5, 0.5], true, FRAME);
+    expect(c.at([0.6, 0.7])).toEqual([0.6, 0.7]);
+    expect(c.go([0.6, 0.7], false, FRAME)).toEqual([0.6, 0.7]);
+  });
+});
+
+describe("clearOf", () => {
+  it("is the camera's own way round the words, laid on afterwards (the export draws a moment with them and without)", () => {
+    const over = { was: [0.1, 0.1, 0.3, 0.2], move: [0.4, 0.6] } as const;
+    const words = { lyricBox: [0.1, 0.2, 0.6, 0.8] as [number, number, number, number], lyricAmount: 0.7, lyricOver: over };
+    const hit = { stamp: 1, press: 0.4 };
+    expect({ ...at(hit)!, ...clearOf(words) }).toEqual(at(hit, { words }));
+    expect({ ...at(hit, { words })!, ...clearOf(null) }).toEqual(at(hit));
   });
 });
 

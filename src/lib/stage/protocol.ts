@@ -21,6 +21,7 @@
 
 import { normalizeOutput } from "../output";
 import { OFFSET_LIMIT } from "../shift";
+import type { SectionRange } from "../timeline";
 import type { DesignPlan, LyricStyleId, Project, SceneId } from "../types";
 import { sanitizeEar, StageEar, type EarMemory } from "./ear";
 import { BEAT_AHEAD_MAX } from "./groove";
@@ -126,6 +127,12 @@ export interface StageState {
    * ready for it (groove.ts). Optional (older consoles never send it).
    */
   looping?: boolean;
+  /**
+   * TRACK: the only sections whose lines are part of what is played, first to last: the one that goes round (循環段落), or
+   * the one somebody went to and what follows it. `lineIndex` keeps to them; a stage that keeps a sheet up after its
+   * line (音樂祭看板) has to know it too. Optional (older consoles never send it).
+   */
+  among?: SectionRange;
   overrides: StageOverrides;
   audio: LiveAudioFeatures;
 }
@@ -226,6 +233,11 @@ export type StageMessage =
    * it). A console adopts its type system and re-broadcasts; an output without a console shows it.
    */
   | { type: "plan"; projectId: string; plan: DesignPlan; sender?: string }
+  /**
+   * output -> console (round 46): what this wall has heard of the band, for a console that has heard less of the song
+   * on it: one that was reloaded in the middle of it. Its preview, and a window that opens later, go on as this wall does.
+   */
+  | { type: "ear"; outputId: string; ear: EarMemory }
   /**
    * output -> console: a key pressed in the projection window (a presentation clicker or the
    * keyboard of the projecting computer while the output is fullscreen). The console maps it with
@@ -330,6 +342,8 @@ export function sanitizeStageState(raw: unknown, projectId?: string, now: number
   if (raw.timed === true && mode === "live") state.timed = true;
   if (raw.sectionHeld === true) state.sectionHeld = true;
   if (raw.looping === true) state.looping = true;
+  const among = Array.isArray(raw.among) ? raw.among.map(index) : [];
+  if (mode === "track" && among.length === 2 && among[0] != null && among[1] != null && among[0] <= among[1]) state.among = [among[0], among[1]];
   if (raw.starting === true && !state.playing) state.starting = true;
   return state;
 }
@@ -398,6 +412,10 @@ export function parseStageMessage(raw: unknown): StageMessage | null {
       const plan = raw.plan;
       if (typeof raw.projectId !== "string" || !raw.projectId || !isRecord(plan) || !Array.isArray(plan.sections) || !isRecord(plan.keyVisual)) return null;
       return { type: "plan", projectId: raw.projectId, plan: plan as unknown as DesignPlan, ...sender };
+    }
+    case "ear": {
+      const ear = sanitizeEar(raw.ear);
+      return ear && typeof raw.outputId === "string" ? { type: "ear", outputId: raw.outputId, ear } : null;
     }
     case "key": {
       const k = raw.key;

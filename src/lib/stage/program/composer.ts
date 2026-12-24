@@ -414,7 +414,9 @@ export const CHORUS_ESCALATE = 0.2;
  * state (mode 1: a pre-chorus, or the verse that leads into a chorus) rising through the section,
  * ESC() which chorus this is (0 the first … 1 the last, from the composer's section list; past the
  * list, the song's progress), and SC() the form's scale — K_SCALE in a verse, × CHORUS_GROW in a
- * chorus, a little more each later chorus, halfway there by the end of a build.
+ * chorus, a little more each later chorus, halfway there by the end of a build. (A section change
+ * takes a build straight up into its release: between.ts reads these lines, and puts what lies
+ * between the two into them as the stage reads the picture. Change one, change the other.)
  */
 function stageGrammar(form: FormId, sections: readonly ComposerSection[], chorusTune = 1): string {
   const choruses = sections.map((s, i) => ({ s, i })).filter((x) => x.s.kind === "chorus");
@@ -840,13 +842,16 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float limX = max(0.5 * aspect() - 0.05 - hx, 0.0);
   float limY = max(0.42 - hy, 0.0);
   c = mix(c, clamp(c, vec2(-limX, -limY), vec2(limX, limY)), (1.0 - OPEN()) * (1.0 - around));
-  float sweep = min(uParams.x, 0.08 + 0.92 * smoothstep(0.0, 0.7, uSectionProgress)) * 0.97;
+  // the stroke is written across the section; a chorus lands it whole (round 46: it began with an empty sheet,
+  // on the beat everything before it had led to)
+  float sweep = min(uParams.x, max(0.08 + 0.92 * smoothstep(0.0, 0.7, uSectionProgress), OPEN())) * 0.97;
   vec3 col = uBg * (0.9 + 0.1 * vnoise(fc * 0.02));
   float wash = fbm(uv * vec2(aspect(), 1.0) * 2.0 + vec2(T() * 0.01, 0.0));
   col = mix(col, mix(uBg, mix(uPri, uBg, 0.4), 0.3), smoothstep(0.62, 0.0, length((uv - vec2(zc.x < 0.5 ? 1.0 : 0.0, 0.0)) * vec2(aspect(), 1.0)) - wash * 0.3) * (0.2 + 0.25 * uParams.y));
   float ink = 0.0;
   float inkB = 0.0; // round 28: the chorus' second and third strokes are the accent (a clash, not one colour)
-  float w = R * (0.1 + 0.05 * uParams.y) * (1.0 + 0.9 * OPEN() * (1.0 - 0.45 * ESC()));
+  // (a chorus's stroke is on the wall for the whole of it now, so it is a little thinner than it was: 0.8, not 0.9)
+  float w = R * (0.1 + 0.05 * uParams.y) * (1.0 + 0.8 * OPEN() * (1.0 - 0.45 * ESC()));
   if (uMode > 2.5) {
     float d = length(p - c);
     for (int i = 0; i < 4; i++) ink += stroke(d - R * (0.35 + 0.25 * float(i)), 0.0015) * (1.0 - 0.2 * float(i));

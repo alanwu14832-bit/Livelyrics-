@@ -79,6 +79,12 @@ function watch(page, label) {
   });
 }
 
+/**
+ * Two loads of one moment are the same picture only when the stage is frozen: with the song merely stopped the scene goes
+ * on drifting by its own clock, and how far it has come after five seconds depends on how busy the machine is.
+ */
+const STILL = "&freeze=1";
+
 /** The stage lab on a stored song at song time `t` (frozen clock): what the type layer says it shows, the loaded web faces, and the frame. */
 async function stageAt(page, id, t, extra = "") {
   await page.goto(`${BASE}/stage-lab?chrome=0&play=0&aq=0&project=${id}&program=plan&t=${t}${extra}`, { waitUntil: "load", timeout: WAIT });
@@ -175,10 +181,10 @@ async function exportPage(context, id) {
     // --- 1. a new song: no card
     const made = await api("GET", `/api/projects/${id}`);
     check("a new song has no 歌名字卡 (nothing stored)", made.output?.titleCard === undefined, JSON.stringify(made.output?.titleCard));
-    const bare = await stageAt(lab, id, 4);
+    const bare = await stageAt(lab, id, 4, STILL);
     check("in the intro the stage shows no words", bare.text === "" && bare.line == null, `text=「${bare.text}」`);
     // two loads of the same frame differ by the scene's grain: every difference below is judged against that
-    const noise = (await difference(lab, bare.png, (await stageAt(lab, id, 4)).png)).mean;
+    const noise = (await difference(lab, bare.png, (await stageAt(lab, id, 4, STILL)).png)).mean;
 
     // --- 2. the console's switch
     const consoleContext = await browser.newContext({ viewport: { width: 1600, height: 900 } });
@@ -210,7 +216,7 @@ async function exportPage(context, id) {
     }
 
     // --- 3. on stage: the title, inside its window only
-    const card = await stageAt(lab, id, 4);
+    const card = await stageAt(lab, id, 4, STILL);
     check("in the intro the stage shows the title as a title card", card.text === TITLE && card.recipe === "title-card" && card.line === "-1", `text=「${card.text}」 recipe=${card.recipe} line=${card.line}`);
     const d = await difference(lab, bare.png, card.png);
     check("the card is drawn: the frame differs from the bare intro, well beyond the frame-to-frame noise", d.mean > Math.max(1, 2 * noise), `${fmt(d)}, noise ${noise.toFixed(3)}`);
@@ -221,7 +227,7 @@ async function exportPage(context, id) {
     check("it has left before the first sung line (first line at 8 s)", late.text === "", `text=「${late.text}」`);
     const sung = await stageAt(lab, id, 10);
     check("the first sung line then shows as before", sung.line === "0" && sung.text.length > 0 && sung.text !== TITLE && sung.recipe !== null, `line=${sung.line} text=「${sung.text}」`);
-    const hidden = await stageAt(lab, id, 4, "&lyrics=0");
+    const hidden = await stageAt(lab, id, 4, `&lyrics=0${STILL}`);
     const hid = await difference(lab, bare.png, hidden.png);
     check("with the lyrics switched off the card is not drawn either", hid.mean < (noise + d.mean) / 2, `${fmt(hid)}, noise ${noise.toFixed(3)}`);
 
@@ -244,11 +250,11 @@ async function exportPage(context, id) {
 
     // --- 5. the five display faces: named by the song's type system, loaded, and drawing the card
     const plan = (await api("GET", `/api/projects/${id}`)).plan;
-    const calm = (await difference(lab, card.png, (await stageAt(lab, id, 4)).png, 6)).mean;
+    const calm = (await difference(lab, card.png, (await stageAt(lab, id, 4, STILL)).png, 6)).mean;
     let previous = card.png;
     for (const [font, family] of FACES) {
       await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, typeSystem: { ...plan.typeSystem, fonts: { ...plan.typeSystem.fonts, cjk: font } } } });
-      const shown = await stageAt(lab, id, 4);
+      const shown = await stageAt(lab, id, 4, STILL);
       const loaded = shown.faces.filter((f) => family.test(f));
       const changed = await difference(lab, previous, shown.png, 6);
       check(`${font}: the face is loaded and the card is redrawn in it`, shown.text === TITLE && loaded.length > 0 && changed.mean > 1.5 * calm, `${loaded[0] ?? "not loaded"}, ${fmt(changed)}, noise ${calm.toFixed(3)}`);

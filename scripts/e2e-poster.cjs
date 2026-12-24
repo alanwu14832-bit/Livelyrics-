@@ -400,6 +400,11 @@ const closeSheet = (page) => page.keyboard.press("Escape");
     // --- the export ------------------------------------------------------------
     if (PARTS.has("export")) {
       await setPoster(id, { style: "print", inks: "sky", subject: "umbrella", glyph: "", vary: 0, on: true });
+      // (the line looked at below gets a loud row and a small one after it, whatever the design and another part made of its words)
+      const { plan, lyrics } = await project(id);
+      const line = lyrics.lines.find((l) => l.start === 28);
+      const typed = plan.typeSystem.lines.map((l) => (l.lineId === line.id ? { ...l, edit: { ...l.edit, emphasis: ["心跳"] } } : l));
+      await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, typeSystem: { ...plan.typeSystem, lines: typed } } });
       await page.goto(`${BASE}/p/${id}/export`, { waitUntil: "networkidle" });
       const a = await exportFrame(page, "0:27.00");
       const between = await exportFrame(page, "0:16.00");

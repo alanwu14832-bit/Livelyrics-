@@ -5,7 +5,7 @@
 // once per plan and lyric from the sections, the line's place in its section and its length; no clock, no
 // randomness beyond the song's own `vary`. Pure.
 
-import { sectionIndexForLine, lineSpan } from "../timeline";
+import { isAmong, lineSpan, sectionIndexForLine, type SectionRange } from "../timeline";
 import { hash32 } from "../type/rng";
 import { hasDarkWord } from "../type/sensitive";
 import type { DesignPlan, LyricLine, SectionKind, TypeRecipeId } from "../types";
@@ -308,6 +308,8 @@ export interface LineStage {
   section: number | null;
   held?: boolean;
   bare?: boolean;
+  /** the only sections whose lines are part of what is played (循環段落, a section somebody went to): the others have no sheets */
+  among?: SectionRange | null;
 }
 
 /**
@@ -353,24 +355,28 @@ export function lineShown(table: PosterTable, index: number, stage: LineStage = 
   return table.shown[index] ?? !(si != null && table.silent[si]);
 }
 
+/** Whether a line has a sheet on the song's own clock, where only the sections `among` are played (null = all). */
+export const hasSheet = (table: PosterTable, lines: readonly LyricLine[], index: number, among?: SectionRange | null): boolean => lines[index]?.start != null && !!table.lines[index] && isAmong(table.sectionOf[index], among);
+
 /**
  * When the sheet of a timed line leaves the wall (song time): with the next line's start or its section's end where
  * that is near, else a while after it is sung. A section the operator holds does not end.
  */
-export function sheetEnd(table: PosterTable, lines: readonly LyricLine[], duration: number, index: number, held = false): number | null {
+export function sheetEnd(table: PosterTable, lines: readonly LyricLine[], duration: number, index: number, held = false, among: SectionRange | null = null): number | null {
   const span = table.lines[index] ? lineSpan(lines as LyricLine[], index, duration) : null;
   if (!span) return null;
   const end = span[1];
   let next = Infinity;
-  for (let i = index + 1; i < lines.length && next === Infinity; i++) if (lines[i]?.start != null && table.lines[i]) next = lines[i].start as number;
+  for (let i = index + 1; i < lines.length && next === Infinity; i++) if (hasSheet(table, lines, i, among)) next = lines[i].start as number;
   if (next <= end) return next;
   const closes = held ? Infinity : (table.spans[table.sectionOf[index] ?? -1]?.[1] ?? Infinity);
   // (a sheet came with a change of the whole wall: only another line's sheet takes it off again within a breath, not
   // the picture, nor a section that ends)
   const least = span[0] + BREATH;
-  // (sung on into the next section: that one's picture is due, unless a line is about to come, or the section after it:
-  // a picture that has the wall for less than a breath is a flicker)
-  if (closes <= end) {
+  // (sung on into the next section, or begun so shortly before it that its sheet stays past the start: that one's picture
+  // is due, unless a line is about to come, or the section after it: a picture that has the wall for less than a breath
+  // is a flicker)
+  if (closes <= Math.max(end, least)) {
     const off = Math.max(end, least);
     const over = Math.min(next, table.spans.find((s) => s && off >= s[0] && off < s[1])?.[1] ?? Infinity);
     return over - off < BREATH ? over : off;
@@ -381,12 +387,11 @@ export function sheetEnd(table: PosterTable, lines: readonly LyricLine[], durati
 }
 
 /** The last timed line that has begun at `t` (-1 = none), and the one after it. */
-function around(table: PosterTable, lines: readonly LyricLine[], t: number): [before: number, after: number] {
+function around(table: PosterTable, lines: readonly LyricLine[], t: number, among?: SectionRange | null): [before: number, after: number] {
   let before = -1;
   for (let i = 0; i < lines.length; i++) {
-    const s = lines[i]?.start;
-    if (s == null || !table.lines[i]) continue;
-    if (s > t) return [before, i];
+    if (!hasSheet(table, lines, i, among)) continue;
+    if ((lines[i].start as number) > t) return [before, i];
     before = i;
   }
   return [before, -1];
@@ -394,13 +399,13 @@ function around(table: PosterTable, lines: readonly LyricLine[], t: number): [be
 
 /** The line that was just sung and is still on the wall: a sheet goes as a whole, its words with it (null = none, or one is being sung). */
 function lingeringLine(table: PosterTable, lines: readonly LyricLine[], duration: number, stage: LineStage, t: number): number | null {
-  const [i] = around(table, lines, t);
+  const [i] = around(table, lines, t, stage.among);
   if (i < 0 || !lineShown(table, i, stage)) return null;
   const own = table.sectionOf[i] ?? null;
   const end = lineSpan(lines as LyricLine[], i, duration)?.[1] ?? Infinity;
   // (another section's line stays on in this one when it was sung into it, or just before it, or while this one is held)
   if (own !== stage.section && !stage.held && t < (table.spans[own ?? -1]?.[1] ?? Infinity)) return null;
-  return t >= end && t < (sheetEnd(table, lines, duration, i, stage.held) ?? end) ? i : null;
+  return t >= end && t < (sheetEnd(table, lines, duration, i, stage.held, stage.among) ?? end) ? i : null;
 }
 
 /**
@@ -423,6 +428,8 @@ export interface LookAt {
   timed?: boolean;
   /** when the song's title card is up (歌名字卡; song time, s): the picture has the wall before it and after it */
   card?: readonly [number, number] | null;
+  /** the only sections whose lines are part of what is played (LineStage) */
+  among?: SectionRange | null;
 }
 
 /**
@@ -437,7 +444,7 @@ export function posterLookAt(
   sectionIndex: number | null,
   lineIndex: number | null,
   t: number,
-  { held = false, muted = false, running = true, timed = running, card = null }: LookAt = {},
+  { held = false, muted = false, running = true, timed = running, card = null, among = null }: LookAt = {},
 ): { look: PosterLook | null; line: number | null; alone?: AloneSpan } {
   const now = lineIndex != null ? lineLook(table, lineIndex, { section: sectionIndex, held }) : null;
   if (now) return { look: now, line: lineIndex };
@@ -453,7 +460,7 @@ export function posterLookAt(
   const until = held && !ahead ? Infinity : closes;
   if (muted) return { look: own, line: null, alone: { opens, from: opens, to: until, closes } };
   const stage = { section: sectionIndex, held };
-  const [before, after] = around(table, lines, t);
+  const [before, after] = around(table, lines, t, among);
   // (a song that stands still there has no words to come: the empty sheet would stand as long as the pause)
   // (…its own first line, or one that begins inside it although it belongs to the next: a word before the bar line)
   const mine = after >= 0 && (table.sectionOf[after] === sectionIndex || (lines[after].start as number) < closes);
@@ -464,13 +471,13 @@ export function posterLookAt(
   // of the next one, or the section's end (a line that is not shown takes nothing from it)
   let from = opens;
   let up = before;
-  while (up >= 0 && (lines[up]?.start == null || !table.lines[up] || !lineShown(table, up, stage))) up--;
-  if (up >= 0) from = Math.max(from, Math.min(t, sheetEnd(table, lines, duration, up, held) ?? -Infinity));
+  while (up >= 0 && (!hasSheet(table, lines, up, among) || !lineShown(table, up, stage))) up--;
+  if (up >= 0) from = Math.max(from, Math.min(t, sheetEnd(table, lines, duration, up, held, among) ?? -Infinity));
   let to = until;
   if (card && t < card[0]) to = Math.min(to, card[0]);
   else if (card && t >= card[1]) from = Math.max(from, card[1]);
   for (let i = after; i >= 0 && i < lines.length; i++) {
-    if (lines[i]?.start == null || !table.lines[i] || !lineShown(table, i, stage)) continue;
+    if (!hasSheet(table, lines, i, among) || !lineShown(table, i, stage)) continue;
     to = Math.min(to, lines[i].start as number);
     break;
   }

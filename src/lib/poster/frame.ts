@@ -9,7 +9,7 @@ import { HALF_AT, TORN, type PaperEdge } from "../stage/poster/edge";
 import type { Sculpture } from "../stage/sculpture/spec";
 import { QUIET_FLOOR, QUIET_FLOOR_TALL } from "../type/poster";
 import { hash32, mixUnit } from "../type/rng";
-import { lineIndexAt, sectionIndexAt } from "../timeline";
+import { lineIndexAt, sectionIndexAt, type SectionRange } from "../timeline";
 import { BOTTOM_BAND } from "../type/frame";
 import type { DesignPlan, LyricSafeArea } from "../types";
 import { sculptureMesh } from "../stage/sculpture/mesh";
@@ -18,7 +18,7 @@ import { apart, contrast, inksFor, luminance, printsOn, type Pair } from "./inks
 import { movesOf, type Moves } from "./moves";
 import { giantDress, HOME, NEAR, paceOf, plateOn, WHOLE, WIDE, type Crop, type Plate, type PlateInks } from "./plates";
 import { BREATH, type PosterStyle } from "./spec";
-import { lineShown, posterLookAt, sheetEnd, sheetLine, type AloneSpan, type PosterLook } from "./state";
+import { hasSheet, lineShown, posterLookAt, sheetEnd, sheetLine, type AloneSpan, type PosterLook } from "./state";
 import type { PosterView } from "./view";
 
 /** Pictures a second of the printed things. */
@@ -282,6 +282,8 @@ export interface PosterFrameInput {
   held?: boolean;
   /** the operator switched the words off: the picture has the wall all through */
   muted?: boolean;
+  /** the only sections whose lines are part of what is played (循環段落, a section somebody went to; null = all) */
+  among?: SectionRange | null;
   /** the song has just played from the section before into this one: only then is that one's sheet still being covered (not after a jump, in a loop, or while the song stands still) */
   crossed?: boolean;
   /** song time (s) */
@@ -317,7 +319,7 @@ export interface PosterFrameInput {
 
 export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const { view, t } = f;
-  const at = posterLookAt(view.table, view.lines, view.duration, f.sectionIndex, f.lineIndex, f.read ?? t, { held: f.held, muted: f.muted, running: f.running, timed: f.running !== false || !!f.bars, card: view.card });
+  const at = posterLookAt(view.table, view.lines, view.duration, f.sectionIndex, f.lineIndex, f.read ?? t, { held: f.held, muted: f.muted, running: f.running, timed: f.running !== false || !!f.bars, card: view.card, among: f.among });
   const carded = !!f.title && at.line == null && !!view.title;
   const look = carded ? view.title : at.look;
   if (!look) return null;
@@ -433,12 +435,12 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     const own = view.table.sectionOf[i];
     const opens = view.table.spans[own ?? -1]?.[0] ?? start;
     let b = i - 1;
-    while (b >= 0 && (view.lines[b]?.start == null || !view.table.lines[b])) b--;
+    while (b >= 0 && !hasSheet(view.table, view.lines, b, f.among)) b--;
     const early = start > opens && start - opens < BREATH && (b < 0 || view.table.sectionOf[b] !== own);
-    const from = early ? Math.min(start, Math.max(opens, b < 0 ? opens : (sheetEnd(view.table, view.lines, view.duration, b, f.held) ?? opens))) : start;
-    return [from, sheetEnd(view.table, view.lines, view.duration, i, f.held) ?? Infinity];
+    const from = early ? Math.min(start, Math.max(opens, b < 0 ? opens : (sheetEnd(view.table, view.lines, view.duration, b, f.held, f.among) ?? opens))) : start;
+    return [from, sheetEnd(view.table, view.lines, view.duration, i, f.held, f.among) ?? Infinity];
   };
-  const coming = view.lines.findIndex((l, i) => l?.start != null && !!view.table.lines[i] && l.start > (f.read ?? t));
+  const coming = view.lines.findIndex((l, i) => hasSheet(view.table, view.lines, i, f.among) && (l.start as number) > (f.read ?? t));
   // 律動: what the music does to it. This sheet, or this plate, takes the poses that are struck well inside its own time
   const up: readonly [number, number] = f.up
     ? counted && !f.bars

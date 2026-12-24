@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AUDIT_SONGS, auditLyrics, EMO_LRC } from "../server/designer/testing/audit-songs";
 import { createDemoPlan, DEMO_DURATION } from "../stage/demo";
-import { lineIndexAt, lineSpan, sectionIndexAt } from "../timeline";
+import { lineAmong, lineIndexAt, lineSpan, sectionIndexAt } from "../timeline";
 import { hasDarkWord } from "../type/sensitive";
 import type { DesignPlan, LyricLine, SectionKind, TypeRecipeId } from "../types";
 import { INK_SET_IDS, inksFor, printsOn } from "./inks";
@@ -380,6 +380,13 @@ describe("posterLookAt", () => {
     for (const [t, i] of [[23.7, 0], [24.1, 0], [24.39, 0], [24.41, null]] as const) expect(held(t), String(t)).toBe(i);
     // (…and the chorus's own picture has the wall from then on, not from the section's start)
     expect(wallAt(tab, short, 24.5)).toMatchObject({ look: tab.sections[2], line: null, alone: { from: expect.closeTo(24.4, 6) } });
+    // where another line is about to come, though, that picture would be there for less than a breath: the sheet stays (round 46)
+    const before = (at: number) => {
+      const two: LyricLine[] = [...short, { id: "l1", text: "再一次", start: at, end: at + 2 }];
+      return sheetEnd(posterTable(PLAN, two, T, poster("print")), two, T, 0);
+    };
+    for (const at of [23.9, 24.2, 24.5, 25.2, 25.55]) expect(before(at), String(at)).toBe(at);
+    for (const at of [25.65, 26, 30]) expect(before(at), String(at)).toBeCloseTo(24.4, 9);
     // sung into the chorus, but only just begun: the same
     const over: LyricLine[] = [{ id: "l0", text: "嘿", start: 23.8, end: 24.1 }];
     expect(sheetEnd(posterTable(PLAN, over, T, poster("print")), over, T, 0)).toBeCloseTo(25, 9);
@@ -406,6 +413,38 @@ describe("posterLookAt", () => {
     for (const last of [20.9, 21.2, 21.5, 21.8, 21.95]) expect(offAt(last), String(last)).toBe(32);
     // (and past the break it is the chorus's to say)
     expect(offAt(22.3)).toBe(33.2);
+  });
+
+  it("a word so close before a section that its sheet stays past the start leaves the wall to the next line, not to a picture for a moment (round 46)", () => {
+    // (it is over in the section it begins in; its sheet stands for a breath, into the next one)
+    const two = (next: number): LyricLine[] => [line(0, "嘿", 23.3, 23.9), line(1, "再一次", next, next + 2)];
+    const off = (next: number) => sheetEnd(posterTable(PLAN, two(next), T, poster("print")), two(next), T, 0);
+    for (const next of [24.6, 25, 25.6]) expect(off(next), String(next)).toBe(next);
+    for (const next of [25.8, 28]) expect(off(next), String(next)).toBeCloseTo(24.5, 9);
+  });
+
+  it("where one section goes round, only its own lines have sheets (round 46)", () => {
+    // the chorus is 24 to 40 s: a line of the verse is sung into it, one of its own ends early, and the next section's comes ahead of the bar
+    const song = [line(0, "把燈調暗", 20, 24.5), line(1, "等待有人把它點燃", 26, 29), line(2, "跟著我唱", 34, 37), line(3, "再靠近一點", 39.2, 44)];
+    const tab = posterTable(PLAN, song, T, poster("print"));
+    expect(tab.sectionOf).toEqual([1, 2, 2, 3]);
+    const at = (t: number, among: [number, number] | null) => {
+      const stage = { section: 2, among };
+      const sung = lineAmong(PLAN, { source: "user", synced: true, lines: song }, t, T, among);
+      const up = sheetLine(tab, song, T, stage, sung, t);
+      return { up, ...posterLookAt(tab, song, T, 2, up, t, { among }) };
+    };
+    // …as the song has it: the line before is on at the first beat, the next section's word takes the last sheet away
+    expect([24.2, 24.4, 24.8, 39.3].map((t) => at(t, null).up)).toEqual([0, 0, null, 3]);
+    // …going round: the chorus opens on its picture, which has the wall from the first beat on
+    expect(at(24.2, [2, 2])).toMatchObject({ up: null, line: null, look: tab.sections[2], alone: { opens: 24, from: 24, to: 26 } });
+    // (its last sheet stays its time; no picture comes up for the moment that is left, and nobody else's words)
+    expect(sheetEnd(tab, song, T, 2)).toBe(39.2);
+    expect(sheetEnd(tab, song, T, 2, false, [2, 2])).toBe(40);
+    for (const t of [37.5, 39.1, 39.3, 39.99]) expect(at(t, [2, 2]), String(t)).toMatchObject({ up: 2, line: 2 });
+    // from there on the song goes on: the next section's word is part of it
+    expect(at(39.3, [2, 5]).up).toBe(3);
+    expect(at(24.2, [2, 5]).up).toBeNull();
   });
 
   it("whoever looks at any moment of a song sees words or a picture, never a sheet its words have left", { timeout: 60_000 }, () => {

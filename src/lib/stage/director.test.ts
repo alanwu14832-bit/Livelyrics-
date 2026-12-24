@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SceneDirector, TRANSITION_SECONDS, clockRate, type SceneTarget } from "./director";
+import { OVERRIDE_FADE_SECONDS, SceneDirector, TRANSITION_SECONDS, clockRate, type SceneTarget } from "./director";
 import { AudioFeatureMixer, follow, rawFeatures } from "./features";
 import { initialStageState } from "./protocol";
 import type { AudioAnalysis } from "../types";
@@ -73,12 +73,12 @@ describe("SceneDirector", () => {
     const d = new SceneDirector();
     d.update(input(target("nebula"), "s0", 0));
     const enter = { transitionIn: "fade" as const };
-    expect(d.update(input(target("grid"), "s1", 100, enter)).entering).toEqual({ kind: "fade", progress: 0 });
+    expect(d.update(input(target("grid"), "s1", 100, enter)).entering).toMatchObject({ kind: "fade", progress: 0 });
     const half = d.update(input(target("grid"), "s1", 100 + TRANSITION_SECONDS.fade * 500, enter));
     expect(half.entering).toEqual(half.transition);
     // a scene key in the middle of it: the picture starts over, what came in with the section goes on
     const key = d.update(input(target("tunnel"), "s1", 101 + TRANSITION_SECONDS.fade * 500, enter));
-    expect(key.transition).toEqual({ kind: "fade", progress: 0 });
+    expect(key.transition).toMatchObject({ kind: "fade", progress: 0 });
     expect(key.entering?.progress).toBeCloseTo(0.501, 3);
     const later = d.update(input(target("tunnel"), "s1", 101 + TRANSITION_SECONDS.fade * 1000, enter));
     expect(later.transition).not.toBeNull();
@@ -90,6 +90,47 @@ describe("SceneDirector", () => {
     expect(after.entering).toBeNull();
     // a section that cuts in has nothing to come in with
     expect(d.update(input(target("nebula"), "s2", 5040, { transitionIn: "cut" })).entering).toBeNull();
+  });
+
+  it("tells whether the new picture came with the first beat, and gets there by then (round 46)", () => {
+    for (const arrives of [true, false]) {
+      const d = new SceneDirector();
+      d.update(input(target("nebula"), "s0", 0));
+      const change = { seconds: 0.6, arrives };
+      const into = { transitionIn: "fade" as const, change };
+      const first = d.update(input(target("grid"), "s1", 100, into)).transition!;
+      expect([first.kind, first.arrives]).toEqual(["fade", arrives]);
+      expect(first.progress).toBeCloseTo(0, 6);
+      const p = d.update(input(target("grid"), "s1", 250, into)).transition!.progress;
+      if (arrives) expect(p).toBeGreaterThan(0.45);
+      else expect(p).toBeCloseTo(0.25, 6);
+    }
+  });
+
+  it("a song's own picture and the built-in scene behind the same key are two pictures (round 46)", () => {
+    // (the section's own scene key took a 雕塑 away in one frame, and key 0 put it back in one)
+    const own = { ...target("nebula"), lookKey: "nebula+program", program: { key: "p" } };
+    const d = new SceneDirector();
+    d.update(input(own, "s0", 0));
+    expect(d.update(input(target("nebula"), "s0", 10)).transition).toEqual({ kind: "fade", progress: 0, arrives: false });
+    d.update(input(target("nebula"), "s0", 10 + OVERRIDE_FADE_SECONDS * 1000 + 1));
+    const back = d.update(input(own, "s0", 2000));
+    expect(back.transition?.kind).toBe("fade");
+    expect(back.previous?.target.program).toBeUndefined();
+    // the same picture with another number in it goes on in place
+    d.update(input(own, "s0", 3000));
+    expect(d.update(input({ ...own, lookKey: "nebula+program+zone", program: { key: "p", zone: 2 } }, "s0", 3010)).transition).toBeNull();
+  });
+
+  it("a song's own picture runs its change into a section that looks the same (round 46)", () => {
+    // (its numbers are the section's: how far it has come, where its words are. They leapt)
+    const own = { ...target("nebula"), program: { key: "p" } };
+    const d = new SceneDirector();
+    d.update(input(own, "s0", 0));
+    expect(d.update(input({ ...own }, "s1", 10)).transition?.kind).toBe("fade");
+    const cut = new SceneDirector();
+    cut.update(input(own, "s0", 0));
+    expect(cut.update(input({ ...own }, "s1", 10, { transitionIn: "cut" })).transition).toBeNull();
   });
 
   it("stops clocks when frozen and keeps clock continuity across transitions", () => {

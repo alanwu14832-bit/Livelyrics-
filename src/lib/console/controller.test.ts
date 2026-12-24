@@ -3,8 +3,9 @@
 
 import { defaultOutput } from "@/lib/output";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { channelName, showChannelName, songState, type StageMessage, type StageState } from "@/lib/stage/protocol";
-import type { AudioAnalysis, DesignPlan, Project } from "@/lib/types";
+import { channelName, createStageStore, initialStageState, showChannelName, songState, type LiveAudioFeatures, type StageMessage, type StageState } from "@/lib/stage/protocol";
+import type { AudioAnalysis, DesignPlan, Lyrics, Project } from "@/lib/types";
+import { StageEar } from "@/lib/stage/ear";
 import { ConsoleController } from "./controller";
 import { LOOP_LOOKAHEAD } from "./navigation";
 import { section, testLyrics, testPlan } from "./test-fixtures";
@@ -946,6 +947,183 @@ describe("ConsoleController section hold / loop / jumps (phase 2b)", () => {
     c.stepSection(-1); // already at the first: stays
     await flush();
     expect(lastState().sectionIndex).toBe(0);
+    c.detach();
+  });
+});
+
+describe("ConsoleController: whose lines are played (round 46)", () => {
+  /** l4 (26 s) is sung half a second before the bar line of its section. */
+  const pickup = () => testPlan([section("s0", 0, 8), section("s1", 8, 26.5), section("s2", 26.5, 34), section("s3", 34, 40)]);
+  /** l3 is sung on into the section after its own, l4 comes later in it */
+  const sungOver = (): Lyrics => ({ ...testLyrics(), lines: testLyrics().lines.map((l, i) => (i === 3 ? { ...l, start: 22, end: 27.4 } : i === 4 ? { ...l, start: 30, end: 33 } : l)) });
+  const heardAt = (c: ConsoleController, t: number) => {
+    FakeAudio.last!.currentTime = t;
+    FakeAudio.last!.emit("seeked");
+    return c.store.get();
+  };
+
+  it("循環段落: the word that leads into the next section is not heard to go on, and the wall is told which lines count", async () => {
+    serve = () => ({ ...makeProject(), plan: pickup() });
+    for (const offset of [0, 0.3, -0.3]) {
+      const c = await ready();
+      c.setOffset(offset);
+      // (so small an offset moves the words and leaves the sections; the word is heard from 25.7, 26 or 26.3 s on)
+      const at = (t: number) => heardAt(c, t);
+      expect(at(26.4)).toMatchObject({ lineIndex: 4, sectionIndex: 1 });
+      expect(at(26.4)).not.toHaveProperty("among");
+      at(10);
+      c.toggleLoop();
+      expect(c.getSnapshot().sectionLoop).toBe(1);
+      expect(at(17)).toMatchObject({ lineIndex: 3, among: [1, 1], looping: true });
+      expect(at(26.4)).toMatchObject({ lineIndex: null, sectionIndex: 1, among: [1, 1] });
+      c.toggleLoop();
+      expect(at(26.4)).toMatchObject({ lineIndex: 4 });
+      expect(at(26.4)).not.toHaveProperty("among");
+      // the section that word leads into keeps it, however it is reached
+      at(30);
+      c.toggleLoop();
+      expect(at(26.6)).toMatchObject({ lineIndex: 4, sectionIndex: 2, among: [2, 2] });
+      c.toggleLoop(); // (a loop that is on is there again when the console is reloaded)
+      c.detach();
+    }
+  });
+
+  it("循環段落: a line that is sung over from the section before is not sung in the loop", async () => {
+    serve = () => ({ ...makeProject(), plan: pickup(), lyrics: sungOver() });
+    const c = await ready();
+    expect(heardAt(c, 26.8)).toMatchObject({ lineIndex: 3, sectionIndex: 2 });
+    c.toggleLoop();
+    expect(c.getSnapshot().sectionLoop).toBe(2);
+    expect(heardAt(c, 26.8)).toMatchObject({ lineIndex: null, sectionIndex: 2 });
+    expect(heardAt(c, 30.5)).toMatchObject({ lineIndex: 4, sectionIndex: 2 });
+    c.detach();
+  });
+
+  it("a loop is left by going to a line of another section, not by when that line is sung", async () => {
+    serve = () => ({ ...makeProject(), plan: pickup() });
+    const c = await ready();
+    heardAt(c, 30);
+    c.toggleLoop();
+    expect(c.getSnapshot().sectionLoop).toBe(2);
+    // its own first line, which is sung before its bar line
+    c.jumpToLine(4);
+    expect(FakeAudio.last!.currentTime).toBeCloseTo(26.001, 3);
+    expect(c.getSnapshot().sectionLoop).toBe(2);
+    expect(c.store.get().lineIndex).toBe(4);
+    c.toggleLoop();
+    // the same line from the section before, inside of which it is sung
+    heardAt(c, 10);
+    c.toggleLoop();
+    expect(c.getSnapshot().sectionLoop).toBe(1);
+    c.jumpToLine(4);
+    expect(FakeAudio.last!.currentTime).toBeCloseTo(26.001, 3);
+    expect(c.getSnapshot().sectionLoop).toBeNull();
+    expect(c.store.get().lineIndex).toBe(4);
+    c.detach();
+  });
+
+  it("a section that somebody goes to begins with its own words, until the song has left it or another moment is asked for", async () => {
+    serve = () => ({ ...makeProject(), plan: pickup(), lyrics: sungOver() });
+    const c = await ready();
+    const go = () => {
+      c.jumpToSection(2);
+      expect(FakeAudio.last!.currentTime).toBeCloseTo(26.501, 3);
+      return c.store.get();
+    };
+    // (the last word of the section before is still being sung there)
+    expect(heardAt(c, 26.6)).toMatchObject({ lineIndex: 3, sectionIndex: 2 });
+    expect(go()).toMatchObject({ lineIndex: null, sectionIndex: 2, among: [2, 3] });
+    expect(heardAt(c, 27)).toMatchObject({ lineIndex: null, among: [2, 3] });
+    expect(heardAt(c, 31)).toMatchObject({ lineIndex: 4, among: [2, 3] });
+    // the song goes on
+    expect(heardAt(c, 34.5)).not.toHaveProperty("among");
+    expect(heardAt(c, 27)).toMatchObject({ lineIndex: 3 });
+    // a moment of the song is a moment of the song
+    go();
+    c.seek(27);
+    expect(c.store.get()).toMatchObject({ lineIndex: 3 });
+    expect(c.store.get()).not.toHaveProperty("among");
+    // by hand, and back
+    go();
+    c.setMode("live");
+    expect(c.store.get()).not.toHaveProperty("among");
+    c.setMode("track");
+    expect(heardAt(c, 27)).not.toHaveProperty("among");
+    c.detach();
+  });
+
+  it("手動切換: a word before the bar line of the section that is on does not take the wall back to the one before", async () => {
+    serve = () => ({ ...makeProject(), plan: pickup() });
+    const c = await ready();
+    c.setMode("live");
+    c.jumpToSection(2);
+    expect(c.store.get()).toMatchObject({ lineIndex: 4, sectionIndex: 2 });
+    // the operator sends its first line once more
+    c.cueLine(4);
+    expect(c.store.get()).toMatchObject({ lineIndex: 4, sectionIndex: 2 });
+    // sung on from the section before it is where the song is
+    c.cueLine(3);
+    expect(c.store.get().sectionIndex).toBe(1);
+    c.cueLine(4);
+    expect(c.store.get()).toMatchObject({ lineIndex: 4, sectionIndex: 1 });
+    c.detach();
+  });
+});
+
+describe("ConsoleController: what the band is heard as (round 46)", () => {
+  it("a wall that is told the beat and hears nothing is told how loud its section should be, however slowly the last sound dies", async () => {
+    const c = await ready();
+    c.setMode("live");
+    c.cueLine(1);
+    const expected = (level: number, clock = true) =>
+      (c as unknown as { expected(a: LiveAudioFeatures): LiveAudioFeatures }).expected({ level, bass: 0, onset: 0, beatPhase: 0, clock });
+    for (const level of [0, 6e-10, 2e-53]) expect(expected(level).expect).toBe(0.5);
+    // (it hears the band, or nobody gives a beat)
+    expect(expected(0.3)).not.toHaveProperty("expect");
+    expect(expected(0, false)).not.toHaveProperty("expect");
+    c.detach();
+  });
+
+  it("reloaded in the middle of a song it is told by the wall what it has missed, and tells the next window", async () => {
+    /** what a wall has heard of song `id` by now */
+    const heard = (id: string) => {
+      const wall = createStageStore(initialStageState(id));
+      const now = Date.now();
+      for (let i = 0; i < 300; i++) {
+        const struck = i % 15 === 0;
+        wall.set({ ...initialStageState(id), mode: "live", sentAt: now - 10_000 + i * 33, audio: { level: 0.5, bass: struck ? 0.8 : 0.1, onset: struck ? 0.9 : 0.05, beatPhase: 0 } });
+      }
+      return wall.ear.memory()!;
+    };
+    const c = await ready();
+    c.setMode("live");
+    // (it has only begun to listen)
+    const own = c.store.ear.memory()!.since;
+    expect(c.store.ear.read(Date.now() / 1000)?.pose ?? 0).toBe(0);
+    // not a word about this song
+    listener.postMessage({ type: "ear", outputId: "w1", ear: heard("another") });
+    await flush();
+    expect(c.store.ear.memory()).toMatchObject({ id: "ctrltest", since: own });
+    const ear = heard("ctrltest");
+    expect(ear.since).toBeLessThan(own - 5);
+    listener.postMessage({ type: "ear", outputId: "w1", ear });
+    await flush();
+    expect(c.store.ear.memory()).toMatchObject({ id: "ctrltest", since: ear.since });
+    const wall = new StageEar();
+    wall.recall(ear);
+    const now = Date.now() / 1000;
+    expect(wall.read(now)!.pose).toBeGreaterThan(3);
+    expect(c.store.ear.read(now)!.pose).toBe(wall.read(now)!.pose);
+    // a window that opens now is given all of it
+    received = [];
+    listener.postMessage({ type: "hello", from: "output", outputId: "w2" });
+    await flush(60);
+    const project = received.find((m) => m.type === "project");
+    expect(project).toMatchObject({ ear: { id: "ctrltest", since: ear.since } });
+    // one that has heard less of it changes nothing
+    listener.postMessage({ type: "ear", outputId: "w2", ear: { ...ear, since: ear.since + 5 } });
+    await flush();
+    expect(c.store.ear.memory()!.since).toBe(ear.since);
     c.detach();
   });
 });

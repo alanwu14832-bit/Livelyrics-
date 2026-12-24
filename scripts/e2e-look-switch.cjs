@@ -108,9 +108,13 @@ const focusOn = (page) => page.evaluate(() => document.activeElement?.getAttribu
 /** The cards' titles and pictures, in the order they stand. */
 const cards = (page) =>
   page.evaluate(() => [...document.querySelectorAll("section[aria-labelledby=library-title] article, section[aria-labelledby=songs-title] article")].map((a) => ({ title: a.querySelector("h3")?.textContent ?? "", src: a.querySelector("img")?.getAttribute("src") ?? "" })));
-/** Every designed card shows a real still (a JPEG with the words), not the server's rough frame. */
+/** Every designed card shows a real still (a JPEG with the words), not the server's rough frame. They are made one after the other: each has WAIT. */
 const settled = async (page, n) => {
-  await page.waitForFunction((k) => [...document.querySelectorAll("article img")].filter((i) => i.getAttribute("src")?.startsWith("data:image/jpeg")).length === k, n, { timeout: WAIT }).catch(() => {});
+  const there = async () => (await cards(page)).filter((c) => c.src.startsWith("data:image/jpeg")).length;
+  for (let have = await there(); have !== n; have = await there()) {
+    const other = (k) => [...document.querySelectorAll("article img")].filter((i) => i.getAttribute("src")?.startsWith("data:image/jpeg")).length !== k;
+    if (!(await page.waitForFunction(other, have, { timeout: WAIT }).then(() => true, () => false))) break;
+  }
   return cards(page);
 };
 

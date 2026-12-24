@@ -103,6 +103,24 @@ function steady(taps: readonly Tap[]): Tap[] {
 }
 
 /**
+ * Gaps alike, far from the beat that is known (`period`, s), are the beat, whatever they have been counted as: a band
+ * that goes on at half the speed is not one that leaves out every other beat, and a run that began with a slip (a tap
+ * struck twice, one that came late) is not one at twice the tempo. It takes three of them, or two after a single other
+ * one: many tap just four times. What came before those taps says nothing about them but which beat of the bar they are.
+ */
+function recount(taps: Tap[], period: number): Tap[] {
+  if (taps.length < 4) return taps;
+  const begun = taps.length === 4;
+  const same = taps.slice(begun ? -3 : -4);
+  const before = taps[taps.length - same.length - 1];
+  const gap = (same[same.length - 1].at - same[0].at) / (same.length - 1);
+  if (Math.abs(gap / (begun ? same[0].at - before.at : period) - 1) <= 0.25) return taps;
+  if (same.some((t, i) => i > 0 && Math.abs(t.at - same[i - 1].at - gap) > 0.15 * gap)) return taps;
+  const from = before.n + Math.round((same[0].at - before.at) / gap);
+  return same.map((t, i) => ({ at: t.at, n: from + i }));
+}
+
+/**
  * The beat under a run of taps, at least two of them: how long one lasts by all that keep it, and when the last one
  * falls (s) by the last four, so that it goes along with a band that gets faster. (A hand wavers by 10 to 20 ms: that
  * leaves a third of a percent of the tempo after eight taps, and a third of that after sixteen.)
@@ -140,9 +158,11 @@ export class TapTempo {
     this.taps.push({ at: now, n: last ? last.n + Math.max(1, bpm ? Math.round(((now - last.at) * bpm) / 60) : 1) : 0 });
     if (this.taps.length > this.maxTaps) this.taps.shift();
     if (this.taps.length < 2) return null;
+    if (bpm) this.taps = recount(this.taps, 60 / bpm);
     const on = this.taps.length < 4 ? this.taps : steady(this.taps);
-    // (three in a row beside the beat: the band has gone over to another tempo, and what was tapped before says nothing about it)
-    const moved = this.taps.slice(-3).every((t) => !on.includes(t));
+    // (three in a row beside the beat: the band has gone over to another tempo, and what was tapped before says nothing
+    // about it. No two of them on one: there is no beat yet)
+    const moved = on.length < 2 || this.taps.slice(-3).every((t) => !on.includes(t));
     if (moved) this.taps = this.taps.slice(-4);
     const line = beatUnder(moved ? this.taps : on);
     const lastOn = moved ? this.taps[this.taps.length - 1] : on[on.length - 1];

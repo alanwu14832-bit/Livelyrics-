@@ -3,6 +3,7 @@ import { SCENE_CLOCK_STEP, beatIndexAt, buildSceneClock, offlineSceneFrame, trac
 import { changeProgress, sectionChange } from "./change";
 import { clockRate } from "./director";
 import { LEVELS } from "./groove";
+import { EXAMPLE_PROGRAMS, instantiateExample } from "./program/examples";
 import { section, testLyrics, testPlan } from "../console/test-fixtures";
 import type { AudioAnalysis, Project } from "../types";
 
@@ -147,6 +148,27 @@ describe("offlineSceneFrame", () => {
     expect(offlineSceneFrame(p, 24.1, c).transition).toBeNull();
     // the first section has nothing to come from
     expect(offlineSceneFrame(p, 0.1, c).transition).toBeNull();
+  });
+
+  it("a song with its own picture runs its change into a section that looks the same, as the live stage does (round 46)", () => {
+    const look = { scene: "tunnel" as const, transitionIn: "fade" as const };
+    const of = (own: boolean, over: Partial<ReturnType<typeof section>> = {}) => {
+      const sections = [section("s0", 0, 8, look), section("s1", 8, 24, look), section("s2", 24, 40, { ...look, ...over })];
+      const p = project();
+      return { ...p, plan: { ...testPlan(sections), ...(own ? { sceneProgram: instantiateExample(EXAMPLE_PROGRAMS[0], testPlan(sections)) } : {}) } } as Project;
+    };
+    const [plain, own, dark] = [of(false), of(true), of(true, { scene: "blackout" })];
+    const at = (p: Project, t: number) => offlineSceneFrame(p, t, buildSceneClock(p)).transition;
+    const { seconds, arrives } = sectionChange(own.plan, 1, true);
+    // (the scenes are one and the same: only a picture that knows its section has something to change)
+    expect(at(plain, 8 + seconds / 2)).toBeNull();
+    const change = at(own, 8 + seconds / 2)!;
+    expect(change).toMatchObject({ kind: "fade", arrives });
+    expect(change.progress).toBeCloseTo(changeProgress(0.5, arrives), 9);
+    expect(at(own, 8 + seconds + 0.01)).toBeNull();
+    // (into the dark the picture is gone: the scene's own way there, as before)
+    expect(at(dark, 24 + 0.1)).toMatchObject({ kind: "fade" });
+    expect(offlineSceneFrame(dark, 24.1, buildSceneClock(dark)).current.target.scene).toBe("blackout");
   });
 
   it("gives the same frame however it is reached", () => {

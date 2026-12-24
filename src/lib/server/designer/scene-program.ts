@@ -11,7 +11,7 @@
 // (src/lib/stage/program/composer.ts) with forms chosen from the 免費研究 findings.
 
 import { z } from "zod";
-import { formatTimeShort } from "@/lib/timeline";
+import { formatTimeShort, linesOfSection } from "@/lib/timeline";
 import { TYPE_RELATIONS, type TransitionCharacter } from "@/lib/schema";
 import { PROGRAM_CONTRACT_DOC } from "@/lib/stage/program/contract";
 import { SPACE_KIT_DOC } from "@/lib/stage/program/space";
@@ -39,7 +39,7 @@ import { bibleBlock, energyCurveBlock, SENSITIVE_LYRICS_RULE, songBlock, trimBri
 import { collectedBlock, leadPalette, leadTemperature } from "./collected";
 import { PIECE_DOC, pieceConfig, pieceWish, wallPiece } from "./piece-choice";
 import { rankSculptures, sculptureConfig, sculptureWish, STRONG, wallSculpture } from "./sculpture-choice";
-import { analyzeStructure } from "./structure";
+import { analyzeStructure, resolveDuration } from "./structure";
 import type { DesignerInput, DesignRequest } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -787,12 +787,14 @@ function sectionsBlock(plan: DesignPlan): string {
 }
 
 export function lyricsBySection(req: DesignRequest, plan: DesignPlan): string {
-  const lines = (req.lyrics?.lines ?? []).filter((l) => l.text?.trim());
+  const all = req.lyrics?.lines ?? [];
+  const lines = all.filter((l) => l.text?.trim());
   if (!lines.length) return "（這首歌沒有歌詞：文字區仍要留，操作員可能會打上歌名或口號）";
+  const duration = resolveDuration(req);
   const out: string[] = [];
   let chars = 0;
-  for (const s of plan.sections) {
-    const own = lines.filter((l) => l.start != null && l.start >= s.start - 0.05 && l.start < s.end);
+  for (const [i, s] of plan.sections.entries()) {
+    const own = linesOfSection(plan, all, i, duration).filter((l) => l.text?.trim());
     if (!own.length) continue;
     const text = own.slice(0, 4).map((l) => l.text.trim()).join("／");
     out.push(`- ${s.id}：${text}${own.length > 4 ? "…" : ""}`);

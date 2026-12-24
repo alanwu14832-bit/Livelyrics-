@@ -308,4 +308,20 @@ describe("on a plan", () => {
       expect(["ember", "taxi"]).not.toContain(p.inks);
     }
   });
+
+  it("a band that likes one of its colours wears it first, not on every song of a library (round 46)", () => {
+    const picture = (hex: string, note?: string) => ({ note, stats: { palette: [hex, "#15151c"], weights: [0.7, 0.3] } });
+    const green = "#2f9e44";
+    for (const other of ["#e8590c", "#1c7ed6", "#c2255c"]) {
+      const moodboard = [picture(green, "喜歡這個顏色"), picture(other)] as unknown as DesignerInput["moodboard"];
+      const library: Array<{ id: string; look?: RecentLook }> = Array.from({ length: 8 }, (_, i) => ({ id: `liked-${i}` }));
+      for (const one of library) {
+        const p = pick({ ...s, songId: one.id, moodboard }, { looks: looksBeside(library, one.id) });
+        one.look = { poster: p.style, inks: p.inks };
+      }
+      const worn = library.map((l) => l.look!.inks as InkSetId);
+      expect(givenInks({ given: [green] })!.has(worn[0]), `${other}: ${worn.join(" ")}`).toBe(true);
+      worn.forEach((x, i) => expect(x, `${other}: ${worn.join(" ")}`).not.toBe(worn[i + 1]));
+    }
+  });
 });

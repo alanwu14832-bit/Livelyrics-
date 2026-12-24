@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { PreviewPoster } from "@/components/stage/PreviewPoster";
 import { StageView, type StageStats } from "@/components/stage/StageView";
 import { createStageStore, initialStageState } from "@/lib/stage/protocol";
-import { lineIndexAt } from "@/lib/timeline";
+import { lineAmong, type SectionRange } from "@/lib/timeline";
 import type { Project } from "@/lib/types";
 
 /**
@@ -37,18 +37,22 @@ export function SectionPreview({ project, sectionIndex, className }: { project: 
     const duration = project.meta.duration || project.analysis?.duration || section.end;
     const length = Math.max(1, section.end - section.start);
     const began = Date.now();
+    // (the preview goes round in this section: the lines of its neighbours are not part of it. The first time it begins
+    // as in the song, so that a chorus is seen to arrive; after that it comes after itself)
+    const among: SectionRange = [sectionIndex, sectionIndex];
     let lastLine: number | null = null;
     let lineStartedAt = began;
     const tick = () => {
       const now = Date.now();
-      const t = section.start + (((now - began) / 1000) % length);
-      const lineIndex = lineIndexAt(project.lyrics, t, duration);
+      const ran = (now - began) / 1000;
+      const t = section.start + (ran % length);
+      const lineIndex = lineAmong(project.plan, project.lyrics, t, duration, among);
       if (lineIndex !== lastLine) {
         const start = lineIndex != null ? project.lyrics.lines[lineIndex]?.start : null;
         lineStartedAt = start != null ? now - Math.max(0, t - start) * 1000 : now;
         lastLine = lineIndex;
       }
-      store.set({ ...store.get(), projectId: project.id, t, playing: true, sentAt: now, lineIndex, lineStartedAt, sectionIndex, looping: true });
+      store.set({ ...store.get(), projectId: project.id, t, playing: true, sentAt: now, lineIndex, lineStartedAt, sectionIndex, among, looping: ran >= length });
     };
     tick();
     const id = setInterval(tick, 100);

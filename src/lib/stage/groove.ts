@@ -61,6 +61,8 @@ export const STILL: Groove = { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, 
 
 /** Two accents are never nearer than this (s): quicker ones would be a tremble, and the LED flash rules count them. */
 export const ACCENT_GAP = 0.24;
+/** A level of no more than this is nothing: what has been loud dies away and never gets to 0. */
+export const DEAF = 0.005;
 /**
  * A pose changes the whole picture at once, and the flash rules count that as two. So the wall turns with the bars: the
  * shortest part of one (a half, one, two, four) that lasts at least this long, in the loudest and in the quietest
@@ -883,7 +885,7 @@ export class LiveGroove {
     const bar = typeof sound.bar === "number" && sound.bar >= 0 && sound.bar <= 3 ? Math.floor(sound.bar) : null;
     const clocked = sound.clock === true;
     const counted = clocked || bar != null;
-    const deaf = level <= 0.005;
+    const deaf = level <= DEAF;
     this.loud = this.loudAt(now);
     this.at = now;
     this.silent = deaf && !clocked;
@@ -894,7 +896,8 @@ export class LiveGroove {
     const one = counted && measure > this.measure && this.beats % 4 === 0;
     this.measure = measure;
     if (this.silent) {
-      this.low = [];
+      // (what comes after it rises from here: the first hit of a band that has stopped is the one everybody waits for)
+      this.low = [{ at: now, bass, onset }];
       return;
     }
     if (counted) {
@@ -906,7 +909,10 @@ export class LiveGroove {
     // (a wall that is only told the beat is as loud as it should be from the first one)
     if (deaf && !this.accents.length) this.loud = this.here;
     const last = this.accents[this.accents.length - 1];
+    // (where the states come seldom, a console's window behind another one, the last sound is all there is to rise from)
+    const before = this.low[this.low.length - 1];
     this.low = this.low.filter((p) => now - p.at <= 0.12 && p.at <= now);
+    if (!this.low.length && before && before.at <= now) this.low = [before];
     const under = (k: "bass" | "onset") => Math.min(1, ...this.low.map((p) => p[k]));
     const up = this.low.length ? onset - under("onset") : 0;
     const boom = this.low.length ? bass - under("bass") : 0;
