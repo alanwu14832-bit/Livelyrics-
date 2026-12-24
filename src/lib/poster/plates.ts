@@ -147,7 +147,7 @@ export const WIDE: readonly Crop[] = [[0.12, 0.05, 1.5], [-0.14, -0.09, 1.5], [0
 /** …from nearer… */
 export const NEAR: readonly Crop[] = [[-0.05, 0.22, 2.1], [0.25, 0.2, 2.1], [-0.32, 0.12, 2.1]];
 /** …and whole, in the middle: a character of a title that is being spelt. */
-export const WHOLE: Crop = [0, 0, 1.02];
+export const WHOLE: Crop = [0, 0, 0.94];
 
 /** How the giant character is printed on a plate: the sheet's inks, the two the other way round, or those of the sheet beside it. */
 export type PlateInks = "own" | "swap" | "other";

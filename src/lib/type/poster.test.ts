@@ -12,7 +12,7 @@ import { createDemoLines, createDemoPlan, DEMO_DURATION } from "../stage/demo";
 import type { LyricLine, LyricSafeArea } from "../types";
 import { makeFrame, type Frame } from "./frame";
 import { glyphBox, type CanvasSpec, type Composition, type GlyphBox, type Piece, type ResolvedHint, type ResolvedTypeSystem } from "./model";
-import { boardPitch, composePosterLine, holdSheet, partAt, partsUp, posterEdges, posterFaces, posterKey, sheetTimes, waveAt, type PosterInput, type PosterMark, type SheetClock } from "./poster";
+import { boardPitch, composePosterLine, coveredRows, holdSheet, partAt, partsUp, posterEdges, posterFaces, posterKey, sheetTimes, waveAt, type PosterInput, type PosterMark, type SheetClock } from "./poster";
 import { hanOf, itemsOf, rowW } from "./poster-items";
 import { SHAPE } from "./poster-layouts";
 import { prepareLineText } from "./prepare";
@@ -1499,6 +1499,14 @@ describe("with the voice: the parts of a sheet come up one after the other", () 
         if (since < times[i] - 1e-9) expect(x, at).toBe(0);
         if (since >= times[i] + 0.12 + 0.04 * n) expect(x, at).toBe(1);
       });
+    }
+    // the letters of a row that has not begun are not printed (a tall one would show in the row above it); those of
+    // the others are, and so is what stands under the last row
+    const edges = c.poster!.rows!.edges;
+    for (const since of [0, 0.1, 1.29, 1.35, 1.3 * n + 1]) {
+      const w = posterEdges(m, clock(since))!;
+      const begun = w.open.filter((x) => x > 0).length;
+      expect(coveredRows(w), String(since)).toEqual(begun === n ? null : [edges[begun], edges[n]]);
     }
     // a still picture, and a row that is up for good, whatever the clock says
     expect(posterEdges(m, { ...clock(0.05), whole: true })!.open.every((x) => x === 1)).toBe(true);

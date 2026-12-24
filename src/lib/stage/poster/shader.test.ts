@@ -4,6 +4,8 @@
 import { describe, expect, it } from "vitest";
 import { POSTER_STYLES, type PosterStyle } from "../../poster/spec";
 import { buildFragmentWithHeader } from "../scenes/common";
+import { sculptureShader } from "../sculpture/shader";
+import { EDGE_GLSL, HALF_AT, NOISE_GLSL, TORN } from "./edge";
 import { POSTER_UNIFORMS, posterFragment, posterVertex, programStyle } from "./shader";
 
 const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ");
@@ -233,5 +235,22 @@ describe("posterVertex", () => {
     // the picture is the only uniform both stages share: numbers have another precision in each, and one shared would not link
     expect([...code.matchAll(/\buniform\s+(\w+ \w+);/g)].map((m) => m[1])).toEqual(fetch ? ["sampler2D uPhoto"] : []);
     expect(code.replace(/\bfor\s*\([^)]*\)/g, " ").match(/(?<![\w.])\d+(?![\w.])/g) ?? []).toEqual([]);
+  });
+});
+
+describe("the edge of the paper under the picture", () => {
+  it("is one formula for the sheet and for the model that is printed on it", () => {
+    const shape = posterFragment("print");
+    // (its numbers are the ones `posterFrame` hands the model's pass)
+    expect(shape).toContain(`if (uShape < 2.5) return ${HALF_AT} - q.x;`);
+    expect(shape).toContain("return (uLean.x * q.y + uLean.y - q.x) / sqrt(1.0 + uLean.x * uLean.x);");
+    const torn = posterFragment("collage");
+    expect(torn).toContain("float s = floor(uVary.x * 91.0);");
+    expect(torn).toMatch(new RegExp(`tear\\(q, normalize\\(vec2\\(-1\\.0, ${TORN.lean}0* \\* \\(uVary\\.y - 0\\.5\\)\\)\\), -${TORN.at}0*, s\\)`));
+    for (const src of [shape, torn, sculptureShader(true).fs, sculptureShader(false).fs]) {
+      expect(src).toContain(NOISE_GLSL);
+      expect(src.split(EDGE_GLSL)).toHaveLength(2);
+      expect(src.match(/\bfloat tear\(/g)).toHaveLength(1);
+    }
   });
 });

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { AUDIT_SONGS, auditLyrics } from "../server/designer/testing/audit-songs";
 import { createDemoAnalysis, createDemoPlan, createDemoProject, DEMO_DURATION } from "../stage/demo";
 import type { RGB } from "../stage/color";
+import { HALF_AT, TORN, type PaperEdge } from "../stage/poster/edge";
 import { LIBRARY_IDS } from "../stage/sculpture/library";
 import { barsOf } from "../audio/bars";
 import { beatPhaseAt, lineIndexAt, sectionIndexAt } from "../timeline";
@@ -668,13 +669,58 @@ describe("posterFrame: the plates of a wall nobody sings on", () => {
       expect(f.side).not.toBe(0);
       expect(f.subject!.parts.some((q) => q.aside)).toBe(true);
       const { words, free } = posterRoom(f.side, width / height, f.split);
-      expect(f.aside).toEqual(free);
+      // (on a paper of its own it ends in that paper's edge: below)
+      if (Array.isArray(f.aside)) expect(f.aside).toEqual(free);
+      else expect(f.shapeKind, `${width}x${height}`).toBeGreaterThan(1);
       // (the two do not meet)
       const between = width < height ? Math.max(free[1] - words[3], words[1] - free[3]) : Math.max(free[0] - words[2], words[0] - free[2]);
       expect(between, `${width}x${height}`).toBeGreaterThan(0.01);
       // alone it has the wall: the rails lead out of it
       expect(frameAt(p, 4)!.aside).toBeNull();
     }
+  });
+
+  it("…and on a paper of its own it ends in the very line that paper does: a half, a slant, a torn sheet, a sticker's white edge", () => {
+    const lines = [0, 1, 2, 3, 4, 5, 6].map((i) => ({ id: `l${i}`, text: "把燈調暗", start: 6 + i * 13, end: 10 + i * 13 }));
+    const seen: Record<string, number> = {};
+    for (const style of POSTER_STYLES)
+      for (const [width, height] of [[1920, 1080], [1080, 1920]])
+        for (let vary = 0; vary < 6; vary++) {
+          const q = createDemoProject();
+          const p = posterProject({ ...q, output: { ...DEFAULT_OUTPUT, preset: "custom", width, height }, lyrics: { source: "user", synced: true, lines }, plan: { ...PLAN, poster: { on: true, style, inks: "ember", subject: "tram", glyph: "", vary } } });
+          for (const l of lines) {
+            const f = frameAt(p, l.start + 1)!;
+            const at = `${style} ${width}x${height} ${vary} ${l.id}`;
+            if (f.side === 0) {
+              expect(f.aside, at).toBeNull();
+              continue;
+            }
+            const kind = style === "collage" ? "torn" : f.shapeKind === 2 ? "half" : f.shapeKind === 3 ? "slant" : "sheet";
+            seen[kind] = (seen[kind] ?? 0) + 1;
+            if (Array.isArray(f.aside)) {
+              expect(kind, at).toBe("sheet");
+              continue;
+            }
+            const e = f.aside as PaperEdge;
+            expect(kind, at).not.toBe("sheet");
+            expect(e.side, at).toBe(f.side);
+            expect(e.split, at).toBe(f.split[height > width ? 1 : 0]);
+            expect(Math.hypot(...e.normal), at).toBeCloseTo(1, 9);
+            // the same distances as in poster/shader.ts: shapeOf() for the plain shapes, tear() for the torn sheet
+            for (const [x, y] of [[-0.3, -0.5], [0.02, 0], [0.1, 0.31], [0.6, 0.5], [0, -0.2]]) {
+              const d = x * e.normal[0] + y * e.normal[1] - e.distance;
+              if (kind === "torn") {
+                const slope = TORN.lean * (f.vary[1] - 0.5);
+                expect(d, at).toBeCloseTo((slope * y - x) / Math.hypot(1, slope) + TORN.at, 9);
+                expect(e.tear, at).toBe(Math.floor(f.vary[0] * 91));
+              } else {
+                expect(d, at).toBeCloseTo((kind === "half" ? HALF_AT - x : (f.lean[0] * y + f.lean[1] - x) / Math.hypot(1, f.lean[0])) + f.rim, 9);
+                expect(e.tear, at).toBe(-1);
+              }
+            }
+          }
+        }
+    for (const kind of ["torn", "half", "slant", "sheet"]) expect(seen[kind], kind).toBeGreaterThan(3);
   });
 
   it("a plate larger than the wall keeps to the side its model is best seen from; one that shows all of it may turn further", () => {

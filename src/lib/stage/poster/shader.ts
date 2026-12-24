@@ -6,6 +6,7 @@
 
 import { FIELD_TOP, FIELD_TOP_TALL } from "../../poster/frame";
 import type { PosterStyle } from "../../poster/spec";
+import { EDGE_GLSL, HALF_AT, NOISE_GLSL, TORN } from "./edge";
 
 export const POSTER_UNIFORMS = [
   "uRes", "uT", "uBeat", "uBeatN", "uGround", "uFrom", "uWipe", "uInk", "uLight", "uDark", "uAcc", "uShapeC", "uShape", "uLean", "uField", "uFieldOn", "uRim", "uSide", "uSplit", "uWords", "uAlone",
@@ -105,25 +106,13 @@ uniform float uGlyphOn;
 uniform vec3 uCrop;
 uniform float uBoard;    // the lamps' pitch (px)
 uniform float uMaster;
-
-float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+${NOISE_GLSL}${EDGE_GLSL}
 float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
-float vnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);
-}
 // y -0.5 to 0.5, x by the frame's shape
 vec2 at(vec2 fc) { return (fc - 0.5 * uRes) / uRes.y; }
 float one() { return 1.0 / uRes.y; }
-// the wall's two parts: x runs from the words' (below 0) to the picture's, y along the cut. On a tall
-// wall the words lie over the picture, so x runs down it.
-bool tallWall() { return uRes.x < uRes.y * 0.8; }
-vec2 halves(vec2 p) {
-  float dir = uSide > 0.5 ? -1.0 : 1.0;
-  return tallWall() ? vec2((uSplit - 0.5 - p.y) * dir, p.x) : vec2((p.x - (uSplit - 0.5) * uRes.x / uRes.y) * dir, p.y);
-}
+bool tallWall() { return tallOf(uRes); }
+vec2 halves(vec2 p) { return halvesOf(p, uRes, uSide, uSplit); }
 // twice the width of the picture's part
 float across() { return 2.0 * ((uSide > 0.5) == tallWall() ? 1.0 - uSplit : uSplit) * (tallWall() ? 1.0 : uRes.x / uRes.y); }
 float along() { return tallWall() ? uRes.x / uRes.y : 1.0; }
@@ -270,7 +259,7 @@ float shapeOf(vec2 p) {
     float r = 0.52 * min(h * 1.1, 1.0);
     return length(vec2(q.x - (uSide == 0.0 ? w * 0.26 : max(w * 0.26, r + 0.025)), q.y)) - r;
   }
-  if (uShape < 2.5) return 0.012 - q.x;
+  if (uShape < 2.5) return ${HALF_AT.toFixed(3)} - q.x;
   return (uLean.x * q.y + uLean.y - q.x) / sqrt(1.0 + uLean.x * uLean.x);
 }
 // the sheet: flat, a quiet one with its lower third in the second colour
@@ -311,11 +300,6 @@ const SHEETS: Record<PosterStyle, string> = {
   monolith: PLAIN,
   // torn sheets over each other, a white edge where the paper gave way, the picture cut out with scissors
   collage: /* glsl */ `
-float tear(vec2 p, vec2 n, float d, float seed) {
-  float s = dot(p, vec2(-n.y, n.x));
-  float rough = (vnoise(vec2(s * 3.1, seed)) - 0.5) * 0.09 + (vnoise(vec2(s * 11.0, seed + 5.0)) - 0.5) * 0.028 + (vnoise(vec2(s * 47.0, seed + 9.0)) - 0.5) * 0.009;
-  return dot(p, n) - d + rough;
-}
 vec3 over(vec3 col, float d, vec3 paper, float seed, vec2 p) {
   float rim = 0.011 + 0.012 * vnoise(vec2(p.x * 23.0 + p.y * 19.0, seed));
   col = mix(col, vec3(0.965, 0.95, 0.915), inside(d - rim));
@@ -332,7 +316,7 @@ vec3 sheet(vec2 fc) {
   if (photo && uSide == 0.0) col = printed(fc, col, uLight);
   if (uSide != 0.0) {
     // (its edge wanders by a twentieth of the height: never as far as the words)
-    col = over(col, tear(q, normalize(vec2(-1.0, 0.12 * (uVary.y - 0.5))), -0.09, s), photo ? printed(fc, uShapeC, uLight) : uShapeC, s, p);
+    col = over(col, tear(q, normalize(vec2(-1.0, ${TORN.lean.toFixed(3)} * (uVary.y - 0.5))), -${TORN.at.toFixed(3)}, s), photo ? printed(fc, uShapeC, uLight) : uShapeC, s, p);
     col = over(col, tear(q, normalize(vec2(-0.42, uVary.z > 0.5 ? 1.0 : -1.0)), (-0.5 - 0.06 * uVary.w) * mix(along(), 1.0, 0.2), s + 3.0), uAcc, s + 3.0, p);
   } else if (photo && uAlone > 0.5) {
     col = over(col, tear(p, normalize(vec2(0.8, 0.5)), -0.6, s + 3.0), uAcc, s + 3.0, p);

@@ -28,6 +28,8 @@ export interface PaintItem {
   alpha: number;
   /** 音樂祭看板: this many of the sheet's parts are up (the pieces of the groups below it; a piece of no group always is); undefined = all */
   parts?: number;
+  /** …and of a sheet in rows, where those lie that have not begun (`coveredRows`): the type pass covers them, but a tall letter reaches over its row's edge, so theirs are not drawn */
+  covered?: readonly [from: number, to: number] | null;
 }
 
 interface Sprite {
@@ -289,6 +291,7 @@ export class TypePainter {
       }
       if (!p.glyphs.length) continue;
       for (const g of p.glyphs) {
+        if (it.covered && g.y >= it.covered[0] && g.y < it.covered[1]) continue;
         const px = g.size * scale;
         const s = this.sprite(g, px, "plate", p.knockout ? ground : colorOf(g.plate));
         const f = px / bucket(px);
@@ -312,7 +315,13 @@ export class TypePainter {
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = "#fff";
-    ctx.fillText(role === "latin" ? ch.toLocaleUpperCase() : ch, size / 2, size / 2 + this.center(weight) * px * (role === "cjk" ? 0.96 : 1));
+    const text = role === "latin" ? ch.toLocaleUpperCase() : ch;
+    // its strokes in the middle, not its em box: a character as tall as the wall would stand against its upper edge
+    const m = ctx.measureText(text);
+    const seen = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent > 0;
+    const x = seen ? (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2 : 0;
+    const y = seen ? (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2 : this.center(weight) * px;
+    ctx.fillText(text, size / 2 + x, size / 2 + y);
     return c;
   }
 

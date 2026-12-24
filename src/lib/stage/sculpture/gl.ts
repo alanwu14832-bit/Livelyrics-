@@ -4,6 +4,7 @@
 // the edges are harder there, everything else is the same.
 
 import type { RGB } from "../color";
+import type { PaperEdge } from "../poster/edge";
 import { lampColors, roleColor, type SculptureColors } from "./colors";
 import { sculptureMesh, VERTEX_FLOATS, type SculptureMesh } from "./mesh";
 import { poseSculpture, type PoseInput, type SculpturePose } from "./pose";
@@ -51,10 +52,11 @@ interface ShadowMap {
 
 /** A part of the wall (uv, y up): x0, y0, x1, y1. */
 export type WallPart = readonly [number, number, number, number];
+const isPart = (w: WallPart | PaperEdge): w is WallPart => Array.isArray(w);
 
 /** What a tone picture depends on besides the model itself: with the same key the last one is shown again. */
-export function toneKey(s: Pick<Sculpture, "camera" | "size">, q: PoseInput, width: number, height: number, within: WallPart | null = null): string {
-  return `${width}x${height}|${s.camera.yaw.toFixed(2)}|${s.camera.pitch.toFixed(2)}|${s.size.toFixed(3)}|${q.time.toFixed(3)}|${q.open}|${q.turn}|${q.songProgress}|${q.zone.join()}|${q.aspect.toFixed(4)}|${q.fill?.join() ?? ""}|${within?.join() ?? ""}`;
+export function toneKey(s: Pick<Sculpture, "camera" | "size">, q: PoseInput, width: number, height: number, within: WallPart | PaperEdge | null = null): string {
+  return `${width}x${height}|${s.camera.yaw.toFixed(2)}|${s.camera.pitch.toFixed(2)}|${s.size.toFixed(3)}|${q.time.toFixed(3)}|${q.open}|${q.turn}|${q.songProgress}|${q.zone.join()}|${q.aspect.toFixed(4)}|${q.fill?.join() ?? ""}|${!within ? "" : isPart(within) ? within.join() : Object.values(within).join()}`;
 }
 
 /** The pixels of a part of the wall, as a scissor box: x, y, width, height. */
@@ -248,9 +250,10 @@ export class SculpturePass {
   /**
    * 音樂祭看板: the model as a tone picture (r light, g paint, a cover) instead of a lit one. The same
    * request as last time is not drawn again: printed things move on twelfths of a second. `within`: its
-   * accompaniment (`aside`: rails, a wire) is cut square at the edge of this part of the wall.
+   * accompaniment (`aside`: rails, a wire) ends where the paper under it does, or square at the edge of
+   * this part of the wall.
    */
-  tone(s: Sculpture, pose: PoseInput, width: number, height: number, within: WallPart | null = null): WebGLTexture | null {
+  tone(s: Sculpture, pose: PoseInput, width: number, height: number, within: WallPart | PaperEdge | null = null): WebGLTexture | null {
     const q = { ...pose, pulse: 0, songProgress: Math.round(pose.songProgress * 240) / 240 };
     const key = toneKey(s, q, width, height, within);
     if (this.surface && this.printed === key && this.printedOf === s.parts) return this.surface.tex;
@@ -265,7 +268,7 @@ export class SculpturePass {
    * Draw the model at `width` × `height`; its texture (premultiplied), or null when it cannot be
    * drawn. The caller's buffer, attribute 0 and framebuffer bindings must be set again afterwards.
    */
-  draw(d: SculptureDraw, width: number, height: number, amount = 1, print = false, within: WallPart | null = null): WebGLTexture | null {
+  draw(d: SculptureDraw, width: number, height: number, amount = 1, print = false, within: WallPart | PaperEdge | null = null): WebGLTexture | null {
     this.printed = "";
     const progs = this.programs();
     const l = progs ? this.load(d.sculpture) : null;
@@ -311,13 +314,16 @@ export class SculpturePass {
     gl.disable(gl.BLEND);
     gl.useProgram(progs.depth.program);
     this.attributes(l, false);
-    const box = within ? scissorOf(within, width, height) : null;
+    const box = within && isPart(within) ? scissorOf(within, width, height) : null;
+    const edge = within && !isPart(within) ? within : null;
+    const aside = progs.body.loc.get("uAside") ?? null;
     const drawNodes = (loc: WebGLUniformLocation | null, glass: boolean | null, casts = false) => {
       mesh.nodes.forEach((n, i) => {
         if (glass != null && n.glass !== glass) return;
         // petals in the air throw no shadow on the subject: small soft ones read as stains
         if (casts && n.aside && n.moves.length) return;
         const cut = !casts && n.aside && box;
+        if (edge && !casts) gl.uniform1f(aside, n.aside ? 1 : 0);
         if (cut) {
           gl.enable(gl.SCISSOR_TEST);
           gl.scissor(cut[0], cut[1], cut[2], cut[3]);
@@ -402,6 +408,11 @@ export class SculpturePass {
       gl.uniform4fv(progs.body.loc.get("uBase[0]")!, base);
       gl.uniform4fv(progs.body.loc.get("uTip[0]")!, tip);
       gl.uniform4fv(progs.body.loc.get("uFeel[0]")!, feel);
+      u.f("uAside", 0);
+      if (edge) {
+        gl.uniform4f(progs.body.loc.get("uHalf") ?? null, width, height, edge.side, edge.split);
+        gl.uniform4f(progs.body.loc.get("uEdge") ?? null, ...edge.normal, edge.distance, edge.tear);
+      }
       return u;
     };
     const floor = d.sculpture.floor;

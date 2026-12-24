@@ -4,6 +4,7 @@
 // alone and larger than the wall — never a tint behind them. Pure: the live stage and the export share it.
 
 import { parseHex, type RGB } from "../stage/color";
+import { HALF_AT, TORN, type PaperEdge } from "../stage/poster/edge";
 import type { Sculpture } from "../stage/sculpture/spec";
 import { QUIET_FLOOR, QUIET_FLOOR_TALL } from "../type/poster";
 import { hash32, mixUnit } from "../type/rng";
@@ -60,8 +61,8 @@ export interface PosterDraw {
   zone: Room;
   /** alone and one: how far its outline may fill the wall (of its width and height; over 1 = the wall crops it); null = beside the words, in its board or one of three */
   fill: [number, number] | null;
-  /** beside words: the picture's half (uv, y up), where a model's accompaniment ends (the rails a tram stands on, its wire); null = it runs across the wall */
-  aside: Room | null;
+  /** beside words: where a model's accompaniment ends (the rails a tram stands on, its wire): in the edge of the paper it is printed on, else with the picture's half of the wall (uv, y up); null = it runs across the wall */
+  aside: PaperEdge | Room | null;
   /** words on the wall */
   words: boolean;
   /** nothing is sung: the picture has the wall to itself */
@@ -172,6 +173,21 @@ export function posterRoom(side: number, aspect: number, split: readonly [number
   if (tall) return side < 0 ? { words: [0.03, y, 0.97, 0.97], free: [0, 0, 1, y - 0.015] } : { words: [0.03, 0.03, 0.97, y], free: [0, y + 0.015, 1, 1] };
   // (never as wide as the sculpture's idea of a line across the wall: the model would go under it)
   return side < 0 ? { words: [Math.max(0.03, x - 0.58), 0.1, x, 0.9], free: [x + 0.015, 0, 1, 1] } : { words: [x, 0.1, Math.min(0.97, x + 0.58), 0.9], free: [0, 0, x - 0.015, 1] };
+}
+
+/**
+ * Beside words: the edge of the paper under the picture, where that is another than the words' (a half of the wall, a
+ * slant, a torn sheet: poster/shader.ts draws the same line). A sticker's own white edge ends in it too.
+ */
+function paperEdge(look: PosterLook, kind: number, lean: readonly [number, number], vary: readonly number[], split: readonly [number, number], aspect: number, rim: number): PaperEdge | null {
+  if (look.side === 0) return null;
+  const line = (x: number, y: number, distance: number, tear = -1): PaperEdge => {
+    const l = Math.hypot(x, y);
+    return { side: look.side, split: split[aspect < 0.8 ? 1 : 0], normal: [x / l, y / l], distance: (tear < 0 ? distance / l - rim : distance), tear };
+  };
+  if (look.style === "collage") return line(-1, TORN.lean * (vary[1] - 0.5), -TORN.at, Math.floor(vary[0] * 91));
+  if (kind === 2) return line(-1, 0, -HALF_AT);
+  return kind === 3 ? line(-1, lean[0], -lean[1]) : null;
 }
 
 /** 街頭招牌, nobody singing: the picture's board is this much of the wall (a slender thing's is narrow), the others stand beside it. */
@@ -389,6 +405,11 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const near = alone && copies < 2 && !signs && look.style !== "matrix" && !(second && !thin);
   const fill: PosterDraw["fill"] = !alone || copies > 1 || signs ? null : near ? [...FILL.large] : look.style === "matrix" ? [...FILL.lamps] : [...FILL.whole];
   const zone = signs ? ((flip ? [1 - sign - 0.55, 0.1, 1 - sign, 0.9] : [sign, 0.1, sign + 0.55, 0.9]) as Room) : copies > 1 ? ([-0.05, 0.4, -0.01, 0.6] as Room) : posterRoom(look.side, aspect, view.split).words;
+  const vary = [0, 1, 2, 3].map((i) => mixUnit(`v|${view.poster.vary}|${seed}|${i}`)) as PosterDraw["vary"];
+  // it passes the lower end of the words with a little air, and leans in under them where they end high
+  const lean: PosterDraw["lean"] = look.side === 0 ? [0.42, 0.06] : look.tall >= 0.95 ? [0.2, 0.108] : look.tall >= 0.9 ? [0.3, 0.108] : [0.42, 0.095];
+  // (a half or a diagonal lies under all of the picture; on a disc, or on nothing, its dark side needs an edge)
+  const rim = look.style === "labels" ? 0.009 : !printsOn(p) && shapeKind < 2 && look.style !== "matrix" ? 0.005 : 0;
   return {
     style: look.style,
     ground,
@@ -401,11 +422,9 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     mark: color(markColor(p)),
     shape: color(back),
     shapeKind,
-    // it passes the lower end of the words with a little air, and leans in under them where they end high
-    lean: look.side === 0 ? [0.42, 0.06] : look.tall >= 0.95 ? [0.2, 0.108] : look.tall >= 0.9 ? [0.3, 0.108] : [0.42, 0.095],
+    lean,
     field: look.field ? color(fieldColor(p)) : null,
-    // (a half or a diagonal lies under all of the picture; on a disc, or on nothing, its dark side needs an edge)
-    rim: look.style === "labels" ? 0.009 : !printsOn(p) && shapeKind < 2 && look.style !== "matrix" ? 0.005 : 0,
+    rim,
     side: look.side,
     split: view.split,
     zone,
@@ -416,14 +435,14 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     copies,
     sign,
     flip,
-    vary: [0, 1, 2, 3].map((i) => mixUnit(`v|${view.poster.vary}|${seed}|${i}`)) as PosterDraw["vary"],
+    vary,
     pitch: DOT_PITCH,
     lamp: view.lamp,
     time: step,
     beat: f.beat,
     beatIndex: f.beatIndex,
     subject: model ? printedModel(model, look.turn + (alone ? (counted || f.still ? n : Math.floor(f.beatIndex / 8)) : 0), scale, near ? TURN_NEAR : TURN) : null,
-    aside: look.side === 0 ? null : posterRoom(look.side, aspect, view.split).free,
+    aside: look.side === 0 ? null : (paperEdge(look, shapeKind, lean, vary, view.split, aspect, rim) ?? posterRoom(look.side, aspect, view.split).free),
     still: pictured && !letter && view.poster.subject === "still",
     open: alone ? 1 : OPEN[look.state],
     songProgress: view.duration > 0 ? Math.min(1, Math.max(0, t / view.duration)) : 0,

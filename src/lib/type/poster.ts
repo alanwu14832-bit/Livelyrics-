@@ -711,6 +711,12 @@ export function posterEdges(comp: Composition, c: SheetClock): PosterWarp | null
   return { base: [...base], shown: out, open, x0: m.rows.x0, x1: m.rows.x1, wave: [waveK * least * WAVE, 1.05 + 0.25 * mixUnit(`wl|${m.look.seed}`), (c.t * 0.11 + mixUnit(`wp|${m.look.seed}`)) % 1] };
 }
 
+/** Where the rows lie that have not begun, from the first of them to the last edge (the composition's px); null = all have. */
+export function coveredRows(w: PosterWarp): [from: number, to: number] | null {
+  const first = w.open.findIndex((x) => x <= 0);
+  return first < 0 ? null : [w.base[first], w.base[w.open.length]];
+}
+
 /** How far the wave style's inner edges swing, of the lowest row's height: the tallest letter of a row is then at most 1.8 times the lowest. */
 const WAVE = 0.155;
 

@@ -26,7 +26,7 @@ import { ORNAMENT_CHARS } from "@/lib/type/compose";
 import { EMPTY_BOX, pieceBox, unionBox, type Box, type CanvasSpec, type Composition } from "@/lib/type/model";
 import { sheetEnd } from "@/lib/poster/state";
 import { posterViewOf } from "@/lib/poster/view";
-import { BOIL_FPS, boiled, boils, holdSheet, partAt, partsUp, posterEdges, type SheetClock, type SheetHeld } from "@/lib/type/poster";
+import { BOIL_FPS, boiled, boils, coveredRows, holdSheet, partAt, partsUp, posterEdges, type SheetClock, type SheetHeld } from "@/lib/type/poster";
 import { composeProjectLine } from "@/lib/type/prepare";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
 import { SEAL_COLOR } from "@/lib/type/vocab";
@@ -676,7 +676,13 @@ export class TypeLayer {
     }
     // 音樂祭看板: stickers and cut-out letters lie a little differently a few times a second (stop motion)
     for (const it of items) if (boils(it.comp)) it.comp = boiled(it.comp, Math.floor(f.t * BOIL_FPS));
-    const staticKey = this.isStatic(items) ? `${items.map((i) => `${i.comp.key}${i.parts != null ? `+${i.parts}` : ""}`).join(",")}|${W}x${H}|${this.visibleAmt.toFixed(3)}` : "";
+    const last = items[items.length - 1];
+    const shown = last.comp;
+    const sheet = shown.poster ?? null;
+    // its rows' edges as they are now (the letters of the rows that have not begun are not on the wall yet)
+    const edges = sheet && sheetClock ? posterEdges(shown, sheetClock) : null;
+    if (edges) last.covered = coveredRows(edges);
+    const staticKey = this.isStatic(items) ? `${items.map((i) => `${i.comp.key}${i.parts != null ? `+${i.parts}` : ""}${i.covered ? `-${i.covered[0]}` : ""}`).join(",")}|${W}x${H}|${this.visibleAmt.toFixed(3)}` : "";
     if (!staticKey || staticKey !== this.staticKey) {
       this.painter.resize(W, H);
       this.painter.paint(items, scale, "plates");
@@ -685,10 +691,7 @@ export class TypeLayer {
     this.staticKey = staticKey;
     const u = mergeUniforms(uniforms);
     const rgb = (hex: string): RGB => parseHex(hex);
-    // 音樂祭看板: the sheet's own inks, its rows' edges as they are now, the board's pitch in these pixels
-    const shown = items[items.length - 1].comp;
-    const sheet = shown.poster ?? null;
-    const edges = sheet && sheetClock ? posterEdges(shown, sheetClock) : null;
+    // 音樂祭看板: the sheet's own inks, its rows, the board's pitch in these pixels
     // (a row that is all uncovered stays: the operator may move the sheet's end while it is up)
     if (edges && this.current?.sheet) {
       let full = 0;
