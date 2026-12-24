@@ -120,6 +120,20 @@ describe("LiveFeatureExtractor", () => {
     expect(Math.min(p, 1 - p)).toBeLessThan(0.04);
   });
 
+  it("tells a counted beat ahead of time; one that is only heard it cannot", () => {
+    const x = new LiveFeatureExtractor({ sampleRate: 48000, fftSize: 2048 });
+    x.tap(10);
+    x.tap(10.5);
+    x.tap(11);
+    // 120 bpm, tapped on 11.0: the third beat of the bar
+    expect(x.silent(11.45).beatPhase).toBeCloseTo(0.9, 6);
+    expect(x.silent(11.45).bar).toBe(2);
+    expect(x.silent(11.45, 0.1).beatPhase).toBeCloseTo(0.1, 6);
+    expect(x.silent(11.45, 0.1).bar).toBe(3);
+    const free = new LiveFeatureExtractor({ sampleRate: 48000, fftSize: 2048 });
+    expect(free.silent(3, 0.2)).toEqual(free.silent(3));
+  });
+
   it("keeps the beat clock running for silent frames", () => {
     const x = new LiveFeatureExtractor({ sampleRate: 48000, fftSize: 2048 });
     x.setBpm(60, 0);
@@ -281,6 +295,25 @@ describe("createMediaElementAnalyser", () => {
     ctx.state = "suspended";
     windowListeners.get("keydown")?.(new Event("keydown"));
     expect(ctx.resumes).toBe(2);
+  });
+
+  it("says how much later than the player's clock an analysed player is heard", async () => {
+    const live = await freshModule();
+    const el = fakeElement();
+    const other = fakeElement();
+    live.createMediaElementAnalyser(el as unknown as HTMLMediaElement);
+    const ctx = created[0] as FakeContext & { baseLatency?: number; outputLatency?: number };
+    ctx.baseLatency = 0.01;
+    ctx.outputLatency = 0.18;
+    // a context that does not run yet has nothing to say, and a player that is not analysed counts for itself
+    expect(live.outputDelay(el as unknown as HTMLMediaElement)).toBe(0);
+    ctx.state = "running";
+    expect(live.outputDelay(el as unknown as HTMLMediaElement)).toBeCloseTo(0.19, 9);
+    expect(live.outputDelay(other as unknown as HTMLMediaElement)).toBe(0);
+    expect(live.outputDelay(null)).toBe(0);
+    // (Safari before 18.4 has no outputLatency)
+    ctx.outputLatency = undefined;
+    expect(live.outputDelay(el as unknown as HTMLMediaElement)).toBeCloseTo(0.01, 9);
   });
 
   it("degrades to a silent analyser without Web Audio", async () => {

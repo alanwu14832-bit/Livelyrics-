@@ -1211,6 +1211,7 @@ export class StageEngine {
     // overlays
     const test = !!ov?.testPattern;
     this.testPattern.root.style.display = test ? "block" : "none";
+    if (test) this.testPattern.setBeat(audio.beat);
     const guides = this.showGuides || test;
     this.guides.root.style.display = guides ? "block" : "none";
     if (guides) {

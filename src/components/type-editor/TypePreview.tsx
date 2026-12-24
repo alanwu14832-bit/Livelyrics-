@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import { StageView } from "@/components/stage/StageView";
 import { cx } from "@/components/ui";
 import { api } from "@/lib/api-client";
+import { ahead, DRAW_DELAY } from "@/lib/console/lead";
 import { DEFAULT_OUTPUT, outputAspect } from "@/lib/output";
 import { createStageStore, initialStageState, type StageState } from "@/lib/stage/protocol";
 import { lineIndexAt, lineSpan, sectionIndexAt, sectionIndexForLine } from "@/lib/timeline";
@@ -118,7 +119,8 @@ export function TypePreview({
     const tick = () => {
       if (stopped) return;
       const pp = projectRef.current;
-      const t = audio ? audio.currentTime : 0;
+      // (drawn for the moment the frame is seen)
+      const t = audio ? ahead(audio.currentTime, DRAW_DELAY, pp.meta.duration) : 0;
       const li = lineIndexAt(pp.lyrics, t, pp.meta.duration);
       const prev = store.get();
       const now = Date.now();

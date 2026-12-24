@@ -1,0 +1,218 @@
+// The moment of the song the wall is drawn for (lead.ts), through the whole console: a fake <audio> that is
+// analysed by a fake audio engine whose loudspeaker comes late.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultOutput } from "@/lib/output";
+import type { StageState } from "@/lib/stage/protocol";
+import type { AudioAnalysis, Project } from "@/lib/types";
+import { testLyrics, testPlan } from "./test-fixtures";
+
+const RATE = 20;
+/** 120 bpm from 0.5 s on; quiet, and loud from 20 s */
+const analysis: AudioAnalysis = {
+  duration: 40,
+  sampleRate: 48000,
+  bpm: 120,
+  bpmConfidence: 0.9,
+  beats: Array.from({ length: 79 }, (_, i) => 0.5 + i * 0.5),
+  envelopeRate: RATE,
+  energy: Array.from({ length: 40 * RATE }, (_, i) => (i < 20 * RATE ? 0.2 : 0.9)),
+  onset: Array(40 * RATE).fill(0),
+  brightness: Array(40 * RATE).fill(0.5),
+  bass: Array(40 * RATE).fill(0.3),
+  peaks: [],
+  sections: [],
+};
+
+function project(): Project {
+  return {
+    id: "leadtest",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    status: "ready",
+    meta: { title: "測試", artist: "樂團", duration: 40, fileName: "a.wav", mimeType: "audio/wav" },
+    audioFile: "audio.wav",
+    analysis,
+    lyrics: testLyrics(),
+    research: null,
+    plan: testPlan(),
+    assets: [],
+    output: defaultOutput(),
+  };
+}
+
+class FakeAudio {
+  static last: FakeAudio;
+  currentTime = 0;
+  duration = 40;
+  paused = true;
+  ended = false;
+  readyState = 4;
+  playbackRate = 1;
+  defaultPlaybackRate = 1;
+  volume = 1;
+  muted = false;
+  preload = "";
+  src = "";
+  error = null;
+  private on = new Map<string, Set<() => void>>();
+  constructor() {
+    FakeAudio.last = this;
+  }
+  addEventListener(type: string, fn: () => void) {
+    if (!this.on.has(type)) this.on.set(type, new Set());
+    this.on.get(type)!.add(fn);
+  }
+  removeEventListener(type: string, fn: () => void) {
+    this.on.get(type)?.delete(fn);
+  }
+  emit(type: string) {
+    for (const fn of this.on.get(type) ?? []) fn();
+  }
+  load() {}
+  removeAttribute() {}
+  play() {
+    this.paused = false;
+    this.emit("play");
+    return Promise.resolve();
+  }
+  pause() {
+    if (this.paused) return;
+    this.paused = true;
+    this.emit("pause");
+  }
+}
+
+let latency = 0;
+class FakeContext {
+  state = "running";
+  sampleRate = 48000;
+  destination = {};
+  baseLatency = 0;
+  get outputLatency() {
+    return latency;
+  }
+  addEventListener() {}
+  resume() {
+    return Promise.resolve();
+  }
+  private node() {
+    return { connect: () => {}, disconnect: () => {}, context: this };
+  }
+  createAnalyser() {
+    return { ...this.node(), fftSize: 2048, frequencyBinCount: 1024, getFloatTimeDomainData: (a: Float32Array) => a.fill(0.2), getFloatFrequencyData: (a: Float32Array) => a.fill(-40) };
+  }
+  createMediaElementSource() {
+    return this.node();
+  }
+}
+
+const flush = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+
+beforeEach(() => {
+  latency = 0;
+  const map = new Map<string, string>();
+  const store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v), removeItem: (k: string) => void map.delete(k) };
+  vi.stubGlobal("window", { addEventListener: () => {}, removeEventListener: () => {}, open: () => null, confirm: () => true, localStorage: store, sessionStorage: store, devicePixelRatio: 1 });
+  vi.stubGlobal("Audio", FakeAudio);
+  vi.stubGlobal("AudioContext", FakeContext);
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify(project()), { status: 200 }));
+  vi.resetModules();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+async function console_() {
+  const { ConsoleController } = await import("./controller");
+  const lead = await import("./lead");
+  const c = new ConsoleController("leadtest");
+  c.attach();
+  await flush();
+  expect(c.getSnapshot().load.status).toBe("ready");
+  /** the state the wall gets while the player's clock stands at `t` (the fake one never runs by itself) */
+  const at = async (t: number): Promise<StageState> => {
+    FakeAudio.last.currentTime = t;
+    FakeAudio.last.emit("seeked");
+    await flush(45);
+    return c.store.get();
+  };
+  return { c, lead, at };
+}
+
+describe("the moment the wall is drawn for", () => {
+  it("is ahead of the player by what the screen takes, with its line, section and beat; at rest it is the song's own", async () => {
+    const { c, lead, at } = await console_();
+    // l1 starts at 12 s (nothing is sung from 11 s on), the second section at 8 s
+    expect((await at(11.95)).t).toBeCloseTo(11.95, 6);
+    expect((await at(11.95)).lineIndex).toBeNull();
+    c.play();
+    let s = await at(11.95);
+    expect(s.playing).toBe(true);
+    expect(s.t).toBeCloseTo(11.95 + lead.DRAW_DELAY, 6);
+    expect(s.lineIndex).toBeNull();
+
+    lead.setScreenDelay(0.1);
+    s = await at(11.95);
+    expect(s.t).toBeCloseTo(11.95 + lead.DRAW_DELAY + 0.1, 6);
+    expect(s.lineIndex).toBe(1);
+    // (12.083 s: 0.083 s into a beat of half a second)
+    expect(s.audio.beatPhase).toBeCloseTo(0.166, 2);
+    // the console's own clock, its marks and its seeking stay with the sound
+    expect(c.songTime()).toBeCloseTo(11.95, 6);
+    expect((await at(7.9)).sectionIndex).toBe(1);
+    // how loud it is comes from the song where the microphone of the engine cannot have heard it yet
+    expect((await at(19.95)).audio.level).toBeCloseTo(0.9, 6);
+
+    c.pause();
+    expect((await at(11.95)).t).toBeCloseTo(11.95, 6);
+    c.detach();
+  });
+
+  it("waits for a loudspeaker that comes late, and says so", async () => {
+    const { c, lead, at } = await console_();
+    latency = 0.2;
+    c.play();
+    const s = await at(12.1);
+    expect(s.t).toBeCloseTo(12.1 + lead.DRAW_DELAY - 0.2, 6);
+    // the line that has begun in the player is not heard yet
+    expect(s.lineIndex).toBeNull();
+    expect(c.getSnapshot().soundDelayMs).toBe(200);
+    // a projector that is as late as the loudspeaker cancels it out
+    lead.setScreenDelay(0.2);
+    expect((await at(12.1)).t).toBeCloseTo(12.1 + lead.DRAW_DELAY, 6);
+    c.detach();
+  });
+
+  it("goes round a looped section without a glimpse of the next", async () => {
+    const { c, lead, at } = await console_();
+    lead.setScreenDelay(0.2);
+    c.setLoop(1);
+    c.play();
+    const s = await at(23.9);
+    expect(s.sectionIndex).toBe(1);
+    expect(s.t).toBeGreaterThanOrEqual(8);
+    expect(s.t).toBeLessThan(8.3);
+    c.detach();
+  });
+
+  it("手動切換: the tapped beat is early by the screen's delay, the clock that waits for cues is not", async () => {
+    const { c, lead } = await console_();
+    c.setMode("live");
+    const now = vi.spyOn(performance, "now");
+    try {
+      for (const ms of [50_000, 50_500, 51_000]) {
+        now.mockReturnValue(ms);
+        c.tap();
+      }
+      now.mockReturnValue(51_300);
+      const t = c.store.get().t;
+      lead.setScreenDelay(0.1);
+      const s = c.store.get();
+      expect(s.audio.clock).toBe(true);
+      expect(s.audio.beatPhase).toBeCloseTo((0.3 + lead.DRAW_DELAY + 0.1) / 0.5, 6);
+      expect(s.t).toBeCloseTo(t, 6);
+    } finally {
+      now.mockRestore();
+      c.detach();
+    }
+  });
+});

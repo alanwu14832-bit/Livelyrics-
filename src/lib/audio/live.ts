@@ -15,8 +15,11 @@ import { LiveFeatureExtractor } from "./live-features";
 export { TapTempo, LiveFeatureExtractor, AdaptiveRange } from "./live-features";
 
 export interface LiveAnalyser {
-  /** sample current features (call once per animation frame / publish tick) */
-  getFeatures(): LiveAudioFeatures;
+  /**
+   * Sample current features (call once per animation frame / publish tick). `ahead` (s): how much earlier than its
+   * sound a counted beat is wanted, for a screen that shows it later; what is only heard cannot be told in advance.
+   */
+  getFeatures(ahead?: number): LiveAudioFeatures;
   /** set the tempo used for beatPhase when no beat grid applies (tap tempo / analysis bpm) */
   setBpm(bpm: number): void;
   /** register a manual beat (tap tempo); re-anchors beatPhase to now */
@@ -134,16 +137,16 @@ function createHandle(analyser: AnalyserNode, release: () => void): LiveAnalyser
   const spectrum = new Float32Array(analyser.frequencyBinCount);
   let disposed = false;
   return {
-    getFeatures() {
+    getFeatures(ahead = 0) {
       const now = nowSeconds();
-      if (disposed || analyser.context.state === "closed") return extractor.silent(now);
+      if (disposed || analyser.context.state === "closed") return extractor.silent(now, ahead);
       try {
         analyser.getFloatTimeDomainData(timeDomain);
         analyser.getFloatFrequencyData(spectrum);
       } catch {
-        return extractor.silent(now);
+        return extractor.silent(now, ahead);
       }
-      return extractor.process(timeDomain, spectrum, now);
+      return extractor.process(timeDomain, spectrum, now, ahead);
     },
     setBpm: (bpm: number) => extractor.setBpm(bpm, nowSeconds()),
     tap: () => extractor.tap(nowSeconds()),
@@ -176,7 +179,7 @@ const chains = new WeakMap<HTMLMediaElement, ElementChain>();
 function silentHandle(): LiveAnalyser {
   const extractor = new LiveFeatureExtractor({ sampleRate: 48000, fftSize: FFT_SIZE });
   return {
-    getFeatures: () => extractor.silent(nowSeconds()),
+    getFeatures: (ahead = 0) => extractor.silent(nowSeconds(), ahead),
     setBpm: (bpm: number) => extractor.setBpm(bpm, nowSeconds()),
     tap: () => extractor.tap(nowSeconds()),
     getBpm: () => extractor.bpm,
@@ -230,6 +233,18 @@ export function createMediaElementAnalyser(el: HTMLMediaElement): LiveAnalyser {
     }
     c.source.connect(c.ctx.destination);
   });
+}
+
+/**
+ * How long what the player has just played still takes until it is heard, s. A player that is analysed plays through
+ * the audio engine, and its own clock stops counting there: the engine's buffer and the loudspeaker (a Bluetooth one:
+ * 100–300 ms) come on top. 0 where the player's clock already counts them (it is not analysed), or the browser does not say.
+ */
+export function outputDelay(el: HTMLMediaElement | null | undefined): number {
+  const ctx = el ? chains.get(el)?.ctx : null;
+  if (!ctx || ctx.state !== "running") return 0;
+  const seconds = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
+  return seconds(ctx.baseLatency) + seconds(ctx.outputLatency);
 }
 
 // ---------------------------------------------------------------------------

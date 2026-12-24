@@ -106,7 +106,7 @@ function ControlTabImpl({
           <ToggleTile label="黑場" sub={ov.blackout ? "畫面已淡出為全黑" : "一鍵淡出為全黑"} hotkey="B" tone="red" icon={MoonIcon} active={ov.blackout} onClick={() => controller.toggleBlackout()} />
           <ToggleTile label={ov.lyricsVisible ? `${noun}顯示中` : `${noun}已隱藏`} sub={`只切換${noun}層`} hotkey="L" icon={EyeSlashIcon} active={!ov.lyricsVisible} onClick={() => controller.toggleLyrics()} />
           <ToggleTile label="凍結畫面" sub={ov.freeze ? `動畫停格，${noun}照常` : "停住背景動畫"} hotkey="F" icon={SnowflakeIcon} active={ov.freeze} onClick={() => controller.toggleFreeze()} />
-          <ToggleTile label="測試圖" sub="安全區與對位檢查" icon={SquareHalfIcon} active={ov.testPattern} onClick={() => controller.toggleTestPattern()} />
+          <ToggleTile label="測試圖" sub="安全區、對位與對拍" icon={SquareHalfIcon} active={ov.testPattern} onClick={() => controller.toggleTestPattern()} />
           {showStills && (
             <div className="col-span-2 grid" data-ai-tile={stillsOn ? "on" : "off"}>
               <ToggleTile label="AI 背景圖" sub={stillsTileSub(project)} icon={ImagesIcon} active={stillsOn} onClick={() => void controller.setAiBackgrounds?.(!stillsOn)} />

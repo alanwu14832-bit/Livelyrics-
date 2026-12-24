@@ -195,18 +195,20 @@ export class LiveFeatureExtractor {
   }
 
   /** Features for a silent frame (analyser unavailable / disposed), keeping the beat clock running. */
-  silent(now: number): LiveAudioFeatures {
+  silent(now: number, ahead = 0): LiveAudioFeatures {
     this.lastTime = now;
     this.level = this.bass = this.onset = 0;
-    return { level: 0, bass: 0, onset: 0, ...this.beat(now) };
+    return { level: 0, bass: 0, onset: 0, ...this.beat(now, ahead) };
   }
 
-  private beat(now: number): Pick<LiveAudioFeatures, "beatPhase" | "bar"> {
-    const bar = this.beatOfBar(now);
-    return { beatPhase: this.beatPhase(now), ...(bar != null ? { bar } : {}) };
+  /** The beat `ahead` seconds from now, where a tempo is counted; without one a beat is only known once it is heard. */
+  private beat(now: number, ahead: number): Pick<LiveAudioFeatures, "beatPhase" | "bar"> {
+    const at = this.period && this.anchor != null ? now + ahead : now;
+    const bar = this.beatOfBar(at);
+    return { beatPhase: this.beatPhase(at), ...(bar != null ? { bar } : {}) };
   }
 
-  process(timeDomain: Float32Array, spectrumDb: Float32Array, now: number): LiveAudioFeatures {
+  process(timeDomain: Float32Array, spectrumDb: Float32Array, now: number, ahead = 0): LiveAudioFeatures {
     const dt = this.lastTime == null ? 1 / 60 : Math.min(0.5, Math.max(0, now - this.lastTime));
     this.lastTime = now;
 
@@ -255,7 +257,7 @@ export class LiveFeatureExtractor {
     if (onsetRaw >= 0.5 && onsetRaw > this.prevOnsetRaw && now - this.lastOnsetAt >= 0.1) this.onOnset(now);
     this.prevOnsetRaw = onsetRaw;
 
-    return { level: clamp01(this.level), bass: clamp01(this.bass), onset: clamp01(this.onset), ...this.beat(now) };
+    return { level: clamp01(this.level), bass: clamp01(this.bass), onset: clamp01(this.onset), ...this.beat(now, ahead) };
   }
 
   private onOnset(now: number): void {

@@ -2,21 +2,61 @@
 
 // 同步: the sync source (phase 5a: 手動 / MIDI clock / MTC / LTC, the lock tile, 回到手動) and the MIDI
 // input with the 控制器 sheet, playback mode, lyric offset (a Stepper: ±0.05 s, Shift 0.01 s,
-// auto-repeat), tempo (the analysis and a big tap-tempo tile), live audio input (a Switch row,
+// auto-repeat), the screen's own delay (round 46), tempo (the analysis and a big tap-tempo tile), live audio input (a Switch row,
 // device, 3 px meters with no track), monitoring (mute, volume, rate) and the projection window.
 
-import { memo, useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
+import { memo, useEffect, useId, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { Button, Kbd, SegmentedControl, Slider, Spinner, Stepper, Switch, Tag, Tooltip, cx } from "@/components/ui";
 import { CornersOutIcon, MicrophoneIcon, ProjectorScreenIcon, SpeakerHighIcon, SpeakerSlashIcon, XIcon } from "@/components/ui/Icon";
 import type { ConsoleController, ConsoleSnapshot } from "@/lib/console/controller";
 import { formatBpm, formatOffsetSeconds } from "@/lib/console/format";
 import { OFFSET_FINE_STEP, OFFSET_STEP } from "@/lib/console/hotkeys";
+import { onScreenDelay, screenDelay, SCREEN_DELAY_MAX, SCREEN_DELAY_STEP, setScreenDelay } from "@/lib/console/lead";
 import { OFFSET_LIMIT, PLAYBACK_RATES } from "@/lib/console/settings";
 import type { Project } from "@/lib/types";
 import { useSyncSnapshot } from "./sync/hooks";
 import { MidiSection, SyncSourceSection } from "./sync/SyncPanel";
 import { Footnote, Group, GroupTitle, PopupSelect } from "./ui";
 import { useRafLoop } from "./useRaf";
+
+/** 畫面對時: what the projector, the television or the LED processor takes to show a frame (console/lead.ts). */
+function ScreenDelay({ live, soundDelayMs }: { live: boolean; soundDelayMs: number }) {
+  const delay = useSyncExternalStore(onScreenDelay, screenDelay, () => 0);
+  const ms = Math.round(delay * 1000);
+  return (
+    <section aria-labelledby="sync-screen">
+      <GroupTitle id="sync-screen">畫面對時</GroupTitle>
+      <Group className="mt-1">
+        <Row>
+          <div className="min-w-0 flex-1">
+            <p className="text-[17px] leading-[22px] font-semibold text-label tabular">{ms} 毫秒</p>
+            <p className="text-c-footnote text-label-2">{ms > 0 ? "畫面提早送出" : "還沒有替螢幕補時間"}</p>
+          </div>
+          <Button size="sm" variant="plain" onClick={() => setScreenDelay(0)} disabled={ms === 0}>
+            歸零
+          </Button>
+          <Stepper
+            label="畫面提早"
+            value={delay}
+            step={SCREEN_DELAY_STEP}
+            fineStep={SCREEN_DELAY_STEP / 10}
+            min={0}
+            max={SCREEN_DELAY_MAX}
+            onChange={setScreenDelay}
+            decrementLabel="提早量減 10 毫秒"
+            incrementLabel="提早量加 10 毫秒"
+          />
+        </Row>
+      </Group>
+      <Footnote className="leading-5">
+        投影機、電視、LED 處理器和無線影像都會讓畫面晚到。看起來鼓響了畫面才動，就往上加，加到兩個同時。「控制」分頁的測試圖有一顆跟著拍子跑的圓點，對起來最準。
+        {live ? "手動切換時，數得出來的拍子（打拍、MIDI clock、歌曲的拍點）會提早，麥克風聽到的鼓沒辦法預先知道。" : null}
+        {soundDelayMs >= 5 ? `這台電腦的聲音晚 ${soundDelayMs} 毫秒才從喇叭出來，網站已經算進去了。` : null}
+        設定記在這台電腦上，每首歌共用。
+      </Footnote>
+    </section>
+  );
+}
 
 /** A 3 px level bar with no track (UI-AUDIT §3.5 同步), written per frame through a ref. */
 function Meter({ label, barRef }: { label: string; barRef: RefObject<HTMLDivElement | null> }) {
@@ -152,6 +192,8 @@ function SyncTabImpl({ controller, snap, project, onOpenControllers }: { control
           快捷鍵 <Kbd className="align-middle">[</Kbd> <Kbd className="align-middle">]</Kbd> ±0.05 秒，加 Shift 為 ±0.01 秒。偏移會記在這台電腦上。
         </Footnote>
       </section>
+
+      <ScreenDelay live={live} soundDelayMs={snap.soundDelayMs} />
 
       <section aria-labelledby="sync-tempo">
         <GroupTitle id="sync-tempo" actions={snap.tap.bpm != null ? <Button size="sm" variant="plain" onClick={() => controller.resetTap()}>清除</Button> : undefined}>
