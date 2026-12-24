@@ -167,11 +167,19 @@ function readSong(input: PosterInput): Song {
 // the four choices
 // ---------------------------------------------------------------------------
 
-/** What one, two, three uses among the library's last songs leave of a choice; the very latest song's is halved again. */
+/** What one, two, three uses among the library's last songs leave of a choice. */
 const WORN = [1, 0.3, 0.12, 0.05] as const;
-function wornFactor(looks: readonly RecentLook[] | undefined, key: "poster" | "inks", value: string): number {
-  const n = recentUses(looks, key, value);
-  return WORN[Math.min(n, WORN.length - 1)] * (looks?.[0]?.[key] === value ? 0.5 : 1);
+const wornFactor = (looks: readonly RecentLook[] | undefined, key: "poster" | "inks", value: string): number =>
+  WORN[Math.min(recentUses(looks, key, value), WORN.length - 1)];
+
+/**
+ * 1 for what the very latest song wears, and the ones right above and below this one in the library: after everything
+ * else that fits, however well it would (round 46: by weight alone, one library in ten of songs whose words name a thing
+ * had the same style twice in a row).
+ */
+function wornBeside(looks: readonly RecentLook[] | undefined, key: "poster" | "inks"): (value: string) => number {
+  const worn = new Set((looks ?? []).flatMap((l, i) => (l?.[key] && (i === 0 || l.next) ? [l[key]] : [])));
+  return (value) => Number(worn.has(value));
 }
 
 /** The styles that fit the song, best first. */
@@ -201,11 +209,16 @@ function stylesOf(input: PosterInput, song: Song): PosterStyle[] {
     if (input.energy != null) x *= s === "concrete" || s === "wave" ? 1.5 - input.energy : s === "print" || s === "monolith" ? 1 : 0.5 + input.energy;
     return x * wornFactor(input.looks, "poster", s) * (0.8 + 0.4 * hashUnit(`poster|${seed}|${s}`));
   };
-  const own = (Object.entries(song.weights) as Array<[PosterStyle, number]>).map(([s, w]) => ({ s, x: score(s, w) })).sort((a, b) => b.x - a.x);
-  const free = own.filter((o) => !taken.has(o.s)).map((o) => o.s);
-  if (free.length) return free;
+  const beside = wornBeside(input.looks, "poster");
+  const best = (styles: Array<[PosterStyle, number]>) =>
+    styles
+      .filter(([s]) => !taken.has(s))
+      .map(([s, w]) => ({ s, x: score(s, w) }))
+      .sort((a, b) => beside(a.s) - beside(b.s) || b.x - a.x)
+      .map((o) => o.s);
+  const own = best(Object.entries(song.weights) as Array<[PosterStyle, number]>);
   // (every fitting style is another direction's: the next best of the rest)
-  return POSTER_STYLES.filter((s) => !taken.has(s)).sort((a, b) => score(b, 1) - score(a, 1));
+  return own.length ? own : best(POSTER_STYLES.map((s) => [s, 1]));
 }
 
 /** Sets a song about death may wear: no pinks, no yellow, no show. */
@@ -300,6 +313,7 @@ function inksOf(input: PosterInput, song: Song, style: PosterStyle): InkSetId[] 
   const leads = liked && ![...taken].some((id) => liked.has(id)) ? liked : null;
   /** the band's own colours first, the liked one before the others; other directions' sets last */
   const rank = (id: InkSetId) => (taken.has(id) ? 4 : !own || own.has(id) ? (leads?.has(id) ? 0 : 1) : own === COLOURLESS && id === "concrete" ? 2 : 3);
+  const beside = wornBeside(input.looks, "inks");
   const pool = INK_SET_IDS.filter((id) => !song.grave || SOBER.includes(id));
   const ranked = pool
     .map((id) => {
@@ -315,10 +329,9 @@ function inksOf(input: PosterInput, song: Song, style: PosterStyle): InkSetId[] 
       if (song.quiet) x *= CALM_INKS.has(id) ? 1.4 : set.heat > 0.6 ? 0.45 : 1;
       return { id, x: x * wornFactor(input.looks, "inks", id) * (0.93 + 0.14 * hashUnit(`inks|${seed}|${id}`)) };
     })
-    .sort((a, b) => rank(a.id) - rank(b.id) || b.x - a.x);
+    .sort((a, b) => rank(a.id) - rank(b.id) || beside(a.id) - beside(b.id) || b.x - a.x);
   return ranked.map((r) => r.id);
 }
-
 
 /**
  * The character set as tall as the wall: from the title, else from the hook, the one that carries the

@@ -748,6 +748,8 @@ export interface RecentLook {
   printed?: string;
   /** round 44: the rest of its picks (主角, 一個字, 排法), to tell it from another one in the same style and inks */
   picks?: string;
+  /** round 46: (among the looks beside a song, never stored) worn right above or right below it */
+  next?: true;
 }
 
 // ---------------------------------------------------------------------------

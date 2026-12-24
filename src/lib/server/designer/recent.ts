@@ -77,13 +77,13 @@ export function recentFactor(looks: readonly RecentLook[] | undefined, key: keyo
 
 /**
  * What the songs beside one in the library wear, the nearest first (round 44): when a whole library goes over
- * to 音樂祭看板 one song after the other, no card should repeat the ones around it. A song without a poster on
- * its wall says nothing.
+ * to 音樂祭看板 one song after the other, no card should repeat the ones around it (`next`: right above or below).
+ * A song without a poster on its wall says nothing.
  */
 export function looksBeside(library: readonly { id: string; look?: RecentLook }[], id: string): RecentLook[] {
   const at = library.findIndex((s) => s.id === id);
   return library
     .flatMap((s, i) => (i !== at && s.look?.poster ? [{ look: s.look, far: Math.abs(i - at) }] : []))
     .sort((a, b) => a.far - b.far)
-    .map((s) => s.look);
+    .map((s) => (s.far === 1 ? { ...s.look, next: true } : s.look));
 }
