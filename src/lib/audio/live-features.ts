@@ -54,9 +54,13 @@ export class AdaptiveRange {
   }
 }
 
-/** Tap tempo: median of the recent tap intervals; a gap longer than `resetAfter` starts over. */
+/**
+ * Tap tempo: median of the recent tap intervals; a gap longer than `resetAfter` starts over. Whoever taps begins on
+ * the "one", so the taps count the bar as well (round 46): the first of a run is the first beat of a bar of four.
+ */
 export class TapTempo {
   private taps: number[] = [];
+  private place = 0;
   constructor(
     private readonly resetAfter = 2,
     private readonly maxTaps = 8,
@@ -68,6 +72,9 @@ export class TapTempo {
     if (last != null && (now - last > this.resetAfter || now < last)) this.taps = [];
     // ignore bounces (> 300 BPM)
     if (last != null && now - last < 0.2 && now >= last) return this.bpm();
+    // (a beat somebody left out is counted all the same)
+    const bpm = this.bpm();
+    this.place = this.taps.length ? (this.place + Math.max(1, bpm ? Math.round(((now - this.taps[this.taps.length - 1]) * bpm) / 60) : 1)) % 4 : 0;
     this.taps.push(now);
     if (this.taps.length > this.maxTaps) this.taps.shift();
     return this.bpm();
@@ -75,10 +82,22 @@ export class TapTempo {
 
   reset(): void {
     this.taps = [];
+    this.place = 0;
   }
 
+  /** taps in the current run (the last `maxTaps` of them) */
   get count(): number {
     return this.taps.length;
+  }
+
+  /** when the last tap was that counted (s; null = none) */
+  get last(): number | null {
+    return this.taps[this.taps.length - 1] ?? null;
+  }
+
+  /** which beat of its bar that tap was: 0–3, the first of a run the "one" */
+  get beat(): number {
+    return this.place;
   }
 
   private bpm(): number | null {
@@ -123,6 +142,8 @@ export class LiveFeatureExtractor {
   private period: number | null = null;
   private anchor: number | null = null;
   private readonly taps = new TapTempo();
+  /** which beat of its bar the anchor is (null = nobody has counted) */
+  private place: number | null = null;
   private readonly phaseLock: boolean;
 
   constructor(opts: ExtractorOptions) {
@@ -150,8 +171,16 @@ export class LiveFeatureExtractor {
   /** Manual beat: re-anchors the phase to `now` and updates the tapped tempo. */
   tap(now: number): void {
     const bpm = this.taps.tap(now);
+    if (this.taps.last !== now) return; // a bounce
     if (bpm != null) this.period = 60 / bpm;
     this.anchor = now;
+    this.place = this.taps.beat;
+  }
+
+  /** The beat of the bar that is running (0–3), once somebody has tapped; null before. */
+  beatOfBar(now: number): number | null {
+    if (this.place == null || !this.period || this.anchor == null) return null;
+    return (((this.place + Math.floor((now - this.anchor) / this.period)) % 4) + 4) % 4;
   }
 
   beatPhase(now: number): number {
@@ -169,7 +198,12 @@ export class LiveFeatureExtractor {
   silent(now: number): LiveAudioFeatures {
     this.lastTime = now;
     this.level = this.bass = this.onset = 0;
-    return { level: 0, bass: 0, onset: 0, beatPhase: this.beatPhase(now) };
+    return { level: 0, bass: 0, onset: 0, ...this.beat(now) };
+  }
+
+  private beat(now: number): Pick<LiveAudioFeatures, "beatPhase" | "bar"> {
+    const bar = this.beatOfBar(now);
+    return { beatPhase: this.beatPhase(now), ...(bar != null ? { bar } : {}) };
   }
 
   process(timeDomain: Float32Array, spectrumDb: Float32Array, now: number): LiveAudioFeatures {
@@ -221,7 +255,7 @@ export class LiveFeatureExtractor {
     if (onsetRaw >= 0.5 && onsetRaw > this.prevOnsetRaw && now - this.lastOnsetAt >= 0.1) this.onOnset(now);
     this.prevOnsetRaw = onsetRaw;
 
-    return { level: clamp01(this.level), bass: clamp01(this.bass), onset: clamp01(this.onset), beatPhase: this.beatPhase(now) };
+    return { level: clamp01(this.level), bass: clamp01(this.bass), onset: clamp01(this.onset), ...this.beat(now) };
   }
 
   private onOnset(now: number): void {

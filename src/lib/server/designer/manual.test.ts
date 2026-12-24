@@ -300,7 +300,7 @@ describe("clear errors and the fix prompt", () => {
     expect(r.plan!.sections.at(-1)!.end).toBe(73);
     // LED 安全模式 says what changes on the wall: nothing of a poster (it has no flash); of the design itself, in a
     // song that shows it, flash transitions become fades
-    expect(r.safety).toEqual([expect.stringContaining("音樂祭看板只有直接換張")]);
+    expect(r.safety).toEqual([expect.stringContaining("音樂祭看板沒有閃白與光暈")]);
     const previous = offlineDesign(req());
     const cinema = readManualReply(`\`\`\`json\n${JSON.stringify(plan)}\n\`\`\``, "plan", req({ previous: { ...previous, poster: { ...previous.poster!, on: false } } }), SAFE);
     expect(cinema.ok && cinema.safety.some((s) => s.includes("閃白轉場改為淡入"))).toBe(true);

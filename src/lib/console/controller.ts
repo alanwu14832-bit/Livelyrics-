@@ -22,6 +22,7 @@ import { LedCapFader } from "@/lib/midi/controls";
 import { songTimeAt } from "@/lib/sync/chase";
 import { SyncEngine } from "@/lib/sync/engine";
 import { DEFAULT_START_TC, normalizeTcInput } from "@/lib/sync/timecode";
+import { barsOf, beatOfBar } from "@/lib/audio/bars";
 import { createMediaElementAnalyser, createMicAnalyser, listAudioInputs, resumeAudioContext, type AudioInputDevice, type LiveAnalyser } from "@/lib/audio/live";
 import {
   DEFAULT_OVERRIDES,
@@ -212,6 +213,10 @@ const REDESIGN_LOG_MAX = 200;
 const DELTA_FLUSH_MS = 150;
 
 const NO_AUDIO: LiveAudioFeatures = { level: 0, bass: 0, onset: 0, beatPhase: 1 };
+
+type KeptBeat = Pick<LiveAudioFeatures, "beatPhase" | "clock" | "bar">;
+/** What is heard, on the beat that somebody else keeps (null = the analyser's own). */
+const kept = (heard: LiveAudioFeatures, beat: KeptBeat | null): LiveAudioFeatures => (beat ? { level: heard.level, bass: heard.bass, onset: heard.onset, ...beat } : heard);
 
 const STEP_LABELS: Record<PipelineStepId, string> = {
   analyze: "音訊分析",
@@ -947,43 +952,45 @@ export class ConsoleController {
     if (sel !== this.snapshot.selectedIndex) this.set({ selectedIndex: sel });
   }
 
-  /** 節拍模式: the MIDI clock's beat phase when it is the source, locked and running. */
-  private clockPhase(): number | null {
+  /** 節拍模式: the MIDI clock's beat when it is the source, locked and running. */
+  private clockBeat(): KeptBeat | null {
     if (this.sync.source !== "clock") return null;
     const b = this.sync.beat();
-    return b.locked && b.running && b.phase != null ? b.phase : null;
+    if (!b.locked || !b.running || b.phase == null) return null;
+    return { beatPhase: b.phase, clock: true, ...(b.bar != null ? { bar: b.bar } : {}) };
+  }
+
+  /** The song's own beat at `at`, and which beat of its bar that is (its grid, audio/bars.ts). */
+  private songBeat(at: number): KeptBeat | null {
+    const project = this.snapshot.project;
+    const analysis = project?.analysis;
+    if (!analysis || !((analysis.beats?.length ?? 0) > 1 || analysis.bpm > 0)) return null;
+    const bar = analysis.bpmConfidence >= 0.45 ? beatOfBar(barsOf(analysis, project.plan?.sections), at) : null;
+    return { beatPhase: beatPhaseAt(analysis, at), ...(bar != null ? { bar } : {}) };
   }
 
   private sampleAudio(t: number, playing: boolean): LiveAudioFeatures {
     const analysis = this.snapshot.project?.analysis ?? null;
     const nowSec = performance.now() / 1000;
     // a locked MIDI clock (the band's tempo) wins over the microphone and tap tempo
-    const clock = this.clockPhase();
+    const clock = this.clockBeat();
     if (this.settings.mode === "live") {
       // 手動切換 over the track: the stage pulses with the track (its own clock, not the cued line's)
       if (this.liveAudioPlaying() && this.audio) {
-        const at = this.audio.currentTime;
-        const hasGrid = !!analysis && ((analysis.beats?.length ?? 0) > 1 || analysis.bpm > 0);
-        const f = this.elementAnalyser?.getFeatures() ?? NO_AUDIO;
-        if (clock != null) return { ...f, beatPhase: clock, clock: true };
-        return { ...f, beatPhase: hasGrid ? beatPhaseAt(analysis, at) : f.beatPhase };
+        return kept(this.elementAnalyser?.getFeatures() ?? NO_AUDIO, clock ?? this.songBeat(this.audio.currentTime));
       }
       // the mic analyser follows taps itself (and phase-locks them to detected onsets)
-      if (this.micAnalyser) {
-        const f = this.micAnalyser.getFeatures();
-        return clock != null ? { ...f, beatPhase: clock, clock: true } : f;
-      }
-      if (clock != null) return { ...NO_AUDIO, beatPhase: clock, clock: true };
+      if (this.micAnalyser) return kept(this.micAnalyser.getFeatures(), clock);
+      if (clock) return kept(NO_AUDIO, clock);
+      // nothing is heard, but the operator hears the band: what they tap is the beat (round 46)
       const tapped = this.tapClock.phase(nowSec);
-      if (tapped != null) return { ...NO_AUDIO, beatPhase: tapped };
+      const bar = this.tapClock.beat(nowSec);
+      if (tapped != null) return { ...NO_AUDIO, beatPhase: tapped, clock: true, ...(bar != null ? { bar } : {}) };
       return { ...NO_AUDIO, beatPhase: playing && analysis ? beatPhaseAt(analysis, t) : 1 };
     }
     // TRACK paused: a running MIDI clock still beats (the rig plays, the song is not started yet)
-    if (!playing) return clock != null ? { ...NO_AUDIO, beatPhase: clock, clock: true } : NO_AUDIO;
-    const hasGrid = !!analysis && ((analysis.beats?.length ?? 0) > 1 || analysis.bpm > 0);
-    const f = this.elementAnalyser?.getFeatures() ?? NO_AUDIO;
-    if (clock != null) return { ...f, beatPhase: clock, clock: true };
-    return { ...f, beatPhase: hasGrid ? beatPhaseAt(analysis, t) : f.beatPhase };
+    if (!playing) return kept(NO_AUDIO, clock);
+    return kept(this.elementAnalyser?.getFeatures() ?? NO_AUDIO, clock ?? this.songBeat(t));
   }
 
   /** Recompute and publish the stage state (store + channel). */
@@ -1020,8 +1027,8 @@ export class ConsoleController {
   private needsTicking(): boolean {
     if (!this.attached || !this.snapshot.project) return false;
     if (this.following) return true;
-    if (this.settings.mode === "live") return this.clock.isRunning || this.micAnalyser != null || this.tapClock.bpm != null || this.clockPhase() != null;
-    return this.isPlaying() || this.clockPhase() != null;
+    if (this.settings.mode === "live") return this.clock.isRunning || this.micAnalyser != null || this.tapClock.bpm != null || this.clockBeat() != null;
+    return this.isPlaying() || this.clockBeat() != null;
   }
 
   private ensureTicking(): void {

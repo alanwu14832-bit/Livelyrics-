@@ -91,6 +91,20 @@ describe("LiveFeatureExtractor", () => {
     expect(x.bpm).toBe(0);
   });
 
+  it("says which beat of the bar it is once somebody has tapped, and nothing before", () => {
+    const x = new LiveFeatureExtractor({ sampleRate: 48000, fftSize: 2048, phaseLock: false });
+    x.setBpm(120, 0);
+    expect(x.silent(1)).not.toHaveProperty("bar");
+    for (let i = 0; i < 4; i++) x.tap(10 + i * 0.5);
+    expect(x.silent(11.6).bar).toBe(3);
+    expect(x.silent(12.1).bar).toBe(0);
+    x.tap(12.15); // a little late, but the next beat
+    expect(x.silent(12.2).bar).toBe(0);
+    x.tap(12.2); // a bounce moves nothing
+    expect(x.silent(12.2).bar).toBe(0);
+    expect(x.silent(12.2).beatPhase).toBeGreaterThan(0.05);
+  });
+
   it("phase-locks the grid to onsets that arrive slightly late", () => {
     const x = new LiveFeatureExtractor({ sampleRate: 48000, fftSize: 2048 });
     x.setBpm(120, 0);

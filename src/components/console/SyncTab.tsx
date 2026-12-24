@@ -13,6 +13,7 @@ import { formatBpm, formatOffsetSeconds } from "@/lib/console/format";
 import { OFFSET_FINE_STEP, OFFSET_STEP } from "@/lib/console/hotkeys";
 import { OFFSET_LIMIT, PLAYBACK_RATES } from "@/lib/console/settings";
 import type { Project } from "@/lib/types";
+import { useSyncSnapshot } from "./sync/hooks";
 import { MidiSection, SyncSourceSection } from "./sync/SyncPanel";
 import { Footnote, Group, GroupTitle, PopupSelect } from "./ui";
 import { useRafLoop } from "./useRaf";
@@ -75,11 +76,20 @@ function Row({ children, className }: { children: ReactNode; className?: string 
   );
 }
 
+/** 手動模式: what the stage hears of the band, and what would let it hear more (round 46: the picture moves with it). */
+function hearing(mic: boolean, clock: boolean, tapped: boolean): string {
+  if (clock) return mic ? "畫面正在照 MIDI clock 的拍子動，鼓點聽現場音訊輸入（不會播出聲音）。" : "畫面正在照 MIDI clock 的拍子動。接上混音台的 line out 或麥克風，就會連現場的鼓點一起跟。";
+  if (mic) return tapped ? "畫面正在跟著現場的鼓點動，並照你點的拍子在小節上換版（不會播出聲音）。" : "畫面正在跟著現場的音量、低頻與鼓點動（不會播出聲音）。再跟著拍子點 Tap tempo，換版就會落在小節上。";
+  if (tapped) return "沒有開麥克風，畫面正在照你點的拍子動。要它停下來，按拍速旁的「清除」。";
+  return "沒有開麥克風，畫面聽不到音樂，只會跟著你送出的句子和段落變化。接上混音台的 line out 或麥克風，或跟著拍子點 Tap tempo，畫面就會跟著節奏動。";
+}
+
 function SyncTabImpl({ controller, snap, project, onOpenControllers }: { controller: ConsoleController; snap: ConsoleSnapshot; project: Project; onOpenControllers: () => void }) {
   const live = snap.mode === "live";
   const analysis = project.analysis;
   const mic = snap.mic;
   const micId = useId();
+  const sync = useSyncSnapshot(controller.sync);
 
   useEffect(() => {
     void controller.refreshDevices();
@@ -160,7 +170,7 @@ function SyncTabImpl({ controller, snap, project, onOpenControllers }: { control
             )}
             <p className="text-c-footnote text-label-2">{analysis ? `可信度 ${Math.round((analysis.bpmConfidence ?? 0) * 100)}%` : "沒有分析資料"}</p>
           </Group>
-          <Tooltip content="跟著拍子連續點擊" shortcut="T">
+          <Tooltip content="跟著拍子連續點擊，從小節的第一拍開始" shortcut="T">
             <button type="button" onClick={() => controller.tap()} className="press-tile flex flex-col rounded-md bg-fill-3 px-3 py-2.5 text-left hover:bg-fill-2 active:bg-tint-soft">
               <span className="flex w-full items-center justify-between text-c-footnote text-label-2">
                 <span className="t-latin">Tap tempo</span>
@@ -217,11 +227,7 @@ function SyncTabImpl({ controller, snap, project, onOpenControllers }: { control
         </Group>
         {mic.status === "error" && mic.error && <Footnote className="text-red-text">{mic.error}</Footnote>}
         <Footnote>
-          {live
-            ? mic.status === "on"
-              ? "畫面正在跟著現場音量、低頻與起音律動（不會播出聲音）。"
-              : "接上混音台的 line out 或麥克風，讓畫面在手動模式跟著現場律動。"
-            : "跟音檔模式直接分析控制台播放的音檔。"}
+          {live ? hearing(mic.status === "on", sync.settings.source === "clock" && sync.lock === "locked", snap.tap.bpm != null) : "跟音檔模式直接分析控制台播放的音檔。"}
         </Footnote>
       </section>
 

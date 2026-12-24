@@ -283,6 +283,26 @@ describe("ConsoleController × MIDI clock (節拍模式)", () => {
     c.detach();
   });
 
+  it("without a microphone the tempo the operator taps is a beat the stage keeps, until it is cleared", async () => {
+    const c = await ready();
+    c.setMode("live");
+    await flush(40);
+    expect(lastState().audio).not.toHaveProperty("clock");
+    c.tap();
+    await flush(300);
+    c.tap();
+    await flush(150);
+    expect(lastState().audio).toMatchObject({ level: 0, clock: true });
+    // the first tap was the "one", so this is the second beat
+    expect(lastState().audio.bar).toBe(1);
+    c.resetTap();
+    await flush(60);
+    c.next();
+    await flush(60);
+    expect(lastState().audio).not.toHaveProperty("clock");
+    c.detach();
+  });
+
   it("a locked clock gives the beat phase, before tap tempo", async () => {
     const c = await ready();
     c.setMode("live");

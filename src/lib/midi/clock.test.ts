@@ -108,6 +108,18 @@ describe("MIDI clock", () => {
     expect(clock.status(times[54]).phase).toBeCloseTo(0.25, 6);
   });
 
+  it("counts the bar from Start", () => {
+    const clock = new MidiClock();
+    clock.start();
+    const bars: (number | null)[] = [];
+    ticks(120, 24 * 9 + 1, 0).forEach((t, i) => {
+      clock.tick(t);
+      if (i % 24 === 12) bars.push(clock.status(t).bar);
+    });
+    // (the first beat is not locked yet: a tempo needs a few clocks)
+    expect(bars.slice(1)).toEqual([1, 2, 3, 0, 1, 2, 3, 0]);
+  });
+
   it("resumes from the song position pointer with Continue", () => {
     const clock = new MidiClock();
     clock.songPosition(3); // 3 sixteenths = 18 clocks: three quarters into a beat
@@ -136,7 +148,7 @@ describe("MIDI clock", () => {
     const times = ticks(90, 50);
     for (const t of times) clock.tick(t);
     const s = clock.status(times.at(-1)!);
-    expect(s).toMatchObject({ locked: true, running: true, aligned: false });
+    expect(s).toMatchObject({ locked: true, running: true, aligned: false, bar: null });
     expect(s.phase).not.toBeNull();
   });
 });

@@ -996,9 +996,11 @@ export class StageEngine {
     // a freeze is a true still frame: audio-reactive uniforms hold as well
     if (!frozen || !this.audio) this.audio = { ...this.mixer.update(project.analysis, state, t, dt, { safe: safety.on, hold: !!limiter?.damping }) };
     const audio = this.audio;
-    // 律動: the song's own hits while the track plays, what the microphone hears (or its clock counts) on a live stage;
-    // it holds with the picture, and while the flash limiter has to step in
-    const heard = state.mode === "live" ? this.ear.update(state.playing || state.audio.clock ? { level: state.audio.level, bass: state.audio.bass, onset: state.audio.onset, beat: state.audio.beatPhase, clock: state.audio.clock } : null, now / 1000) : grooveAt(project.analysis, project.plan, t, state.playing);
+    // 律動: the song's own hits while the track plays; on a live stage what the microphone hears (from the moment the band
+    // plays, whether or not a line has been cued) or the beat somebody counts. It holds with the picture, and while the
+    // flash limiter has to step in
+    const { level, bass, onset, beatPhase, clock, bar } = state.audio;
+    const heard = state.mode === "live" ? this.ear.update({ level, bass, onset, beat: beatPhase, clock, bar, expect: look.section?.energy }, now / 1000) : grooveAt(project.analysis, project.plan, t, state.playing);
     if (!frozen && !limiter?.damping) {
       this.groove = heard;
       this.struck = driven(this.struck, this.heardDrive, heard?.drive ?? null);

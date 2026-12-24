@@ -307,6 +307,60 @@ describe("LiveGroove", () => {
     }
     expect(hits).toBe(7);
   });
+  /** A counted tempo and nothing to hear: the operator taps, or a MIDI clock runs. `one`: which beat the counting begins on. */
+  const counting = (bpm: number, seconds: number, over: (t: number) => object = () => ({}), one: number | null = 0) => {
+    const g = new LiveGroove();
+    return Array.from({ length: seconds * 60 }, (_, i) => {
+      const x = ((i / 60) * bpm) / 60;
+      return { t: i / 60, g: g.update({ level: 0, bass: 0, onset: 0, clock: true, beat: x % 1, ...(one == null ? {} : { bar: (one + Math.floor(x)) % 4 }), ...over(i / 60) }, 50 + i / 60) };
+    });
+  };
+  /** The moments at which a new pose is struck. */
+  const turned = (out: readonly { t: number; g: ReturnType<LiveGroove["update"]> }[]) => out.filter((o, i) => i > 0 && (o.g?.pose ?? 0) > (out[i - 1].g?.pose ?? 0)).map((o) => o.t);
+  it("a counted tempo is a kick on one and three and a snare on two and four, the one the strongest", () => {
+    const out = counting(120, 6.1);
+    const falls = out.at(-1)!.g!.accents.slice(3, 7);
+    expect(falls.map((a) => a.beat)).toEqual([0, 1, 2, 3]);
+    expect(falls.map((a) => a.low > a.high)).toEqual([true, false, true, false]);
+    for (const a of falls.slice(1)) expect(a.weight).toBeLessThan(falls[0].weight);
+    for (const a of falls) expect(a.weight).toBeGreaterThan(0.3);
+  });
+  it("where somebody counts the bar, the wall turns on its first beat: every bar where it is loud, more seldom where it is quiet", () => {
+    for (const one of [0, 1, 3]) {
+      const loud = turned(counting(120, 20, () => ({ expect: 1 }), one)).filter((t) => t > 3);
+      expect(loud.length, `from ${one}`).toBeGreaterThan(5);
+      for (const t of loud) expect((((t - ((4 - one) % 4) * 0.5) % 2) + 2) % 2, `${one}: ${t}`).toBeLessThan(0.05);
+      const quiet = turned(counting(120, 20, () => ({ expect: 0 }), one)).filter((t) => t > 3);
+      expect(quiet.length).toBeLessThan(loud.length);
+      for (const t of quiet) expect((((t - ((4 - one) % 4) * 0.5) % 2) + 2) % 2, `${one}: ${t}`).toBeLessThan(0.05);
+    }
+  });
+  it("a clock that says only the tempo is counted in fours from where it is first heard", () => {
+    const at = turned(counting(120, 20, () => ({ expect: 1 }), null)).filter((t) => t > 3);
+    expect(at.length).toBeGreaterThan(5);
+    at.slice(1).forEach((t, i) => expect((t - at[i]) % 2).toBeLessThan(0.05));
+  });
+  it("a microphone hears the hits and the taps say where the bar is", () => {
+    const drums = Array.from({ length: 48 }, (_, i) => ({ t: 0.53 + i * 0.5, onset: 0.8, bass: i % 2 ? 0.1 : 0.8 }));
+    const out = play(drums, 24, (t) => ({ level: 0.9, beat: (t * 2) % 1, bar: (Math.floor(t * 2) + 3) % 4 }));
+    const at = turned(out).filter((t) => t > 4);
+    expect(at.length).toBeGreaterThan(6);
+    // (the ones fall at 0.5, 2.5, 4.5…; the drummer is 30 ms late)
+    for (const t of at) expect((t - 0.5) % 2, `${t}`).toBeLessThan(0.08);
+  });
+  it("a tempo that was tapped wrongly does not stop the wall from turning", () => {
+    const drums = Array.from({ length: 48 }, (_, i) => ({ t: 0.5 + i * 0.5, onset: 0.8, bass: 0.8 }));
+    const out = play(drums, 24, (t) => ({ level: 0.9, beat: (t * 1.37 + 0.5) % 1, bar: Math.floor(t * 1.37 + 0.5) % 4 }));
+    const at = turned(out);
+    at.slice(1).forEach((t, i) => expect(t - at[i]).toBeLessThan(6.5));
+    expect(at.length).toBeGreaterThan(3);
+  });
+  it("whoever stops counting leaves a wall that stands still", () => {
+    const out = counting(120, 8, (t) => (t > 4 ? { clock: false, bar: undefined, beat: 1 } : {}));
+    const last = out.at(-1)!.g!;
+    expect(last).toMatchObject({ press: 0, knock: 0, loud: 0, recent: [] });
+    expect(out.at(-1)!.g!.pose).toBe(out.find((o) => o.t > 4.6)!.g!.pose);
+  });
   it("starts afresh when it is told to, or when its clock runs back", () => {
     const g = new LiveGroove();
     for (let i = 0; i < 90; i++) g.update({ level: 0.6, bass: 0.1, onset: i === 60 ? 0.9 : 0.05 }, i / 60);

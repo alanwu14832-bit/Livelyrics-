@@ -53,6 +53,8 @@ describe("sanitizeStageState", () => {
   it("keeps the MIDI clock flag of the beat only when it is exactly true (phase 5a)", () => {
     expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, clock: true } })!.audio).toEqual({ level: 0, bass: 0, onset: 0, beatPhase: 0.4, clock: true });
     expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, clock: "yes" } })!.audio.clock).toBeUndefined();
+    expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, bar: 2 } })!.audio).toEqual({ level: 0, bass: 0, onset: 0, beatPhase: 0.4, bar: 2 });
+    for (const bar of [4, -1, 1.5, "2", null, NaN]) expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, bar } })!.audio).not.toHaveProperty("bar");
   });
 
   it("only marks a hold when it is exactly true (older consoles never send it)", () => {

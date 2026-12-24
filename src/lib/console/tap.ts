@@ -1,28 +1,29 @@
 // Tap tempo + beat clock for LIVE mode without a microphone: the operator taps T on the
-// beat; the median tap interval gives the tempo and the last tap anchors the phase.
+// beat; the median tap interval gives the tempo and the last tap anchors the phase. The first
+// tap of a run is the first beat of a bar (round 46), so the bar is known as well.
 // Pure (times in seconds are passed in).
 
+import { TapTempo } from "@/lib/audio/live-features";
+
 export class TapClock {
-  private taps: number[] = [];
+  private readonly taps: TapTempo;
   private period: number | null = null;
   private anchor: number | null = null;
+  /** which beat of its bar the anchor is (null = nobody has counted) */
+  private place: number | null = null;
 
-  constructor(
-    private readonly resetAfter = 2,
-    private readonly maxTaps = 8,
-  ) {}
+  constructor(resetAfter = 2, maxTaps = 8) {
+    this.taps = new TapTempo(resetAfter, maxTaps);
+  }
 
   /** Register a tap at `now` (s). Returns the current tempo (BPM) or null before two taps. */
   tap(now: number): number | null {
-    const last = this.taps[this.taps.length - 1];
-    if (last != null && (now - last > this.resetAfter || now < last)) this.taps = [];
-    // ignore switch bounce (> 300 BPM)
-    if (last != null && now >= last && now - last < 0.2) return this.bpm;
-    this.taps.push(now);
-    if (this.taps.length > this.maxTaps) this.taps.shift();
-    const tapped = this.medianBpm();
+    const tapped = this.taps.tap(now);
+    // (switch bounce is not a tap)
+    if (this.taps.last !== now) return this.bpm;
     if (tapped != null) this.period = 60 / tapped;
     this.anchor = now;
+    this.place = this.taps.beat;
     return this.bpm;
   }
 
@@ -39,7 +40,7 @@ export class TapClock {
 
   /** taps in the current run */
   get count(): number {
-    return this.taps.length;
+    return this.taps.count;
   }
 
   /** 0..1 position inside the beat, or null without a tempo. */
@@ -49,21 +50,16 @@ export class TapClock {
     return x - Math.floor(x);
   }
 
-  reset(): void {
-    this.taps = [];
-    this.period = null;
-    this.anchor = null;
+  /** The beat of the bar that is running (0–3), or null while nobody has tapped one. */
+  beat(now: number): number | null {
+    if (this.place == null || !this.period || this.anchor == null) return null;
+    return (((this.place + Math.floor((now - this.anchor) / this.period)) % 4) + 4) % 4;
   }
 
-  private medianBpm(): number | null {
-    if (this.taps.length < 2) return null;
-    const intervals: number[] = [];
-    for (let i = 1; i < this.taps.length; i++) intervals.push(this.taps[i] - this.taps[i - 1]);
-    intervals.sort((a, b) => a - b);
-    const mid = intervals.length >> 1;
-    const median = intervals.length % 2 ? intervals[mid] : (intervals[mid - 1] + intervals[mid]) / 2;
-    if (!(median > 0)) return null;
-    const bpm = 60 / median;
-    return bpm >= 30 && bpm <= 300 ? bpm : null;
+  reset(): void {
+    this.taps.reset();
+    this.period = null;
+    this.anchor = null;
+    this.place = null;
   }
 }

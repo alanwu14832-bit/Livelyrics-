@@ -61,10 +61,13 @@ export interface LiveAudioFeatures {
   /** 0..1 position inside the current beat (0 = on the beat) */
   beatPhase: number;
   /**
-   * 節拍模式 (phase 5a): beatPhase comes from the band's MIDI clock, so the renderer follows it even
-   * in TRACK mode instead of the analysis beat grid. Optional (older consoles never send it).
+   * beatPhase is a beat to keep whatever is heard: the band's MIDI clock (節拍模式, phase 5a), which the renderer
+   * follows even in TRACK mode instead of the analysis beat grid, or (round 46) the tempo the operator taps in
+   * 手動切換 without a microphone. Optional (older consoles never send it).
    */
   clock?: boolean;
+  /** which beat of its bar beatPhase is in (0–3, 0 = the first), where somebody counts them: the taps, the clock since its Start, the song's own grid */
+  bar?: number;
 }
 
 export interface StageState {
@@ -256,7 +259,7 @@ export function sanitizeStageState(raw: unknown, projectId?: string, now: number
     lineStartedAt: finite(raw.lineStartedAt) ? raw.lineStartedAt : now,
     sectionIndex: index(raw.sectionIndex),
     overrides: sanitizeOverrides(raw.overrides),
-    audio: { level: unit(audio.level, 0), bass: unit(audio.bass, 0), onset: unit(audio.onset, 0), beatPhase: unit(audio.beatPhase, 0), ...(audio.clock === true ? { clock: true } : {}) },
+    audio: { level: unit(audio.level, 0), bass: unit(audio.bass, 0), onset: unit(audio.onset, 0), beatPhase: unit(audio.beatPhase, 0), ...(audio.clock === true ? { clock: true } : {}), ...(typeof audio.bar === "number" && [0, 1, 2, 3].includes(audio.bar) ? { bar: audio.bar } : {}) },
   };
   if (raw.sectionHeld === true) state.sectionHeld = true;
   return state;

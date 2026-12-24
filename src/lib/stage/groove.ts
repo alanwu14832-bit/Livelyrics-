@@ -554,25 +554,35 @@ const NO_SECTIONS: readonly Section[] = [];
 /** The accents of a song (tests, tools). */
 export const accentsOf = (analysis: AudioAnalysis, plan?: Pick<DesignPlan, "sections"> | null): readonly Accent[] => songOf(analysis, plan?.sections ?? NO_SECTIONS).accents;
 
-// ---- a band on stage: what the microphone hears (or its MIDI clock counts)
+// ---- a band on stage: what the microphone hears (or somebody counts)
 
 export interface LiveSound {
   level: number;
   bass: number;
   onset: number;
-  /** 0–1 inside the beat, and whether it is the band's own clock */
+  /** 0–1 inside the beat; `clock`: a beat to keep even where nothing is heard (the band's MIDI clock, the tempo the operator taps) */
   beat?: number;
   clock?: boolean;
+  /** which beat of its bar that is (0–3), where somebody counts them */
+  bar?: number | null;
+  /** 0–1: how loud the music should be here (the section's energy), for a wall that is told the beat and hears nothing */
+  expect?: number;
 }
+
+/** What a beat is worth where only the clock is known: the "one" a full hit, the backbeat less. Kick and snare in turn. */
+const COUNTED = [1, 0.7, 0.8, 0.7] as const;
+/** A hit this near a counted beat is on it (s): it was heard a little late, and taps are a hand's. */
+const ON_COUNT = 0.11;
 
 /**
  * The same motion from what is heard now: a rise of the onset (or of the bass) is a hit. Nothing is known in
- * advance here, so a hit is as strong as it is when it is noticed, and there at once: it is late as it is.
+ * advance here, so a hit is as strong as it is when it is noticed, and there at once: it is late as it is. Where
+ * somebody counts the beats (a clock, the operator's taps) the wall turns with the bar, as it does with a recording.
  */
 export class LiveGroove {
   private accents: Accent[] = [];
-  private low: { at: number; bass: number; onset: number }[] = [];
-  private lastBeat = 0;
+  private low: { bass: number; onset: number; at: number }[] = [];
+  private at: number | null = null;
   private loud = 0;
   private side: 1 | -1 = -1;
   private pose = 0;
@@ -581,9 +591,45 @@ export class LiveGroove {
   private poses: readonly Posed[] = [];
   private drive = 0;
   private n = -1;
+  /** the count: how many beats there have been, when the last one fell (s), how long one lasts (s; 0 = not known yet), and the one the wall has turned on */
+  private lastBeat = 0;
+  private beats = -1;
+  private beatAt: number | null = null;
+  private period = 0;
+  private turned: number | null = null;
 
   reset() {
     Object.assign(this, new LiveGroove());
+  }
+
+  /** The count goes on: true on the first reading of a new beat. */
+  private count(beat: number, bar: number | null, now: number): boolean {
+    const tick = beat < this.lastBeat - 0.5;
+    this.lastBeat = beat;
+    if (tick) {
+      const long = this.beatAt == null ? 0 : now - this.beatAt;
+      if (long > 0.18 && long < 2.2) this.period = this.period && Math.abs(long - this.period) < 0.3 * this.period ? lerp(this.period, long, 0.25) : long;
+      this.beatAt = now;
+      this.beats++;
+    }
+    // (the nearest that agrees: the bar may be read a moment before or after the beat)
+    if (bar != null) this.beats += [0, 1, 2, -1][(((bar - this.beats) % 4) + 4) % 4];
+    return tick;
+  }
+
+  /** Whether a hit at `now` strikes a new pose. */
+  private turns(now: number, weight: number, beat: number, at: number | null): boolean {
+    if (weight < 0.2) return false;
+    if (!this.posed || now < this.posed.t) return true;
+    const since = now - this.posed.t;
+    const l = Math.sqrt(this.loud);
+    if (at == null || !(this.period > 0)) return since >= lerp(TURN_FREE.calm, TURN_FREE.loud, l);
+    if (since < TURN_GAP) return false;
+    let every = 2;
+    while (every < 16 && every * this.period < lerp(TURN.calm, TURN.loud, l)) every *= 2;
+    if (at % every === 0 && at !== this.turned && Math.min(beat, 1 - beat) * this.period <= ON_COUNT) return true;
+    // (somebody counts something the band does not play: a wall that waited for it would never turn)
+    return since >= 2.5 * every * this.period;
   }
 
   /** `now`: the stage's own clock (s). Null while nothing is heard: no microphone, no clock. */
@@ -593,31 +639,40 @@ export class LiveGroove {
     const bass = clamp(num(sound.bass), 0, 1);
     const onset = clamp(num(sound.onset), 0, 1);
     const beat = clamp(num(sound.beat), 0, 1);
+    const bar = typeof sound.bar === "number" && sound.bar >= 0 && sound.bar <= 3 ? Math.floor(sound.bar) : null;
     const clocked = sound.clock === true;
-    if (level <= 0.005 && !clocked) {
+    const counted = clocked || bar != null;
+    const deaf = level <= 0.005;
+    const dt = this.at == null || now < this.at ? 0 : now - this.at;
+    this.at = now;
+    const tick = counted && this.count(beat, bar, now) && clocked;
+    if (deaf && !clocked) {
       this.low = [];
       return this.accents.length ? { ...grooveFrom(this.accents, now), loud: 0, lift: 0, poses: this.poses } : null;
     }
+    const here = deaf ? clamp(num(sound.expect ?? 0.8), 0, 1) : level;
+    this.loud = this.accents.length || !deaf ? this.loud + (here - this.loud) * (1 - Math.exp(-dt / 0.8)) : here;
     const last = this.accents[this.accents.length - 1];
-    const dt = this.low.length ? Math.max(0, now - this.low[this.low.length - 1].at) : 0;
-    this.loud += (level - this.loud) * (1 - Math.exp(-dt / 0.8));
     this.low = this.low.filter((p) => now - p.at <= 0.12 && p.at <= now);
     const under = (k: "bass" | "onset") => Math.min(1, ...this.low.map((p) => p[k]));
     const up = this.low.length ? onset - under("onset") : 0;
     const boom = this.low.length ? bass - under("bass") : 0;
-    const tick = clocked && beat < this.lastBeat - 0.5;
-    this.lastBeat = beat;
     this.low.push({ at: now, bass, onset });
     if (last && now < last.t) this.accents = [];
     if ((!last || now - last.t >= ACCENT_GAP || now < last.t) && (tick || (up > 0.16 && onset > 0.24) || (boom > 0.22 && bass > 0.35))) {
-      const low = clamp(tick && up <= 0 ? 0.8 : boom / 0.25, 0, 1);
-      const high = Math.max(1 - low, clamp((up - boom) / 0.4, 0, 1));
-      const weight = clamp(tick ? Math.max(0.6, onset) : Math.max(onset, bass * 0.9), 0, 1) * (0.45 + 0.55 * (clocked && level <= 0.005 ? 0.8 : this.loud));
+      // (the beat it belongs to: one that is heard just before it is on it)
+      const at = counted ? this.beats + (beat > 0.5 ? 1 : 0) : null;
+      const place = at == null ? null : ((at % 4) + 4) % 4;
+      const kick = place != null && place % 2 === 0;
+      const told = tick && up <= 0 && boom <= 0;
+      const low = told ? (kick ? 1 : 0.2) : clamp(boom / 0.25, 0, 1);
+      const high = told ? (kick ? 0.2 : 1) : Math.max(1 - low, clamp((up - boom) / 0.4, 0, 1));
+      const weight = clamp(told ? COUNTED[place ?? 0] : Math.max(onset, bass * 0.9, tick ? 0.6 : 0), 0, 1) * heardAt(this.loud);
       if (high > 0.5) this.side = this.side === 1 ? -1 : 1;
-      // (nothing is known in advance here: the first strong enough one after the gap)
-      if (weight >= 0.2 && (!this.posed || now < this.posed.t || now - this.posed.t >= lerp(TURN_FREE.calm, TURN_FREE.loud, Math.sqrt(this.loud)))) {
+      if (this.turns(now, weight, beat, at)) {
         this.pose++;
         this.swing = swingOf(weight);
+        this.turned = at;
         if (this.posed && now < this.posed.t) this.poses = [];
         this.posed = { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, swing: this.swing, next: Infinity };
         // (a minute of them: no sheet without words stands longer in one pose than that)
@@ -628,7 +683,7 @@ export class LiveGroove {
       const n = Math.max(0, this.n);
       if (last) last.next = now;
       // (as many as fall on one sheet: what has fallen on it before that is not counted again)
-      this.accents = [...this.accents.slice(-63), { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, next: Infinity, n, beat: n % 4, pose: this.pose, swing: this.swing, drive: this.drive, posed: this.posed }];
+      this.accents = [...this.accents.slice(-63), { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, next: Infinity, n, beat: place ?? n % 4, pose: this.pose, swing: this.swing, drive: this.drive, posed: this.posed }];
       this.low = [];
     }
     return { ...grooveFrom(this.accents, now), loud: this.loud, lift: 0, poses: this.poses };
