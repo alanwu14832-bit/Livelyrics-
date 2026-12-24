@@ -177,22 +177,22 @@ float gateIn(vec2 q, float h) {
   return smoothstep(0.03, -0.03, d) * step(0.0, q.y);
 }
 float gateRun() { return T() * 0.16; }
-// the row of gates along one ray: the first always stands, the ones behind it light up with the chorus
+// the row of gates along one ray: the first always stands, the ones behind it light up with the chorus, come up to it
+// and are gone when they reach it (round 46, steady.ts: fi is how many gaps behind the first one a gate is)
 vec3 gateSee(vec3 ro, vec3 rd, float h, float z0, float tmax) {
   float openT = gOpen;
   float turned = step(2.5, uMode);
   vec3 acc = vec3(0.0);
-  float slide = fract(gateRun() / K_GAP) * openT;
+  float slide = fract(gateRun() / K_GAP);
   for (int i = 0; i < 8; i++) {
-    float fi = float(i);
-    float z = z0 + (fi - slide) * K_GAP;
+    float fi = i == 0 ? 0.0 : float(i) - slide;
+    float z = z0 + fi * K_GAP;
     float t = (z - ro.z) / max(rd.z, 0.001);
     if (rd.z < 0.001 || t < 0.0 || t > tmax) continue;
     vec2 q = ro.xy + rd.xy * t;
     float a = turned * (0.12 * fi + 0.2 * uSectionProgress);
     q = vec2(0.0, h) + rot(a) * (q - vec2(0.0, h));
-    float on = i == 0 ? mix(1.0, smoothstep(0.35, 0.9, z), openT) : openT * (0.9 - 0.085 * fi) * (0.6 + 0.4 * uParams.z);
-    if (i == 0) on *= 1.0 - openT * smoothstep(0.75, 1.0, slide) * 0.6;
+    float on = i == 0 ? 1.0 : openT * (0.9 - 0.085 * fi) * (0.6 + 0.4 * uParams.z) * smoothstep(0.0, 0.5, fi) * (1.0 - smoothstep(6.0, 7.0, fi));
     float d = gateLine(q, h);
     float w = 0.02 + 0.0012 * t;
     vec3 lc = mix(gB, gA, sat(fi * 0.22));

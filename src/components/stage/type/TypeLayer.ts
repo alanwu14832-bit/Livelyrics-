@@ -228,6 +228,8 @@ export class TypeLayer {
   private current: Active | null = null;
   /** what of the current line is on the wall: all of it, or (音樂祭看板) the sheet of a long line that is up */
   private shown: Composition | null = null;
+  /** The picture of a new section is arriving in this frame: the words of the one before are gone with the old picture, and nothing of them fades (`arriving`). */
+  arrives = false;
   private leaving: Active[] = [];
   private cache = new Map<string, Composition>();
   private visibleAmt = 1;
@@ -561,6 +563,7 @@ export class TypeLayer {
   }
 
   update(f: TypeLayerFrame): TypeDraw | null {
+    this.arrives = false;
     const line = `${f.project.id}|${f.state.lineIndex ?? "-"}`;
     if (this.failed.size > 6 || this.failed.has(line)) return null;
     try {
@@ -571,6 +574,7 @@ export class TypeLayer {
       this.failed.add(line);
       this.current = null;
       this.leaving = [];
+      this.arrives = false;
       this.staticKey = "";
       console.error("[Livelyrics] 這一行歌詞排版時發生錯誤，已略過：", e);
       return null;
@@ -639,6 +643,7 @@ export class TypeLayer {
       return span ? (comp.snap ? snapToBeat(project.analysis, span[0]) : span[0]) : null;
     };
     const cur = this.current;
+    this.arrives = arriving(f);
     if (!next || !cur || cur.index !== nextIndex) {
       // a cut exit is gone at once (never drawn under the incoming line, not even for the one
       // frame a throttled tab renders); the other exits leave over their duration
@@ -647,7 +652,7 @@ export class TypeLayer {
         this.leaving.push(cur);
       }
       this.current = null;
-      if (arriving(f)) this.leaving = [];
+      if (this.arrives) this.leaving = [];
       if (next && nextIndex != null) {
         const enterAt = opensAt(next.comp);
         const cueAt = Number.isFinite(state.lineStartedAt) ? state.lineStartedAt : f.nowEpoch;
@@ -678,7 +683,7 @@ export class TypeLayer {
         if (cur.enterAt != null) cur.enterAt = opensAt(next.comp) ?? cur.enterAt;
       }
     }
-    if (this.leaving.length && arriving(f)) this.leaving = [];
+    if (this.arrives) this.leaving = [];
     this.shown = this.current ? partAt(this.current.comp, this.sinceOf(this.current, f)).comp : null;
     // at most three lines leaving (fast cueing)
     while (this.leaving.length > 3) this.leaving.shift();

@@ -275,13 +275,78 @@ describe("where the words change sides", () => {
     expect(was).toBe(cur.zone[1]);
   });
 
-  it("a chorus opens on its own side from the first beat on, as if the words had always been there", () => {
+  it("where the music arrives it is a cut: what comes is there whole from the first beat on, in its size and its colours", () => {
     for (const [name, a, b] of SIDES)
-      for (const from of [0, 1, 3]) {
-        const prev = draw({ section: 1, mode: from, sectionProgress: 1, zone: a });
-        const cur = draw({ zone: b });
-        for (const p of FRAMES) expect(blendProgramDraw(prev, cur, p, 0), `${name} from ${from}`).toEqual(blendProgramDraw({ ...prev, zone: b }, cur, p, 0));
-      }
+      for (const composed of [true, false])
+        for (const from of [0, 1, 2, 3])
+          for (const to of [0, 1, 2, 3]) {
+            const at = `${name} ${from}→${to} ${composed}`;
+            const prev = draw({ composed, section: 1, mode: from, sectionProgress: 1, zone: a, params: [0.1, 0.2, 0.3, 0.4], ink: [0.2, 0.2, 0.2] });
+            const cur = draw({ composed, section: 2, mode: to, sectionProgress: 0.02, zone: b });
+            for (const p of FRAMES) expect(blendProgramDraw(prev, cur, p, 0), at).toBe(cur);
+            // (on the same side the one becomes the other, and so it does where the music lets go)
+            expect(blendProgramDraw({ ...prev, zone: b }, cur, 0.3, 0).params, at).not.toEqual(cur.params);
+            expect(blendProgramDraw(prev, cur, 0.3, 0.5).params, at).not.toEqual(cur.params);
+          }
+  });
+});
+
+describe("a picture that goes to the other side where the music lets go", () => {
+  const LEFT: ProgramDraw["zone"] = [0.08, 0.3, 0.46, 0.8];
+  const RIGHT: ProgramDraw["zone"] = [0.54, 0.3, 0.92, 0.8];
+  const STEPS = 300;
+  const seen = (prev: ProgramDraw, cur: ProgramDraw, cut: number) => Array.from({ length: STEPS + 1 }, (_, i) => blendProgramDraw(prev, cur, i / STEPS, cut));
+
+  it("goes dark on the one side, over in the dark, and comes up on the other", () => {
+    for (const composed of [true, false])
+      for (const from of [0, 1, 2, 3])
+        for (const to of [0, 1, 2, 3]) {
+          const at = `${from}→${to} ${composed}`;
+          const prev = draw({ composed, section: 1, mode: from, sectionProgress: 1, zone: LEFT, master: 0.8 });
+          const cur = draw({ composed, section: 2, mode: to, sectionProgress: 0.02, zone: RIGHT, master: 0.8 });
+          const all = seen(prev, cur, 0.5);
+          const over = all.findIndex((x) => x.zone === cur.zone);
+          expect(all[STEPS].master, at).toBeCloseTo(0.8, 5);
+          if (over === 0) {
+            // (the state goes on as itself, or the chorus opens where it will stand: nothing crosses the wall)
+            for (const x of all) expect(x.master, at).toBeCloseTo(0.8, 5);
+            continue;
+          }
+          expect(all[0].master, at).toBeCloseTo(0.8, 2);
+          expect(all[over - 1].master, at).toBeLessThan(0.02);
+          expect(all[over].master, at).toBeLessThan(0.02);
+          for (let i = 1; i <= STEPS; i++) {
+            const step = all[i].master - all[i - 1].master;
+            if (i < over) expect(step, at).toBeLessThanOrEqual(1e-9);
+            if (i > over) expect(step, at).toBeGreaterThanOrEqual(-1e-9);
+            // no jump of its light, at the crossing least of all
+            expect(Math.abs(step), at).toBeLessThan(0.05);
+          }
+        }
+  });
+
+  it("keeps its light where it stays on its side, and where the music arrives", () => {
+    for (const composed of [true, false])
+      for (const from of [0, 1, 2, 3])
+        for (const to of [0, 1, 2, 3]) {
+          const prev = draw({ composed, section: 1, mode: from, sectionProgress: 1, zone: LEFT, master: 0.7 });
+          const near = draw({ composed, section: 2, mode: to, sectionProgress: 0.02, zone: [0.1, 0.42, 0.52, 0.9], master: 0.7 });
+          const far = draw({ composed, section: 2, mode: to, sectionProgress: 0.02, zone: RIGHT, master: 0.7 });
+          for (const x of [...seen(prev, near, 0.5), ...seen(prev, near, 0), ...seen(prev, far, 0)]) expect(x.master, `${from}→${to} ${composed}`).toBeCloseTo(0.7, 5);
+        }
+  });
+
+  it("leaves a sculpture and a poster alone: those have ways of their own", () => {
+    const pose = { open: 1, lit: 1, back: 0, surge: 0 };
+    const own: [string, Partial<ProgramDraw>][] = [
+      ["a sculpture", { monument: { pose, beats: 0, seed: 1 } as unknown as ProgramDraw["monument"] }],
+      ["a poster", { poster: {} as ProgramDraw["poster"] }],
+    ];
+    for (const [name, of] of own) {
+      const prev = draw({ section: 1, mode: 2, sectionProgress: 1, zone: LEFT, master: 0.9, ...of });
+      const cur = draw({ section: 2, mode: 0, sectionProgress: 0.02, zone: RIGHT, master: 0.9, ...of });
+      for (const p of FRAMES) expect(blendProgramDraw(prev, cur, p, 0.5).master, name).toBeCloseTo(0.9, 5);
+    }
   });
 });
 

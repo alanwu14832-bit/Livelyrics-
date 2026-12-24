@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { movedBy } from "@/lib/shift";
 import type { Groove } from "@/lib/stage/groove";
 import { DEFAULT_OVERRIDES, type StageState } from "@/lib/stage/protocol";
+import { wordsMaskAt, type HandOver } from "@/lib/stage/scenes/words-mask";
 import type { Project } from "@/lib/types";
 import { AHEAD, AHEAD_SOFT } from "@/lib/type/sung";
 import { composedSong, demoSong, modelSong, openExport, openStage, photoSong, pieceSong, placeAt, posterSong, type Letter, type Shot } from "./test-stage";
@@ -380,7 +381,8 @@ describe("where the words change sides (round 46)", () => {
       const what = `${secs[i - 1].kind} → ${secs[i].kind}`;
       // one cut, from the one box to the other
       rows.forEach((x, k) => expect(x.zone, `${what}, frame ${k - N}`).toEqual(k < over ? rows[0].zone : rows.at(-1)!.zone));
-      if (secs[i].energy > secs[i - 1].energy) expect(over - N, what).toBe(0);
+      // (…and what comes is there as it is going to be: it does not light up, and then grow, where it lands)
+      if (secs[i].energy > secs[i - 1].energy) expect([over - N, rows[over].mode], what).toEqual([0, rows.at(-1)!.mode]);
       // (where the music lets go, with the state that has closed)
       else expect(rows[over - 1].mode === rows[over].mode, what).toBe(false);
     }
@@ -400,6 +402,49 @@ describe("where the words change sides (round 46)", () => {
     close = e.close;
     await e.frame(p.plan!.sections[1].start - 2);
     await goes(p, (t) => e.frame(t + 1e-6));
+    expect(e.errors).toEqual([]);
+  }, 60000);
+
+  // …and it is lit there: the last line's dark used to stand over it for half a second after its words were gone
+  const line = (id: string, text: string, start: number, end: number) => ({ id, text, start, end });
+  const sung = () => {
+    const p = composedSong();
+    return { ...p, lyrics: { ...p.lyrics, lines: [line("a", "把燈調暗等你回來", 20.5, 24), line("b", "跟著我唱這一句", 24, 27), line("c", "沒有人說話", 44.5, 48), line("d", "再靠近一點", 50, 53)] } } as Project;
+  };
+  /** how much of the light the picture keeps off a place, for the words that are up and for those before them */
+  const dark = (shot: Shot, uv: [number, number]) => {
+    const u = shot.all("program")[0].uniforms as Record<string, number[]> & { uTypeAmt: number };
+    return wordsMaskAt(uv, 0.05, u.uTypeBox, u.uTypeAmt, 16 / 9, { was: u.uTypeWas as unknown as HandOver["was"], move: u.uTypeMove as unknown as HandOver["move"] });
+  };
+  const clears = async (p: Project, frame: (t: number) => Promise<Shot> | Shot) => {
+    for (const [at, own] of [[24, true], [48, false]] as const) {
+      let last: Shot | null = null;
+      for (let k = 90; k > 0; k--) last = await frame(at - k / 60);
+      const box = (last!.all("program")[0].uniforms as { uTypeBox: number[] }).uTypeBox;
+      const there: [number, number] = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+      expect(dark(last!, there), `${at}, before`).toBeGreaterThan(0.95);
+      for (let k = 0; k < 40; k++) {
+        const now = await frame(at + k / 60);
+        expect(dark(now, there), `${at}, frame ${k}`).toBeLessThan(0.02);
+        // (the line that begins on the beat has its own place)
+        const mine = (now.all("program")[0].uniforms as { uTypeBox: number[] }).uTypeBox;
+        if (own && k > 20) expect(dark(now, [(mine[0] + mine[2]) / 2, (mine[1] + mine[3]) / 2])).toBeGreaterThan(0.6);
+      }
+    }
+  };
+
+  it("the last line's dark goes with the first beat, on the stage", async () => {
+    const p = sung();
+    const s = await open(p);
+    await clears(p, (t) => s.frame({ t, ...placeAt(p, t + 1e-6) }));
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("…and in the exported file", async () => {
+    const p = sung();
+    const e = await openExport(p);
+    close = e.close;
+    await clears(p, (t) => e.frame(t + 1e-6));
     expect(e.errors).toEqual([]);
   }, 60000);
 });

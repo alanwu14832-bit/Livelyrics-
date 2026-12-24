@@ -495,8 +495,10 @@ export class OfflineStage {
         transition: frame.entering && sec ? { kind: TRANSITION_CODE[frame.entering.kind], progress: frame.entering.progress, sectionStart: sec.start, seconds: frame.look.change.seconds, arrives: frame.look.change.arrives } : null,
       });
       // type mode: the type layer's words of this frame (as live)
-      this.stepBackground(frame, showing, dt, this.type.clearBounds(this.output));
-      this.place = stepPlace(this.place, uvBox(this.type.textBounds(this.output)), this.lyricAmt, dt);
+      const { arrives } = this.type;
+      this.stepBackground(frame, showing, dt, this.type.clearBounds(this.output), arrives);
+      if (arrives && !this.type.composition) this.lyricAmt = 0;
+      this.place = stepPlace(this.place, uvBox(this.type.textBounds(this.output)), this.lyricAmt, dt, arrives);
       this.lastT = t;
       return { frame, audio };
     }
@@ -556,7 +558,7 @@ export class OfflineStage {
   }
 
   /** AI 背景圖: one frame of the still's fade and the words' clearance (src/lib/stage/media/background.ts). */
-  private stepBackground(frame: OfflineSceneFrame, showing: boolean, dt: number, textBox: Box | null) {
+  private stepBackground(frame: OfflineSceneFrame, showing: boolean, dt: number, textBox: Box | null, arrives = false) {
     if (!this.backgroundsOpen || !this.backgrounds.length) return;
     this.bg = stepBackground(this.bg, {
       assets: this.backgrounds,
@@ -567,6 +569,7 @@ export class OfflineStage {
       textBox,
       showing,
       dt,
+      arrives,
     });
   }
 

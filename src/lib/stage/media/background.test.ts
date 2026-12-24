@@ -359,6 +359,16 @@ describe("AI 背景圖: the words' clearance", () => {
     expect(stepClearance({ box: LINE, amount: 0.5 }, [0.1, 0.1, 0.2, 0.2], true, 0)).toEqual({ box: [0.1, 0.1, 0.2, 0.2], amount: 1 });
     expect(CLEAR_ATTACK).toBeLessThan(CLEAR_RELEASE);
   });
+  it("where a section arrives the last words' place is the still's again in that frame", () => {
+    const s = { assets: [A], open: true, sectionIndex: 0, sectionCount: 2, ready: () => true, textBox: null, showing: false, dt };
+    const up: BackgroundState = { ...visible(), clearance: { box: LINE, amount: 1 } };
+    expect(stepBackground(up, { ...s, arrives: true }).clearance.amount).toBe(0);
+    expect(stepBackground(up, s).clearance.amount).toBeGreaterThan(0.9);
+    // (the still itself goes its own way, and a line that begins on the beat has its place at once)
+    expect(stepBackground(up, { ...s, arrives: true }).fade).toEqual(stepBackground(up, s).fade);
+    const TOP: Box = [0.3, 0.1, 0.7, 0.2];
+    expect(stepBackground(up, { ...s, textBox: TOP, showing: true, arrives: true }).clearance).toEqual({ box: TOP, amount: 1 });
+  });
   it("goes to the shader in uv (y up), grown by the feather so full clearance starts outside the text box", () => {
     const uv = clearanceUv({ box: LINE, amount: 1 });
     const f = BACKGROUND_FEATHER;

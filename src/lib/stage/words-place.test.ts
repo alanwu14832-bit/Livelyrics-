@@ -107,6 +107,32 @@ describe("where the light makes way for the words", () => {
     }
   });
 
+  it("where a section arrives nothing is handed over: the last words' dark is gone with them, in that frame", () => {
+    const up = run([[0, A]], 1).at(-1)!.place;
+    expect(off(up, midOf(A))).toBe(1);
+    // (no line of the new section yet; one that begins on the beat; and what the same change does without a section)
+    const none = stepPlace(up, null, 0, 1 / 60, true);
+    expect(none).toMatchObject({ was: null, left: 0, amount: 0 });
+    const next = stepPlace(none, B, 0.07, 1 / 60, true);
+    expect(next).toMatchObject({ box: B, here: 1, was: null, left: 0 });
+    expect(off(next, midOf(A))).toBeLessThan(0.001);
+    const beat = stepPlace(up, B, 0.07, 1 / 60, true);
+    expect(beat).toMatchObject({ box: B, here: 1, was: null, left: 0 });
+    expect(off(beat, midOf(A))).toBeLessThan(0.001);
+    expect(off(stepPlace(up, B, 1, 1 / 60), midOf(A))).toBeCloseTo(1, 2);
+    // …and a line that is sung over the bar has its place still
+    expect(off(stepPlace(up, A, 1, 1 / 60, true), midOf(A))).toBe(1);
+  });
+
+  it("…also in the middle of a hand-over: of a place before the last one nothing is left", () => {
+    const half = run([[0, A], [1, B]], 1.1).at(-1)!.place;
+    expect(half.was).toEqual(A);
+    expect(off(half, midOf(A))).toBeGreaterThan(0.3);
+    const first = stepPlace(half, C, 0.07, 1 / 60, true);
+    expect(first).toMatchObject({ box: C, here: 1, was: null });
+    for (const b of [A, B]) expect(off(first, midOf(b))).toBeLessThan(0.02);
+  });
+
   it("is kept while the words fade, though nothing is up any more", () => {
     const frames = run([[0, A], [1, null]], 2, 60, (t) => (t < 1 ? 1 : Math.exp(-(t - 1) / 0.25)));
     for (const { place } of frames) expect(place).toMatchObject({ box: A, here: 1 });

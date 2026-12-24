@@ -48,7 +48,7 @@ import { MOST_STRIPS, type StripsDraw } from "../../poster/strips";
 import { lampColour, sharesOf, underLens, type CameraDraw, type Picture } from "../camera";
 import { CAMERA_FRAGMENT, CAMERA_UNIFORMS } from "../scenes/camera";
 import { POSTER_UNIFORMS, posterFragment, posterVertex, programStyle } from "../poster/shader";
-import { MODE_CUT, blendProgramDraw, blendSlotColors, sameProgram } from "../program/runtime";
+import { MODE_CUT, blendProgramDraw, blendSlotColors, cutsOver, sameProgram } from "../program/runtime";
 
 type GL = WebGL2RenderingContext | WebGLRenderingContext;
 
@@ -2370,13 +2370,15 @@ export class StageRenderer {
     // round 18: two states of one program are one render with its uniforms tweened (a cross-fade
     // of two renders showed the subject twice)
     const merged = !!tr && !!prev && sameProgram(prev, req.current) && !!this.programEntry(req.current.program!.key)?.program;
-    const cur: SceneDraw = merged
-      ? {
-          ...req.current,
-          uniforms: blendSlotColors(prev.uniforms, req.current.uniforms, tr.progress),
-          program: blendProgramDraw(prev.program!, req.current.program!, tr.progress, tr.arrives ? 0 : MODE_CUT[TRANSITION_CODE[tr.kind]]),
-        }
-      : req.current;
+    const cut = tr?.arrives ? 0 : MODE_CUT[TRANSITION_CODE[tr?.kind ?? "fade"]];
+    const cur: SceneDraw =
+      merged && !cutsOver(prev.program!, req.current.program!, cut)
+        ? {
+            ...req.current,
+            uniforms: blendSlotColors(prev.uniforms, req.current.uniforms, tr.progress),
+            program: blendProgramDraw(prev.program!, req.current.program!, tr.progress, cut),
+          }
+        : req.current;
     // one thing in one room: a section change moves it, and (round 46) nothing sweeps over it. The band of light the
     // compositor used to draw there crossed the picture after the beat, and lit and left so much of it that the flash
     // limiter took hold in the first second of a chorus. (A designed flash, LED 安全模式 off, is still drawn over it.)

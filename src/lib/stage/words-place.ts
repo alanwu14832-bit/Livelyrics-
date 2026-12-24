@@ -6,6 +6,10 @@
 // Now the new place is cleared while the old words leave, so everything that goes dark goes dark together and before the
 // new words come up; the light goes back to where the old ones were after that. Two boxes and not one that travels:
 // whatever stands between two lines keeps its light.
+//
+// Where a section arrives (change.ts) nothing is handed over: the last words are gone with the old picture, on the beat,
+// and so is their dark. What stands opposite the words often changes sides on that beat, to where the last line was, and
+// a chorus used to begin with its subject in the dark for half a second.
 
 import { SETTLED, type HandOver } from "./scenes/words-mask";
 
@@ -53,13 +57,14 @@ export const uvBox = (b: readonly [number, number, number, number] | null): UvBo
 /**
  * One frame, `dt` seconds after the one before. `words`: the box of the words that are up now (null = none: the place
  * is kept while they fade). `amount`: how much of the words is on the wall, 0–1. The first words after NO_PLACE, and
- * those that come up on a wall without any, have their place at once: so does a still.
+ * those that come up on a wall without any, have their place at once: so does a still. `arrives`: a section does, in
+ * this frame, and has taken the words before it along (TypeLayer.arrives); a line sung over the bar has its place still.
  */
-export function stepPlace(prev: WordsPlace, words: UvBox | null, amount: number, dt: number): WordsPlace {
+export function stepPlace(prev: WordsPlace, words: UvBox | null, amount: number, dt: number, arrives = false): WordsPlace {
   const box = sound(words) ? words : prev.box;
   if (!box) return NO_PLACE;
   // (what was there in the frame before: the new line's own first step is no sign of the old one)
-  if (!prev.box || !(prev.amount > BARELY) || !(amount > 0)) return { ...NO_PLACE, box, amount };
+  if (arrives || !prev.box || !(prev.amount > BARELY) || !(amount > 0)) return { ...NO_PLACE, box, amount };
   if (!same(box, prev.box)) {
     // (lines that come faster than the light: of the two places that were clear the clearer one is let go slowly)
     const older = prev.left > prev.here;

@@ -8,11 +8,14 @@
 // - a build goes *up* into its release: the picture stays as far as it had come and opens from there;
 // - everything else closes the old state first and then goes on as the new one, on the beat where the music arrives;
 // - no state ever shows another one's progress (a chorus at the end of itself, a bridge already fallen apart);
-// - where the words change sides, what stands opposite them changes with the state, as one cut (`goesOverAt`).
+// - where the words change sides, what stands opposite them changes with the state, at one point of it (`goesOverAt`):
+//   on the beat where the music arrives, and in the dark where it lets go (runtime.ts).
 //
 // The composer's pictures carry their own text in the plan (songs saved since round 23 hold it), so what they need for
 // that is put into the text as it is read (`composedCode`): between 2.1 and 2.5 uMode is a build that opens. At the
 // whole numbers every picture is what it was. Pure.
+
+import { steadied } from "./steady";
 
 /** The composer's words for "how open" and "how far built up" (composer.ts, stageGrammar and layT). */
 const OPEN = "smoothstep(1.5, 2.0, uMode)";
@@ -32,7 +35,8 @@ export function composedCode(code: string): string | null {
   let out = swap(code, OPEN, `(${OPEN} * (1.0 - 2.5 * max(uMode - 2.1, 0.0) * step(uMode, 2.5)))`);
   out = swap(out, BUILT, "(step(0.5, uMode) * (1.0 - step(1.5, uMode)) + step(2.05, uMode) * (1.0 - step(2.5, uMode))) * smoothstep(0.0, 1.0, uSectionProgress)");
   out = swap(out, GROWN, "max(OPEN() * (1.0 + 0.2 * ESC()), 0.45 * BUILD())");
-  return swap(out, `min(uParams.x, ${STROKE})`, `min(uParams.x, max(${STROKE}, OPEN()))`);
+  // (…and what two of its forms do with the drums and with an opening chorus: steady.ts)
+  return steadied(swap(out, `min(uParams.x, ${STROKE})`, `min(uParams.x, max(${STROKE}, OPEN()))`));
 }
 
 export interface ProgramState {

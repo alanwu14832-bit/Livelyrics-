@@ -37,7 +37,7 @@ import { hasTypeSystem, typeModeActive } from "@/lib/type/resolve";
 import { activeProgram, programCode } from "@/lib/stage/program/model";
 import { monumentKey, storedMonument } from "@/lib/stage/monument/spec";
 import { sculptureKey, storedSculpture } from "@/lib/stage/sculpture/stored";
-import { programFrame, programLookKey } from "@/lib/stage/program/runtime";
+import { programFrame, programLookKey, wordsOf } from "@/lib/stage/program/runtime";
 import { stepRun, type SectionRun } from "@/lib/poster/run";
 import { posterLookAt } from "@/lib/poster/state";
 import { posterProject, posterState, posterViewOf } from "@/lib/poster/view";
@@ -495,6 +495,7 @@ export class StageEngine {
       textBox: this.typeMode ? this.type.clearBounds(this.output) : this.bgLegacyBox,
       showing: this.presence.showing,
       dt,
+      arrives: this.typeMode && this.type.arrives,
     });
     const shown = this.bg.shown;
     // the still on screen changed: one that only stayed loaded for its fade-out is unloaded now
@@ -1225,7 +1226,12 @@ export class StageEngine {
     // the light makes way where these words are (the type layer knows their bounds; the DOM lyrics have their placement box)
     const { showing, style } = this.presence;
     const up = typeMode ? uvBox(this.type.textBounds(this.output)) : showing ? mediaLyricBox(null, false, style, lyricLook, this.output.lyricSafe, outputAspect(this.output)) : null;
-    this.place = stepPlace(this.place, up, this.lyricAmt, dt);
+    const arrives = typeMode && this.type.arrives;
+    // (none are up: the last ones went with the old picture and do not fade)
+    if (arrives && !this.type.composition) this.lyricAmt = 0;
+    this.place = stepPlace(this.place, up, this.lyricAmt, dt, arrives);
+    // (the picture's values were made before the words': it clears the place they have in this frame, as in an exported file)
+    if (typeMode && pd) df.current.target.program = { ...pd, ...wordsOf(this.place, this.lyricAmt) };
 
     // 字卡質感: while the title card is the type on screen and the song's material was made for this
     // layout, the material colours the letters (a changed layout shows the plain card)

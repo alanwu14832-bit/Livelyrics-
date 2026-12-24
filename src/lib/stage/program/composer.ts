@@ -1162,12 +1162,14 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   vec2 q = p - pv;
   float r = length(q);
   float ang = atan(q.y, q.x + 1e-4);
-  float s = ang / TAU * K_N + T() * K_SPIN * K_N;
-  float id = floor(s);
+  // round 46 (steady.ts): the fan turns by a tenth of the space between two rays on a hit, and the hit throws the rays
+  // outward; they are numbered round the whole circle, so nothing changes where the count meets itself
+  float s = ang / TAU * K_N + T() * K_SPIN * 4.0;
+  float id = floor(mod(floor(s) + 0.5, K_N));
   float fr = fract(s);
   float duty = (0.22 + 0.4 * hash11(id * 2.3 + uSeed)) * (0.7 + 0.5 * openT);
   float present = step(1.0 - (0.28 + 0.7 * openT + 0.07 * ESC() * OPEN()), hash11(id * 7.1 + 3.0));
-  float L = (0.14 + 0.85 * hash11(id * 3.3 + 1.0)) * SC() * (0.55 + 0.85 * openT) * (1.0 + 0.2 * ESC() * OPEN());
+  float L = (0.14 + 0.85 * hash11(id * 3.3 + 1.0)) * SC() * (0.55 + 0.85 * openT) * (1.0 + 0.2 * ESC() * OPEN()) * (1.0 + 0.14 * kick());
   float ray = smoothstep(0.0, 0.1, fr) * (1.0 - smoothstep(duty - 0.1, duty, fr)) * present * (1.0 - smoothstep(L * 0.45, L, r)) * smoothstep(0.0, 0.03, r);
   float haze = exp(-r * (7.0 - 4.3 * openT) / SC()) * (0.08 + 0.62 * openT);
   float away = 1.0 - 0.95 * wordsMask(uv, 0.05);
