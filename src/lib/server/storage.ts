@@ -45,7 +45,8 @@ import { restorePickState } from "./ai-background-pick-state";
 import { restoreBackgroundState } from "./ai-background-state";
 import { readMotionState, restoreMotionState, writeMotionState } from "./ai-motion-state";
 import { restoreReviewState } from "./visual-review-state";
-import { currentThumb } from "@/lib/plan-hash";
+import { currentThumb, planHash } from "@/lib/plan-hash";
+import { planOnBars } from "@/lib/section-starts";
 
 export { StorageError, type StorageErrorCode } from "./store/errors";
 export { dataDir, isNodeError, moveFile, withLock, writeJsonAtomic } from "./store/local-fs";
@@ -266,7 +267,23 @@ export function coerceProject(raw: unknown, id: string, fallbackTime: string): P
     if (raw.thumb.url.startsWith("data:image/jpeg;base64,")) project.thumb = { url: raw.thumb.url, plan: raw.thumb.plan };
     else if (raw.thumb.kind === "frame" && raw.thumb.url.startsWith("data:image/png;base64,")) project.thumb = { url: raw.thumb.url, plan: raw.thumb.plan, kind: "frame" };
   }
+  sectionsOnBars(project);
   return project;
+}
+
+/** round 46: a design saved with sections that begin beside the beat gets them on their bars as it is read; its small picture still shows it. */
+function sectionsOnBars(project: Project): void {
+  const had = project.plan;
+  if (!had) return;
+  let plan = had;
+  try {
+    plan = planOnBars(had, project.analysis, project.lyrics.lines, project.meta.duration || num(project.analysis?.duration));
+  } catch {
+    return; // a hand-edited file: as it is stored
+  }
+  if (plan === had) return;
+  if (project.thumb && project.thumb.plan === planHash(had)) project.thumb = { ...project.thumb, plan: planHash(plan) };
+  project.plan = plan;
 }
 
 function coerceTimingChange(raw: unknown): TimingChange | null {

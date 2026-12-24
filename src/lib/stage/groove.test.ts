@@ -103,6 +103,29 @@ describe("grooveAt", () => {
     const p = plan([0, 9, "verse", 0.8], [9, 24, "chorus", 0.95]);
     expect(at(a, 9, p).poses.map((x) => x.t)).toContain(9);
   });
+  it("where nothing is played on the bar lines the next strong hit turns it: a wall does not stand for a minute", () => {
+    // (guitar chords on the off-beats alone, half a beat behind a grid that is right)
+    const chords = Array.from({ length: 44 }, (_, i) => ({ t: 1.25 + i * 0.5, v: 0.9, kind: "snare" as const }));
+    const turns = [...new Set(accentsOf(song(chords)).map((x) => x.posed?.t))].filter((t): t is number => t != null);
+    expect(turns.length).toBeGreaterThanOrEqual(4);
+    const gaps = turns.map((t, i) => (turns[i + 1] ?? 23) - t);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(6);
+    // (…and no nearer than it may)
+    expect(Math.min(...gaps.slice(0, -1))).toBeGreaterThanOrEqual(TURN_GAP);
+  });
+  it("in quick music with eighths between the beats the wall goes with the beat, not with the louder hat beside it", () => {
+    // 180 a minute: a beat every third of a second, a hat between any two, and the hat stands out more in the curves
+    const beat = 1 / 3;
+    const beats = Array.from({ length: 72 }, (_, i) => +(i * beat).toFixed(4));
+    const strokes = beats.slice(0, 70).flatMap((t, i): Stroke[] => [
+      { t, v: 0.7, kind: i % 2 ? "snare" : "kick" },
+      { t: t + beat / 2, v: 0.8, kind: "snare" },
+    ]);
+    const all = accentsOf(song(strokes, undefined, { bpm: 180, beats }));
+    const off = all.filter((x) => Math.min(...beats.map((b) => Math.abs(b - x.t))) > 0.06);
+    expect(all.length).toBeGreaterThan(50);
+    expect(off).toEqual([]);
+  });
   it("without a grid it turns on the strongest hits, no nearer to one another than its own measure", () => {
     const strokes: Stroke[] = Array.from({ length: 30 }, (_, i) => ({ t: 1 + i * 0.7, v: i % 4 === 1 ? 1 : 0.55, kind: "kick" }));
     const { poses } = at(song(strokes, undefined, { bpmConfidence: 0 }), 6);
@@ -196,6 +219,26 @@ describe("grooveAt", () => {
     // whoever stops there is not left in the dark, and before a quieter section nothing sinks
     expect(at(a, 11.95, p, false)).toMatchObject({ hush: 0, lift: 1 });
     expect(at(song(rock(1, 23), (t) => (t < 12 ? 0.9 : 0.3)), 11.95, plan([0, 12, "chorus", 0.9], [12, 24, "verse", 0.3])).hush).toBe(0);
+  });
+  it("a section that goes round (循環段落) gets ready for nothing, and does not arrive again each time it begins", () => {
+    const a = song(rock(1, 23), (t) => (t < 12 ? 0.35 : 0.9));
+    const p = plan([0, 12, "pre-chorus", 0.4], [12, 24, "chorus", 0.95]);
+    for (const t of [10.6, 11.6, 11.95, 12, 13]) expect(grooveAt(a, p, t, true, true), String(t)).toMatchObject({ lift: 0, near: 0, hush: 0 });
+    // the hits are the same ones
+    expect(grooveAt(a, p, 11.6, true, true)).toEqual({ ...at(a, 11.6, p), lift: 0, near: 0, hush: 0 });
+  });
+  it("nothing gets ready for a section the design calls quieter, however loud it is", () => {
+    const a = song(rock(1, 23), (t) => (t < 12 ? 0.35 : 0.9));
+    expect(at(a, 11.95, plan([0, 12, "verse", 0.4], [12, 24, "chorus", 0.5]))).toMatchObject({ lift: 1, hush: 1 });
+    expect(at(a, 11.95, plan([0, 12, "verse", 0.8], [12, 24, "chorus", 0.5]))).toMatchObject({ lift: 0, near: 0, hush: 0 });
+  });
+  it("a section that could not begin on its bar is prepared for that bar all the same: the light is back on its first beat", () => {
+    const a = song(rock(0, 23), (t) => (t < 12 ? 0.35 : 0.9));
+    for (const start of [11.96, 12.03, 12.2, 12.7]) {
+      const p = plan([0, start, "pre-chorus", 0.4], [start, 24, "chorus", 0.95]);
+      expect(at(a, 11.93, p).hush, String(start)).toBe(1);
+      expect(at(a, 12.001, p), String(start)).toMatchObject({ lift: 0, hush: 0 });
+    }
   });
   it("what can swing goes over to the other side with every beat, and comes to rest in the middle when the music stops", () => {
     const a = song(rock(2, 14));
@@ -433,10 +476,26 @@ describe("LiveGroove", () => {
     });
     expect(out.at(-1)!.g!.sway).toBeCloseTo(0, 6);
   });
+  it("a band that stops leaves as slowly as it came: how loud it was does not fall to nothing in one frame", () => {
+    const g = new LiveGroove();
+    let last = 0;
+    let most = 0;
+    for (let i = 0; i < 60 * 9; i++) {
+      const t = i / 60;
+      const plays = t < 4 || t >= 7;
+      const loud = g.update({ level: plays ? 0.9 : 0, bass: plays && i % 30 === 0 ? 0.8 : 0.1, onset: plays && i % 30 === 0 ? 0.8 : 0.1 }, 50 + t)?.loud ?? last;
+      most = Math.max(most, Math.abs(loud - last));
+      last = loud;
+      if (i === 60 * 7 - 1) expect(loud).toBeLessThan(0.03);
+    }
+    expect(last).toBeGreaterThan(0.7);
+    expect(most).toBeLessThan(0.03);
+  });
   it("whoever stops counting leaves a wall that stands still", () => {
     const out = counting(120, 8, (t) => (t > 4 ? { clock: false, bar: undefined, beat: 1 } : {}));
     const last = out.at(-1)!.g!;
-    expect(last).toMatchObject({ press: 0, knock: 0, loud: 0, recent: [] });
+    expect(last).toMatchObject({ press: 0, knock: 0, recent: [] });
+    expect(last.loud).toBeLessThan(0.01);
     expect(out.at(-1)!.g!.pose).toBe(out.find((o) => o.t > 4.6)!.g!.pose);
   });
   it("starts afresh when it is told to, or when its clock runs back", () => {

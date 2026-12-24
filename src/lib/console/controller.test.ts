@@ -761,6 +761,20 @@ describe("ConsoleController section hold / loop / jumps (phase 2b)", () => {
     c.detach();
   });
 
+  it("tells the wall while a section goes round, as long as it is the song that brings it round", async () => {
+    const c = await ready();
+    c.seek(10);
+    await flush();
+    expect(lastState().looping).toBeUndefined();
+    c.toggleLoop();
+    await flush();
+    expect(lastState()).toMatchObject({ mode: "track", looping: true });
+    c.toggleLoop();
+    await flush();
+    expect(lastState().looping).toBeUndefined();
+    c.detach();
+  });
+
   it("TRACK loop on the last section plays on after the song ends", async () => {
     const c = await ready();
     c.seek(30);

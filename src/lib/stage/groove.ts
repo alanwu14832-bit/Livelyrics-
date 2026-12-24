@@ -9,6 +9,7 @@
 import { barAt, barsOf, type Bars } from "../audio/bars";
 import { hitsOf } from "../audio/hits";
 import type { AudioAnalysis, DesignPlan } from "../types";
+import { FALL } from "./change";
 import { BEAT_AHEAD_MAX } from "./protocol";
 
 export interface Groove {
@@ -69,6 +70,8 @@ export const ACCENT_GAP = 0.24;
 export const TURN = { loud: 1.15, calm: 2.3 } as const;
 /** …and never nearer than this to another one, or to the coming and going of the sheet it stands on (s). */
 export const TURN_GAP = 1.1;
+/** Bars nobody plays the first beat of turn nothing: after this many of the parts it waited for, the next strong hit does. */
+const WAITS = 2.5;
 /** Where a song has no bars: the strongest hits, this far apart (s). */
 export const TURN_FREE = { loud: 1.5, calm: 3 } as const;
 /** A hit this near a bar line is on it (s). */
@@ -222,20 +225,20 @@ const KICK = 0.62;
 /** …and what lies between two beats and not low (a hat, a strummed string) counts for this much of itself, where the beats are quick and where they are slow. */
 const BETWEEN = { quick: 0.3, slow: 0.7 } as const;
 
-/**
- * What a listener's foot does with them. In the curves a hat between two beats is as strong as the snare and twice as
- * strong as the kick, so a wall that took them as they are trembled in eighths and showed no beat at all. Where the
- * song's grid can be trusted the beat leads: its kicks are full hits, and what is played between is less than it is.
- */
-function felt(a: AudioAnalysis, hits: readonly Strike[]): Strike[] {
-  const beats = Array.isArray(a.beats) ? a.beats : [];
-  if (beats.length < 8 || !(a.bpmConfidence >= 0.45) || !hits.length) return [...hits];
-  const every = (beats[beats.length - 1] - beats[0]) / (beats.length - 1);
+/** Which of them fall on a beat. */
+function onBeat(beats: readonly number[], hits: readonly { t: number }[]): boolean[] {
   let j = 0;
-  const on = hits.map((h) => {
+  return hits.map((h) => {
     while (j + 1 < beats.length && Math.abs(beats[j + 1] - h.t) <= Math.abs(beats[j] - h.t)) j++;
     return Math.abs(beats[j] - h.t) <= 0.06;
   });
+}
+
+/** The beats a listener's foot would follow: the song's, where the count is sure and the drums do play on it. [] = nobody can tell. */
+function footOf(a: AudioAnalysis, hits: readonly Strike[]): readonly number[] {
+  const beats = Array.isArray(a.beats) ? a.beats : [];
+  if (beats.length < 8 || !(a.bpmConfidence >= 0.45) || !hits.length) return [];
+  const on = onBeat(beats, hits);
   // (a grid that lies between the drums: more of what is low falls off it than on it)
   let [onLow, offLow] = [0, 0];
   hits.forEach((h, i) => {
@@ -243,14 +246,33 @@ function felt(a: AudioAnalysis, hits: readonly Strike[]): Strike[] {
     if (on[i]) onLow += h.low * h.weight;
     else offLow += h.low * h.weight;
   });
-  if (offLow > onLow) return [...hits];
-  const between = lerp(BETWEEN.quick, BETWEEN.slow, clamp((every - 0.5) / 0.4, 0, 1));
+  return offLow > BESIDE * onLow ? [] : beats;
+}
+/** (a bass in eighths puts as much between the beats as on them: that alone is no wrong count) */
+const BESIDE = 1.25;
+
+const everyOf = (beats: readonly number[]) => (beats[beats.length - 1] - beats[0]) / (beats.length - 1);
+
+/**
+ * What that foot does with the hits. In the curves a hat between two beats is as strong as the snare and twice as strong
+ * as the kick, so a wall that took them as they are trembled in eighths and showed no beat at all. Where the song's grid
+ * can be trusted the beat leads: its kicks are full hits, and what is played between is less than it is.
+ */
+function felt(beats: readonly number[], hits: readonly Strike[]): Strike[] {
+  if (!beats.length) return [...hits];
+  const on = onBeat(beats, hits);
+  const between = lerp(BETWEEN.quick, BETWEEN.slow, clamp((everyOf(beats) - 0.5) / 0.4, 0, 1));
   return hits.map((h, i) => (on[i] ? { ...h, weight: h.low >= 0.5 ? Math.max(h.weight, KICK * h.low) : h.weight } : h.low < 0.3 ? { ...h, weight: h.weight * between } : h));
 }
 
+/** Where eighths come quicker than ACCENT_GAP only one of two neighbours can be shown: the one on the beat, unless the other is more than this many times as strong. */
+const LEADS = 2;
+
 /** The strongest first: none within ACCENT_GAP of one that is taken. */
-function thin(all: readonly Strike[]): Strike[] {
-  const order = all.map((_, i) => i).sort((a, b) => all[b].weight - all[a].weight || a - b);
+function thin(all: readonly Strike[], beats: readonly number[]): Strike[] {
+  const leads = beats.length && everyOf(beats) / 2 < ACCENT_GAP ? onBeat(beats, all) : [];
+  const worth = all.map((s, i) => (leads[i] ? LEADS : 1) * s.weight);
+  const order = all.map((_, i) => i).sort((x, y) => worth[y] - worth[x] || x - y);
   const taken = new Uint8Array(all.length);
   const kept = new Uint8Array(all.length);
   for (const i of order) {
@@ -316,6 +338,13 @@ function turnsOf(strikes: readonly Strike[], loudOf: (t: number) => number, bars
     return kept;
   }
   const { starts, length } = bars;
+  /** the part of a bar the wall turns with, where the music is as loud as at this hit */
+  const partAt = (hit: number) => {
+    const least = lerp(TURN.calm, TURN.loud, Math.sqrt(loudOf(strikes[hit].t)));
+    let every = 0.5;
+    while (every < 4 && every * length < least) every *= 2;
+    return every;
+  };
   // (counted from the bar its section begins on: two bars are the first two of a chorus, not its second and third)
   const first = sections.map((s) => barAt(bars, s.start + 0.35 * length));
   let at = -1;
@@ -326,14 +355,17 @@ function turnsOf(strikes: readonly Strike[], loudOf: (t: number) => number, bars
     const from = at >= 0 ? first[at] : 0;
     for (const half of [0, 0.5]) {
       const line = starts[b] + half * (starts[b + 1] - starts[b]);
-      while (k < strikes.length && strikes[k].t < line - ON) k++;
+      for (; k < strikes.length && strikes[k].t < line - ON; k++) {
+        // (a quick song whose tempo was read as two thirds of itself, or whose guitar drowns the drums, has next to
+        // nothing on its bar lines: a wall that waited for it would stand for a minute)
+        if (!strong(k) || strikes[k].t - (last >= 0 ? strikes[last].t : starts[0]) < WAITS * partAt(k) * length) continue;
+        kept[k] = 1;
+        last = k;
+      }
       let hit = -1;
       for (let i = k; i < strikes.length && strikes[i].t <= line + ON; i++) if (strong(i) && (hit < 0 || strikes[i].weight > strikes[hit].weight)) hit = i;
       if (hit < 0) continue;
-      const least = lerp(TURN.calm, TURN.loud, Math.sqrt(loudOf(strikes[hit].t)));
-      let every = 0.5;
-      while (every < 4 && every * length < least) every *= 2;
-      if ((b - from + half) % every !== 0) continue;
+      if ((b - from + half) % partAt(hit) !== 0) continue;
       if (last >= 0 && strikes[hit].t - strikes[last].t < TURN_GAP) {
         // (a section that begins in the middle of a count begins it anew)
         if (b !== from || half) continue;
@@ -422,8 +454,17 @@ interface Song {
 
 const songs = new WeakMap<object, Song>();
 
-function liftsOf(a: AudioAnalysis, sections: readonly Section[], loudness: Loudness): Song["lifts"] {
+function liftsOf(a: AudioAnalysis, sections: readonly Section[], loudness: Loudness, bars: Bars | null): Song["lifts"] {
   const beats = Array.isArray(a.beats) ? a.beats : [];
+  // (most sections begin on their bar, section-starts.ts. One that had to stay where a voice comes in is prepared for
+  // its first beat all the same: the light must not go out on it)
+  const firstOf = (start: number) => {
+    const line = bars ? bars.starts[barAt(bars, start + 0.08)] : NaN;
+    if (bars && start - line <= 0.4 * bars.length) return Math.min(line, start);
+    let beat = NaN;
+    for (const b of beats) if (b <= start + 0.08) beat = b;
+    return start - beat <= 0.2 ? Math.min(beat, start) : start;
+  };
   const mean = (from: number, to: number) => {
     let s = 0;
     for (let i = 0; i < 16; i++) s += loudAt(loudness, from + ((to - from) * (i + 0.5)) / 16);
@@ -434,16 +475,19 @@ function liftsOf(a: AudioAnalysis, sections: readonly Section[], loudness: Loudn
     const s = sections[i];
     const p = sections[i - 1];
     if (!(s.start - p.start > 4)) continue;
+    // (what the plan calls quieter dissolves in slowly, change.ts, however loud it is: nothing to get ready for)
+    if (p.energy - s.energy >= FALL) continue;
     const louder = s.kind === "chorus" && p.kind !== "chorus" ? 0.02 : 0.22;
     if (mean(s.start, s.start + 4) - mean(s.start - 6, s.start - 1.5) < louder && !(s.kind === "chorus" && p.kind === "pre-chorus")) continue;
     // four beats of it (eight quick ones), or two seconds in quarters
-    const before = beats.filter((b) => b < s.start - 0.08 && b > s.start - 6);
+    const end = firstOf(s.start);
+    const before = beats.filter((b) => b < end - 0.08 && b > end - 6);
     const beat = before.length > 1 ? (before[before.length - 1] - before[0]) / (before.length - 1) : 0;
     const every = beat > 0 && beat < 0.36 ? 2 : 1;
     const steps: number[] = [];
     if (before.length >= 4 * every) for (let k = 4; k >= 1; k--) steps.push(before[before.length - k * every]);
-    else for (let k = 4; k >= 1; k--) steps.push(s.start - k * 0.5);
-    out.push({ steps, end: s.start });
+    else for (let k = 4; k >= 1; k--) steps.push(end - k * 0.5);
+    out.push({ steps, end });
   }
   return out;
 }
@@ -459,11 +503,14 @@ function songOf(analysis: AudioAnalysis, sections: readonly Section[]): Song {
     while (at + 1 < sections.length && sections[at + 1].start <= t) at++;
     return sectionGain(sections[at]);
   };
-  const heard = felt(analysis, hitsOf(analysis).map((h) => ({ t: h.t, low: h.low, high: h.high, weight: h.force }))).map((h) => ({ ...h, weight: h.weight * heardAt(loudAt(loudness, h.t)) * gain(h.t) }));
-  const strikes = thin(withBeats(analysis, thin(heard.filter((h) => h.weight >= 0.1)), loudness, gain));
-  const accents = accentsFrom(strikes, (t) => loudAt(loudness, t), analysis.bpmConfidence >= 0.45 ? barsOf(analysis, sections) : null, sections);
+  const played = hitsOf(analysis).map((h) => ({ t: h.t, low: h.low, high: h.high, weight: h.force }));
+  const foot = footOf(analysis, played);
+  const heard = felt(foot, played).map((h) => ({ ...h, weight: h.weight * heardAt(loudAt(loudness, h.t)) * gain(h.t) }));
+  const strikes = thin(withBeats(analysis, thin(heard.filter((h) => h.weight >= 0.1), foot), loudness, gain), foot);
+  const bars = analysis.bpmConfidence >= 0.45 ? barsOf(analysis, sections) : null;
+  const accents = accentsFrom(strikes, (t) => loudAt(loudness, t), bars, sections);
   const poses = [...new Set(accents.map((a) => a.posed))].filter((p): p is Posed => p != null);
-  const song: Song = { sections, loudness, accents, poses, lifts: liftsOf(analysis, sections, loudness) };
+  const song: Song = { sections, loudness, accents, poses, lifts: liftsOf(analysis, sections, loudness, bars) };
   songs.set(analysis, song);
   return song;
 }
@@ -621,16 +668,17 @@ export function standing(g: Groove | null | undefined, t: number, from = -Infini
 
 /**
  * The song's groove at `t`. Null without an analysis: a wall that cannot hear stands still. `running` false (the
- * song stands): nothing is pressed or knocked, the pose it had stays.
+ * song stands): nothing is pressed or knocked, the pose it had stays. `looping` (循環段落): the section goes round, so no
+ * louder one comes after it, and its own beginning is not arrived at again and again.
  */
-export function grooveAt(analysis: AudioAnalysis | null | undefined, plan: Pick<DesignPlan, "sections"> | null | undefined, t: number, running = true): Groove | null {
+export function grooveAt(analysis: AudioAnalysis | null | undefined, plan: Pick<DesignPlan, "sections"> | null | undefined, t: number, running = true, looping = false): Groove | null {
   if (!analysis || !Array.isArray(analysis.onset) || !analysis.onset.length || !Number.isFinite(t)) return null;
   const song = songOf(analysis, plan?.sections ?? NO_SECTIONS);
   const g = grooveFrom(song.accents, t);
   let lift = 0;
   let near = 0;
   let hush = 0;
-  for (const l of song.lifts) {
+  for (const l of looping ? [] : song.lifts) {
     if (t >= l.end) {
       const gone = clamp((t - l.end) / LET_GO, 0, 1);
       near = Math.max(near, 1 - gone * gone * (3 - 2 * gone));
@@ -782,7 +830,9 @@ export class LiveGroove {
     this.measure = measure;
     if (deaf && !clocked) {
       this.low = [];
-      return this.accents.length ? { ...grooveFrom(this.accents, now), loud: 0, lift: 0, near: 0, hush: 0, poses: this.poses } : null;
+      // (a band that stops: the camera goes back as slowly as it came)
+      this.loud *= Math.exp(-dt / 0.8);
+      return this.accents.length ? { ...grooveFrom(this.accents, now), loud: this.loud, lift: 0, near: 0, hush: 0, poses: this.poses } : null;
     }
     if (counted) {
       // (a hand's tempo wavers. With a length that wavered too the bars would be taken in twos now, and in ones the next moment: plates.ts)

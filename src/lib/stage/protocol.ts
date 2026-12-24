@@ -101,6 +101,11 @@ export interface StageState {
    * Optional (older consoles never send it).
    */
   sectionHeld?: boolean;
+  /**
+   * 循環段落: the song goes round in the section its clock is in, so the one after it does not come, and nothing gets
+   * ready for it (groove.ts). Optional (older consoles never send it).
+   */
+  looping?: boolean;
   overrides: StageOverrides;
   audio: LiveAudioFeatures;
 }

@@ -11,7 +11,7 @@ import { parseHex, rgba, type RGB } from "@/lib/stage/color";
 import { clockRate, SceneDirector, type SceneSlot, type SceneTarget } from "@/lib/stage/director";
 import { TRANSITION_CODE } from "@/lib/stage/scenes/composite";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
-import { cameraOf, driven, pictureOf, punchOf, struckBy, surged, takes, UNSTRUCK, type Struck } from "@/lib/stage/camera";
+import { cameraOf, driven, OneShot, pictureOf, punchOf, struckBy, surged, takes, UNSTRUCK, type Struck } from "@/lib/stage/camera";
 import { grooveAt, LiveGroove, shareOf, type Groove, type LiveCount } from "@/lib/stage/groove";
 import { StageRenderer, type BackgroundDraw, type GridReadback, type MediaDraw, type MediaLayerDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
@@ -119,6 +119,8 @@ const MAX_OUTPUT_PIXELS = 3840 * 2160;
 const BLACKOUT_SECONDS = 0.4;
 /** A song that jumps stands still for a moment while its audio is found. What stands on the wall takes that for no pause (ms). */
 const PLAYS_ON_MS = 250;
+/** The song's clock and the wall's go together; where they part by more than this in one frame, somebody has moved the song (s). */
+const CLOCK_CUT = 0.12;
 
 export class StageEngine {
   private canvas: HTMLCanvasElement;
@@ -184,6 +186,11 @@ export class StageEngine {
   /** 跟著節奏動: how much of it the operator leaves, on its way from one setting to another (null = nothing on stage yet) */
   private share: number | null = null;
   private heardStruck: Struck | null = null;
+  /** where the music was heard in the last frame: the picture goes on from there where its clock is cut (camera.ts) */
+  private heardIn: { t: number; mode: StageState["mode"]; looping: boolean; section: number | null; held: boolean } | null = null;
+  private shot = new OneShot();
+  /** the reactivity the camera goes by: a held picture keeps the one it was held with */
+  private react: number | null = null;
   /** …and, for a band, since when what is on the wall has been there, on the ear's clock (s): a pose waits until a sheet has been up a while */
   private sheetUp: { key: string; at: number; now: number; count: LiveCount | null } = { key: "", at: 0, now: 0, count: null };
   private beatN = 0;
@@ -368,6 +375,9 @@ export class StageEngine {
     this.groove = null;
     this.struck = UNSTRUCK;
     this.heardStruck = null;
+    this.heardIn = null;
+    this.shot = new OneShot();
+    this.react = null;
     this.share = null;
     this.ear.reset();
     this.bg = initialLiveBackground();
@@ -1009,10 +1019,18 @@ export class StageEngine {
     const way = share - (this.share ?? share);
     this.share = share - Math.sign(way) * Math.max(0, Math.abs(way) - dt / 0.3);
     const { level, bass, onset, beatPhase, clock, bar, ahead } = state.audio;
-    const heard = state.mode === "live" ? this.ear.update({ level, bass, onset, beat: beatPhase, clock, bar, ahead, expect: look.section?.energy }, now / 1000) : grooveAt(project.analysis, project.plan, t, state.playing);
-    if (!frozen && !limiter?.damping) {
+    const heard = state.mode === "live" ? this.ear.update({ level, bass, onset, beat: beatPhase, clock, bar, ahead, expect: look.section?.energy }, now / 1000) : grooveAt(project.analysis, project.plan, t, state.playing, state.looping === true);
+    const holds = frozen || !!limiter?.damping;
+    const before = this.heardIn;
+    const looping = state.looping === true;
+    const cut = before != null && !holds && (before.held || before.mode !== state.mode || before.looping !== looping || (state.mode === "track" && Math.abs(t - before.t - (state.playing ? elapsed : 0)) > CLOCK_CUT));
+    // (…and into a section that dissolves in slowly it goes as slowly, where one that arrives brings its own)
+    const dissolves = before != null && !holds && before.section !== look.sectionIndex && !look.change.arrives;
+    this.heardIn = { t, mode: state.mode, looping, section: look.sectionIndex, held: holds };
+    if (!holds || this.react == null) this.react = look.params.reactivity;
+    if (!holds) {
       this.groove = heard;
-      this.struck = driven(this.struck, this.heardStruck, heard && struckBy(heard), takes(clockRate(look.params.speed, audio.energy), look.params.reactivity, this.share));
+      this.struck = driven(this.struck, cut ? null : this.heardStruck, heard && struckBy(heard), takes(clockRate(look.params.speed, audio.energy), look.params.reactivity, this.share));
     }
     this.heardStruck = heard && struckBy(heard);
     if (audio.beat < this.lastBeat - 0.5) this.beatN++;
@@ -1190,14 +1208,19 @@ export class StageEngine {
           safety: safety.on ? { soften: safety.soften, gain: safety.gain, alpha, measure: limiter ? { ...grid, sync: false } : null } : null,
           type: typeDraw ? { ...typeDraw, relation: pd ? pd.relation : 0 } : null,
           finish: finishEnabled(project.output) ? finish : null,
-          camera: cameraOf({
-            groove: this.groove,
-            reactivity: look.params.reactivity,
-            level: this.share,
-            picture: pictureOf(df.current.target.scene, df.transition ? df.previous?.target.scene : null, df.transition?.progress, this.masterIntensity),
-            drive: this.struck.drive,
-            words: finish,
-          }),
+          camera: this.shot.go(
+            cameraOf({
+              groove: this.groove,
+              reactivity: this.react,
+              level: this.share,
+              picture: pictureOf(df.current.target.scene, df.transition ? df.previous?.target.scene : null, df.transition?.progress, this.masterIntensity),
+              drive: this.struck.drive,
+              words: finish,
+            }),
+            // (a stage that is asked for one moment of the song shows that moment)
+            (cut || dissolves) && !this.inspect && !this.settled,
+            dt,
+          ),
         });
         this.checkProgram(project, look, pd, dt);
         if (!ok) backend = "lost";

@@ -111,6 +111,46 @@ export function cameraOf(c: CameraInput): CameraDraw | null {
   };
 }
 
+/** Where the music's clock is cut, the camera is where it now belongs this much later (s). */
+export const GOES = 0.6;
+
+/** A camera that does nothing. */
+const RESTS: CameraDraw = { zoom: 1, light: 0, side: 1, beam: 0, fan: 1, hush: 0, low: 0, high: 0, turn: [0, 0, 0], sway: 0, box: [0, 0, 0, 0], boxAmount: 0 };
+
+/**
+ * A film is one shot, whatever the operator does with the song. Where its clock is cut (another place is gone to, a
+ * looped section begins again, a microphone takes over, a held picture is let go) the music is somewhere else in one
+ * frame. The camera and the model go there from where they are; what only a hit lights is gone with its hit.
+ */
+export class OneShot {
+  private shown: CameraDraw = RESTS;
+  private off: Pick<CameraDraw, "zoom" | "hush" | "turn" | "sway"> = RESTS;
+  private left = 0;
+
+  /** What is shown of `now` (`cameraOf`) in this frame, `dt` seconds after the last one; `cut`: the clock was cut between them. */
+  go(now: CameraDraw | null, cut: boolean, dt: number): CameraDraw | null {
+    const to = now ?? RESTS;
+    if (cut) {
+      const was = this.shown;
+      this.off = { zoom: was.zoom - to.zoom, hush: was.hush - to.hush, turn: [0, 1, 2].map((i) => was.turn[i] - to.turn[i]) as CameraDraw["turn"], sway: was.sway - to.sway };
+      this.left = 1;
+    } else this.left = Math.max(0, this.left - Math.max(0, dt) / GOES);
+    if (this.left <= 0) {
+      this.shown = to;
+      return now;
+    }
+    const k = this.left * this.left * (3 - 2 * this.left);
+    this.shown = {
+      ...to,
+      zoom: to.zoom + k * this.off.zoom,
+      hush: clamp(to.hush + k * this.off.hush, 0, 1),
+      turn: to.turn.map((x, i) => x + k * this.off.turn[i]) as CameraDraw["turn"],
+      sway: to.sway + k * this.off.sway,
+    };
+    return this.shown;
+  }
+}
+
 /**
  * How much of a picture is on the wall: none in a section that is black on purpose (全黑), and as much as 畫面強度
  * (`master`) leaves of any other; from one section to the next as far as the change has come.

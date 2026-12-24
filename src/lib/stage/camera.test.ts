@@ -1,7 +1,7 @@
 // 律動 for the cinema look: what the music does to a finished picture, and that no light moves far enough to flash.
 
 import { describe, expect, it } from "vitest";
-import { cameraOf, driven, hushGain, lampColour, lampLight, lampsAt, lightGain, LULL, NEAR, pictureOf, punchOf, seen, struckBy, SURGE, surged, takes, TURN, underLens, UNSTRUCK, type CameraInput } from "./camera";
+import { cameraOf, driven, GOES, hushGain, lampColour, lampLight, lampsAt, lightGain, LULL, NEAR, OneShot, pictureOf, punchOf, seen, struckBy, SURGE, surged, takes, TURN, underLens, UNSTRUCK, type CameraInput } from "./camera";
 import { clockRate } from "./director";
 import { accentsFrom, grooveFrom, LEVELS, REST, shareOf, STILL, type Groove } from "./groove";
 import { compileForCpu, type Uniforms } from "./program/glsl-eval";
@@ -349,6 +349,59 @@ describe("the camera pass", () => {
       expect(r).toBeCloseTo((x / W - 0.5) / 1.05 + 0.5, 3);
       expect(g).toBeCloseTo((y / H - 0.5) / 1.05 + 0.5, 3);
     }
+  });
+});
+
+describe("OneShot", () => {
+  const FRAME = 1 / 60;
+  const near = { zoom: 1.04, hush: 0, turn: [2, -8, 1] as [number, number, number], sway: 0.6 };
+  const far = { zoom: 1.004, hush: 0.7, turn: [-1, 7, -2] as [number, number, number], sway: -0.4 };
+  const pose = (p: typeof near) => ({ ...at({ press: 0.4 })!, ...p });
+
+  it("where the music's clock is cut, the camera goes to its new place from the old one, and is there after GOES", () => {
+    const shot = new OneShot();
+    expect(shot.go(pose(near), false, FRAME)).toMatchObject(near);
+    // in the frame of the cut nothing that moves the picture has changed; the light a hit throws is the new one's
+    const first = shot.go({ ...pose(far), low: 0.9 }, true, FRAME)!;
+    expect(first).toMatchObject({ zoom: near.zoom, hush: near.hush, sway: near.sway, low: 0.9 });
+    first.turn.forEach((a, i) => expect(a).toBeCloseTo(near.turn[i], 9));
+    let was = first;
+    let most = 0;
+    for (let t = FRAME; t < GOES - 1e-6; t += FRAME) {
+      const now = shot.go(pose(far), false, FRAME)!;
+      most = Math.max(most, Math.abs(now.zoom - was.zoom));
+      expect(now.zoom).toBeLessThanOrEqual(was.zoom + 1e-12);
+      was = now;
+    }
+    // (a step of its own would be the whole way at once)
+    expect(most).toBeLessThan((near.zoom - far.zoom) / 15);
+    expect(shot.go(pose(far), false, FRAME)).toEqual(pose(far));
+  });
+
+  it("follows the music all the while: what it carries over is only the difference, and fades", () => {
+    const shot = new OneShot();
+    shot.go(pose(near), false, FRAME);
+    shot.go(pose(far), true, FRAME);
+    const mid = shot.go(pose(far), false, GOES / 2)!;
+    expect(mid.zoom).toBeCloseTo((near.zoom + far.zoom) / 2, 6);
+    // another cut half way starts from what is shown now
+    expect(shot.go(pose(near), true, FRAME)!.zoom).toBeCloseTo(mid.zoom, 9);
+  });
+
+  it("goes to rest, and comes from it, in the same way: a band's camera takes over from the song's", () => {
+    const shot = new OneShot();
+    shot.go(pose(near), false, FRAME);
+    const left = shot.go(null, true, FRAME)!;
+    expect(left).toMatchObject({ zoom: near.zoom, low: 0, high: 0, beam: 0, light: 0 });
+    for (let t = 0; t < GOES; t += FRAME) shot.go(null, false, FRAME);
+    expect(shot.go(null, false, FRAME)).toBeNull();
+    expect(shot.go(pose(near), true, FRAME)!.zoom).toBeCloseTo(1, 9);
+  });
+
+  it("does nothing where nothing was cut: a hit is answered in its own frame", () => {
+    const shot = new OneShot();
+    for (const p of [near, far, near]) expect(shot.go(pose(p), false, FRAME)).toEqual(pose(p));
+    expect(shot.go(null, false, FRAME)).toBeNull();
   });
 });
 

@@ -1104,6 +1104,7 @@ export class ConsoleController {
       lineStartedAt: this.lineStartedAt,
       sectionIndex: this.sectionIndex,
       ...(this.hold != null && this.sectionIndex === this.hold ? { sectionHeld: true } : {}),
+      ...(this.loop != null && !this.following ? { looping: true } : {}),
       overrides: this.overrides,
       audio: this.sampleAudio(t, heard, this.lead),
     };

@@ -48,7 +48,7 @@ export function SectionPreview({ project, sectionIndex, className }: { project: 
         lineStartedAt = start != null ? now - Math.max(0, t - start) * 1000 : now;
         lastLine = lineIndex;
       }
-      store.set({ ...store.get(), projectId: project.id, t, playing: true, sentAt: now, lineIndex, lineStartedAt, sectionIndex });
+      store.set({ ...store.get(), projectId: project.id, t, playing: true, sentAt: now, lineIndex, lineStartedAt, sectionIndex, looping: true });
     };
     tick();
     const id = setInterval(tick, 100);

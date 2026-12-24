@@ -176,6 +176,39 @@ describe("projects", () => {
     expect((await getProject(p.id))!.thumb).toBeUndefined();
   });
 
+  it("a design saved with sections beside the beat is read with them on their bars, and its small picture still shows it", async () => {
+    const beats = Array.from({ length: 146 }, (_, i) => i * 0.5);
+    const n = 73 * 20;
+    const at = (every: number, from: number) => Array.from({ length: n }, (_, i) => (i % every === from ? 0.9 : 0.05));
+    // (a kick on one and three, a snare on two and four, the first bar at 0)
+    const analysis = { duration: 73, sampleRate: 44100, bpm: 120, bpmConfidence: 0.9, beats, envelopeRate: 20, energy: new Array(n).fill(0.5), onset: at(10, 0), bass: at(20, 0), brightness: at(20, 10), peaks: [], sections: [] };
+    const p = await createProject({ meta, analysis, audio: { tempPath: await upload(), ext: "wav" } });
+    const of = (...starts: number[]) => ({ ...planWithPalette(["#101010", "#ff3366"]), sections: starts.map((start, i) => ({ id: `s${i}`, start, end: starts[i + 1] ?? 73, media: null })) }) as unknown as DesignPlan;
+    const old = of(0, 24.6, 48.4);
+    const url = "data:image/jpeg;base64,/9j/4AAQ";
+    await updateProject(p.id, (d) => {
+      d.plan = old;
+      d.thumb = { url, plan: planHash(old) };
+    });
+    const read = (await getProject(p.id))!;
+    expect(read.plan!.sections.map((s) => [s.start, s.end])).toEqual([[0, 24], [24, 48], [48, 73]]);
+    expect(read.thumb).toEqual({ url, plan: planHash(read.plan!) });
+    expect((await listProjects()).find((s) => s.id === p.id)!.thumb).toBe(url);
+    // the picture of another design is not made this one's
+    await updateProject(p.id, (d) => {
+      d.plan = of(0, 24.6, 40.4);
+      d.thumb = { url, plan: planHash(old) };
+    });
+    expect((await getProject(p.id))!.thumb).toEqual({ url, plan: planHash(old) });
+    expect((await listProjects()).find((s) => s.id === p.id)!.thumb).toBeUndefined();
+    // and a song nobody could count is read as it was saved
+    await updateProject(p.id, (d) => {
+      d.analysis = { ...analysis, bpmConfidence: 0.2 };
+      d.plan = old;
+    });
+    expect((await getProject(p.id))!.plan!.sections.map((s) => s.start)).toEqual([0, 24.6, 48.4]);
+  });
+
   it("does not recreate a deleted project on save / update", async () => {
     const p = await createProject({ meta, analysis: null, audio: { tempPath: await upload(), ext: "wav" } });
     await deleteProject(p.id);

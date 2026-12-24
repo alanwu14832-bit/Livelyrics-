@@ -9,6 +9,7 @@
 // arc, an offline instruction, the previous plan) keeps its type system, or its absence.
 
 import { readableLabels } from "@/lib/section-names";
+import { onBars } from "@/lib/section-starts";
 import { normalizePoster } from "@/lib/poster/spec";
 import { normalizeSceneProgram } from "@/lib/stage/program/model";
 import {
@@ -690,6 +691,8 @@ export function normalizePlanWithReport(raw: unknown, input: DesignerInput, opti
     if (fallback) drafts = [fallback];
   }
   if (drafts.map((d) => `${d.start}-${d.end}`).join(",") !== before) repairs.push("段落時間已對齊到 0 至歌曲結尾、無縫銜接");
+  // round 46: a section begins with the band, not with the singer
+  drafts = [...onBars(drafts, input.analysis, lyricsLines, duration)];
 
   // round 24 (m6): no raw 「Verse 1」 reaches the operator
   const sections: SectionDesign[] = readableLabels(
