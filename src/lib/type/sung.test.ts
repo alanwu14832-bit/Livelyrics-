@@ -1,7 +1,8 @@
 // 電影感 (round 46): the words light up as they are sung.
 import { describe, expect, it } from "vitest";
 import type { LyricLine } from "@/lib/types";
-import { AHEAD, AHEAD_SOFT, LEAD, RISE, lightAt, lightsKey, lightsOf, litByVoice } from "./sung";
+import { AHEAD, AHEAD_SOFT, aheadOf, LEAD, RISE, lightAt, lightsKey, lightsOf, litByVoice } from "./sung";
+import { LEVELS } from "../stage/groove";
 import { prepareLine } from "../stage/lyrics/model";
 
 const line = (text: string, start: number | null, end: number | null = null, words?: LyricLine["words"]): LyricLine => ({ id: `l${start}`, text, start, end, words }) as LyricLine;
@@ -117,6 +118,9 @@ describe("the light", () => {
     expect(lightsKey(at, 1.05)).not.toBe(lightsKey(at, 1.07));
     expect(lightsKey(at, 1.5)).not.toBe(lightsKey(at, 0.9));
     expect(lightsKey(at, 3)).toBe(lightsKey(at, 9));
+    // …and when the words that wait are printed at another strength; once all of them are up nothing waits
+    expect(lightsKey(at, 0.5, AHEAD_SOFT)).not.toBe(lightsKey(at, 0.5, AHEAD));
+    expect(lightsKey(at, 9, AHEAD_SOFT)).toBe(lightsKey(at, 9, AHEAD));
   });
 
   it("is not for a line that is written as it is sung, nor for a sheet", () => {
@@ -124,5 +128,18 @@ describe("the light", () => {
     expect(litByVoice({ enter: "cut" })).toBe(true);
     expect(litByVoice({ enter: "write" })).toBe(false);
     expect(litByVoice({ enter: "cut", poster: {} as never })).toBe(false);
+  });
+});
+
+describe("aheadOf", () => {
+  it("is the setting's own strength at each of its three places and slides between them", () => {
+    expect(aheadOf(1)).toBeCloseTo(AHEAD, 9);
+    expect(aheadOf(LEVELS.soft)).toBeCloseTo(AHEAD_SOFT, 9);
+    expect(aheadOf(0)).toBeCloseTo(1, 9);
+    for (let x = 0; x < 1; x += 0.05) {
+      expect(aheadOf(x + 0.05)).toBeLessThan(aheadOf(x));
+      expect(aheadOf(x) - aheadOf(x + 0.05)).toBeLessThan(0.03);
+    }
+    for (const x of [-1, 2]) expect(aheadOf(x)).toBeGreaterThanOrEqual(AHEAD - 1e-9);
   });
 });

@@ -33,7 +33,7 @@ import { amountOf, shareOf, type Groove } from "@/lib/stage/groove";
 import { BOIL_FPS, boiled, boils, coveredRows, holdSheet, partAt, partsUp, posterEdges, type SheetClock, type SheetHeld } from "@/lib/type/poster";
 import { composeProjectLine } from "@/lib/type/prepare";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
-import { AHEAD, AHEAD_SOFT, lightsKey, lightsOf, litByVoice, type Lights } from "@/lib/type/sung";
+import { aheadOf, lightsKey, lightsOf, litByVoice, type Lights } from "@/lib/type/sung";
 import { SEAL_COLOR } from "@/lib/type/vocab";
 import type { AudioAnalysis, Project, ProjectOutput } from "@/lib/types";
 import { TITLE_CARD_INDEX, TITLE_CARD_SCALES, titleCardEnabled, titleCardLine, titleCardShowing, titleCardText, titleCardWindow } from "@/lib/type/title-card";
@@ -66,6 +66,8 @@ export interface TypeLayerFrame {
   whole?: boolean;
   /** 律動 (round 46): what the music does to the wall now; null = it hears nothing */
   groove?: Groove | null;
+  /** …and as much of it (0–1) as the operator leaves (default: the song's setting; the live stage slides from one to the other) */
+  share?: number | null;
   /** …and the time now on the clock it is heard with (s), where that is not the song's (`t`): a band's */
   heardAt?: number;
   /**
@@ -586,8 +588,8 @@ export class TypeLayer {
    */
   private lightsNow(a: Active, f: TypeLayerFrame): PaintItem["lights"] {
     const { project, state, now } = f;
-    const groove = project.output?.groove;
-    if (f.whole || groove === "off" || a.index < 0 || a.enterAt == null || !litByVoice(a.comp)) return undefined;
+    const share = shareOf(f.share ?? project.output?.groove);
+    if (f.whole || share <= 0 || a.index < 0 || a.enterAt == null || !litByVoice(a.comp)) return undefined;
     if (a.lights?.of !== project) {
       const lines = project.lyrics?.lines ?? [];
       const duration = project.meta?.duration || project.analysis?.duration || 0;
@@ -598,7 +600,7 @@ export class TypeLayer {
     const { at, start } = a.lights;
     if (!at) return undefined;
     const t = f.t - start;
-    return this.hold(a, a.key, t, isTimed(state), state, now).voice ? { at, t, ahead: groove === "soft" ? AHEAD_SOFT : AHEAD } : undefined;
+    return this.hold(a, a.key, t, isTimed(state), state, now).voice ? { at, t, ahead: aheadOf(share) } : undefined;
   }
 
   /** The sheet on the wall now (holdSheet). Where lines are cued by hand it is up whole, also the one the song had begun: nobody sings it on. */
@@ -692,6 +694,7 @@ export class TypeLayer {
     } else beat = { phase: 0, index: 0, known: false };
 
     const sys = resolveSystem(plan.typeSystem);
+    const share = shareOf(f.share ?? project.output?.groove);
     const items: PaintItem[] = [];
     const uniforms = [];
     const clockOf = (a: Active, leaving: boolean): TypeClock => {
@@ -699,7 +702,7 @@ export class TypeLayer {
       // a leaving line has entered, whatever the clock did since (a seek back must not hide it)
       if (leaving) since = Math.max(since, a.comp.enterDur + 0.6);
       const exit = a.exitAt != null ? clamp01((now - a.exitAt) / 1000 / Math.max(0.05, a.exitDur)) : null;
-      return { since, exit, t: f.t, beat, safe: f.safety.on, intensity: a.comp.motionAmount, speed: sys.params.motionSpeed, groove: shareOf(project.output?.groove) };
+      return { since, exit, t: f.t, beat, safe: f.safety.on, intensity: a.comp.motionAmount, speed: sys.params.motionSpeed, groove: share };
     };
     this.leaving = this.leaving.filter((a) => a.exitAt == null || (now - a.exitAt) / 1000 < a.exitDur + 0.02);
     for (const a of this.leaving) {
@@ -731,7 +734,7 @@ export class TypeLayer {
         const starts = a.enterAt != null && (mark?.rows || mark?.arrive) ? beatStarts(project.analysis) : null;
         const bars = starts ? barsOf(project.analysis, plan.sections) : null;
         const one = bars ? beatAt(project.analysis, bars.starts[barAt(bars, f.t)] + 0.02)?.index : undefined;
-        sheetClock = { since: part.since, left: Math.min(part.left, gone), t: f.t, grid: starts && beatInfo ? { index: beatInfo.index, start: starts, one } : null, voice: held.voice, whole: !!f.whole, up: held.up, calm: shareOf(project.output?.groove) <= 0 };
+        sheetClock = { since: part.since, left: Math.min(part.left, gone), t: f.t, grid: starts && beatInfo ? { index: beatInfo.index, start: starts, one } : null, voice: held.voice, whole: !!f.whole, up: held.up, calm: share <= 0 };
         // (labels, boards, columns: a part is on the wall or it is not; rows are uncovered by the type pass)
         if (mark && !mark.rows && mark.arrive) held.up = parts = partsUp(mark, sheetClock);
         alpha = f.visible ? 1 : 0;
@@ -774,7 +777,7 @@ export class TypeLayer {
     // its rows' edges as they are now (the letters of the rows that have not begun are not on the wall yet)
     const edges = sheet && sheetClock ? posterEdges(shown, sheetClock) : null;
     if (edges) last.covered = coveredRows(edges);
-    const staticKey = this.isStatic(items) ? `${items.map((i) => `${i.comp.key}${i.parts != null ? `+${i.parts}` : ""}${i.covered ? `-${i.covered[0]}` : ""}${i.lights ? `*${lightsKey(i.lights.at, i.lights.t)}` : ""}`).join(",")}|${W}x${H}|${this.visibleAmt.toFixed(3)}` : "";
+    const staticKey = this.isStatic(items) ? `${items.map((i) => `${i.comp.key}${i.parts != null ? `+${i.parts}` : ""}${i.covered ? `-${i.covered[0]}` : ""}${i.lights ? `*${lightsKey(i.lights.at, i.lights.t, i.lights.ahead)}` : ""}`).join(",")}|${W}x${H}|${this.visibleAmt.toFixed(3)}` : "";
     if (!staticKey || staticKey !== this.staticKey) {
       this.painter.resize(W, H);
       this.painter.paint(items, scale, "plates");
@@ -797,7 +800,7 @@ export class TypeLayer {
     const lanes = sheet && sheetClock && groove ? lanesOf(shown, edges, sheetClock, canvas, fieldFoot(canvas.width / canvas.height)) : [];
     const hits =
       sheetClock && groove
-        ? { recent: groove.recent, now: heard, start: heard - sheetClock.since, amount: amountOf(plan.sections?.[state.sectionIndex ?? -1]?.sceneParams?.audioReactivity, project.output?.groove), lift: groove.lift }
+        ? { recent: groove.recent, now: heard, start: heard - sheetClock.since, amount: amountOf(plan.sections?.[state.sectionIndex ?? -1]?.sceneParams?.audioReactivity, share), lift: groove.lift }
         : null;
     const strips = hits ? stripsOf({ lanes, ...hits }) : [];
     const poster = sheet

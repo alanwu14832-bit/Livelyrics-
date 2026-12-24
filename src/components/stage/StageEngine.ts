@@ -27,7 +27,7 @@ import { MotionBlend } from "./MotionBlend";
 import { isVideoAsset, mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
 import { backdropIsPlate, DEFAULT_OUTPUT, outputAspect, renderSize } from "@/lib/output";
 import { titleCardShowing } from "@/lib/type/title-card";
-import { NO_PLACE, stepPlace, uvBox, type WordsPlace } from "@/lib/stage/words-place";
+import { handOver, NO_PLACE, stepPlace, uvBox, type WordsPlace } from "@/lib/stage/words-place";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
 import { goesByEar, isTimed, songState, stageTime, type StageState, type StageStore } from "@/lib/stage/protocol";
 import { clamp, lyricLookAt, resolveLineDesign, resolveLook, type StageLook } from "@/lib/stage/resolve";
@@ -793,7 +793,8 @@ export class StageEngine {
       if (b) this.textBox = b;
     }
     const lyricBox = mediaLyricBox(this.textBox, showing, style, lyricLook, this.output.lyricSafe, outputAspect(this.output));
-    return { layers, time: mt, lyricBox, lyricAmount: this.lyricAmt };
+    // (the type layer's words: the photograph makes way for them as the rest of the light does, from one line to the next)
+    return { layers, time: mt, ...(this.typeMode && this.place.box ? { lyricBox: this.place.box, lyricOver: handOver(this.place) } : { lyricBox }), lyricAmount: this.lyricAmt };
   }
 
   private slotDraw(slot: SceneSlot, audio: StageAudioFrame): SceneDraw {
@@ -850,6 +851,7 @@ export class StageEngine {
       songAt: words.songAt,
       clock: this.printClock,
       groove: this.groove,
+      share: this.share,
       up: words.up,
     });
     if (draw?.poster) {
@@ -1160,10 +1162,11 @@ export class StageEngine {
         height: bh,
         output: this.output,
         groove: this.groove,
+        share: this.share,
         heardAt: byEar ? listened : undefined,
         whole: this.settled && !state.playing,
-        // the section transition reaches the words that enter with it
-        transition: df.transition && sec ? { kind: TRANSITION_CODE[df.transition.kind], progress: df.transition.progress, sectionStart: sec.start, seconds: look.change.seconds * this.transitionScale, arrives: look.change.arrives } : null,
+        // the section's own change reaches the words that enter with it (an operator's fade does not)
+        transition: df.entering && sec ? { kind: TRANSITION_CODE[df.entering.kind], progress: df.entering.progress, sectionStart: sec.start, seconds: look.change.seconds * this.transitionScale, arrives: look.change.arrives } : null,
       });
     }
     // the light makes way where these words are (the type layer knows their bounds; the DOM lyrics have their placement box)

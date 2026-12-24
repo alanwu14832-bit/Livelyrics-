@@ -180,12 +180,12 @@ describe("雕塑畫面: the stage", () => {
   });
 
   it("律動: a hit lights the air and the lamps, opens the folds a little and swings the lamps on; the beat sends the piece over and back", () => {
-    type Hits = { low: number; high: number; turn: [number, number, number]; sway: number };
+    type Hits = { low: number; high: number; share: number; turn: [number, number, number]; sway: number };
     const of = (hits?: Hits | null, beats = 3) => monumentState(settledPose("verse", 0.4), { clock: 9, beats, energy: 0.4, bass: 0.2, seed: 1, hits });
     const rest = of(null);
-    const kick = of({ low: 1, high: 0, turn: [8, 1, 0], sway: 1 });
-    const snare = of({ low: 0, high: 1, turn: [-8, 0, 0], sway: -1 });
-    const between = of({ low: 0, high: 0, turn: [0, 0, 0], sway: 0 });
+    const kick = of({ low: 1, high: 0, share: 1, turn: [8, 1, 0], sway: 1 });
+    const snare = of({ low: 0, high: 1, share: 1, turn: [-8, 0, 0], sway: -1 });
+    const between = of({ low: 0, high: 0, share: 1, turn: [0, 0, 0], sway: 0 });
     expect(of()).toEqual(rest);
     expect(kick.surge).toBeGreaterThan(rest.surge + 0.15);
     expect(snare.surge).toBeGreaterThan(rest.surge);
@@ -203,10 +203,26 @@ describe("雕塑畫面: the stage", () => {
     // the run of light is where it was on every beat, and further on just after it
     expect(kick.wave).toBeCloseTo(rest.wave, 9);
     expect(of(null, 3.25).wave).toBeCloseTo(3.25 / 8, 9);
-    expect(of({ low: 0, high: 0, turn: [0, 0, 0], sway: 0 }, 3.25).wave).toBeCloseTo((4 - 0.75 ** 3) / 8, 9);
-    const wild = of({ low: 9, high: 9, turn: [0, 0, 0], sway: 40 });
+    expect(of({ low: 0, high: 0, share: 1, turn: [0, 0, 0], sway: 0 }, 3.25).wave).toBeCloseTo((4 - 0.75 ** 3) / 8, 9);
+    const wild = of({ low: 9, high: 9, share: 1, turn: [0, 0, 0], sway: 40 });
     expect(wild.surge).toBeLessThanOrEqual(1);
     expect(wild.turn).toBeLessThanOrEqual(1.2 * STRUCK.turn);
+  });
+
+  it("律動 turned down or off while the piece is up: nothing of it steps", () => {
+    const pose = settledPose("chorus", 0.8);
+    // (just after a beat, where a struck run of light is furthest ahead of an even one)
+    const of = (share: number) => monumentState(pose, { clock: 9, beats: 11.35, energy: 0.4, bass: 0.2, seed: 1, hits: share > 0 ? { low: 0, high: 0, share, turn: [0, 0, 0], sway: 0 } : null });
+    let was = of(1);
+    for (let k = 1; k <= 18; k++) {
+      const now = of(Math.max(0, 1 - k / 18));
+      expect(Math.abs(now.open - was.open)).toBeLessThan(0.005);
+      expect(Math.abs(now.wave - was.wave)).toBeLessThan(0.004);
+      was = now;
+    }
+    // (in one frame it would have been a twenty-fifth of the way and more than a tenth of a beat's run)
+    expect(of(0).open - of(1).open).toBeGreaterThan(0.03);
+    expect(of(1).wave - of(0).wave).toBeGreaterThan(0.03);
   });
 
   it("the beats as something struck goes through them: never back, on the beat where the beat is", () => {

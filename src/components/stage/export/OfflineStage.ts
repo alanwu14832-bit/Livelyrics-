@@ -54,7 +54,7 @@ import { posterProject, posterViewOf } from "@/lib/poster/view";
 import type { StageLook } from "@/lib/stage/resolve";
 import { backdropIsPlate, DEFAULT_OUTPUT, outputAspect } from "@/lib/output";
 import { titleCardShowing } from "@/lib/type/title-card";
-import { NO_PLACE, stepPlace, uvBox, type WordsPlace } from "@/lib/stage/words-place";
+import { handOver, NO_PLACE, stepPlace, uvBox, type WordsPlace } from "@/lib/stage/words-place";
 import type { Asset, Project, ProjectOutput, SceneId } from "@/lib/types";
 import { LyricLayer } from "../lyrics/LyricLayer";
 import { TypeLayer } from "../type/TypeLayer";
@@ -485,7 +485,7 @@ export class OfflineStage {
         output: this.output,
         whole: this.whole,
         groove: this.groove,
-        transition: frame.transition && sec ? { kind: TRANSITION_CODE[frame.transition.kind], progress: frame.transition.progress, sectionStart: sec.start, seconds: frame.look.change.seconds, arrives: frame.look.change.arrives } : null,
+        transition: frame.entering && sec ? { kind: TRANSITION_CODE[frame.entering.kind], progress: frame.entering.progress, sectionStart: sec.start, seconds: frame.look.change.seconds, arrives: frame.look.change.arrives } : null,
       });
       // type mode: the type layer's words of this frame (as live)
       this.stepBackground(frame, showing, dt, this.type.clearBounds(this.output));
@@ -784,7 +784,8 @@ export class OfflineStage {
     const showing = (!!line && !!line.text?.trim() && style !== "hidden") || (this.typeMode && titleCardShowing(project, t, state.lineIndex));
     const textBox = layers.some((l) => l.treatment === TREATMENT_CODE["mask-lyrics"]) ? (this.typeMode ? this.type.textBounds(this.output) : this.lyrics.textBounds()) : null;
     const lyricBox = mediaLyricBox(textBox, showing, style, lyricLook, this.output.lyricSafe, outputAspect(this.output));
-    return { layers, time: t, lyricBox, lyricAmount: this.lyricAmt };
+    // (the type layer's words: as on the live stage, the photograph makes way for them from one line to the next)
+    return { layers, time: t, ...(this.typeMode && this.place.box ? { lyricBox: this.place.box, lyricOver: handOver(this.place) } : { lyricBox }), lyricAmount: this.lyricAmt };
   }
 
   /**

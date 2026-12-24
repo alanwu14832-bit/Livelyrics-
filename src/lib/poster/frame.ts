@@ -302,7 +302,7 @@ export interface PosterFrameInput {
   still?: boolean;
   /** what the music does at this moment (stage/groove.ts; null = nothing is heard), and how much of it the operator left */
   groove?: Groove | null;
-  level?: GrooveLevel | null;
+  level?: GrooveLevel | number | null;
   /**
    * A live stage, where no sheet's time is known in advance: since when this one has been up, and the time now, on the
    * clock the groove is heard with (s); and the bars that have been counted there (null = none). With `bars`, a song

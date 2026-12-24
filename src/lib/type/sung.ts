@@ -6,6 +6,7 @@
 // the line is sung for. Pure: the stage and the export light the same word on the same frame.
 
 import { prepareLine } from "../stage/lyrics/model";
+import { LEVELS } from "../stage/groove";
 import { NO_LINE_END } from "../stage/lyrics/tokenize";
 import { SECONDS_PER_WEIGHT, unitWeight, type TimedUnit } from "../stage/lyrics/timing";
 import type { LyricLine } from "../types";
@@ -16,6 +17,8 @@ import { splitsWord } from "./text";
 export const AHEAD = 0.6;
 /** …and with 跟著節奏動 turned to 輕. */
 export const AHEAD_SOFT = 0.78;
+/** The same for any share of it (0–1): a setting that is changed in the middle of a line slides, and with none of it left every word is up. */
+export const aheadOf = (share: number): number => (share >= LEVELS.soft ? AHEAD_SOFT + ((AHEAD - AHEAD_SOFT) * (Math.min(1, share) - LEVELS.soft)) / (1 - LEVELS.soft) : 1 + ((AHEAD_SOFT - 1) * Math.max(0, share)) / LEVELS.soft);
 /** Seconds a word takes to come up. */
 export const RISE = 0.22;
 /** A word whose time is known begins to come up this long (s) before it is sung. */
@@ -80,15 +83,16 @@ export function lightAt(at: number, t: number, ahead: number): number {
   return ahead + (1 - ahead) * (1 - (1 - x) * (1 - x) * (1 - x));
 }
 
-/** Changes whenever a line with these lights has to be drawn again: while a word comes up, and once it is up. */
-export function lightsKey(lights: Lights, t: number): string {
+/** Changes whenever a line with these lights has to be drawn again: while a word comes up, once it is up, and when those that wait are printed at another strength. */
+export function lightsKey(lights: Lights, t: number, ahead = AHEAD): string {
   let up = 0;
   let coming = false;
   for (const at of lights) {
     if (t >= at + RISE) up++;
     else if (t > at) coming = true;
   }
-  return coming ? `${up}~${t.toFixed(3)}` : `${up}`;
+  const wait = up < lights.length ? `@${ahead.toFixed(3)}` : "";
+  return coming ? `${up}~${t.toFixed(3)}${wait}` : `${up}${wait}`;
 }
 
 /** Whether a composition's words are lit one after another: not a sheet of the 音樂祭看板 (its parts come with the voice), and not a line that is written as it is sung. */

@@ -164,7 +164,8 @@ export function offlineSceneFrame(project: Project, t: number, clock: SceneClock
       }
     }
   }
-  return { state, look, lyricLook, current, previous, transition, previousLook };
+  // (nobody presses a scene key in a file: the change that runs is the section's own)
+  return { state, look, lyricLook, current, previous, transition, entering: transition, previousLook };
 }
 
 /** Beat index for the shaders' uBeatN: the analysis grid (live counts beats since the page opened). */

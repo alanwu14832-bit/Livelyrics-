@@ -45,7 +45,7 @@ import type { Sculpture } from "../sculpture/spec";
 import { photoFit, posterRoom, SIGN_SPLIT, type PosterDraw } from "../../poster/frame";
 import { MOST_BOARDS, RIM, runOf, type SignsDraw } from "../../poster/signs";
 import { MOST_STRIPS, type StripsDraw } from "../../poster/strips";
-import { lampColour, underLens, type CameraDraw } from "../camera";
+import { lampColour, sharesOf, underLens, type CameraDraw, type Picture } from "../camera";
 import { CAMERA_FRAGMENT, CAMERA_UNIFORMS } from "../scenes/camera";
 import { POSTER_UNIFORMS, posterFragment, posterVertex, programStyle } from "../poster/shader";
 import { MODE_CUT, blendProgramDraw, blendSlotColors, sameProgram } from "../program/runtime";
@@ -157,6 +157,8 @@ export interface MediaDraw {
   lyricBox: [number, number, number, number];
   /** 0..1 a lyric line is on screen */
   lyricAmount: number;
+  /** …and how the photograph makes way from the line before to this one (words-place.ts); absent = the words have been there all along */
+  lyricOver?: HandOver;
 }
 
 /** AI 背景圖: a generated still under the scene (src/lib/stage/media/background.ts builds it). */
@@ -1696,18 +1698,27 @@ export class StageRenderer {
   private barAt = new Float32Array(4 * MOST_STRIPS);
   private barTurn = new Float32Array(4 * MOST_STRIPS);
 
+  /** What this request's picture is to the camera and the finish. */
+  private pictureKind(draw: SceneDraw): Picture {
+    return draw.program?.poster ? "sheet" : draw.scene === "blackout" ? "black" : this.monumentReady(draw) ? "piece" : "scene";
+  }
+
   /** Scene (+ transition), media and the type layer into `dest` (null = the screen). */
   private renderLayers(req: RenderRequest, dest: Target | null): boolean {
     const poster = req.current.program?.poster ?? null;
+    const leaves = req.transition && req.previous ? req.previous : null;
+    const on = sharesOf(this.pictureKind(req.current), leaves && this.pictureKind(leaves), req.transition?.progress);
     const given = (req.media?.layers ?? []).filter((l) => l.weight > 0.001 && l.source).slice(0, 2);
-    // 音樂祭看板: a photograph is printed in the sheet's inks by the poster itself, never laid over it
-    this.posterPhoto = !poster ? null : (given[0] ?? (poster.still && dest && req.safety?.measure && req.background?.source && req.background.amount >= 0.01 ? req.background : null));
-    const layers = poster ? [] : given;
+    // 音樂祭看板: a photograph is printed in the sheet's inks by the poster itself, never laid over it (and a sheet that
+    // leaves keeps the one that was on it)
+    if (poster) this.posterPhoto = given[0] ?? (poster.still && dest && req.safety?.measure && req.background?.source && req.background.amount >= 0.01 ? req.background : null);
+    else if (!leaves?.program?.poster) this.posterPhoto = null;
+    const layers = on.laid < 1 ? given.map((l) => ({ ...l, weight: l.weight * on.laid })).filter((l) => l.weight > 0.001) : given;
     // The image can only reach the safety input framebuffer with an active flash detector.
     // 雕塑畫面 is the whole picture, lit and finished by its own pass: no still behind it, no second glow
-    // …and its inks stay as they are mixed: no still behind them, no light spread over them
-    const piece = !!poster || this.monumentReady(req.current);
-    const background = !piece && dest && req.safety?.measure && req.background?.source && req.background.amount >= 0.01 ? req.background : null;
+    // …and a 看板's inks stay as they are mixed: no still behind them, no light spread over them
+    const still = dest && req.safety?.measure && req.background?.source ? { ...req.background, amount: req.background.amount * on.scene } : null;
+    const background = still && still.amount >= 0.01 ? still : null;
     const bgTex = background ? this.mediaTexture(background, 7) : null;
     const mediaProg = layers.length || bgTex ? this.mediaProgram() : null;
     const type = req.type && req.type.alpha > 0.001 ? req.type : null;
@@ -1716,7 +1727,8 @@ export class StageRenderer {
     const shown = under ?? dest;
     // 律動: the finished picture goes into its own target first, and the camera lays it into `shown`. A poster has the
     // music in its own drawing; the lit piece is never enlarged (its slow gesture is the movement), it takes the light.
-    const camera = !poster && req.camera ? (piece ? { ...req.camera, zoom: 1, beam: 0 } : req.camera) : null;
+    const lent = on.film > 0 ? req.camera : null;
+    const camera: CameraDraw | null = lent ? { ...lent, zoom: 1 + on.scene * (lent.zoom - 1), beam: on.scene * lent.beam, light: on.film * lent.light, hush: on.film * lent.hush } : null;
     this.music = camera;
     this.bars = poster ? (type ? type.poster?.bars : req.bars) ?? null : null;
     const lens = camera && (camera.zoom > 1.0005 || camera.light > 0.003 || camera.beam > 0.003 || camera.hush > 0.003) ? this.cameraProgram() : null;
@@ -1729,7 +1741,9 @@ export class StageRenderer {
     const sceneTarget = mediaProg?.program ? this.target(2) : null;
     // 後製: the picture goes into its own target first, and the finish lays it into `out`. Until the
     // three passes are compiled (or when a target cannot be made) the frame goes out unfinished.
-    const finish = !piece && req.finish && (req.finish.glow > 0.001 || req.finish.mist > 0.001 || req.finish.grade > 0.001) ? req.finish : null;
+    const full = req.finish;
+    const part: FinishDraw | null = full ? { ...full, glow: on.scene * full.glow, mist: on.scene * full.mist, shaft: on.scene * full.shaft, grade: on.scene * full.grade } : null;
+    const finish = part && (part.glow > 0.001 || part.mist > 0.001 || part.grade > 0.001) ? part : null;
     const finishReady = finish ? this.finishPasses() : null;
     const picture = finishReady ? this.target(10) : null;
     const pre = picture ?? out;
@@ -1741,7 +1755,7 @@ export class StageRenderer {
       this.drawMedia(mediaProg, sceneTarget, layers, req.media, background, bgTex, pre);
       if (later) this.drawSculpture(later, pre);
     } else this.drawSceneLayer(req, pre);
-    if (picture && finishReady && finish) this.drawFinish(finishReady, picture, finish, out);
+    if (picture && finishReady && finish) this.drawFinish(finishReady, picture, finish, out, on.scene);
     if (seen && lens && camera) this.drawCamera(lens, seen, camera, req.current.uniforms.primary, shown);
     // the legibility guarantee aims at the contrast after the safety pass (its soften and cap)
     if (under && typeProg && type) this.drawType(typeProg, under, type, dest, false, req.safety?.soften ?? 0, req.safety?.gain ?? 1);
@@ -1801,7 +1815,7 @@ export class StageRenderer {
   }
 
   /** 後製: `picture` + its spread light, graded, into `dest` (null = the screen). See src/lib/stage/scenes/finish.ts. */
-  private drawFinish(p: NonNullable<ReturnType<StageRenderer["finishPasses"]>>, picture: Target, f: FinishDraw, dest: Target | null) {
+  private drawFinish(p: NonNullable<ReturnType<StageRenderer["finishPasses"]>>, picture: Target, f: FinishDraw, dest: Target | null, share = 1) {
     const gl = this.gl;
     const [qa, qb, sa, sb, qs, mid] = p.small;
     gl.activeTexture(gl.TEXTURE1);
@@ -1891,7 +1905,7 @@ export class StageRenderer {
     f1("uShaft", lit.shaft);
     const um = L.get("uMore");
     if (um) gl.uniform3f(um, lit.more[0], lit.more[1], lit.more[2]);
-    f1("uHit", lit.hit);
+    f1("uHit", share * lit.hit);
     f1("uGrade", f.grade);
     const ut = L.get("uTint");
     if (ut) gl.uniform3f(ut, f.tint[0], f.tint[1], f.tint[2]);
@@ -2480,6 +2494,7 @@ export class StageRenderer {
       f1("uTime", media.time);
       f4("uLyricBox", ...underLens(media.lyricBox, this.zoom));
       f1("uLyricAmt", media.lyricAmount);
+      this.handOver(L, "uWas", "uMove", media.lyricOver, this.zoom);
     }
     const set = (suffix: "A" | "B", layer: MediaLayerDraw | undefined, tex: MediaTexture | null, unit: number) => {
       i1(`uTex${suffix}`, unit);

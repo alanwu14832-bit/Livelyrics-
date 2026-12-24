@@ -48,6 +48,8 @@ export interface ProgramFrameInput {
   clock?: number;
   /** …what the music does to it now (groove.ts; null = it hears nothing), and, on a live stage, since when this sheet has been up on that clock and the bars that were counted there */
   groove?: Groove | null;
+  /** …as much of that (0–1) as the operator leaves (default: the song's setting; the live stage slides from one to the other) */
+  share?: number | null;
   up?: { at: number; now: number; count?: LiveCount | null } | null;
   /** program keys this stage switched off (compile failure, over budget) */
   disabled?: ReadonlySet<string>;
@@ -118,7 +120,7 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
 function posterOf(f: ProgramFrameInput, plan: NonNullable<Project["plan"]>): ProgramDraw["poster"] {
   const view = posterViewOf(plan);
   if (!view) return null;
-  return posterFrame({ groove: f.groove, level: f.project.output?.groove, up: f.up, bars: f.songAt != null ? barsOf(f.project.analysis, plan.sections) : null, picked: f.songAt ?? undefined, still: f.still, view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, muted: f.muted, crossed: f.crossed, t: f.t, read: f.read, running: f.running, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.beatIndex, master: f.master, title: f.title, color: f.color });
+  return posterFrame({ groove: f.groove, level: f.share ?? f.project.output?.groove, up: f.up, bars: f.songAt != null ? barsOf(f.project.analysis, plan.sections) : null, picked: f.songAt ?? undefined, still: f.still, view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, muted: f.muted, crossed: f.crossed, t: f.t, read: f.read, running: f.running, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.beatIndex, master: f.master, title: f.title, color: f.color });
 }
 
 /** 雕塑畫面 (round 42): the piece and where the song has it now (null = the program's own picture). */

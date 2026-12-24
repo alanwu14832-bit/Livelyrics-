@@ -162,7 +162,7 @@ export interface MovesInput {
   from?: number;
   /** the section's `audioReactivity`, and as much of it as the operator left */
   reactivity?: number | null;
-  level?: GrooveLevel | null;
+  level?: GrooveLevel | number | null;
   style: PosterStyle;
   pair: Inks;
   /** the picture has the wall to itself: nothing is sung */

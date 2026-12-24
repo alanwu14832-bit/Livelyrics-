@@ -33,6 +33,12 @@ export interface DirectorFrame {
   /** outgoing slot while a transition runs */
   previous: SceneSlot | null;
   transition: { kind: ActiveTransitionKind; progress: number } | null;
+  /**
+   * The section's own change, as far as it has got: what the words that came with the section go by (round 46). The
+   * operator's short fade (a scene key, another colour) takes the picture over and is none of the words' business:
+   * it used to take the line that was being sung off the wall and bring it back.
+   */
+  entering: { kind: ActiveTransitionKind; progress: number } | null;
 }
 
 export interface DirectorInput {
@@ -89,10 +95,19 @@ function sameLookIgnoringParams(a: SceneTarget, b: SceneTarget): boolean {
   return a.scene === b.scene && a.colorway.join() === b.colorway.join();
 }
 
+interface Running {
+  kind: ActiveTransitionKind;
+  start: number;
+  duration: number;
+  anchored: boolean;
+  arrives: boolean;
+}
+
 export class SceneDirector {
   private current: SceneSlot | null = null;
   private previous: SceneSlot | null = null;
-  private transition: { kind: ActiveTransitionKind; start: number; duration: number; anchored: boolean; arrives: boolean } | null = null;
+  private transition: Running | null = null;
+  private entering: Running | null = null;
   private sectionKey: string | null = null;
 
   constructor(private readonly initialClock = 0) {}
@@ -101,6 +116,7 @@ export class SceneDirector {
     this.current = null;
     this.previous = null;
     this.transition = null;
+    this.entering = null;
     this.sectionKey = null;
   }
 
@@ -126,6 +142,7 @@ export class SceneDirector {
       const lookChanged = target.lookKey !== this.current.target.lookKey;
       this.sectionKey = input.sectionKey;
       if (sectionChanged) {
+        this.entering = null;
         const kind = input.transitionIn;
         if (kind === "cut" || atOnce) {
           this.previous = null;
@@ -134,7 +151,7 @@ export class SceneDirector {
         } else if (!lookChanged && kind !== "flash") {
           this.current.target = target;
         } else {
-          this.begin(kind, change.seconds * scale, target, now - anchorMs, input.anchor != null, change.arrives);
+          this.entering = this.begin(kind, change.seconds * scale, target, now - anchorMs, input.anchor != null, change.arrives);
         }
       } else if (lookChanged) {
         if (sameLookIgnoringParams(target, this.current.target)) this.current.target = target;
@@ -149,32 +166,31 @@ export class SceneDirector {
       if (this.previous) this.previous.clock = wrap(this.previous.clock + dt * clockRate(this.previous.target.params.speed, input.energy));
     }
 
-    let transition: DirectorFrame["transition"] = null;
-    if (this.transition && this.previous) {
+    const progress = (run: Running | null): { kind: ActiveTransitionKind; progress: number } | null => {
+      if (!run) return null;
       // an anchored transition follows the song clock (paused, it holds its moment like the export);
       // once the anchor is gone (a cue, live mode) the wall clock finishes it
-      const wall = (now - this.transition.start) / (this.transition.duration * 1000);
-      const anchored = this.transition.anchored && input.anchor != null && Number.isFinite(input.anchor) ? input.anchor / this.transition.duration : null;
+      const wall = (now - run.start) / (run.duration * 1000);
+      const anchored = run.anchored && input.anchor != null && Number.isFinite(input.anchor) ? input.anchor / run.duration : null;
       const p = anchored == null ? wall : input.hold ? anchored : Math.max(anchored, wall);
-      if (p >= 1 || !Number.isFinite(p)) {
-        this.transition = null;
-        this.previous = null;
-      } else {
-        transition = { kind: this.transition.kind, progress: changeProgress(Math.max(0, p), this.transition.arrives) };
-      }
-    } else {
+      return p >= 1 || !Number.isFinite(p) ? null : { kind: run.kind, progress: changeProgress(Math.max(0, p), run.arrives) };
+    };
+    const transition = this.previous ? progress(this.transition) : null;
+    if (!transition) {
       this.transition = null;
       this.previous = null;
     }
+    const entering = progress(this.entering);
+    if (!entering) this.entering = null;
 
-    return { current: this.current, previous: this.previous, transition };
+    return { current: this.current, previous: this.previous, transition, entering };
   }
 
-  private begin(kind: ActiveTransitionKind, duration: number, target: SceneTarget, now: number, anchored = false, arrives = false) {
+  private begin(kind: ActiveTransitionKind, duration: number, target: SceneTarget, now: number, anchored = false, arrives = false): Running {
     const outgoing = this.current!;
     this.previous = { target: outgoing.target, clock: outgoing.clock };
     this.current = { target, clock: outgoing.clock };
-    this.transition = { kind, start: now, duration: Math.max(0.05, duration), anchored, arrives };
+    return (this.transition = { kind, start: now, duration: Math.max(0.05, duration), anchored, arrives });
   }
 }
 

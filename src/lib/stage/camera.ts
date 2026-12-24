@@ -29,6 +29,8 @@ export interface CameraDraw {
   /** 0–1: how much the last low hit still presses, and the last high one, gone before the next: what is lit burns with them */
   low: number;
   high: number;
+  /** 0–1: as much of all this as the operator leaves */
+  share: number;
   /** the model has turned this far from where its camera has it (degrees: to the side, up, leaning) */
   turn: [number, number, number];
   /** -1…1: what can swing on it is over on one side with one beat, on the other with the next */
@@ -103,6 +105,7 @@ export function cameraOf(c: CameraInput): CameraDraw | null {
     hush: k * clamp(g.hush, 0, 1),
     low: k * seen(low),
     high: k * seen(high),
+    share: shareOf(c.level),
     turn: [TURN.yaw * k * Math.sin(at), TURN.pitch * k * Math.sin(0.61 * at), 0],
     sway: k * (0.4 + 0.6 * clamp(g.loud, 0, 1)) * clamp(g.sway, -1.2, 1.2),
     box: c.words?.lyricBox ?? [0, 0, 0, 0],
@@ -115,7 +118,7 @@ export function cameraOf(c: CameraInput): CameraDraw | null {
 export const GOES = 0.6;
 
 /** A camera that does nothing. */
-const RESTS: CameraDraw = { zoom: 1, light: 0, side: 1, beam: 0, fan: 1, hush: 0, low: 0, high: 0, turn: [0, 0, 0], sway: 0, box: [0, 0, 0, 0], boxAmount: 0 };
+const RESTS: CameraDraw = { zoom: 1, light: 0, side: 1, beam: 0, fan: 1, hush: 0, low: 0, high: 0, share: 0, turn: [0, 0, 0], sway: 0, box: [0, 0, 0, 0], boxAmount: 0 };
 
 /**
  * A film is one shot, whatever the operator does with the song. Where its clock is cut (another place is gone to, a
@@ -159,6 +162,35 @@ export function pictureOf(scene: string, before: string | null | undefined, prog
   const has = (s: string) => (s === "blackout" ? 0 : 1);
   const p = before == null || progress == null ? 1 : clamp(progress, 0, 1);
   return clamp(master, 0, 1) * (before == null ? has(scene) : has(before) + (has(scene) - has(before)) * p);
+}
+
+/** What a picture is to the camera and the finish: a scene; a 雕塑 (lit and finished by its own pass, never enlarged); a 看板 (printed, with the music in its own drawing); or no picture at all. */
+export type Picture = "scene" | "piece" | "sheet" | "black";
+
+export interface PictureShares {
+  /** 0–1: how much of the picture that is on the wall is a scene: it has the camera's way, the lamps and the finish */
+  scene: number;
+  /** …and how much of it is no 看板: the light opens over it, and sinks before a louder section */
+  film: number;
+  /** 0–1: how much of the wall this section's photograph is laid over: a 看板 has it printed on itself, and a black wall before that has none */
+  laid: number;
+}
+
+/**
+ * One picture goes over into another of its kind most of the time. But a scene key lays a scene over a 雕塑 or a 看板 and
+ * key 0 takes it away again: what only the one gets comes and goes with it, along the change, and not in its first
+ * frame. A black wall is as what it came from.
+ */
+export function sharesOf(now: Picture, before: Picture | null | undefined, progress: number | null | undefined): PictureShares {
+  const x = before == null || progress == null ? 1 : clamp(progress, 0, 1);
+  const p = x * x * (3 - 2 * x);
+  const of = (kind: Picture) => (now === kind ? p : 0) + (before === kind ? 1 - p : 0);
+  const some = 1 - of("black");
+  return {
+    scene: some > 1e-6 ? of("scene") / some : 1,
+    film: some > 1e-6 ? 1 - of("sheet") / some : 1,
+    laid: now === "sheet" ? of("scene") + of("piece") : 1 - of("sheet"),
+  };
 }
 
 /** Clocks wrap to keep float precision in the shaders (as the stage's own do). */

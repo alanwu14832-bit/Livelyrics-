@@ -69,6 +69,29 @@ describe("SceneDirector", () => {
     expect(d2.update(input(target("nebula", "#000000", 0.9), "s0", 10)).transition).toBeNull();
   });
 
+  it("tells the words of the section's own change, not of the operator's fade (round 46)", () => {
+    const d = new SceneDirector();
+    d.update(input(target("nebula"), "s0", 0));
+    const enter = { transitionIn: "fade" as const };
+    expect(d.update(input(target("grid"), "s1", 100, enter)).entering).toEqual({ kind: "fade", progress: 0 });
+    const half = d.update(input(target("grid"), "s1", 100 + TRANSITION_SECONDS.fade * 500, enter));
+    expect(half.entering).toEqual(half.transition);
+    // a scene key in the middle of it: the picture starts over, what came in with the section goes on
+    const key = d.update(input(target("tunnel"), "s1", 101 + TRANSITION_SECONDS.fade * 500, enter));
+    expect(key.transition).toEqual({ kind: "fade", progress: 0 });
+    expect(key.entering?.progress).toBeCloseTo(0.501, 3);
+    const later = d.update(input(target("tunnel"), "s1", 101 + TRANSITION_SECONDS.fade * 1000, enter));
+    expect(later.transition).not.toBeNull();
+    expect(later.entering).toBeNull();
+    // …and one after it is none of theirs
+    d.update(input(target("tunnel"), "s1", 5000, enter));
+    const after = d.update(input(target("grid"), "s1", 5020, enter));
+    expect(after.transition?.kind).toBe("fade");
+    expect(after.entering).toBeNull();
+    // a section that cuts in has nothing to come in with
+    expect(d.update(input(target("nebula"), "s2", 5040, { transitionIn: "cut" })).entering).toBeNull();
+  });
+
   it("stops clocks when frozen and keeps clock continuity across transitions", () => {
     const d = new SceneDirector();
     const a = d.update(input(target("nebula"), "s0", 0, { dt: 1 }));

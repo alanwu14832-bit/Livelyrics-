@@ -1,7 +1,7 @@
 // 律動 for the cinema look: what the music does to a finished picture, and that no light moves far enough to flash.
 
 import { describe, expect, it } from "vitest";
-import { cameraOf, driven, GOES, hushGain, lampColour, lampLight, lampsAt, lightGain, LULL, NEAR, OneShot, pictureOf, punchOf, seen, struckBy, SURGE, surged, takes, TURN, underLens, UNSTRUCK, type CameraInput } from "./camera";
+import { cameraOf, driven, GOES, hushGain, lampColour, lampLight, lampsAt, lightGain, LULL, NEAR, OneShot, pictureOf, punchOf, seen, sharesOf, struckBy, SURGE, surged, takes, TURN, underLens, UNSTRUCK, type CameraInput } from "./camera";
 import { clockRate } from "./director";
 import { accentsFrom, grooveFrom, LEVELS, REST, shareOf, STILL, type Groove } from "./groove";
 import { compileForCpu, type Uniforms } from "./program/glsl-eval";
@@ -413,5 +413,39 @@ describe("underLens", () => {
     // (the camera pass takes a pixel of the wall from (uv - 0.5) / zoom + 0.5 of the picture)
     under.forEach((v, i) => expect((v - 0.5) * 1.06 + 0.5).toBeCloseTo(box[i], 9));
     expect(underLens([0.5, 0.5, 0.5, 0.5], 1.1)).toEqual([0.5, 0.5, 0.5, 0.5]);
+  });
+});
+
+describe("sharesOf", () => {
+  it("one picture alone is all of what it is", () => {
+    expect(sharesOf("scene", null, null)).toEqual({ scene: 1, film: 1, laid: 1 });
+    expect(sharesOf("piece", null, null)).toEqual({ scene: 0, film: 1, laid: 1 });
+    expect(sharesOf("sheet", null, null)).toEqual({ scene: 0, film: 0, laid: 0 });
+    expect(sharesOf("black", null, null)).toEqual({ scene: 1, film: 1, laid: 1 });
+    // …and so are two of a kind
+    for (const kind of ["scene", "piece", "sheet"] as const) for (const p of [0, 0.3, 1]) expect(sharesOf(kind, kind, p)).toEqual(sharesOf(kind, null, null));
+  });
+
+  it("what only the one of two gets comes and goes along the change, softly", () => {
+    for (const [now, before] of [["scene", "piece"], ["scene", "sheet"], ["piece", "scene"], ["sheet", "scene"], ["sheet", "piece"]] as const) {
+      const [from, to] = [sharesOf(before, null, null), sharesOf(now, null, null)];
+      for (const key of ["scene", "film", "laid"] as const) {
+        expect(sharesOf(now, before, 0)[key]).toBeCloseTo(from[key]);
+        expect(sharesOf(now, before, 1)[key]).toBeCloseTo(to[key]);
+        for (let p = 0; p < 1; p += 1 / 36) expect(Math.abs(sharesOf(now, before, p + 1 / 36)[key] - sharesOf(now, before, p)[key])).toBeLessThan(0.05);
+      }
+    }
+  });
+
+  it("a black wall is as the picture beside it: nothing comes up on it that the picture has not", () => {
+    for (const p of [0.01, 0.5, 0.99]) {
+      expect(sharesOf("black", "piece", p).scene).toBeCloseTo(0);
+      expect(sharesOf("piece", "black", p).scene).toBeCloseTo(0);
+      expect(sharesOf("scene", "black", p).scene).toBeCloseTo(1);
+      expect(sharesOf("sheet", "black", p).film).toBeCloseTo(0);
+    }
+    // (a photograph that is printed on a sheet is not seen before the sheet)
+    expect(sharesOf("sheet", "black", 0).laid).toBe(0);
+    expect(sharesOf("black", "sheet", 0).laid).toBe(0);
   });
 });

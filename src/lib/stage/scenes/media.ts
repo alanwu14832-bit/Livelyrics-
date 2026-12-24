@@ -27,6 +27,8 @@ export const MEDIA_UNIFORMS = [
   "uTime",
   "uLyricBox",
   "uLyricAmt",
+  "uWas",
+  "uMove",
   "uTexA",
   "uWA",
   "uModeA",
@@ -66,6 +68,8 @@ uniform vec2 uTypeMove;
 uniform float uTime;        // song time (deterministic grain / weave)
 uniform vec4 uLyricBox;     // lyric area in screen uv: x0, y0, x1, y1
 uniform float uLyricAmt;    // 0..1 a lyric line is on screen
+uniform vec4 uWas;          // where the line before it was, and the light's way from there to here (words-mask.ts)
+uniform vec2 uMove;
 
 uniform sampler2D uTexA;
 uniform float uWA;          // weight (opacity x cross-fade), 0 = off
@@ -224,7 +228,9 @@ vec3 layer(vec3 s, vec2 suv, sampler2D tex, vec4 mode, vec4 xf, vec2 size, vec3 
     // mask-lyrics: the material stays, graded a little into the palette; where the lyrics sit
     // it recedes into the background tone while a line is on screen
     c = mix(c, duo(luma(c), c0, c1, c2), 0.35);
-    float m = boxMask(suv, uLyricBox) * uLyricAmt;
+    float here = boxMask(suv, uLyricBox) * uMove.x;
+    float was = boxMask(suv, uWas) * uMove.y;
+    float m = (here + was - here * was) * uLyricAmt;
     c = mix(c, c0 * 0.55 + c * 0.12, m * 0.88);
   } else if (treat > 5.5 && treat < 6.5) {
     // slow-drift: gentle grade so a raw photo still sits in the palette

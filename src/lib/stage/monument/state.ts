@@ -197,10 +197,11 @@ export function stepped(beats: number): number {
 }
 
 /** The whole state of a frame: the pose, the scene clock, the beats, and what the music stirs. `hits`: how hard the last ones still press, how far they have turned the light and which way the beat has sent the piece. */
-export function monumentState(pose: MonumentPose, c: { clock: number; beats: number; energy: number; bass: number; seed: number; hits?: Pick<CameraDraw, "low" | "high" | "turn" | "sway"> | null }): MonumentState {
+export function monumentState(pose: MonumentPose, c: { clock: number; beats: number; energy: number; bass: number; seed: number; hits?: Pick<CameraDraw, "low" | "high" | "share" | "turn" | "sway"> | null }): MonumentState {
   const low = clamp01(c.hits?.low ?? 0);
   const high = clamp01(c.hits?.high ?? 0);
   const hit = Math.max(low, 0.7 * high);
+  const share = clamp01(c.hits?.share ?? 0);
   const phase = (c.clock / PHASE_SECONDS) % 1;
   const now = clamp01(pose.open);
   // the far piece is there now and then: it comes and goes over about a minute
@@ -208,9 +209,9 @@ export function monumentState(pose: MonumentPose, c: { clock: number; beats: num
   return {
     phase: phase < 0 ? phase + 1 : phase,
     // (between the hits it stands a little less open than its section has it, so that there is somewhere to go)
-    open: c.hits ? now * (1 - STRUCK.open * (1 - hit)) : now,
+    open: now * (1 - share * STRUCK.open * (1 - hit)),
     // one run of light every two bars, arriving with the beat, and where the music is answered going on with every one of them
-    wave: ((((c.hits ? stepped(c.beats) : c.beats) / 8) % 1) + 1) % 1,
+    wave: ((((c.beats + share * (stepped(c.beats) - c.beats)) / 8) % 1) + 1) % 1,
     lit: pose.lit,
     back: pose.back,
     surge: clamp01(pose.surge + STRUCK.air * hit),
