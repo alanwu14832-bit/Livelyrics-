@@ -45,7 +45,7 @@ export function mediaVideoTime(layer: MediaLayerState, t: number, beat: BeatInfo
  */
 export const printedTime = (t: number): number => Math.floor(t * PRINT_FPS + 1e-6) / PRINT_FPS;
 
-export function mediaLayerDraw(layer: MediaLayerState, t: number, beat: BeatInfo, src: MediaPixels, canvasAspect: number, color: (hex: string) => RGB): MediaLayerDraw | null {
+export function mediaLayerDraw(layer: MediaLayerState, t: number, beat: BeatInfo, src: MediaPixels, canvasAspect: number, color: (hex: string) => RGB, reach = 1): MediaLayerDraw | null {
   const { asset, media } = layer;
   if (!src.source) return null;
   const seed = mediaSeed(layer);
@@ -67,7 +67,8 @@ export function mediaLayerDraw(layer: MediaLayerState, t: number, beat: BeatInfo
     uv.sy *= k;
   }
   const downbeat = ((beat.index % 4) + 4) % 4 === 0;
-  const punch = media.treatment === "beat-cut" ? Math.exp(-beat.phase * 6) * (downbeat ? 1 : 0.55) : 0;
+  // (`reach`, 跟著節奏動: how much of a beat still flashes, camera.ts punchOf. The cuts are the treatment itself and stay)
+  const punch = media.treatment === "beat-cut" ? reach * Math.exp(-beat.phase * 6) * (downbeat ? 1 : 0.55) : 0;
   return {
     key: asset.id,
     source: src.source,

@@ -4,7 +4,7 @@
 // alone and larger than the wall — never a tint behind them. Pure: the live stage and the export share it.
 
 import { parseHex, type RGB } from "../stage/color";
-import { standing, type Groove, type GrooveLevel } from "../stage/groove";
+import { standing, type Groove, type GrooveLevel, type LiveCount } from "../stage/groove";
 import { HALF_AT, TORN, type PaperEdge } from "../stage/poster/edge";
 import type { Sculpture } from "../stage/sculpture/spec";
 import { QUIET_FLOOR, QUIET_FLOOR_TALL } from "../type/poster";
@@ -303,8 +303,8 @@ export interface PosterFrameInput {
   /** what the music does at this moment (stage/groove.ts; null = nothing is heard), and how much of it the operator left */
   groove?: Groove | null;
   level?: GrooveLevel | null;
-  /** a live stage, where no sheet's time is known in advance: since when this one has been up, and the time now, on the clock the groove is heard with (s) */
-  up?: { at: number; now: number } | null;
+  /** a live stage, where no sheet's time is known in advance: since when this one has been up, and the time now, on the clock the groove is heard with (s); and the bars that have been counted there (null = none) */
+  up?: { at: number; now: number; count?: LiveCount | null } | null;
   master: number;
   /** the song's title card is what is on the wall */
   title?: boolean;
@@ -321,10 +321,13 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const alone = look.layout === "none";
   const section = f.sectionIndex != null ? f.plan.sections[f.sectionIndex] : null;
   const photo = !!section?.media?.assetId;
-  // nothing sung: the wall goes through the section's plates (plates.ts). Without the song's bars it keeps to the
-  // first, and its picture turns with the stage's own count of beats
-  const counted = alone && !carded && !!at.alone && !!f.bars && !f.still;
-  const print = printOf(view, look, counted ? at.alone : undefined, f.bars, f.picked ?? t, photo);
+  // nothing sung: the wall goes through the section's plates (plates.ts), on the song's bars; on a live stage on the
+  // ones that are counted there, from when the sheet came up. Without either it keeps to the first, and its picture
+  // turns with the stage's own count of beats
+  const told = f.up?.count;
+  const played = f.bars && at.alone ? { bars: f.bars, span: at.alone, t: f.picked ?? t } : f.up && told ? { bars: told.bars, span: { opens: f.up.at, from: f.up.at, to: Infinity, closes: Infinity }, t: told.at } : null;
+  const counted = alone && !carded && !!played && !f.still;
+  const print = printOf(view, look, counted ? played?.span : undefined, played?.bars, played?.t ?? f.picked ?? t, photo);
   const n = alone ? print.plate.n : 0;
   const p = alone ? print.pair : look.pair;
   const words = carded || at.line != null;
@@ -420,7 +423,9 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const fill: PosterDraw["fill"] = !alone || copies > 1 || signs ? null : near ? [...FILL.large] : look.style === "matrix" ? [...FILL.lamps] : [...FILL.whole];
   // 律動: what the music does to it. This sheet, or this plate, takes the poses that are struck well inside its own time
   const up: readonly [number, number] = f.up
-    ? [f.up.at, Infinity]
+    ? counted
+      ? print.up
+      : [f.up.at, Infinity]
     : carded
       ? (view.card ?? [-Infinity, Infinity])
       : at.line != null

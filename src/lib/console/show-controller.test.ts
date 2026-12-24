@@ -8,6 +8,7 @@ import { showChannelName, type StageMessage } from "@/lib/stage/protocol";
 import type { Band, Project, ProjectSummary, Show } from "@/lib/types";
 import { quarterFrames } from "@/lib/midi/mtc";
 import { framesToTc, tcToFrames } from "@/lib/sync/timecode";
+import { ConsoleController } from "./controller";
 import { ShowLiveController } from "./show-controller";
 import { AUTO_STANDBY_ID, loadShowLiveSession } from "./show-live";
 import { FakeAudio, flush, stubBrowser } from "./test-env";
@@ -179,6 +180,41 @@ describe("ShowLiveController", () => {
     goLater(ctl);
     expect(el.paused).toBe(true);
     ctl.detach();
+  });
+
+  it("現場音訊輸入 is the stage's: it stays open from one song to the next, also over a look, and what is closed stays closed", async () => {
+    const opened: string[] = [];
+    vi.spyOn(ConsoleController.prototype, "enableMic").mockImplementation(async function (this: ConsoleController, id?: string) {
+      opened.push(id ?? "");
+      (this as unknown as { set(p: object): void }).set({ mic: { ...this.getSnapshot().mic, status: "on", deviceId: id ?? "" } });
+    });
+    const ctl = await started();
+    const song = () => {
+      const on = ctl.getSnapshot().onAir;
+      if (on?.kind !== "song") throw new Error("no song on air");
+      return on.controller;
+    };
+    goLater(ctl);
+    goLater(ctl);
+    await flush(60);
+    expect(opened).toEqual([]);
+    await song().enableMic("line-in");
+    goLater(ctl); // 串場
+    await flush(60);
+    expect(opened).toEqual(["line-in"]);
+    goLater(ctl); // the next song
+    await flush(60);
+    expect(opened).toEqual(["line-in", "line-in"]);
+    expect(song().getSnapshot().mic).toMatchObject({ status: "on", deviceId: "line-in" });
+    // switched off by the operator: the next song does not open it again
+    song().disableMic();
+    ctl.arm("song1");
+    goLater(ctl);
+    await flush(60);
+    expect(song().getSnapshot().mic.status).not.toBe("on");
+    expect(opened).toHaveLength(2);
+    ctl.detach();
+    vi.restoreAllMocks();
   });
 
   it("a blackout carries across GO (the show's master), and GO under black stays black", async () => {

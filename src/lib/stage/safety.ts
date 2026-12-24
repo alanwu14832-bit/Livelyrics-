@@ -306,7 +306,7 @@ export interface SafetySectionReport {
 
 export interface SafetyReport {
   sections: SafetySectionReport[];
-  /** song-wide notes (tempo) */
+  /** song-wide notes */
   notes: string[];
 }
 
@@ -314,12 +314,12 @@ export interface SafetyReport {
  * Pre-show check: which sections safe mode changes, and how (the operator sees it in the design tab
  * and on the export page before the show). Uses the same rules as resolveLook / the lyric layer.
  */
-export function safetyReport(plan: DesignPlan | null | undefined, safety: ActiveSafety, opts: { bpm?: number | null } = {}): SafetyReport {
+export function safetyReport(plan: DesignPlan | null | undefined, safety: ActiveSafety): SafetyReport {
   const sections: SafetySectionReport[] = [];
   const notes: string[] = [];
   if (!safety.on || !plan || !Array.isArray(plan.sections)) return { sections, notes };
   // a 音樂祭看板 has none of what is checked below: no white flash, no bloom, no pulse, and no saturated red ground
-  if (plan.poster?.on) return { sections, notes: ["音樂祭看板沒有閃白與光暈；跟著鼓點的變化都往同一個明暗方向，不會一亮一暗"] };
+  if (plan.poster?.on) return { sections, notes: ["音樂祭看板沒有閃白與光暈；鼓點帶出的色塊會慢慢收回，慢到不算閃爍"] };
   const impactLines = new Set((plan.lines ?? []).filter((l) => l?.styleOverride === "impact").map((l) => l.lineId));
   plan.sections.forEach((s, index) => {
     if (!s) return;
@@ -331,13 +331,11 @@ export function safetyReport(plan: DesignPlan | null | undefined, safety: Active
     const safe = safeReactivity(react, colorway, safety);
     const red = safety.redProtect && colorway.slice(0, 2).some((c) => typeof c === "string" && isSaturatedRedHex(c));
     if (red) changes.push({ kind: "red", text: "大面積飽和紅色：減弱脈動，紅色閃爍另外計數" });
-    if (safe < react - 1e-6) changes.push({ kind: "reactivity", text: `音樂反應 ${Math.round(react * 100)}% 降到 ${Math.round(safe * 100)}%，拍點脈動每秒最多 ${SAFE_PULSE_HZ} 次` });
+    if (safe < react - 1e-6) changes.push({ kind: "reactivity", text: `音樂反應 ${Math.round(react * 100)}% 降到 ${Math.round(safe * 100)}%；鼓點帶出的亮光每一下都壓在一成以下` });
     if (s.lyricStyle === "impact") changes.push({ kind: "impact", text: "巨字衝擊：字卡切換放慢，不隨拍點縮放" });
     if (changes.length) sections.push({ index, label: s.label || s.kind, start: s.start, end: s.end, changes });
   });
   if (impactLines.size && !plan.sections.some((s) => s?.lyricStyle === "impact")) notes.push(`有 ${impactLines.size} 行歌詞使用巨字衝擊：字卡切換放慢`);
-  const bpm = opts.bpm ?? 0;
-  if (bpm > SAFE_PULSE_HZ * 60) notes.push(`拍速 ${Math.round(bpm)} BPM 超過每秒 ${SAFE_PULSE_HZ} 拍：拍點脈動會隔拍觸發`);
   return { sections, notes };
 }
 

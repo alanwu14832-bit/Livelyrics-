@@ -439,6 +439,97 @@ describe("LiveGroove", () => {
     g.reset();
     expect(g.update({ level: 0.6, bass: 0.1, onset: 0.05 }, 1.6)!).toEqual({ ...STILL, loud: expect.any(Number) });
   });
+  /** A drummer at `bpm`, heard as it is played; the count is told `ahead` s early, for a screen that is that late. */
+  const late = (bpm: number, ahead: number, clock: boolean, seconds = 40, told = true) => {
+    const every = 60 / bpm;
+    const drums = Array.from({ length: Math.floor(seconds / every) }, (_, i) => ({ t: i * every, onset: 0.8, bass: i % 2 ? 0.1 : 0.8 }));
+    return play(drums, seconds, (t) => {
+      const x = (t + ahead) / every;
+      return { level: 0.5, beat: x % 1, bar: Math.floor(x) % 4, ...(clock ? { clock: true } : {}), ...(told ? { ahead } : {}) };
+    });
+  };
+  it("a drum finds its beat where the count is told early for a late screen", () => {
+    for (const ahead of [0, 0.05, 0.1, 0.15, 0.2]) {
+      const out = late(96, ahead, false);
+      const at = turned(out).filter((t) => t > 2);
+      expect(at.length, `${ahead}`).toBeGreaterThan(12);
+      for (const t of at) expect(t % 2.5, `${ahead}: ${t}`).toBeLessThan(0.05);
+      const swings = out.at(-1)!.g!.accents.filter((a) => a.over !== 0).length;
+      expect(swings, `${ahead}`).toBeGreaterThan(50);
+    }
+    // (without being told how early it is, a drum would belong to no beat at all)
+    expect(turned(late(96, 0.2, false, 40, false)).filter((t) => t > 2 && t % 2.5 < 0.05).length).toBeLessThan(8);
+  });
+  it("a beat that was struck when it was told is not struck again when it is heard, however late the screen is", () => {
+    for (const ahead of [0, 0.1, 0.3, 0.45]) {
+      const g = late(100, ahead, true, 24).at(-1)!.g!;
+      // (forty beats in twenty-four seconds)
+      expect(g.accents.length, `${ahead}`).toBeGreaterThan(36);
+      expect(g.accents.length, `${ahead}`).toBeLessThan(42);
+    }
+  });
+
+  /** What is counted while it plays: the bars at the end of `seconds`. */
+  const countOf = (seconds: number, sound: (t: number) => object) => {
+    const g = new LiveGroove();
+    const lengths = new Set<number>();
+    for (let i = 0; i < seconds * 60; i++) {
+      g.update({ level: 0, bass: 0, onset: 0, ...sound(i / 60) }, 50 + i / 60);
+      if (g.counts && i > 240) lengths.add(g.counts.bars.length);
+    }
+    return { count: g.counts, starts: (g.counts?.bars.starts ?? []).map((t) => t - 50), lengths: [...lengths] };
+  };
+  const beating = (bpm: number, one = 0) => (t: number) => ({ clock: true, beat: ((t * bpm) / 60) % 1, bar: (one + Math.floor((t * bpm) / 60)) % 4 });
+  it("the bars of a count are known as they fall, and none is counted in advance", () => {
+    const { count, starts } = countOf(16.2, beating(120, 1));
+    expect(count!.bars.length).toBeCloseTo(2, 1);
+    // (it begins on a second beat: the ones are at 1.5, 3.5…)
+    starts.forEach((t, i) => expect(t).toBeCloseTo(1.5 + 2 * i, 1));
+    expect(starts.length).toBe(8);
+    expect(count!.at - 50).toBeLessThan(16.2 + 0.13);
+    expect(count!.at - 50).toBeGreaterThan(16);
+  });
+  it("where the count stops, or the band does, so do its bars", () => {
+    const stopped = countOf(20, (t) => (t < 8.1 ? beating(120)(t) : {}));
+    expect(stopped.starts.length).toBe(5);
+    expect(stopped.count!.at - 50).toBeLessThan(8.2);
+    // (a microphone that is open, taps that go on, and nobody playing)
+    const silent = countOf(20, (t) => ({ ...beating(120)(t), clock: undefined, level: t < 8.1 ? 0.6 : 0 }));
+    expect(silent.starts.length).toBe(5);
+    expect(silent.count!.at - 50).toBeLessThan(8.2);
+  });
+  it("a hand that wavers does not change how its bars are taken", () => {
+    // (160 a minute, where a bar lasts as long as the shortest thing plates are counted in)
+    let x = 0;
+    let before = 0;
+    const { lengths } = countOf(60, (t) => {
+      x += ((t - before) * 160 * (1 + 0.04 * Math.sin(t * 1.7))) / 60;
+      before = t;
+      return { clock: true, beat: x % 1, bar: Math.floor(x) % 4 };
+    });
+    expect(lengths.length).toBe(1);
+  });
+  it("a count that is put right after a one is the same bar", () => {
+    const { starts } = countOf(16.2, (t) => beating(120, t > 8.6 ? 3 : 0)(t));
+    starts.slice(1).forEach((t, i) => expect(t - starts[i], `${t}`).toBeGreaterThan(1.1));
+    expect(starts.at(-1)! % 2).toBeCloseTo(0.5, 1);
+  });
+  it("where nobody counts, the hits it turns on stand for the bars", () => {
+    const drums = Array.from({ length: 40 }, (_, i) => ({ t: 0.5 + i * 0.5, onset: 0.8, bass: i % 2 ? 0.1 : 0.8 }));
+    const g = new LiveGroove();
+    const poses: number[] = [];
+    for (let i = 0; i < 20 * 60; i++) {
+      const t = i / 60;
+      const ring = (k: "onset" | "bass") => drums.reduce((m, h) => (t >= h.t - 1e-6 ? Math.max(m, h[k] * Math.exp(-(t - h.t) / 0.06)) : m), 0.05);
+      const was = poses.length ? g.counts!.bars.starts.length : 0;
+      g.update({ level: 0.9, bass: ring("bass"), onset: ring("onset") }, t);
+      if ((g.counts?.bars.starts.length ?? 0) > was) poses.push(t);
+    }
+    expect(poses.length).toBeGreaterThan(8);
+    expect(g.counts!.bars.starts).toEqual(poses);
+    expect(g.counts!.at).toBe(poses.at(-1));
+    expect(new LiveGroove().counts).toBeNull();
+  });
   it("a sheet that has been up for a while counts its hits as far as it goes, and takes none of them back", () => {
     const out = play(Array.from({ length: 60 }, (_, i) => ({ t: 1 + i * 0.4, onset: 0.9, bass: 0.8 })), 26);
     let last = { n: 0, out: 0 };

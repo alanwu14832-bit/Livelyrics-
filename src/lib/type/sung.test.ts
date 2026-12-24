@@ -49,6 +49,20 @@ describe("a line whose words have no times of their own", () => {
     expect(lit[text.indexOf("」")]).toBe(lit[text.indexOf("」") - 1]);
   });
 
+  it("does not stretch a few words over the silence after them: they are up at the pace they are spoken", () => {
+    // the last line before a long instrumental, at several tempi
+    const l = line("再見了我的愛", 17);
+    for (const bpm of [72, 100, 128]) {
+      const period = 60 / bpm;
+      const at = lightsOf([l, line("我們再見", 45)], 0, { duration: 60, beat: (t) => Math.floor(t / period + 1e-6) * period })!;
+      expect(Math.max(...at), `${bpm}`).toBeLessThan(1.5);
+      expect(Math.max(...at), `${bpm}`).toBeGreaterThan(0.6);
+    }
+    // the same words with little time are not held back by that
+    const quick = lightsOf([line("再見了我的愛", 17, 18.2)], 0, { duration: 60 })!;
+    expect(Math.max(...quick)).toBeLessThan(0.8);
+  });
+
   it("is all up before the line goes, however short its time is", () => {
     for (const end of [10.5, 11, 12]) for (const t of lightsOf([line("我們的歌會找到方向", 10.2, end)], 0, { duration: 60, beat })!) expect(10.2 + t).toBeLessThanOrEqual(Math.max(10.2, end - 0.4) + 1e-6);
   });

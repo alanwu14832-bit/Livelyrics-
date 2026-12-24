@@ -53,6 +53,9 @@ export const DEFAULT_OVERRIDES: StageOverrides = {
   testPattern: false,
 };
 
+/** A beat is never told earlier than this, s (the longest screen delay that can be set, and drawing the frame). */
+export const BEAT_AHEAD_MAX = 0.6;
+
 /** Live audio features, 0..1 each. */
 export interface LiveAudioFeatures {
   level: number;
@@ -68,6 +71,8 @@ export interface LiveAudioFeatures {
   clock?: boolean;
   /** which beat of its bar beatPhase is in (0–3, 0 = the first), where somebody counts them: the taps, the clock since its Start, the song's own grid */
   bar?: number;
+  /** 手動切換: how much further on beatPhase is than the level, the bass and the onset beside it (s): a counted beat can be told early for a late screen, a drum that is heard cannot */
+  ahead?: number;
 }
 
 export interface StageState {
@@ -265,7 +270,7 @@ export function sanitizeStageState(raw: unknown, projectId?: string, now: number
     lineStartedAt: finite(raw.lineStartedAt) ? raw.lineStartedAt : now,
     sectionIndex: index(raw.sectionIndex),
     overrides: sanitizeOverrides(raw.overrides),
-    audio: { level: unit(audio.level, 0), bass: unit(audio.bass, 0), onset: unit(audio.onset, 0), beatPhase: unit(audio.beatPhase, 0), ...(audio.clock === true ? { clock: true } : {}), ...(typeof audio.bar === "number" && [0, 1, 2, 3].includes(audio.bar) ? { bar: audio.bar } : {}) },
+    audio: { level: unit(audio.level, 0), bass: unit(audio.bass, 0), onset: unit(audio.onset, 0), beatPhase: unit(audio.beatPhase, 0), ...(audio.clock === true ? { clock: true } : {}), ...(typeof audio.bar === "number" && [0, 1, 2, 3].includes(audio.bar) ? { bar: audio.bar } : {}), ...(finite(audio.ahead) && audio.ahead > 0 ? { ahead: Math.min(BEAT_AHEAD_MAX, audio.ahead) } : {}) },
   };
   if (raw.sectionHeld === true) state.sectionHeld = true;
   if (raw.starting === true && !state.playing) state.starting = true;

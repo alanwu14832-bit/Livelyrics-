@@ -85,6 +85,27 @@ describe("where the light makes way for the words", () => {
     }
   });
 
+  it("lines with a breath between them: the light that has come back to the old place is not taken away once more", () => {
+    // (the last line has gone and is still fading when the next one comes: what is up on the wall falls, and grows again)
+    for (const gap of [0.15, 0.3, 0.45, 0.6]) {
+      let amount = 0;
+      let place = NO_PLACE;
+      let was = 0;
+      let again = 0;
+      for (let i = 0; i <= 4 * 60; i++) {
+        const t = i / 60;
+        const line = t < 2 ? A : t < 2 + gap ? null : B;
+        amount += ((line ? 1 : 0) - amount) * (1 - Math.exp(-1 / 60 / 0.25));
+        place = stepPlace(place, line, amount, 1 / 60);
+        const dark = amount * off(place, midOf(A));
+        if (t > 2) again += Math.max(0, dark - was);
+        was = dark;
+      }
+      expect(again, `${gap}`).toBeLessThan(0.02);
+      expect(place).toMatchObject({ box: B, here: 1, was: null });
+    }
+  });
+
   it("is kept while the words fade, though nothing is up any more", () => {
     const frames = run([[0, A], [1, null]], 2, 60, (t) => (t < 1 ? 1 : Math.exp(-(t - 1) / 0.25)));
     for (const { place } of frames) expect(place).toMatchObject({ box: A, here: 1 });

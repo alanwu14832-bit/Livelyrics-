@@ -49,8 +49,12 @@ export const SURGE = 0.75;
  * at least this many of its seconds in one by itself: a slower one is pushed and held back less, `takes`.)
  */
 export const LULL = 0.7;
-/** How much nearer the camera is in this song's loudest music, on a hit, and at the end of the bar before a louder section. */
-export const NEAR = { loud: 0.03, hit: 0.018, lift: 0.02 } as const;
+/**
+ * How much nearer the camera is in this song's loudest music, and at the end of the bar before a louder section. Never on
+ * a hit: that is a picture that pumps, and it was tried — 1.8 % on every strong hit changed nothing in how much the
+ * picture answers three real recordings (×1.89, ×1.86, ×1.80 with it; ×1.89, ×1.85, ×1.79 without).
+ */
+export const NEAR = { loud: 0.03, lift: 0.02 } as const;
 /** How far the model turns (degrees), and how much of that way one full hit is worth (radians of a slow swing). */
 export const TURN = { yaw: 8, pitch: 2, step: 0.8 } as const;
 
@@ -91,7 +95,7 @@ export function cameraOf(c: CameraInput): CameraDraw | null {
   const at = Number.isFinite(c.drive) ? c.drive * TURN.step : 0;
   return {
     // (never back on the first beat of the louder section: it is let go of over the bars that follow)
-    zoom: 1 + k * (NEAR.loud * clamp(g.loud, 0, 1) + NEAR.hit * k * open + NEAR.lift * clamp(g.near, 0, 1)),
+    zoom: 1 + k * (NEAR.loud * clamp(g.loud, 0, 1) + NEAR.lift * clamp(g.near, 0, 1)),
     light: k * seen(open * on),
     side: g.pose % 2 ? 1 : -1,
     beam: clamp(c.picture ?? 1, 0, 1) ** 2 * k * (0.6 + 0.4 * clamp(g.loud, 0, 1)) * seen(Math.max(open * on, 0.7 * low + 0.5 * high)),

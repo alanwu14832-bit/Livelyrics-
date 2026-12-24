@@ -103,6 +103,8 @@ interface Active {
   sheet?: SheetHeld;
   /** 電影感: when its words light up, seconds from `start` (worked out once, and again when the song is changed) */
   lights?: { of: Project; start: number; at: Lights | null };
+  /** …and how far they were when it was drawn last: it leaves as it stood, or the words nobody had sung yet would flare up on their way out */
+  lit?: PaintItem["lights"];
 }
 
 /** A player that seeks says for a moment that it stands still: a stop counts once it has lasted this long (ms). */
@@ -680,7 +682,7 @@ export class TypeLayer {
     this.leaving = this.leaving.filter((a) => a.exitAt == null || (now - a.exitAt) / 1000 < a.exitDur + 0.02);
     for (const a of this.leaving) {
       const clock = clockOf(a, true);
-      items.push({ comp: a.comp, clock, alpha: ease(this.visibleAmt) });
+      items.push({ comp: a.comp, clock, alpha: ease(this.visibleAmt), lights: a.lit });
       uniforms.push(compositionUniforms(a.comp, clock, sys.params.texture, sys.color === "overprint"));
     }
     // 音樂祭看板: a long line is two sheets, and the words of a sheet are there or not there
@@ -712,7 +714,8 @@ export class TypeLayer {
         if (mark && !mark.rows && mark.arrive) held.up = parts = partsUp(mark, sheetClock);
         alpha = f.visible ? 1 : 0;
       }
-      items.push({ comp, clock, alpha, parts, lights: this.lightsNow(a, f) });
+      a.lit = this.lightsNow(a, f);
+      items.push({ comp, clock, alpha, parts, lights: a.lit });
       uniforms.push(compositionUniforms(comp, clock, sys.params.texture, sys.color === "overprint"));
     }
 

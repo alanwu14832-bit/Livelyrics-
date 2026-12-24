@@ -64,6 +64,20 @@ describe("TapClock", () => {
     expect(c.beat(5.5 + 0.5 * 401)).toBe(0);
   });
 
+  it("hands what it has counted to somebody else who keeps the beat", () => {
+    const c = new TapClock();
+    expect(c.counted).toBeNull();
+    c.tap(10);
+    expect(c.counted).toEqual({ period: null, anchor: 10, place: 0 });
+    c.tap(10.5);
+    c.tap(11);
+    expect(c.counted).toEqual({ period: 0.5, anchor: 11, place: 2 });
+    c.reset();
+    expect(c.counted).toBeNull();
+    c.setBpm(90, 0);
+    expect(c.counted).toBeNull(); // a tempo alone is no count
+  });
+
   it("can be seeded with a bpm", () => {
     const c = new TapClock();
     expect(c.phase(1)).toBeNull();

@@ -105,6 +105,9 @@ class FakeContext {
   createMediaElementSource() {
     return this.node();
   }
+  createMediaStreamSource() {
+    return this.node();
+  }
 }
 
 const flush = (ms = 20) => new Promise((r) => setTimeout(r, ms));
@@ -224,11 +227,13 @@ describe("the moment the wall is drawn for", () => {
   });
 
   it("says that a song which loads the part it was sent to is about to run on, not paused", async () => {
-    const { c, at } = await console_();
+    const { c, lead, at } = await console_();
     c.play();
     FakeAudio.last.readyState = 2;
     let s = await at(11.95);
-    expect([s.t, s.playing, s.starting]).toEqual([11.95, false, true]);
+    // (it stands on the frame it will run on from)
+    expect(s.t).toBeCloseTo(11.95 + lead.DRAW_DELAY, 6);
+    expect([s.playing, s.starting]).toEqual([false, true]);
     FakeAudio.last.readyState = 4;
     s = await at(11.95);
     expect([s.playing, "starting" in s]).toEqual([true, false]);
@@ -237,6 +242,130 @@ describe("the moment the wall is drawn for", () => {
     s = await at(11.95);
     expect([s.playing, "starting" in s]).toEqual([false, false]);
     c.detach();
+  });
+
+  it("a song that is stopped stays on the frame it was on; sent somewhere, it is exactly there", async () => {
+    const { c, lead, at } = await console_();
+    lead.setScreenDelay(0.2);
+    c.play();
+    // the second line starts at 12 s: on the wall it has come, in the loudspeaker it is a tenth of a second off
+    let s = await at(11.9);
+    const shown = s.t;
+    expect(shown).toBeCloseTo(11.9 + lead.DRAW_DELAY + 0.2, 6);
+    expect([s.lineIndex, s.playing]).toEqual([1, true]);
+    c.pause();
+    s = await at(11.9);
+    expect(s.t).toBeCloseTo(shown, 6);
+    expect([s.lineIndex, s.playing]).toEqual([1, false]);
+    // (the playhead is the song's own, and it runs on from there)
+    expect(c.songTime()).toBeCloseTo(11.9, 6);
+    c.play();
+    expect((await at(11.9)).t).toBeCloseTo(shown, 6);
+    c.pause();
+    c.seek(11.9);
+    await flush(45);
+    s = c.store.get();
+    expect(s.t).toBeCloseTo(11.9, 6);
+    expect(s.lineIndex).toBeNull();
+    // moved by somebody else while it rests (a key of the keyboard, the lock screen): there as well
+    expect((await at(20)).t).toBeCloseTo(20, 6);
+    c.detach();
+  });
+
+  it("the keys mean what is on the wall: 下一句 is the line after the one that is seen, 循環段落 the section that is seen", async () => {
+    const { c, lead, at } = await console_();
+    lead.setScreenDelay(0.2);
+    c.play();
+    await at(11.9);
+    expect(c.upcomingLine()).toBe(3);
+    // (also between two frames: nobody has to wait for the next one)
+    FakeAudio.last.currentTime = 25.9;
+    expect(c.upcomingLine()).toBeNull();
+    FakeAudio.last.currentTime = 11.9;
+    c.next();
+    expect(FakeAudio.last.currentTime).toBeCloseTo(16, 1);
+    await at(7.9);
+    c.toggleLoop();
+    expect(c.getSnapshot().sectionLoop).toBe(1);
+    c.detach();
+  });
+
+  it("pressed twice with a loudspeaker that comes late, 下一句 goes on by two lines", async () => {
+    const { c } = await console_();
+    latency = 0.2;
+    c.play();
+    c.seek(8.5);
+    c.next();
+    expect(FakeAudio.last.currentTime).toBeCloseTo(12, 1);
+    c.next();
+    expect(FakeAudio.last.currentTime).toBeCloseTo(16, 1);
+    c.detach();
+  });
+
+  it("a looped section that is fetched again does not step back at its seam", async () => {
+    const { c, lead, at } = await console_();
+    lead.setScreenDelay(0.2);
+    c.setLoop(1);
+    c.play();
+    const next = (await at(23.9)).t;
+    expect(next).toBeGreaterThanOrEqual(8);
+    FakeAudio.last.readyState = 2;
+    const s = await at(8.001);
+    expect([s.playing, s.starting, s.sectionIndex]).toEqual([false, true, 1]);
+    expect(s.t).toBeGreaterThanOrEqual(next);
+    expect(s.t).toBeLessThan(8.3);
+    c.detach();
+  });
+
+  it("手動切換 over the track: the wall is fed while the words wait for a cue, and is told how far the beat is ahead of the sound", async () => {
+    const { c, lead } = await console_();
+    lead.setScreenDelay(0.1);
+    await c.play();
+    expect(c.store.get().audio).not.toHaveProperty("ahead");
+    c.setMode("live");
+    expect(FakeAudio.last.paused).toBe(false);
+    const sent = c.store.get().sentAt;
+    await flush(120);
+    expect(c.store.get().sentAt).toBeGreaterThan(sent);
+    expect(c.store.get().audio.ahead).toBeCloseTo(0.1 + lead.DRAW_DELAY, 6);
+    // a loudspeaker that is later than the screen: both are told when they are heard
+    latency = 0.3;
+    await flush(60);
+    expect(c.store.get().audio).not.toHaveProperty("ahead");
+    c.pause();
+    await flush(60);
+    const last = c.store.get().sentAt;
+    await flush(120);
+    expect(c.store.get().sentAt).toBe(last);
+    c.detach();
+  });
+
+  it("a microphone that is opened after the taps keeps the beat they count, and 清除 takes the bar away", async () => {
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }] }), enumerateDevices: async () => [] } });
+    const { c, lead } = await console_();
+    c.setMode("live");
+    const now = vi.spyOn(performance, "now");
+    try {
+      for (const ms of [50_000, 50_500, 51_000]) {
+        now.mockReturnValue(ms);
+        c.tap();
+      }
+      await c.enableMic("line-in");
+      expect(c.getSnapshot().mic.status).toBe("on");
+      now.mockReturnValue(51_300);
+      await flush(80);
+      let audio = c.store.get().audio;
+      expect(audio.bar).toBe(2);
+      expect(audio.beatPhase).toBeCloseTo((0.3 + lead.DRAW_DELAY) / 0.5, 2);
+      expect(audio.ahead).toBeCloseTo(lead.DRAW_DELAY, 6);
+      c.resetTap();
+      await flush(80);
+      audio = c.store.get().audio;
+      expect(audio).not.toHaveProperty("bar");
+    } finally {
+      now.mockRestore();
+      c.detach();
+    }
   });
 
   it("goes round a looped section without a glimpse of the next", async () => {

@@ -416,12 +416,13 @@ export class TypePainter {
     const ex = p.echo ? p.echo.dx * pf.spread : 0;
     const ey = p.echo ? p.echo.dy * pf.spread : 0;
     const gf = this.gf;
-    // (the ground a word stands on is there from the start: only the letters come up)
+    // (the ground a word stands on is there from the start: only the letters come up. A letter that is still entering is
+    // as strong as the weaker of the two says, and not their product: that one could hardly be read for a second)
     const lights = kind === "plate" ? it.lights : undefined;
     for (let i = 0; i < p.glyphs.length; i++) {
       const g = p.glyphs[i];
       glyphFrame(comp, p, g, i, it.clock, gf);
-      const alpha = pa * gf.alpha * (lights && g.unit >= 0 ? lightAt(lights.at[g.unit] ?? 0, lights.t, lights.ahead) : 1);
+      const alpha = pa * (lights && g.unit >= 0 ? Math.min(gf.alpha, lightAt(lights.at[g.unit] ?? 0, lights.t, lights.ahead)) : gf.alpha);
       if (alpha <= 0.002 || gf.reveal <= 0.001) continue;
       const px = g.size * scale;
       // round 22 (m7): an echo is a trail — each step back a softer sprite (cached, no per-frame filter)

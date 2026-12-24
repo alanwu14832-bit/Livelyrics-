@@ -112,11 +112,12 @@ export function stutterOn(comp: Composition, beatIndex: number, safe: boolean): 
   return hashUnit(`stutter|${comp.key}|${beatIndex}`) < (safe ? 0.5 : 0.62);
 }
 
+/** How far the letters are torn now, 0–1 (at 關 the beat tears nothing). */
 function stutterAmount(comp: Composition, c: TypeClock): number {
   if (!c.beat.known || c.since < 0) return 0;
   if (!stutterOn(comp, c.beat.index, c.safe)) return 0;
   const window = 0.14;
-  return c.beat.phase < window ? 1 - c.beat.phase / window : 0;
+  return c.beat.phase < window ? (1 - c.beat.phase / window) * clamp01(c.groove ?? 1) : 0;
 }
 
 /** Entrance start of glyph `i` of `piece` (seconds after the composition's entrance). */

@@ -774,7 +774,7 @@ export class OfflineStage {
     for (const l of [m.current, m.previous]) {
       if (!l) continue;
       const src = await this.media.frame(l.asset, mediaVideoTime(l, printed ? printedTime(t) : t, beat, printed));
-      const d = mediaLayerDraw(l, t, beat, src, outputAspect(this.output), (hex) => this.color(hex));
+      const d = mediaLayerDraw(l, t, beat, src, outputAspect(this.output), (hex) => this.color(hex), punchOf(shareOf(project.output?.groove)));
       if (d) layers.push(d);
     }
     if (!layers.length) return null;

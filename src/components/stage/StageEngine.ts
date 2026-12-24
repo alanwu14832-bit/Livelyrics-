@@ -12,7 +12,7 @@ import { clockRate, SceneDirector, type SceneSlot, type SceneTarget } from "@/li
 import { TRANSITION_CODE } from "@/lib/stage/scenes/composite";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
 import { cameraOf, driven, pictureOf, punchOf, struckBy, surged, takes, UNSTRUCK, type Struck } from "@/lib/stage/camera";
-import { grooveAt, LiveGroove, shareOf, type Groove } from "@/lib/stage/groove";
+import { grooveAt, LiveGroove, shareOf, type Groove, type LiveCount } from "@/lib/stage/groove";
 import { StageRenderer, type BackgroundDraw, type GridReadback, type MediaDraw, type MediaLayerDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { placementBox, writingModeFor } from "@/lib/stage/lyrics/layout";
@@ -185,7 +185,7 @@ export class StageEngine {
   private share: number | null = null;
   private heardStruck: Struck | null = null;
   /** …and, for a band, since when what is on the wall has been there, on the ear's clock (s): a pose waits until a sheet has been up a while */
-  private sheetUp = { key: "", at: 0, now: 0 };
+  private sheetUp: { key: string; at: number; now: number; count: LiveCount | null } = { key: "", at: 0, now: 0, count: null };
   private beatN = 0;
   /** the project as the page gave it, and whether an operator's override takes its poster off the wall */
   private given: Project | null = null;
@@ -693,7 +693,7 @@ export class StageEngine {
     const isVideo = isVideoAsset(layer);
     const wanted = mediaVideoTime(layer, t, beat, printed);
     const src = this.media.frame(layer.asset, now, isVideo ? { wanted, playing } : undefined);
-    return mediaLayerDraw(layer, t, beat, src, outputAspect(this.output), (hex) => this.color(hex));
+    return mediaLayerDraw(layer, t, beat, src, outputAspect(this.output), (hex) => this.color(hex), punchOf(this.share ?? 1));
   }
 
   /** 後製 (round 35): the finish for this frame, from the looks on screen and where the words are. */
@@ -1008,8 +1008,8 @@ export class StageEngine {
     const share = shareOf(project.output?.groove);
     const way = share - (this.share ?? share);
     this.share = share - Math.sign(way) * Math.max(0, Math.abs(way) - dt / 0.3);
-    const { level, bass, onset, beatPhase, clock, bar } = state.audio;
-    const heard = state.mode === "live" ? this.ear.update({ level, bass, onset, beat: beatPhase, clock, bar, expect: look.section?.energy }, now / 1000) : grooveAt(project.analysis, project.plan, t, state.playing);
+    const { level, bass, onset, beatPhase, clock, bar, ahead } = state.audio;
+    const heard = state.mode === "live" ? this.ear.update({ level, bass, onset, beat: beatPhase, clock, bar, ahead, expect: look.section?.energy }, now / 1000) : grooveAt(project.analysis, project.plan, t, state.playing);
     if (!frozen && !limiter?.damping) {
       this.groove = heard;
       this.struck = driven(this.struck, this.heardStruck, heard && struckBy(heard), takes(clockRate(look.params.speed, audio.energy), look.params.reactivity, this.share));
@@ -1039,7 +1039,7 @@ export class StageEngine {
     if (!frozen) run.at = state.mode === "track" ? t : null;
     if (live && !frozen) {
       const key = `${look.sectionIndex ?? -1}|${line ?? -1}|${ov?.lyricsVisible !== false}`;
-      this.sheetUp = { key, at: key === this.sheetUp.key ? this.sheetUp.at : now / 1000, now: now / 1000 };
+      this.sheetUp = { key, at: key === this.sheetUp.key ? this.sheetUp.at : now / 1000, now: now / 1000, count: this.ear.counts };
     }
     const words = {
       line,

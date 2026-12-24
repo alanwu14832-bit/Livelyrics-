@@ -9,6 +9,7 @@
 import { barAt, barsOf, type Bars } from "../audio/bars";
 import { hitsOf } from "../audio/hits";
 import type { AudioAnalysis, DesignPlan } from "../types";
+import { BEAT_AHEAD_MAX } from "./protocol";
 
 export interface Groove {
   /** 0–1: how deep the last low hit still presses: all of it on the hit, gone within a quarter of a second */
@@ -651,6 +652,8 @@ export interface LiveSound {
   clock?: boolean;
   /** which beat of its bar that is (0–3), where somebody counts them */
   bar?: number | null;
+  /** how much further on that beat is than what is heard (s): it is told early where the screen is late, and a drum is not */
+  ahead?: number;
   /** 0–1: how loud the music should be here (the section's energy), for a wall that is told the beat and hears nothing */
   expect?: number;
 }
@@ -659,6 +662,18 @@ export interface LiveSound {
 const COUNTED = [1, 0.7, 0.8, 0.7] as const;
 /** A hit this near a counted beat is on it (s): it was heard a little late, and taps are a hand's. */
 const ON_COUNT = 0.11;
+/** Where nobody counts, what the wall strikes its poses on stands for its bars: they are taken to be this long (s). */
+const FREE_BAR = 2;
+
+/**
+ * The bars of a band on stage, as they have fallen, for what a wall goes through while nobody sings (poster/plates.ts):
+ * the ones somebody counts, else the hits it turned on. `at`: up to when they are known — nothing is counted on in
+ * advance, and where the count or the music stops the wall keeps the plate it has.
+ */
+export interface LiveCount {
+  bars: Bars;
+  at: number;
+}
 
 /**
  * The same motion from what is heard now: a rise of the onset (or of the bass) is a hit. Nothing is known in
@@ -685,9 +700,25 @@ export class LiveGroove {
   private beatAt: number | null = null;
   private period = 0;
   private turned: number | null = null;
+  /** when its bars began (s), how long one is, which of the count it is in, and up to when that has been heard */
+  private ones: readonly number[] = [];
+  private measure = -1;
+  private long = 0;
+  private known = -Infinity;
 
   reset() {
     Object.assign(this, new LiveGroove());
+  }
+
+  /** (null = none yet) */
+  get counts(): LiveCount | null {
+    return this.ones.length ? { bars: { starts: this.ones, length: this.long || FREE_BAR }, at: this.known } : null;
+  }
+
+  /** One more bar has begun. A count that is put right soon after a one moves that one: it is the same bar. */
+  private opens(now: number, length: number) {
+    const same = this.ones.length > 0 && now - this.ones[this.ones.length - 1] < 0.6 * length;
+    this.ones = [...(same ? this.ones.slice(0, -1) : this.ones), now].slice(-4096);
   }
 
   /** The count goes on: true on the first reading of a new beat. */
@@ -705,8 +736,8 @@ export class LiveGroove {
     return tick;
   }
 
-  /** Whether a hit at `now` strikes a new pose. */
-  private turns(now: number, weight: number, beat: number, at: number | null): boolean {
+  /** Whether a hit at `now` strikes a new pose. `at`: which beat of the count it belongs to, `onBeat` whether it is on it. */
+  private turns(now: number, weight: number, onBeat: boolean, at: number | null): boolean {
     if (weight < 0.2) return false;
     if (!this.posed || now < this.posed.t) return true;
     const since = now - this.posed.t;
@@ -715,7 +746,7 @@ export class LiveGroove {
     if (since < TURN_GAP) return false;
     let every = 2;
     while (every < 16 && every * this.period < lerp(TURN.calm, TURN.loud, l)) every *= 2;
-    if (at % every === 0 && at !== this.turned && Math.min(beat, 1 - beat) * this.period <= ON_COUNT) return true;
+    if (at % every === 0 && at !== this.turned && onBeat) return true;
     // (somebody counts something the band does not play: a wall that waited for it would never turn)
     return since >= 2.5 * every * this.period;
   }
@@ -733,10 +764,20 @@ export class LiveGroove {
     const deaf = level <= 0.005;
     const dt = this.at == null || now < this.at ? 0 : now - this.at;
     this.at = now;
-    const tick = counted && this.count(beat, bar, now) && clocked;
+    const fell = counted && this.count(beat, bar, now);
+    const tick = fell && clocked;
+    const measure = Math.floor(this.beats / 4);
+    const one = counted && measure > this.measure && this.beats % 4 === 0;
+    this.measure = measure;
     if (deaf && !clocked) {
       this.low = [];
       return this.accents.length ? { ...grooveFrom(this.accents, now), loud: 0, lift: 0, near: 0, hush: 0, poses: this.poses } : null;
+    }
+    if (counted) {
+      // (a hand's tempo wavers. With a length that wavered too the bars would be taken in twos now, and in ones the next moment: plates.ts)
+      if (Math.abs(4 * this.period - this.long) > 0.1 * this.long) this.long = 4 * this.period;
+      if (one) this.opens(now, 4 * this.period);
+      if (one || fell) this.known = now + 0.25 * this.period;
     }
     const here = deaf ? clamp(num(sound.expect ?? 0.8), 0, 1) : level;
     this.loud = this.accents.length || !deaf ? this.loud + (here - this.loud) * (1 - Math.exp(-dt / 0.8)) : here;
@@ -747,9 +788,17 @@ export class LiveGroove {
     const boom = this.low.length ? bass - under("bass") : 0;
     this.low.push({ at: now, bass, onset });
     if (last && now < last.t) this.accents = [];
-    if ((!last || now - last.t >= ACCENT_GAP || now < last.t) && (tick || (up > 0.16 && onset > 0.24) || (boom > 0.22 && bass > 0.35))) {
+    // Where in its beat a hit falls. The count runs a little ahead of the band where the screen is late: a drum that is
+    // heard now belongs to where the count was that long ago
+    const long = this.period || 0.5;
+    const x = tick ? beat : beat - clamp(num(sound.ahead ?? 0), 0, BEAT_AHEAD_MAX) / long;
+    const own = x - Math.floor(x);
+    const onBeat = Math.min(own, 1 - own) * long <= ON_COUNT;
+    // (with a clock every beat has been struck when it was told: the drum that plays it is the same hit)
+    const had = clocked && !tick && onBeat;
+    if (!had && (!last || now - last.t >= ACCENT_GAP || now < last.t) && (tick || (up > 0.16 && onset > 0.24) || (boom > 0.22 && bass > 0.35))) {
       // (the beat it belongs to: one that is heard just before it is on it)
-      const at = counted ? this.beats + (beat > 0.5 ? 1 : 0) : null;
+      const at = counted ? this.beats + Math.floor(x) + (own > 0.5 ? 1 : 0) : null;
       const place = at == null ? null : ((at % 4) + 4) % 4;
       const kick = place != null && place % 2 === 0;
       const told = tick && up <= 0 && boom <= 0;
@@ -757,7 +806,7 @@ export class LiveGroove {
       const high = told ? (kick ? 0.2 : 1) : Math.max(1 - low, clamp((up - boom) / 0.4, 0, 1));
       const weight = clamp(told ? COUNTED[place ?? 0] : Math.max(onset, bass * 0.9, tick ? 0.6 : 0), 0, 1) * heardAt(this.loud);
       if (high > 0.5) this.side = this.side === 1 ? -1 : 1;
-      if (this.turns(now, weight, beat, at)) {
+      if (this.turns(now, weight, onBeat, at)) {
         this.pose++;
         this.swing = swingOf(weight);
         this.turned = at;
@@ -765,13 +814,18 @@ export class LiveGroove {
         this.posed = { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, swing: this.swing, next: Infinity };
         // (a minute of them: no sheet without words stands longer in one pose than that)
         this.poses = [...this.poses.slice(-40), this.posed];
+        if (!counted) {
+          this.opens(now, FREE_BAR);
+          this.long = FREE_BAR;
+          this.known = now;
+        }
       }
       this.drive += weight;
       if (last) this.rest += restOf(last, now);
       if (weight >= STRONG) this.n++;
       const n = Math.max(0, this.n);
       if (last) last.next = now;
-      const over = overWith(this.swung, now, weight, counted ? this.period || 0.5 : null, Math.min(beat, 1 - beat) * (this.period || 0.5) <= ON_COUNT);
+      const over = overWith(this.swung, now, weight, counted ? long : null, onBeat);
       if (over) this.swung = { over, at: now };
       // (as many as fall on one sheet: what has fallen on it before that is not counted again)
       this.accents = [...this.accents.slice(-63), { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, next: Infinity, n, beat: place ?? n % 4, over, pose: this.pose, swing: this.swing, drive: this.drive, rest: this.rest, posed: this.posed }];

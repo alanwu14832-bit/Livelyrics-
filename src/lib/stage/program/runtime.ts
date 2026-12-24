@@ -3,7 +3,7 @@
 
 import { parseHex, type RGB } from "../color";
 import type { ProgramDraw } from "../gl/renderer";
-import type { Groove } from "../groove";
+import type { Groove, LiveCount } from "../groove";
 import type { StageLook } from "../resolve";
 import type { Project } from "../../types";
 import { barsOf } from "../../audio/bars";
@@ -46,9 +46,9 @@ export interface ProgramFrameInput {
   still?: boolean;
   /** …the picture's own clock (s) where it is not the song's */
   clock?: number;
-  /** …what the music does to it now (groove.ts; null = it hears nothing), and, on a live stage, since when this sheet has been up on that clock */
+  /** …what the music does to it now (groove.ts; null = it hears nothing), and, on a live stage, since when this sheet has been up on that clock and the bars that were counted there */
   groove?: Groove | null;
-  up?: { at: number; now: number } | null;
+  up?: { at: number; now: number; count?: LiveCount | null } | null;
   /** program keys this stage switched off (compile failure, over budget) */
   disabled?: ReadonlySet<string>;
   color?: (hex: string) => RGB;

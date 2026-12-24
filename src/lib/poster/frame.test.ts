@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { AUDIT_SONGS, auditLyrics } from "../server/designer/testing/audit-songs";
 import { createDemoAnalysis, createDemoPlan, createDemoProject, DEMO_DURATION } from "../stage/demo";
 import { parseHex, type RGB } from "../stage/color";
-import { STILL, type Groove, type Posed } from "../stage/groove";
+import { STILL, type Groove, type LiveCount, type Posed } from "../stage/groove";
 import { HALF_AT, TORN, type PaperEdge } from "../stage/poster/edge";
 import { LIBRARY_IDS } from "../stage/sculpture/library";
 import { barsOf } from "../audio/bars";
@@ -30,7 +30,7 @@ function shown(lines: LyricLine[], poster: Partial<Poster>, lyricSafe?: LyricSaf
   return posterProject({ ...p, meta, ...(lyricSafe ? { output: { ...DEFAULT_OUTPUT, lyricSafe } } : {}), lyrics: { source: "user", synced: true, lines }, plan: { ...PLAN, poster: { on: true, style: "print", inks: "ember", subject: LIBRARY_IDS[0], glyph: "", vary: 0, ...poster } } });
 }
 /** One frame as the stage asks for it (the words are there while their line is). */
-function frameAt(p: Project, t: number, over: { up?: { at: number; now: number }; off?: boolean; master?: number; title?: boolean; clock?: number; held?: boolean; section?: number; crossed?: boolean; muted?: boolean; bars?: boolean; still?: boolean; running?: boolean; card?: boolean; groove?: Groove } = {}): PosterDraw | null {
+function frameAt(p: Project, t: number, over: { up?: { at: number; now: number; count?: LiveCount | null }; off?: boolean; master?: number; title?: boolean; clock?: number; held?: boolean; section?: number; crossed?: boolean; muted?: boolean; bars?: boolean; still?: boolean; running?: boolean; card?: boolean; groove?: Groove } = {}): PosterDraw | null {
   const plan = p.plan!;
   const line = over.off ? null : lineIndexAt(p.lyrics, t, T);
   const beatIndex = Math.max(0, BEATS.beats.findLastIndex((b) => b <= t));
@@ -796,6 +796,36 @@ describe("律動: what the music's hits do to the sheet (round 46)", () => {
     const live = frameAt(p, t, { groove: hitAt(503, [struck(502)]), up: { at: 500, now: 503 } })!;
     expect(live.moves.pose[0]).not.toBe(0);
     expect(frameAt(p, t, { groove: hitAt(503, [struck(502)]), up: { at: 501.5, now: 503 } })!.moves.pose).toEqual([0, 0, 0]);
+  });
+
+  it("a band on stage: the wall goes through its plates on the bars that are counted there, and keeps the one it has when nobody counts", () => {
+    const p = shown([], { style: "print" });
+    const chorus = p.plan!.sections.findIndex((s) => s.kind === "chorus");
+    const t = p.plan!.sections[chorus].start;
+    // (the sheet has been up since 500; the bars have fallen every two seconds from 501 on)
+    const starts = Array.from({ length: 40 }, (_, i) => 501 + 2 * i);
+    const at = (now: number, until = now) => {
+      const known = starts.filter((s) => s <= until);
+      const count = known.length ? { bars: { starts: known, length: 2 }, at: Math.min(now, until) } : null;
+      return frameAt(p, t, { section: chorus, running: false, up: { at: 500, now, count } })!;
+    };
+    expect(at(500.5).plate).toBe(0);
+    const plates = Array.from({ length: 320 }, (_, i) => ({ now: 501 + i / 5, n: at(501 + i / 5).plate }));
+    const cuts = plates.filter((x, i) => i > 0 && x.n !== plates[i - 1].n);
+    // (a phrase of a loud section: two twos and four ones, and every plate begins with a bar)
+    expect(cuts.slice(0, 6).map((c) => c.now - 501)).toEqual([4, 8, 10, 12, 14, 16].map((x) => expect.closeTo(x, 6)));
+    cuts.forEach((c, i) => expect(c.n).toBe(i + 1));
+    // …each of them another print, as they are where the song is played
+    expect(new Set(plates.map((x) => x.n)).size).toBeGreaterThan(20);
+    expect(at(505.1).subject).not.toBe(at(503).subject);
+    // the count stops at the sixth bar: a minute later the wall still has that bar's plate
+    expect(at(572, 511.4).plate).toBe(at(511.4).plate);
+    // nobody has counted yet, or words are up: nothing of all this
+    expect(frameAt(p, t, { section: chorus, running: false, up: { at: 500, now: 560 } })!.plate).toBe(0);
+    // (a picture that has been up for a bar is turned by a hit as it is on a song's own plates, not in the first moment of one)
+    const pose = (now: number, hit: number) => frameAt(p, t, { section: chorus, running: false, groove: hitAt(now, [struck(hit)]), up: { at: 500, now, count: { bars: { starts: starts.filter((s) => s <= now), length: 2 }, at: now } } })!.moves.pose[0];
+    expect(pose(507.4, 507)).not.toBe(0);
+    expect(pose(505.9, 505.5)).toBe(0);
   });
 
   it("what is thrown out is printed in an ink the sheet has, seen on its ground", () => {

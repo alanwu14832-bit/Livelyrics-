@@ -113,6 +113,13 @@ export class TapTempo {
   }
 }
 
+/** A beat somebody counts: how long one lasts (s; null = not known yet), when one fell (s, on the clock of performance.now) and which of its bar that was (0–3). */
+export interface Count {
+  period: number | null;
+  anchor: number;
+  place: number;
+}
+
 export interface ExtractorOptions {
   sampleRate: number;
   fftSize: number;
@@ -175,6 +182,15 @@ export class LiveFeatureExtractor {
     if (bpm != null) this.period = 60 / bpm;
     this.anchor = now;
     this.place = this.taps.beat;
+  }
+
+  /** Keep the beat that somebody else counts; null = nobody does any more (the tempo stays, the bar is not known). */
+  follow(count: Count | null): void {
+    this.taps.reset();
+    this.place = count?.place ?? null;
+    if (!count) return;
+    if (count.period) this.period = count.period;
+    this.anchor = count.anchor;
   }
 
   /** The beat of the bar that is running (0–3), once somebody has tapped; null before. */

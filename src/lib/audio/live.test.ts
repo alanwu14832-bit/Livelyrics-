@@ -327,6 +327,23 @@ describe("createMediaElementAnalyser", () => {
   });
 });
 
+describe("a beat that is counted elsewhere", () => {
+  it("is kept with its bar, also when it was counted before anything was opened; when nobody counts any more the tempo stays", () => {
+    const x = new LiveFeatureExtractor({ sampleRate: 48000, fftSize: 2048, phaseLock: false });
+    expect(x.beatOfBar(10)).toBeNull();
+    x.follow({ period: 0.5, anchor: 10, place: 2 });
+    expect(x.bpm).toBeCloseTo(120, 6);
+    expect([10.1, 10.6, 11.1, 11.6].map((t) => x.beatOfBar(t))).toEqual([2, 3, 0, 1]);
+    // one tap so far: where a beat is, and nothing about how long one lasts
+    x.follow({ period: null, anchor: 20.25, place: 0 });
+    expect(x.bpm).toBeCloseTo(120, 6);
+    expect(x.beatOfBar(20.3)).toBe(0);
+    x.follow(null);
+    expect(x.beatOfBar(20.3)).toBeNull();
+    expect(x.bpm).toBeCloseTo(120, 6);
+  });
+});
+
 describe("createMicAnalyser", () => {
   function stubMedia(getUserMedia: (c: MediaStreamConstraints) => Promise<unknown>) {
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia, enumerateDevices: async () => [] } });

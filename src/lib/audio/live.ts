@@ -10,7 +10,7 @@
 //    silent, so we resume on the first gesture and whenever the element starts playing
 
 import type { LiveAudioFeatures } from "../stage/protocol";
-import { LiveFeatureExtractor } from "./live-features";
+import { LiveFeatureExtractor, type Count } from "./live-features";
 
 export { TapTempo, LiveFeatureExtractor, AdaptiveRange } from "./live-features";
 
@@ -24,6 +24,8 @@ export interface LiveAnalyser {
   setBpm(bpm: number): void;
   /** register a manual beat (tap tempo); re-anchors beatPhase to now */
   tap(): void;
+  /** keep the beat that is counted elsewhere (console/tap.ts), taps made before this was opened as well; null = nobody counts any more */
+  follow(count: Count | null): void;
   dispose(): void;
   /** current tempo driving beatPhase (tap tempo or setBpm), 0 when none */
   getBpm?(): number;
@@ -150,6 +152,7 @@ function createHandle(analyser: AnalyserNode, release: () => void): LiveAnalyser
     },
     setBpm: (bpm: number) => extractor.setBpm(bpm, nowSeconds()),
     tap: () => extractor.tap(nowSeconds()),
+    follow: (count) => extractor.follow(count),
     getBpm: () => extractor.bpm,
     dispose() {
       if (disposed) return;
@@ -182,6 +185,7 @@ function silentHandle(): LiveAnalyser {
     getFeatures: (ahead = 0) => extractor.silent(nowSeconds(), ahead),
     setBpm: (bpm: number) => extractor.setBpm(bpm, nowSeconds()),
     tap: () => extractor.tap(nowSeconds()),
+    follow: (count) => extractor.follow(count),
     getBpm: () => extractor.bpm,
     dispose: () => {},
   };
@@ -351,6 +355,7 @@ export function silentAnalyser(): LiveAnalyser {
     getFeatures: () => ({ level: 0, bass: 0, onset: 0, beatPhase: 0 }),
     setBpm: () => {},
     tap: () => {},
+    follow: () => {},
     dispose: () => {},
     getBpm: () => 0,
   };

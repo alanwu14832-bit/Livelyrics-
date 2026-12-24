@@ -40,7 +40,7 @@ export function lockView(snap: SyncSnapshot): LockView {
       off: { tone: "manual", label: "手動", detail: "" },
       waiting: { tone: "grey", label: "等待訊號", detail: snap.midi.status === "on" ? "還沒有收到 MIDI clock：請在播放端開啟 MIDI clock 輸出。" : "先啟用 MIDI，再從播放端送出 MIDI clock。" },
       locked: { tone: "green", label: "鎖定", detail: "畫面跟著 MIDI clock 的拍子律動（優先於麥克風與 Tap tempo）。" },
-      stopped: { tone: "green", label: "鎖定", detail: "" },
+      stopped: { tone: "green", label: "已停止", detail: "播放端停著：拍子先聽麥克風或 Tap tempo，播放端開始播放後會繼續跟。" },
       freewheel: { tone: "yellow", label: "自由運轉", detail: "" },
       lost: { tone: "red", label: "中斷", detail: "超過半秒沒有收到 MIDI clock：拍子改回麥克風或 Tap tempo。" },
     };

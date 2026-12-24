@@ -3,7 +3,7 @@
 // tap of a run is the first beat of a bar (round 46), so the bar is known as well.
 // Pure (times in seconds are passed in).
 
-import { TapTempo } from "@/lib/audio/live-features";
+import { TapTempo, type Count } from "@/lib/audio/live-features";
 
 export class TapClock {
   private readonly taps: TapTempo;
@@ -41,6 +41,11 @@ export class TapClock {
   /** taps in the current run */
   get count(): number {
     return this.taps.count;
+  }
+
+  /** What has been tapped, for somebody else to keep (the microphone's analyser); null before the first tap. */
+  get counted(): Count | null {
+    return this.anchor == null || this.place == null ? null : { period: this.period, anchor: this.anchor, place: this.place };
   }
 
   /** 0..1 position inside the beat, or null without a tempo. */

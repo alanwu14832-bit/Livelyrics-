@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createDemoProject } from "../demo";
 import type { Asset, DesignPlan } from "../../types";
-import { mediaVideoTime, printedTime } from "./draw";
+import { mediaLayerDraw, mediaVideoTime, printedTime } from "./draw";
 import { beatAt, beatStarts, fitScale, framing, needsSeek, resolveMediaFrame, videoTimeAt, type MediaLayerState } from "./model";
 
 const IMG: Asset = { id: "aaaaaaaaaaaa", kind: "image", name: "封面", mimeType: "image/png", file: "aaaaaaaaaaaa.png", width: 1000, height: 1000, bytes: 1, createdAt: "" };
@@ -75,6 +75,23 @@ describe("framing", () => {
     expect(f(1)).toEqual(f(1));
     expect(f(1)).not.toEqual(f(2));
     expect(f(4).sx).toBeGreaterThan(f(5).sx - 1e-9); // the downbeat pulls back to (nearly) the full frame
+  });
+
+  it("round 46: a beat-cut flashes on its beat by as much as 跟著節奏動 says; at 關 the cut stays and the flash goes", () => {
+    const assetOf = { ...IMG };
+    const layer = (treatment: "beat-cut" | "full"): MediaLayerState => ({
+      asset: assetOf, media: { assetId: IMG.id, treatment, fit: "cover", opacity: 1, blend: "normal" }, sectionIndex: 1, sectionStart: 10, sectionEnd: 20, weight: 1, colorway: ["#000000", "#808080", "#ffffff"],
+    });
+    const src = { source: {} as TexImageSource, width: 1000, height: 1000, version: 1 };
+    const draw = (index: number, reach?: number, treatment: "beat-cut" | "full" = "beat-cut") =>
+      mediaLayerDraw(layer(treatment), 12, { index, phase: 0, start: 12 }, src, 16 / 9, () => [0, 0, 0], ...(reach == null ? [] : ([reach] as const)))!;
+    expect(draw(4).punch).toBe(1);
+    expect(draw(5).punch).toBeCloseTo(0.55, 9);
+    expect(draw(4, 0.5).punch).toBeCloseTo(0.5, 9);
+    expect(draw(4, 0).punch).toBe(0);
+    expect(draw(5, 0).uv).toEqual(draw(5).uv);
+    expect(draw(5, 0).uv).not.toEqual(draw(4, 0).uv);
+    expect(draw(4, 1, "full").punch).toBe(0);
   });
 });
 

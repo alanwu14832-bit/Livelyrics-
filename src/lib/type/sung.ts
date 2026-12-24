@@ -7,7 +7,7 @@
 
 import { prepareLine } from "../stage/lyrics/model";
 import { NO_LINE_END } from "../stage/lyrics/tokenize";
-import type { TimedUnit } from "../stage/lyrics/timing";
+import { SECONDS_PER_WEIGHT, unitWeight, type TimedUnit } from "../stage/lyrics/timing";
 import type { LyricLine } from "../types";
 import type { Composition } from "./model";
 import { splitsWord } from "./text";
@@ -25,6 +25,14 @@ const DONE = 0.4;
 /** Where only the line has a time: how much of the time its words are reckoned to take they are given, with a beat to fall on and without one. */
 const ON_BEATS = 0.75;
 const NO_BEATS = 0.6;
+/**
+ * The same for a line with far more time than words (the last one before a break): the time it is reckoned to be sung
+ * for grows with the gap after it, and nobody sings five words across ten seconds. They are up at the pace of speech.
+ */
+const paceOf = (p: { units: readonly TimedUnit[]; sungDuration: number }) => {
+  const natural = p.units.reduce((s, u) => s + unitWeight(u), 0) * SECONDS_PER_WEIGHT;
+  return p.sungDuration > natural ? natural / p.sungDuration : 1;
+};
 
 /** The last beat at or before a moment of the song (s). */
 export type BeatBefore = (t: number) => number | null;
@@ -55,11 +63,12 @@ export function lightsOf(lines: readonly LyricLine[], index: number, o: { durati
   if (!p?.span || !p.units.length) return null;
   const [start, end] = p.span;
   const last = Math.max(0, end - start - DONE);
+  const pace = paceOf(p);
   return p.units.map((_, i) => {
     const k = carrier(p.units, i);
     // (each character of a word whose time is known has its own share of it)
     if (p.wordTimed) return Math.min(last, Math.max(0, p.units[k].t0 - LEAD));
-    const t = p.units[wordStart(p.units, k)].t0;
+    const t = p.units[wordStart(p.units, k)].t0 * pace;
     const beat = o.beat?.(start + t * ON_BEATS) ?? null;
     return Math.min(last, Math.max(0, beat != null ? beat - start : t * NO_BEATS));
   });

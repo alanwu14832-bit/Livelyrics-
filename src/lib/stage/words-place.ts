@@ -26,7 +26,7 @@ export interface WordsPlace {
   /** where the line before them was, and how much of that is clear still */
   was: UvBox | null;
   left: number;
-  /** seconds since the one took over from the other, and how clear the old place was then */
+  /** seconds since the one took over from the other, and how much of the light was gone from the old place then (0–1, whatever is on the wall now) */
   since: number;
   from: number;
   /** how much of the words was on the wall */
@@ -62,10 +62,13 @@ export function stepPlace(prev: WordsPlace, words: UvBox | null, amount: number,
   if (!same(box, prev.box)) {
     // (lines that come faster than the light: of the two places that were clear the clearer one is let go slowly)
     const older = prev.left > prev.here;
-    return { box, here: 0, was: older ? prev.was : prev.box, left: older ? prev.left : prev.here, since: 0, from: older ? prev.left : prev.here, amount };
+    // (the shaders keep the light off by both, the place and how much of the words is up. The last line may have been on
+    // its way out when this one came: its place was half lit again, and the new words must not clear it once more)
+    const from = (older ? prev.left : prev.here) * prev.amount;
+    return { box, here: 0, was: older ? prev.was : prev.box, left: Math.min(1, from / amount), since: 0, from, amount };
   }
   if (!prev.was) return { ...prev, box, here: 1, amount };
   const since = prev.since + (dt > 0 ? dt : 0);
   if (since >= COME_BACK) return { ...NO_PLACE, box, amount };
-  return { box, here: soft(since / MAKE_WAY), was: prev.was, left: prev.from * (1 - soft(since / COME_BACK)), since, from: prev.from, amount };
+  return { box, here: soft(since / MAKE_WAY), was: prev.was, left: Math.min(1, (prev.from * (1 - soft(since / COME_BACK))) / amount), since, from: prev.from, amount };
 }

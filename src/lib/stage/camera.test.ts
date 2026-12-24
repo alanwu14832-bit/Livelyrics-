@@ -28,15 +28,15 @@ describe("cameraOf", () => {
     expect(at({ press: 7, knock: Number.NaN })).toMatchObject({ low: 1 });
   });
 
-  it("comes a little nearer where the music is loud, on a hit and before a louder section, and never further than that", () => {
-    const [rest, loud, hit, lift] = [at({})!, at({ loud: 1 })!, at({ stamp: 1 })!, at({ near: 1 })!];
+  it("comes a little nearer where the music is loud and before a louder section, never further than that, and never on a hit: that would pump", () => {
+    const [rest, loud, lift] = [at({})!, at({ loud: 1 })!, at({ near: 1 })!];
     expect(loud.zoom).toBeCloseTo(1 + NEAR.loud, 6);
-    expect(hit.zoom).toBeCloseTo(1 + NEAR.hit, 6);
     expect(lift.zoom).toBeCloseTo(1 + NEAR.lift, 6);
     expect(rest.zoom).toBe(1);
+    for (const hit of [{ stamp: 1 }, { shove: -1 }, { press: 1 }, { knock: 1 }]) expect(at(hit)!.zoom, JSON.stringify(hit)).toBe(1);
     const all = at({ loud: 9, stamp: 9, shove: -9, near: 9 })!;
-    expect(all.zoom).toBeCloseTo(1 + NEAR.loud + NEAR.hit + NEAR.lift, 6);
-    expect(all.zoom).toBeLessThan(1.08);
+    expect(all.zoom).toBeCloseTo(1 + NEAR.loud + NEAR.lift, 6);
+    expect(all.zoom).toBeLessThan(1.06);
     expect(all.light).toBe(1);
   });
 
@@ -53,8 +53,6 @@ describe("cameraOf", () => {
   it("is as bright as the eye takes it: a hit of a fifth is seen, a full one is no more than full", () => {
     expect([seen(0), seen(1), seen(7), seen(-1)]).toEqual([0, 1, 1, 0]);
     expect(seen(0.2)).toBeGreaterThan(0.35);
-    // (the camera itself does not come nearer for it: that would pump)
-    expect(at({ stamp: 0.2 })!.zoom).toBeCloseTo(1 + 0.2 * NEAR.hit, 6);
   });
 
   it("lets its lamps strike with every hit, hardest with the one that begins a bar, and swing away as they fade", () => {

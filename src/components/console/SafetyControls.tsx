@@ -260,7 +260,7 @@ export function SafetyCheck({
   variant?: "console" | "page";
 }) {
   const safety = override ?? safetyOf(project);
-  const report = safetyReport(project.plan, activeSafety(safety), { bpm: project.analysis?.bpm ?? null });
+  const report = safetyReport(project.plan, activeSafety(safety));
   const on = safety.enabled;
   const [all, setAll] = useState(false);
   const shown = all ? report.sections : report.sections.slice(0, CHECK_ROWS);

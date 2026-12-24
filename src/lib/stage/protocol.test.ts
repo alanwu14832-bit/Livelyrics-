@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BEAT_AHEAD_MAX,
   DEFAULT_OVERRIDES,
   MAX_TRANSITION_MS,
   TAKE_FADE_MS,
@@ -54,6 +55,10 @@ describe("sanitizeStageState", () => {
     expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, clock: true } })!.audio).toEqual({ level: 0, bass: 0, onset: 0, beatPhase: 0.4, clock: true });
     expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, clock: "yes" } })!.audio.clock).toBeUndefined();
     expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, bar: 2 } })!.audio).toEqual({ level: 0, bass: 0, onset: 0, beatPhase: 0.4, bar: 2 });
+    // how much further on the beat is than what is heard beside it (手動切換)
+    expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, ahead: 0.2 } })!.audio.ahead).toBe(0.2);
+    expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, ahead: 9 } })!.audio.ahead).toBe(BEAT_AHEAD_MAX);
+    for (const ahead of [0, -0.1, "0.2", null, NaN]) expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, ahead } })!.audio).not.toHaveProperty("ahead");
     for (const bar of [4, -1, 1.5, "2", null, NaN]) expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, bar } })!.audio).not.toHaveProperty("bar");
   });
 

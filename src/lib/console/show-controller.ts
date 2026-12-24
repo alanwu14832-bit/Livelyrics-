@@ -106,6 +106,8 @@ export class ShowLiveController {
   private autoplaySub: (() => void) | null = null;
   private autoplayTimer: ReturnType<typeof setTimeout> | null = null;
   private seq = 0;
+  /** 現場音訊輸入: the device that is open (null = none). Every song has its own console; the input is the stage's, and stays open from one to the next */
+  private input: string | null = null;
   /** MIDI, MTC, MIDI clock and LTC of the whole show (every song on air uses it) */
   readonly sync: SyncEngine;
   private followTimer: ReturnType<typeof setInterval> | null = null;
@@ -397,12 +399,16 @@ export class ShowLiveController {
     // blackout is the show's master: a GO under black stays black until B
     if (!opts.recover) control.controller.setOverrides({ blackout: prev ? prev.controller.getOverrides().blackout : false });
     this.clearAutoplay();
+    // (a look in between has no input of its own, and leaves it to the next song)
+    const mic = prev?.kind === "song" ? prev.controller.getSnapshot().mic : null;
+    if (mic) this.input = mic.status === "on" || mic.status === "starting" ? mic.deviceId : null;
     // the old item goes quiet first (its audio stops, the output holds its last frame), then the
     // new one talks: the show channel never carries two items at once
     prev?.controller.detach();
     if (!prev) this.closeIdle();
     const transition = opts.recover ? null : TAKE_TRANSITIONS[this.snapshot.transition];
     control.controller.setChannel(this.channel, { transition });
+    if (control.kind === "song" && this.input != null) void control.controller.enableMic(this.input);
     const base = takeLive(this.snapshot.live, show.items, itemId, now);
     const live: LiveState = opts.recover
       ? { current: itemId, armed: opts.armed !== undefined ? opts.armed : base.armed, takenAt: opts.recover.takenAt ?? now }
