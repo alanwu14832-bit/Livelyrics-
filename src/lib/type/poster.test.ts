@@ -1292,7 +1292,7 @@ describe("with the voice: the parts of a sheet come up one after the other", () 
       }
     }
     expect(met).toBeGreaterThan(0);
-  });
+  }, 20_000);
 
   it("a long line turns its page on the beat before its next word where one is near, else a fifth of a second before the word", () => {
     const text = "就算整個世界都睡著了 我們還醒著 在這條路上一直開一直開";

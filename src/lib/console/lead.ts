@@ -51,6 +51,27 @@ export function ahead(t: number, lead: number, duration = 0, loop: { start: numb
   return Math.max(0, duration > 0 ? Math.min(at, Math.max(t, duration)) : at);
 }
 
+/** a song's clock that is this far (s) from where it should have run to has been moved */
+const MOVED = 0.3;
+
+/**
+ * Where in the song the sound now runs from: where it was started, or gone to. A loudspeaker that comes late is still
+ * silent just after that, and the wall, drawn for what is heard, would show the moment before it: a blink of the last
+ * section, or of the last line. It waits on the frame that was gone to instead.
+ */
+export class RunsFrom {
+  private last: { t: number; now: number } | null = null;
+  private from = 0;
+
+  /** `t`: the song's time (s) at `now` (s, any steady clock); `runs`: it is running; `rate`: how fast. */
+  read(t: number, now: number, runs: boolean, rate = 1): number {
+    const last = this.last;
+    if (!runs || !last || !(Math.abs(t - (last.t + (now - last.now) * rate)) < MOVED)) this.from = t;
+    this.last = runs ? { t, now } : null;
+    return this.from;
+  }
+}
+
 /** A counted beat `lead` seconds further on: where in the beat, and in which beat of its bar (0–3). */
 export function beatAhead<B extends { beatPhase: number; bar?: number }>(beat: B, bpm: number | null | undefined, lead: number): B {
   if (!bpm || !(bpm > 0) || !Number.isFinite(lead)) return beat;

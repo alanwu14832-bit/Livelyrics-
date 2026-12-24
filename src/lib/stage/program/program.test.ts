@@ -7,6 +7,7 @@ import { MAX_LOOP_ITERATIONS, stripComments, validateProgram } from "./validate"
 import { createDemoProject } from "../demo";
 import { resolveLook } from "../resolve";
 import { initialStageState } from "../protocol";
+import { NO_PLACE, stepPlace, uvBox } from "../words-place";
 import { posterProject } from "../../poster/view";
 import { sectionIndexAt } from "../../timeline";
 
@@ -213,7 +214,7 @@ describe("program normalization and composition", () => {
     const t = sections[chorusIdx].start + 1;
     const state = { ...initialStageState(project.id), t, sectionIndex: chorusIdx };
     const look = resolveLook(project, state, t);
-    const pd = programFrame({ project, look, t, beat: 0.5, beatIndex: 6, master: 1, typeBox: [0.1, 0.2, 0.4, 0.3], typeAmt: 1 })!;
+    const pd = programFrame({ project, look, t, beat: 0.5, beatIndex: 6, master: 1, place: stepPlace(NO_PLACE, uvBox([0.1, 0.2, 0.4, 0.3]), 1, 0), typeAmt: 1 })!;
     expect(pd).not.toBeNull();
     expect(pd.mode).toBe(2);
     expect(pd.sectionKind).toBe(SECTION_KIND_CODE.chorus);
@@ -223,14 +224,14 @@ describe("program normalization and composition", () => {
     expect(pd.typeBox[3]).toBeCloseTo(0.8);
     expect(pd.zone[3]).toBeGreaterThan(pd.zone[1]);
     const forced = resolveLook(project, { ...state, overrides: { ...state.overrides, scene: "rain" } }, t);
-    expect(programFrame({ project, look: forced, t, beat: 0, beatIndex: 0, master: 1, typeBox: null, typeAmt: 0 })).toBeNull();
+    expect(programFrame({ project, look: forced, t, beat: 0, beatIndex: 0, master: 1, place: NO_PLACE, typeAmt: 0 })).toBeNull();
     // 音樂祭看板: its picture follows the beat of the song's own grid, not how many this window has counted
     const wall = posterProject({ ...project, plan: { ...project.plan!, poster: { on: true, style: "print", inks: "ember", subject: "umbrella", glyph: "雨", vary: 0 } } })!;
     // (`count`: this window's own count of beats; `track`: the stage follows the song's own clock)
     const posterAt = (at: number, count: number, track: boolean, still = false) => {
       const section = sectionIndexAt(wall.plan!, at);
       const on = resolveLook(wall, { ...initialStageState(wall.id), t: at, sectionIndex: section }, at);
-      return programFrame({ project: wall, look: on, t: at, beat: 0, beatIndex: count, songAt: track ? at : null, still, master: 1, typeBox: null, typeAmt: 0 })!.poster!;
+      return programFrame({ project: wall, look: on, t: at, beat: 0, beatIndex: count, songAt: track ? at : null, still, master: 1, place: NO_PLACE, typeAmt: 0 })!.poster!;
     };
     const mid = sections[chorusIdx].start + 9;
     expect(posterAt(mid, 3, true).crop).toEqual(posterAt(mid, 999, true).crop);
@@ -244,7 +245,7 @@ describe("program normalization and composition", () => {
     expect(posterAt(mid, 40, false).plate).toBe(0);
     expect(posterAt(mid, 40, false).crop).toEqual(posterAt(mid, 47, false).crop);
     expect(posterAt(mid, 40, false).subject).not.toEqual(posterAt(mid, 8, false).subject);
-    expect(programFrame({ project, look, t, beat: 0, beatIndex: 0, master: 1, typeBox: null, typeAmt: 0, disabled: new Set([pd.key]) })).toBeNull();
+    expect(programFrame({ project, look, t, beat: 0, beatIndex: 0, master: 1, place: NO_PLACE, typeAmt: 0, disabled: new Set([pd.key]) })).toBeNull();
   });
 });
 

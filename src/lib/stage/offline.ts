@@ -11,9 +11,11 @@
 //   transition) computed from the section boundaries instead of the moment a change arrived.
 
 import { beatAt } from "./media/model";
+import { struckBy, takes } from "./camera";
 import { changeProgress } from "./change";
 import { clockRate, type DirectorFrame, type SceneSlot, type SceneTarget } from "./director";
 import { follow, rawFeatures } from "./features";
+import { grooveAt } from "./groove";
 import { DEFAULT_OVERRIDES, type StageState } from "./protocol";
 import { clamp, lyricLookAt, resolveLook, type StageLook } from "./resolve";
 import { posterState } from "../poster/view";
@@ -49,13 +51,15 @@ export interface SceneClock {
   raw(t: number): number;
   /** smoothed energy the clock integrates with at t */
   energyAt(t: number): number;
+  /** 律動: how far what has been struck by t has put it ahead (s; camera.ts), as much of it as each section takes */
+  ahead(t: number): number;
 }
 
-function speedAt(project: Project, t: number): number {
+function paramsAt(project: Project, t: number): { speed: number; reactivity: number } {
   const plan = project.plan;
   const i = sectionIndexAt(plan, t);
   const sp = i != null && plan ? plan.sections[i]?.sceneParams : undefined;
-  return clamp(sp?.speed ?? 0.35, 0, 1, 0.35);
+  return { speed: clamp(sp?.speed ?? 0.35, 0, 1, 0.35), reactivity: clamp(sp?.audioReactivity ?? 0.4, 0, 1, 0.4) };
 }
 
 /**
@@ -70,14 +74,23 @@ export function buildSceneClock(project: Project): SceneClock {
   const energy = new Float32Array(n + 1);
   const rate = new Float32Array(n + 1);
   const analysis = project.analysis ?? null;
+  // (what the hits have come to, all of it, and what the scene took: a section the music does nothing to takes none)
+  const struck = (t: number) => struckBy(grooveAt(analysis, project.plan, t)).ahead;
+  const all = new Float64Array(n + 1);
+  const taken = new Float64Array(n + 1);
+  const share = new Float32Array(n + 1);
   const base = trackStateAt(project, 0);
   let e = rawFeatures(analysis, base, 0).energy;
   for (let k = 0; k <= n; k++) {
     const t = k * SCENE_CLOCK_STEP;
     if (k > 0) e = follow(e, rawFeatures(analysis, base, t).energy, SCENE_CLOCK_STEP, 0.12, 0.6);
     energy[k] = e;
-    rate[k] = clockRate(speedAt(project, t), e);
+    const { speed, reactivity } = paramsAt(project, t);
+    rate[k] = clockRate(speed, e);
     if (k < n) acc[k + 1] = acc[k] + SCENE_CLOCK_STEP * rate[k];
+    share[k] = takes(rate[k], reactivity, project.output?.groove);
+    all[k] = struck(t);
+    if (k > 0) taken[k] = taken[k - 1] + share[k - 1] * (all[k] - all[k - 1]);
   }
   const raw = (t: number): number => {
     if (!Number.isFinite(t)) return 0;
@@ -91,9 +104,15 @@ export function buildSceneClock(project: Project): SceneClock {
     const k = Math.min(n, Math.max(0, Math.floor(t / SCENE_CLOCK_STEP)));
     return energy[k];
   };
+  const ahead = (t: number): number => {
+    if (!(t > 0)) return 0;
+    const k = Math.min(n, Math.floor(t / SCENE_CLOCK_STEP));
+    return taken[k] + share[k] * (struck(t) - all[k]);
+  };
   return {
     raw,
     energyAt,
+    ahead,
     at: (t) => {
       const v = raw(t) % CLOCK_WRAP;
       return v < 0 ? v + CLOCK_WRAP : v;

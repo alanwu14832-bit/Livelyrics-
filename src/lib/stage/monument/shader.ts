@@ -515,7 +515,7 @@ void main() {
 
 export const FINISH_FRAGMENT = `${HEAD}
 in vec2 uv; layout(location = 0) out vec4 o;
-uniform sampler2D tSrc; uniform sampler2D tNear; uniform sampler2D tWide; uniform vec3 uShade; uniform float uMaster; uniform vec4 uTypeBox; uniform float uTypeAmt; uniform float uSpread;
+uniform sampler2D tSrc; uniform sampler2D tNear; uniform sampler2D tWide; uniform vec3 uShade; uniform float uMaster; uniform vec4 uTypeBox; uniform float uTypeAmt; uniform vec4 uTypeWas; uniform vec2 uTypeMove; uniform float uSpread;
 uniform vec2 uPx;
 ${PACK}${wordsMaskGlsl("uPx.y / uPx.x")}
 // a highlight a pixel wide is broken into dots along its way: read along the edge, not across it (FXAA, on the squeezed light)

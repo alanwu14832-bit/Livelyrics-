@@ -1,8 +1,9 @@
 // 律動 for the cinema look: what the music does to a finished picture, and that no light moves far enough to flash.
 
 import { describe, expect, it } from "vitest";
-import { cameraOf, driven, hushGain, lampColour, lampLight, lampsAt, lightGain, LULL, NEAR, seen, struckBy, SURGE, surged, TURN, UNSTRUCK, type CameraInput } from "./camera";
-import { accentsFrom, grooveFrom, LEVELS, REST, STILL, type Groove } from "./groove";
+import { cameraOf, driven, hushGain, lampColour, lampLight, lampsAt, lightGain, LULL, NEAR, pictureOf, punchOf, seen, struckBy, SURGE, surged, takes, TURN, underLens, UNSTRUCK, type CameraInput } from "./camera";
+import { clockRate } from "./director";
+import { accentsFrom, grooveFrom, LEVELS, REST, shareOf, STILL, type Groove } from "./groove";
 import { compileForCpu, type Uniforms } from "./program/glsl-eval";
 import { CAMERA_FRAGMENT, CAMERA_UNIFORMS, HUSH, HUSH_MOST, LAMPS, LIGHT_DOWN, LIGHT_UP } from "./scenes/camera";
 import { FINISH_HIT } from "./scenes/finish";
@@ -28,12 +29,12 @@ describe("cameraOf", () => {
   });
 
   it("comes a little nearer where the music is loud, on a hit and before a louder section, and never further than that", () => {
-    const [rest, loud, hit, lift] = [at({})!, at({ loud: 1 })!, at({ stamp: 1 })!, at({ lift: 1 })!];
+    const [rest, loud, hit, lift] = [at({})!, at({ loud: 1 })!, at({ stamp: 1 })!, at({ near: 1 })!];
     expect(loud.zoom).toBeCloseTo(1 + NEAR.loud, 6);
     expect(hit.zoom).toBeCloseTo(1 + NEAR.hit, 6);
     expect(lift.zoom).toBeCloseTo(1 + NEAR.lift, 6);
     expect(rest.zoom).toBe(1);
-    const all = at({ loud: 9, stamp: 9, shove: -9, lift: 9 })!;
+    const all = at({ loud: 9, stamp: 9, shove: -9, near: 9 })!;
     expect(all.zoom).toBeCloseTo(1 + NEAR.loud + NEAR.hit + NEAR.lift, 6);
     expect(all.zoom).toBeLessThan(1.08);
     expect(all.light).toBe(1);
@@ -44,7 +45,8 @@ describe("cameraOf", () => {
     expect(sides).toEqual([1, -1, 1, -1]);
     expect(at({ shove: -0.7 })!.light).toBeCloseTo(seen(0.7), 6);
     // it keeps off the words as far as it is told to
-    expect(at({ stamp: 1 }, { words: { box: [0.1, 0.2, 0.6, 0.8], amount: 5 } })).toMatchObject({ box: [0.1, 0.2, 0.6, 0.8], boxAmount: 1 });
+    const over = { was: [0.1, 0.1, 0.3, 0.2], move: [0.4, 0.6] } as const;
+    expect(at({ stamp: 1 }, { words: { lyricBox: [0.1, 0.2, 0.6, 0.8], lyricAmount: 5, lyricOver: over } })).toMatchObject({ box: [0.1, 0.2, 0.6, 0.8], boxAmount: 1, over });
     expect(at({ stamp: 1 })!.boxAmount).toBe(0);
   });
 
@@ -75,10 +77,10 @@ describe("cameraOf", () => {
   });
 
   it("puts its lamps out on the last beat before a louder section: what the drums still play there lights nothing", () => {
-    const before = at({ loud: 1, lift: 0.75, stamp: 0.4, press: 1, knock: 1 })!;
+    const before = at({ loud: 1, lift: 0.75, near: 0.75, stamp: 0.4, press: 1, knock: 1 })!;
     expect([before.low, before.high]).toEqual([1, 1]);
-    const on = at({ loud: 1, lift: 1, hush: 0, stamp: 0.4, press: 1, knock: 1 })!;
-    const soon = at({ loud: 1, lift: 1, hush: 0.4, stamp: 0.4, press: 1, knock: 1 })!;
+    const on = at({ loud: 1, lift: 1, near: 1, hush: 0, stamp: 0.4, press: 1, knock: 1 })!;
+    const soon = at({ loud: 1, lift: 1, near: 1, hush: 0.4, stamp: 0.4, press: 1, knock: 1 })!;
     // (what burns from the bar's first beat goes out with it, not in one step)
     expect([on.low, on.high]).toEqual([0, 0]);
     expect(on.light).toBe(before.light);
@@ -87,6 +89,19 @@ describe("cameraOf", () => {
     expect(soon.zoom).toBeCloseTo(on.zoom, 9);
     expect(soon.zoom).toBeGreaterThan(before.zoom);
     expect(soon.fan).toBe(before.fan);
+  });
+
+  it("lights no wall that is black on purpose, and as much of a picture as the operator leaves", () => {
+    const hit = { stamp: 1, loud: 1, press: 1 };
+    expect(at(hit, { picture: 0 })!.beam).toBe(0);
+    expect(at(hit, { picture: 0.4 })!.beam).toBeCloseTo(0.16 * at(hit)!.beam, 9);
+    expect(pictureOf("gradient", null, null)).toBe(1);
+    expect(pictureOf("blackout", null, null)).toBe(0);
+    expect(pictureOf("gradient", null, null, 0.3)).toBe(0.3);
+    expect(pictureOf("gradient", null, null, 1.5)).toBe(1);
+    // (into the black and out of it as far as the change has come)
+    expect([0, 0.25, 1].map((p) => pictureOf("blackout", "gradient", p))).toEqual([1, 0.75, 0]);
+    expect([0, 0.25, 1].map((p) => pictureOf("gradient", "blackout", p))).toEqual([0, 0.25, 1]);
   });
 
   it("turns the model with what has been struck, to and fro and never far", () => {
@@ -111,20 +126,27 @@ describe("a scene's clock with the hits in it", () => {
   /** a drum of this weight every `every` seconds, and the clock of a scene it moves */
   const drummed = (every: number, weight: number) => {
     const accents = accentsFrom(Array.from({ length: 80 }, (_, i) => ({ t: 1 + i * every, weight, low: 1, high: 0 })), () => 1);
-    return (t: number) => surged(t, struckBy(grooveFrom(accents, t) as Groove).ahead, 1);
+    return (t: number) => surged(t, struckBy(grooveFrom(accents, t) as Groove).ahead);
   };
 
   it("goes on by itself where the music does nothing, and as far as the operator lets it", () => {
-    expect(surged(10, 4, 1)).toBeCloseTo(14, 9);
-    expect(surged(10, 4, 0)).toBe(10);
-    expect(surged(10, Number.NaN, 1)).toBe(10);
-    // (跟著節奏動: less of it, or none)
-    expect(surged(10, 4, 1, "soft")).toBeCloseTo(10 + 4 * LEVELS.soft, 9);
-    expect(surged(10, 4, 1, "off")).toBe(10);
+    expect(surged(10, 4)).toBeCloseTo(14, 9);
+    expect(surged(10, Number.NaN)).toBe(10);
+    expect(takes(1, 1)).toBe(1);
+    expect(takes(1, 0)).toBe(0);
+    expect(takes(Number.NaN, 1)).toBe(0);
+    // (跟著節奏動: less of it, or none, and on its way from one to the other)
+    expect(takes(1, 1, "soft")).toBe(LEVELS.soft);
+    expect(takes(1, 1, "off")).toBe(0);
+    expect(takes(1, 1, 0.7)).toBe(0.7);
+    expect([undefined, "soft", "off", 0.7, 3, Number.NaN].map((l) => shareOf(l as never))).toEqual([1, LEVELS.soft, 0, 0.7, 1, 0]);
+    // (a beat's own punch reaches the picture until it is off altogether)
+    expect([1, LEVELS.soft, 0].map(punchOf)).toEqual([1, 1, 0]);
+    expect(punchOf(LEVELS.soft / 2)).toBeCloseTo(0.5, 9);
     expect(at({ stamp: 1, loud: 1 }, { level: "off" })).toBeNull();
     expect(struckBy(null)).toEqual(UNSTRUCK);
     for (const [clock, ahead] of [[3599, 40], [0, 9000], [3000, 7000.5], [10, -40]]) {
-      const t = surged(clock, ahead, 0.6);
+      const t = surged(clock, ahead);
       expect(t).toBeGreaterThanOrEqual(0);
       expect(t).toBeLessThan(3600);
     }
@@ -154,6 +176,31 @@ describe("a scene's clock with the hits in it", () => {
     const clock = drummed(0.5, 1);
     const end = 1 + 79 * 0.5 + REST;
     expect(clock(end + 3) - clock(end + 1)).toBeCloseTo(2, 6);
+  });
+
+  it("a calm scene stays calm: it is pushed as much less as it is slower, and never runs backwards", () => {
+    const accents = accentsFrom(Array.from({ length: 80 }, (_, i) => ({ t: 1 + i * 0.5, weight: 1, low: 1, high: 0 })), () => 1);
+    const ahead = (t: number) => struckBy(grooveFrom(accents, t) as Groove).ahead;
+    for (const speed of [0, 0.05, 0.12, 0.3, 0.6, 1]) {
+      for (const energy of [0, 0.4, 1]) {
+        const rate = clockRate(speed, energy);
+        const k = takes(rate, 1);
+        const clock = (t: number) => rate * t + k * ahead(t);
+        for (let t = 10; t < 11; t += 1 / 120) expect(clock(t + 1 / 120) - clock(t), `${speed} ${energy}`).toBeGreaterThanOrEqual(-1e-9);
+        // (over a phrase no more than about twice its own pace, whatever that is)
+        expect(clock(20) - clock(10)).toBeLessThanOrEqual(2.2 * rate * 10 + 1e-9);
+      }
+    }
+  });
+
+  it("goes on from where it is when the scene takes another share of the hits", () => {
+    let sum = driven(UNSTRUCK, { drive: 0, ahead: 0 }, { drive: 1, ahead: 0.6 });
+    expect(sum).toEqual({ drive: 1, ahead: 0.6 });
+    // (a section the music does nothing to: the hits are counted, the scene takes none of them)
+    sum = driven(sum, { drive: 1, ahead: 0.6 }, { drive: 2, ahead: 1.2 }, 0);
+    expect(sum).toEqual({ drive: 2, ahead: 0.6 });
+    sum = driven(sum, { drive: 2, ahead: 1.2 }, { drive: 3, ahead: 1.8 }, 0.5);
+    expect(sum.ahead).toBeCloseTo(0.9, 9);
   });
 
   it("does not leap when the song is moved, another one is loaded or a microphone takes over", () => {
@@ -304,5 +351,16 @@ describe("the camera pass", () => {
       expect(r).toBeCloseTo((x / W - 0.5) / 1.05 + 0.5, 3);
       expect(g).toBeCloseTo((y / H - 0.5) / 1.05 + 0.5, 3);
     }
+  });
+});
+
+describe("underLens", () => {
+  it("finds in the picture what the camera will show at a place on the wall", () => {
+    const box = [0.1, 0.2, 0.7, 0.9];
+    expect(underLens(box, 1)).toEqual(box);
+    const under = underLens(box, 1.06);
+    // (the camera pass takes a pixel of the wall from (uv - 0.5) / zoom + 0.5 of the picture)
+    under.forEach((v, i) => expect((v - 0.5) * 1.06 + 0.5).toBeCloseTo(box[i], 9));
+    expect(underLens([0.5, 0.5, 0.5, 0.5], 1.1)).toEqual([0.5, 0.5, 0.5, 0.5]);
   });
 });

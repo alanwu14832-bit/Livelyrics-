@@ -27,6 +27,7 @@ import {
   shapeFragment,
 } from "./shader";
 import { STRUCK, type MonumentState } from "./state";
+import type { HandOver } from "../scenes/words-mask";
 
 type GL2 = WebGL2RenderingContext;
 
@@ -48,6 +49,8 @@ export interface MonumentFrame {
   /** the lyric's bounds in uv (y up), and how much of it is on screen */
   typeBox: readonly [number, number, number, number];
   typeAmt: number;
+  /** …and the light's way there from the line before (words-place.ts) */
+  typeOver: HandOver;
 }
 
 interface Prog {
@@ -589,7 +592,7 @@ export class MonumentPass {
       soften(c, e, 1);
       soften(c, e, 1.2);
       this.into(target, w, h);
-      this.use("finish", { tSrc: v.front.tex, uPx: inv, tNear: a.tex, tWide: c.tex, uShade: t.shade, uMaster: 1.05 * f.master, uTypeBox: f.typeBox, uTypeAmt: f.typeAmt, uSpread: 1 });
+      this.use("finish", { tSrc: v.front.tex, uPx: inv, tNear: a.tex, tWide: c.tex, uShade: t.shade, uMaster: 1.05 * f.master, uTypeBox: f.typeBox, uTypeAmt: f.typeAmt, uTypeWas: f.typeOver.was, uTypeMove: f.typeOver.move, uSpread: 1 });
       this.full();
       return true;
     } catch (err) {

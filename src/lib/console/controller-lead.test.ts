@@ -109,6 +109,15 @@ class FakeContext {
 
 const flush = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
+/** The computer's clock stands, and goes on by so many seconds when it is told to: the fake player's time is set by hand. */
+function steadyClock(): (seconds: number) => void {
+  let ms = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => ms);
+  return (seconds) => {
+    ms += seconds * 1000;
+  };
+}
+
 beforeEach(() => {
   latency = 0;
   const map = new Map<string, string>();
@@ -119,7 +128,10 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async () => new Response(JSON.stringify(project()), { status: 200 }));
   vi.resetModules();
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 async function console_() {
   const { ConsoleController } = await import("./controller");
@@ -170,8 +182,12 @@ describe("the moment the wall is drawn for", () => {
   it("waits for a loudspeaker that comes late, and says so", async () => {
     const { c, lead, at } = await console_();
     latency = 0.2;
+    const pass = steadyClock();
     c.play();
+    await at(11.5);
+    pass(0.6);
     const s = await at(12.1);
+    expect(s.playing).toBe(true);
     expect(s.t).toBeCloseTo(12.1 + lead.DRAW_DELAY - 0.2, 6);
     // the line that has begun in the player is not heard yet
     expect(s.lineIndex).toBeNull();
@@ -179,6 +195,47 @@ describe("the moment the wall is drawn for", () => {
     // a projector that is as late as the loudspeaker cancels it out
     lead.setScreenDelay(0.2);
     expect((await at(12.1)).t).toBeCloseTo(12.1 + lead.DRAW_DELAY, 6);
+    c.detach();
+  });
+
+  it("stays on the frame that was gone to until a late loudspeaker is heard: no blink of the section before", async () => {
+    const { c, lead, at } = await console_();
+    latency = 0.2;
+    const pass = steadyClock();
+    await at(3);
+    c.play();
+    pass(1);
+    expect((await at(4)).t).toBeCloseTo(4 + lead.DRAW_DELAY - 0.2, 6);
+    // the operator goes to the second section, which starts at 8 s
+    let s = await at(8.01);
+    expect([s.t, s.sectionIndex, s.playing, s.starting]).toEqual([8.01, 1, false, true]);
+    pass(0.1);
+    s = await at(8.11);
+    expect([s.t, s.sectionIndex, s.playing, s.starting]).toEqual([8.01, 1, false, true]);
+    pass(0.1);
+    s = await at(8.21);
+    expect(s.t).toBeCloseTo(8.21 + lead.DRAW_DELAY - 0.2, 6);
+    expect([s.sectionIndex, s.playing, "starting" in s]).toEqual([1, true, false]);
+    // stopped, it is the player's own time, and a pause
+    c.pause();
+    s = await at(8.21);
+    expect([s.t, s.playing, "starting" in s]).toEqual([8.21, false, false]);
+    c.detach();
+  });
+
+  it("says that a song which loads the part it was sent to is about to run on, not paused", async () => {
+    const { c, at } = await console_();
+    c.play();
+    FakeAudio.last.readyState = 2;
+    let s = await at(11.95);
+    expect([s.t, s.playing, s.starting]).toEqual([11.95, false, true]);
+    FakeAudio.last.readyState = 4;
+    s = await at(11.95);
+    expect([s.playing, "starting" in s]).toEqual([true, false]);
+    FakeAudio.last.readyState = 2;
+    c.pause();
+    s = await at(11.95);
+    expect([s.playing, "starting" in s]).toEqual([false, false]);
     c.detach();
   });
 

@@ -177,7 +177,7 @@ void main() {
 }
 `;
 
-export const FINISH_COMPOSE_UNIFORMS = ["uRes", "uSrc", "uGlowTex", "uMistTex", "uShaftTex", "uShaft", "uGlow", "uMist", "uMore", "uHit", "uGrade", "uTint", "uShadow", "uBox", "uBoxAmt"] as const;
+export const FINISH_COMPOSE_UNIFORMS = ["uRes", "uSrc", "uGlowTex", "uMistTex", "uShaftTex", "uShaft", "uGlow", "uMist", "uMore", "uHit", "uGrade", "uTint", "uShadow", "uBox", "uBoxAmt", "uWas", "uMove"] as const;
 
 export const FINISH_COMPOSE_FRAGMENT = /* glsl */ `
 uniform vec2 uRes;
@@ -195,6 +195,8 @@ uniform vec3 uTint;    // the spread light's lean, luma 1
 uniform vec3 uShadow;  // the shadows' lean, luma 1
 uniform vec4 uBox;     // the words' box in uv (x0, y0, x1, y1; y up)
 uniform float uBoxAmt; // 0..1 how much of the added light the box takes out
+uniform vec4 uWas;     // where the line before them was, and the light's way from there to here (words-mask.ts)
+uniform vec2 uMove;
 const vec3 W = vec3(0.2126, 0.7152, 0.0722);
 ${CLEAR_OF_WORDS}
 void main() {

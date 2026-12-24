@@ -34,7 +34,7 @@ export const HUSH_MOST = 0.04;
 /** How much of the lamps' light is kept off the words. */
 export const LAMPS_CLEAR = 0.55;
 
-export const CAMERA_UNIFORMS = ["uSrc", "uRes", "uZoom", "uLight", "uSide", "uBox", "uBoxAmt", "uBeam", "uFan", "uTint", "uHush"] as const;
+export const CAMERA_UNIFORMS = ["uSrc", "uRes", "uZoom", "uLight", "uSide", "uBox", "uBoxAmt", "uWas", "uMove", "uBeam", "uFan", "uTint", "uHush"] as const;
 
 export const CAMERA_FRAGMENT = /* glsl */ `
 uniform sampler2D uSrc;
@@ -44,6 +44,8 @@ uniform float uLight;    // how far the light has opened
 uniform float uSide;     // from the left (-1) or from the right (1)
 uniform vec4 uBox;       // the words
 uniform float uBoxAmt;
+uniform vec4 uWas;       // the line before them, and the light's way from there to here
+uniform vec2 uMove;
 uniform float uBeam;     // how bright the lamps above the frame burn
 uniform float uFan;      // how far they have swung away
 uniform vec3 uTint;      // their colour (linear)

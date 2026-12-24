@@ -26,8 +26,8 @@ import { SCENE_IDS } from "@/lib/schema";
 import { parseHex, type RGB } from "@/lib/stage/color";
 import type { SceneSlot } from "@/lib/stage/director";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
-import { cameraOf, struckBy, surged } from "@/lib/stage/camera";
-import { grooveAt, type Groove } from "@/lib/stage/groove";
+import { cameraOf, pictureOf, punchOf, surged } from "@/lib/stage/camera";
+import { grooveAt, shareOf, type Groove } from "@/lib/stage/groove";
 import { StageRenderer, type MediaDraw, type MediaLayerDraw, type ProgramDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { mediaLayerDraw, mediaLyricBox, mediaVideoTime, printedTime } from "@/lib/stage/media/draw";
@@ -54,6 +54,7 @@ import { posterProject, posterViewOf } from "@/lib/poster/view";
 import type { StageLook } from "@/lib/stage/resolve";
 import { backdropIsPlate, DEFAULT_OUTPUT, outputAspect } from "@/lib/output";
 import { titleCardShowing } from "@/lib/type/title-card";
+import { NO_PLACE, stepPlace, uvBox, type WordsPlace } from "@/lib/stage/words-place";
 import type { Asset, Project, ProjectOutput, SceneId } from "@/lib/types";
 import { LyricLayer } from "../lyrics/LyricLayer";
 import { TypeLayer } from "../type/TypeLayer";
@@ -209,6 +210,8 @@ export class OfflineStage {
   private seed: number;
   private lastT: number | null = null;
   private lyricAmt = 0;
+  /** where the light makes way for the words (words-place.ts) */
+  private place: WordsPlace = NO_PLACE;
   private destroyed = false;
   private rendererError: string | null = null;
   /** the running cancellable render's pacer (renderFrame with a signal), null for the export */
@@ -346,7 +349,7 @@ export class OfflineStage {
       beat: audio.beat,
       beatIndex,
       master: 1,
-      typeBox: this.typeMode ? this.type.textBounds(this.output) : null,
+      place: this.typeMode && words ? this.place : NO_PLACE,
       typeAmt: this.typeMode && words ? this.lyricAmt : 0,
       color: (hex) => this.color(hex),
       lineIndex: words?.line ?? null,
@@ -486,6 +489,7 @@ export class OfflineStage {
       });
       // type mode: the type layer's words of this frame (as live)
       this.stepBackground(frame, showing, dt, this.type.clearBounds(this.output));
+      this.place = stepPlace(this.place, uvBox(this.type.textBounds(this.output)), this.lyricAmt, dt);
       this.lastT = t;
       return { frame, audio };
     }
@@ -498,13 +502,14 @@ export class OfflineStage {
       now: t * 1000,
       look: lyricLook,
       typography: this.typography,
-      pulse: audio.pulse * frame.look.params.reactivity,
+      pulse: audio.pulse * frame.look.params.reactivity * shareOf(project.output?.groove),
       visible: true,
       aspect: outputAspect(this.output),
       safe: this.output.lyricSafe,
       safety: this.safety,
     });
     this.measureBackgroundBox(t * 1000, typeof state.lineIndex === "number" ? state.lineIndex : null);
+    this.place = stepPlace(this.place, showing ? mediaLyricBox(null, false, style, lyricLook, this.output.lyricSafe, outputAspect(this.output)) : null, this.lyricAmt, dt);
     this.lastT = t;
     return { frame, audio };
   }
@@ -555,6 +560,7 @@ export class OfflineStage {
     this.painter = new LyricPainter(this.lyrics.root, this.cjkFamily);
     this.type.clear();
     this.lyricAmt = 0;
+    this.place = NO_PLACE;
     this.bg = initialBackground();
     this.bgLegacyBox = null;
     this.bgLegacyAt = null;
@@ -633,7 +639,16 @@ export class OfflineStage {
       safety: s.on ? { soften: s.soften, gain: s.gain, alpha: limiter ? null : 1, measure: limiter ? { ...this.grid, sync: !pacer } : null, chain } : null,
       type: typeDraw,
       finish: finishEnabled(this.project.output) ? finish : null,
-      camera: cameraOf({ groove: this.groove, reactivity: frame.look.params.reactivity, level: this.project.output?.groove, drive: this.groove?.drive ?? 0, words: { box: finish.lyricBox, amount: finish.lyricAmount } }),
+      camera: cameraOf({
+        groove: this.groove,
+        reactivity: frame.look.params.reactivity,
+        level: this.project.output?.groove,
+        picture: pictureOf(frame.current.target.scene, frame.transition ? frame.previous?.target.scene : null, frame.transition?.progress),
+        drive: this.groove?.drive ?? 0,
+        words: finish,
+      }),
+      // (the background file leaves the words out, not what the hits print behind them)
+      bars: chain === 1 && this.typeMode ? (this.typeDraw?.poster?.bars ?? null) : null,
     });
     if (!ok) throw new Error(this.rendererError ?? "WebGL 繪製失敗");
     let measured = limiter ? r.lastGrid : null;
@@ -715,23 +730,19 @@ export class OfflineStage {
       colorway: [this.color(look.colorway[0]), this.color(look.colorway[1]), this.color(look.colorway[2])] as const,
       energy: look.section?.energy ?? 0.5,
     });
-    const lines = this.project.lyrics?.lines ?? [];
-    const line = typeof frame.state.lineIndex === "number" ? lines[frame.state.lineIndex] : undefined;
-    const style = line ? resolveLineDesign(this.project.plan, line.id, frame.lyricLook.lyricStyle, null).style : "hidden";
-    const showing = (!!line && !!line.text?.trim() && style !== "hidden") || (this.typeMode && titleCardShowing(this.project, frame.state.t, frame.state.lineIndex));
-    const textBox = this.typeMode ? this.type.textBounds(this.output) : null;
-    const box = mediaLyricBox(textBox, showing, style, frame.lyricLook, this.output.lyricSafe, outputAspect(this.output));
     const previous = frame.transition && frame.previous && frame.previousLook ? part(frame.previousLook) : null;
-    return finishBetween(part(frame.look), previous, frame.transition ? frame.transition.progress : null, { box, amount: chain === 1 ? 0 : this.lyricAmt, typeLayer: this.typeMode });
+    return finishBetween(part(frame.look), previous, frame.transition ? frame.transition.progress : null, { place: this.place, amount: chain === 1 ? 0 : this.lyricAmt, typeLayer: this.typeMode });
   }
 
   private slotDraw(slot: SceneSlot, audio: StageAudioFrame, t: number, beatIndex: number): SceneDraw {
     const target = slot.target;
+    const share = shareOf(this.project.output?.groove);
+    const punch = punchOf(share);
     return {
       scene: target.scene,
       lookKey: target.lookKey,
       uniforms: {
-        time: surged(slot.clock, struckBy(this.groove).ahead, target.params.reactivity, this.project.output?.groove),
+        time: surged(slot.clock, this.clock.ahead(t)),
         clock: t % 3600,
         bg: this.color(target.colorway[0]),
         primary: this.color(target.colorway[1]),
@@ -739,14 +750,14 @@ export class OfflineStage {
         speed: target.params.speed,
         density: target.params.density,
         intensity: target.params.intensity,
-        reactivity: target.params.reactivity,
+        reactivity: target.params.reactivity * share,
         level: audio.level,
-        bass: audio.bass,
-        onset: audio.onset,
+        bass: audio.bass * punch,
+        onset: audio.onset * punch,
         beat: audio.beat,
         beatIndex,
         energy: audio.energy,
-        pulse: audio.pulse,
+        pulse: audio.pulse * punch,
         seed: this.seed,
       },
     };

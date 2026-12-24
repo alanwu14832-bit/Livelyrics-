@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SCENE_CLOCK_STEP, beatIndexAt, buildSceneClock, offlineSceneFrame, trackStateAt } from "./offline";
 import { changeProgress, sectionChange } from "./change";
 import { clockRate } from "./director";
+import { LEVELS } from "./groove";
 import { section, testLyrics, testPlan } from "../console/test-fixtures";
 import type { AudioAnalysis, Project } from "../types";
 
@@ -92,6 +93,33 @@ describe("deterministic scene clock", () => {
     expect(c.energyAt(19.5)).toBeGreaterThan(0.2);
     expect(c.energyAt(19.5)).toBeLessThan(0.9);
     expect(c.energyAt(23)).toBeCloseTo(0.9, 2);
+  });
+
+  it("goes on with the hits as each section takes them: without a leap at its border, and never backwards", () => {
+    const p = project();
+    const a = p.analysis!;
+    // a kick on every beat
+    a.onset = a.onset.map((_, i) => (i % 10 === 0 ? 1 : 0.05));
+    a.bass = a.bass.map((_, i) => (i % 10 < 2 ? 0.9 : 0.1));
+    const sections = p.plan!.sections;
+    sections[1].sceneParams.audioReactivity = 0;
+    const c = buildSceneClock(p);
+    const span = (from: number, to: number) => c.ahead(to) - c.ahead(from);
+    // the first section is a slow one and takes a part of them, the second none, the third what it can
+    expect(span(2, 7.5)).toBeGreaterThan(0);
+    expect(span(8.1, 23.9)).toBeCloseTo(0, 6);
+    expect(span(24.5, 39)).toBeGreaterThan(0.5);
+    let last = c.raw(0) + c.ahead(0);
+    for (let t = 0.02; t < 40; t += 0.02) {
+      const now = c.raw(t) + c.ahead(t);
+      expect(now - last, `${t}`).toBeGreaterThan(-1e-6);
+      expect(now - last, `${t}`).toBeLessThan(0.02 * 6);
+      last = now;
+    }
+    // as much of it as the operator leaves
+    const at = (groove?: "soft" | "off") => buildSceneClock({ ...p, output: { ...p.output!, groove } } as Project).ahead(39);
+    expect(at("off")).toBe(0);
+    expect(at("soft")).toBeCloseTo(LEVELS.soft * at(), 6);
   });
 
   it("wraps like the live director", () => {

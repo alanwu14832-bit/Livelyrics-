@@ -12,6 +12,7 @@ import { TYPE_RECIPE_IDS } from "@/lib/schema";
 import { initialStageState } from "@/lib/stage/protocol";
 import { resolveLook } from "@/lib/stage/resolve";
 import { programFrame } from "@/lib/stage/program/runtime";
+import { NO_PLACE } from "@/lib/stage/words-place";
 import { sectionWall } from "@/lib/stage/program/wall";
 import { SCENE_LABELS } from "@/lib/stage/scenes/labels";
 import { LINE_MEANINGS, lineMeaning } from "@/lib/type/technique";
@@ -112,12 +113,12 @@ describe("N4 · the copy says what the wall shows", () => {
       const t = section.start + 0.5;
       const state = { ...initialStageState(project.id), t, sectionIndex: si };
       const free = resolveLook(project, state, t);
-      expect(programFrame({ project, look: free, t, beat: 0, beatIndex: 0, master: 1, typeBox: null, typeAmt: 0 })).not.toBeNull();
+      expect(programFrame({ project, look: free, t, beat: 0, beatIndex: 0, master: 1, place: NO_PLACE, typeAmt: 0 })).not.toBeNull();
       bank.forEach((scene, k) => {
         const look = resolveLook(project, { ...state, overrides: { ...state.overrides, scene } }, t);
         expect(look.scene, `key ${k + 1}`).toBe(scene);
         expect(look.lookKey).not.toBe(free.lookKey);
-        expect(programFrame({ project, look, t, beat: 0, beatIndex: 0, master: 1, typeBox: null, typeAmt: 0 }), `section ${si} key ${k + 1} (${scene})`).toBeNull();
+        expect(programFrame({ project, look, t, beat: 0, beatIndex: 0, master: 1, place: NO_PLACE, typeAmt: 0 }), `section ${si} key ${k + 1} (${scene})`).toBeNull();
       });
     });
   });

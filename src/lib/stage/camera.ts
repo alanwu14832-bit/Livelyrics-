@@ -8,8 +8,10 @@
 // comes a little nearer. Built the same way by the live stage and by the export. Pure. The pass: scenes/camera.ts.
 
 import type { RGB } from "./color";
-import { amountOf, LEVELS, type Groove, type GrooveLevel } from "./groove";
+import type { FinishDraw } from "./finish";
+import { amountOf, LEVELS, shareOf, type Groove, type GrooveLevel } from "./groove";
 import { HUSH, HUSH_MOST, LAMPS, LIGHT_DOWN, LIGHT_UP } from "./scenes/camera";
+import type { HandOver } from "./scenes/words-mask";
 
 export interface CameraDraw {
   /** the picture is shown this many times its size (1 = all of it is seen) */
@@ -34,6 +36,8 @@ export interface CameraDraw {
   /** the words' box in uv (x0, y0, x1, y1; y up) and how much the light keeps off it, 0–1 */
   box: [number, number, number, number];
   boxAmount: number;
+  /** …and its way there from the line before (words-place.ts) */
+  over?: HandOver;
 }
 
 /** Seconds of the scene's own clock a full hit is worth: it goes them within a third of a second… */
@@ -41,7 +45,8 @@ export const SURGE = 0.75;
 /**
  * …and until the next one falls (for a second at most) a full hit slows it by this much. Without that the pushes were
  * lost in the movement that went on anyway: on two of three recordings the picture moved no more on a strong hit than
- * just before it. Slow music gives back what it takes, quick music runs up to twice as fast.
+ * just before it. Slow music gives back what it takes, quick music runs up to twice as fast. (Both for a scene that goes
+ * at least this many of its seconds in one by itself: a slower one is pushed and held back less, `takes`.)
  */
 export const LULL = 0.7;
 /** How much nearer the camera is in this song's loudest music, on a hit, and at the end of the bar before a louder section. */
@@ -62,10 +67,13 @@ export interface CameraInput {
   /** the section's reactivity as the stage resolved it (0 = the music does nothing to this picture) */
   reactivity: number | null | undefined;
   /** …and as much of it as the operator left */
-  level?: GrooveLevel | null;
+  level?: GrooveLevel | number | null;
+  /** 0–1: how much of a picture there is at all (`pictureOf`; missing = all of it): lamps that struck across a black wall would be all there is on it. They are light and it is a share of the colour, so it goes into them squared. */
+  picture?: number;
   /** everything struck so far (the export: `struckBy` the groove; the live stage: `driven`) */
   drive: number;
-  words?: { box: [number, number, number, number]; amount: number } | null;
+  /** the words as the finish keeps its light off them */
+  words?: Pick<FinishDraw, "lyricBox" | "lyricAmount" | "lyricOver"> | null;
 }
 
 /** What the music does to the finished picture now; null = nothing. */
@@ -82,19 +90,31 @@ export function cameraOf(c: CameraInput): CameraDraw | null {
   const high = last ? 0 : clamp(Math.abs(g.knock), 0, 1);
   const at = Number.isFinite(c.drive) ? c.drive * TURN.step : 0;
   return {
-    zoom: 1 + k * (NEAR.loud * clamp(g.loud, 0, 1) + NEAR.hit * k * open + NEAR.lift * clamp(g.lift, 0, 1)),
+    // (never back on the first beat of the louder section: it is let go of over the bars that follow)
+    zoom: 1 + k * (NEAR.loud * clamp(g.loud, 0, 1) + NEAR.hit * k * open + NEAR.lift * clamp(g.near, 0, 1)),
     light: k * seen(open * on),
     side: g.pose % 2 ? 1 : -1,
-    beam: k * (0.6 + 0.4 * clamp(g.loud, 0, 1)) * seen(Math.max(open * on, 0.7 * low + 0.5 * high)),
+    beam: clamp(c.picture ?? 1, 0, 1) ** 2 * k * (0.6 + 0.4 * clamp(g.loud, 0, 1)) * seen(Math.max(open * on, 0.7 * low + 0.5 * high)),
     fan: 1 - open,
     hush: k * clamp(g.hush, 0, 1),
     low: k * seen(low),
     high: k * seen(high),
     turn: [TURN.yaw * k * Math.sin(at), TURN.pitch * k * Math.sin(0.61 * at), 0],
     sway: k * (0.4 + 0.6 * clamp(g.loud, 0, 1)) * clamp(g.sway, -1.2, 1.2),
-    box: c.words?.box ?? [0, 0, 0, 0],
-    boxAmount: c.words ? clamp(c.words.amount, 0, 1) : 0,
+    box: c.words?.lyricBox ?? [0, 0, 0, 0],
+    boxAmount: c.words ? clamp(c.words.lyricAmount, 0, 1) : 0,
+    over: c.words?.lyricOver,
   };
+}
+
+/**
+ * How much of a picture is on the wall: none in a section that is black on purpose (全黑), and as much as 畫面強度
+ * (`master`) leaves of any other; from one section to the next as far as the change has come.
+ */
+export function pictureOf(scene: string, before: string | null | undefined, progress: number | null | undefined, master = 1): number {
+  const has = (s: string) => (s === "blackout" ? 0 : 1);
+  const p = before == null || progress == null ? 1 : clamp(progress, 0, 1);
+  return clamp(master, 0, 1) * (before == null ? has(scene) : has(before) + (has(scene) - has(before)) * p);
 }
 
 /** Clocks wrap to keep float precision in the shaders (as the stage's own do). */
@@ -104,7 +124,7 @@ const CLOCK_WRAP = 3600;
 export interface Struck {
   /** all of them, added up (groove.ts) */
   drive: number;
-  /** how far they have put a scene's clock ahead of its own pace (s) */
+  /** how far they have put a scene's clock ahead of its own pace (s), if it takes all of them */
   ahead: number;
 }
 
@@ -113,23 +133,47 @@ export const UNSTRUCK: Struck = { drive: 0, ahead: 0 };
 /** What they have come to at this moment of the song. */
 export const struckBy = (g: Pick<Groove, "drive" | "rest"> | null | undefined): Struck => (g ? { drive: g.drive, ahead: SURGE * g.drive - LULL * g.rest } : UNSTRUCK);
 
-/** A scene's clock with the hits that have fallen; it never runs back. A picture the music does nothing to runs on its own clock. */
-export function surged(clock: number, ahead: number, reactivity: number | null | undefined, level?: GrooveLevel | null): number {
-  if (amountOf(reactivity, level) <= 0 || !Number.isFinite(ahead)) return clock;
-  const x = (clock + (level ? LEVELS[level] : 1) * ahead) % CLOCK_WRAP;
+/**
+ * What of that (0–1) a scene takes that goes `rate` of its seconds in one by itself (director.ts, `clockRate`): nothing
+ * where the music does nothing to the picture, as much as the operator left, and less where it is slow. A calm scene
+ * stays calm that way, and between two hits it goes slower but never backwards. What is taken is added up as the song
+ * goes: with another section, or another setting, the scene goes on from where it is.
+ */
+export const takes = (rate: number, reactivity: number | null | undefined, level?: GrooveLevel | number | null): number =>
+  amountOf(reactivity, level) > 0 ? shareOf(level) * clamp(rate / LULL, 0, 1) || 0 : 0;
+
+/**
+ * How much of the beat's own punch (uPulse, uBass, uOnset) still reaches a picture: all of it while the operator leaves
+ * anything, for the picture weighs it with its reactivity, and that carries the setting; none of it once it is off.
+ */
+export const punchOf = (share: number): number => clamp(share / LEVELS.soft, 0, 1);
+
+/** A scene's clock with what it has taken. */
+export function surged(clock: number, ahead: number): number {
+  if (!Number.isFinite(ahead)) return clock;
+  const x = (clock + ahead) % CLOCK_WRAP;
   return x < 0 ? x + CLOCK_WRAP : x;
 }
 
 /**
- * The live stage's own sum of what is struck: goes on with every hit. When the song is moved, another one is loaded or
- * a microphone takes over, the hits are counted from somewhere else, and the scene must not leap with them.
+ * The live stage's own sum of what is struck, and of what the scene took of it (`share`, from `takes`): goes on with
+ * every hit. When the song is moved, another one is loaded or a microphone takes over, the hits are counted from
+ * somewhere else, and the scene must not leap with them.
  */
-export function driven(sum: Struck, before: Struck | null, now: Struck | null): Struck {
+export function driven(sum: Struck, before: Struck | null, now: Struck | null, share = 1): Struck {
   if (!before || !now) return sum;
   const by = now.drive - before.drive;
   const on = now.ahead - before.ahead;
-  return by >= 0 && by < 3 && Math.abs(on) < 3 ? { drive: sum.drive + by, ahead: sum.ahead + on } : sum;
+  return by >= 0 && by < 3 && Math.abs(on) < 3 ? { drive: sum.drive + by, ahead: sum.ahead + share * on } : sum;
 }
+
+/**
+ * A box of the wall (uv) as it lies in the picture before the camera shows that `zoom` times as large. The words are
+ * laid on afterwards and stay where they are: what makes way for them in the picture, or takes their shape, does so
+ * where they will be.
+ */
+export const underLens = (box: readonly number[], zoom: number): [number, number, number, number] =>
+  (zoom > 1 ? box.map((v) => (v - 0.5) / zoom + 0.5) : [...box]) as [number, number, number, number];
 
 /** The lamps' light at a place on the wall, 0–1 (a mirror of the shader's `lamps`): `aspect` the wall's width in heights of it. */
 export function lampsAt(u: number, v: number, aspect: number, d: Pick<CameraDraw, "side" | "fan">): number {

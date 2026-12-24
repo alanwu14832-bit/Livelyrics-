@@ -4,9 +4,10 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_OUTPUT, normalizeOutput, outputPatchOf, patchOutput } from "@/lib/output";
 import { applyOutputPatch } from "@/lib/server/validate";
-import { brightShare, clearanceAt, finishBetween, finishEnabled, finishFor, finishPixel, leanOf, litBy, type FinishDraw } from "./finish";
+import { brightShare, clearanceAt, finishBetween, finishEnabled, finishFor, finishPixel, leanOf, litBy, type FinishDraw, type FinishWords } from "./finish";
 import { FINISH_BLUR_FRAGMENT, FINISH_CENTER_FRAGMENT, FINISH_SHAFT_FRAGMENT, FINISH_SHAFT_SPREAD, FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DENSITY, FINISH_DOWN_FRAGMENT, FINISH_FLOOR, FINISH_HIT, FINISH_KNEE } from "./scenes/finish";
 import { CLEAR_OF_WORDS } from "./scenes/words-mask";
+import { NO_PLACE } from "./words-place";
 
 type RGB = readonly [number, number, number];
 const luma = (c: RGB) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -14,16 +15,17 @@ const GROUND: RGB = [0.04, 0.05, 0.12];
 const PRIMARY: RGB = [0.9, 0.55, 0.2];
 const ACCENT: RGB = [0.95, 0.85, 0.3];
 const BOX: [number, number, number, number] = [0.2, 0.3, 0.7, 0.6];
-const finish = (over: Partial<Parameters<typeof finishFor>[0]> = {}): FinishDraw => finishFor({ colorway: [GROUND, PRIMARY, ACCENT], energy: 0.5, lyricBox: BOX, lyricAmount: 1, typeLayer: false, ...over });
+const LINE: FinishWords = { place: { ...NO_PLACE, box: BOX }, amount: 1, typeLayer: false };
+const finish = (energy = 0.5, words: Partial<FinishWords> = {}): FinishDraw => finishFor({ colorway: [GROUND, PRIMARY, ACCENT], energy, words: { ...LINE, ...words } });
 const NONE: RGB = [0, 0, 0];
 
 describe("the finish's parameters", () => {
   it("a chorus spills more light than a verse, within bounds", () => {
-    const verse = finish({ energy: 0.1 });
-    const chorus = finish({ energy: 0.95 });
+    const verse = finish(0.1);
+    const chorus = finish(0.95);
     expect(chorus.glow).toBeGreaterThan(verse.glow);
     expect(chorus.mist).toBeGreaterThan(verse.mist);
-    for (const f of [verse, chorus, finish({ energy: 9 }), finish({ energy: Number.NaN }), finish({ energy: -3 })]) {
+    for (const f of [verse, chorus, finish(9), finish(Number.NaN), finish(-3)]) {
       expect(f.glow).toBeGreaterThan(0.5);
       expect(f.glow).toBeLessThanOrEqual(1.15);
       expect(f.mist).toBeLessThanOrEqual(0.55);
@@ -32,10 +34,11 @@ describe("the finish's parameters", () => {
   });
 
   it("the words drawn by the type pass take out less of the light than DOM lyrics, and no words take out none", () => {
-    expect(finish({ typeLayer: false }).lyricAmount).toBe(1);
-    expect(finish({ typeLayer: true }).lyricAmount).toBeCloseTo(0.7, 9);
-    expect(finish({ lyricAmount: 0 }).lyricAmount).toBe(0);
-    expect(finish({ lyricAmount: 5 }).lyricAmount).toBe(1);
+    expect(finish().lyricAmount).toBe(1);
+    expect(finish(0.5, { typeLayer: true }).lyricAmount).toBeCloseTo(0.7, 9);
+    expect(finish(0.5, { amount: 0 }).lyricAmount).toBe(0);
+    expect(finish(0.5, { amount: 5 }).lyricAmount).toBe(1);
+    expect(finish(0.5, { place: NO_PLACE })).toMatchObject({ lyricBox: [0, 0, 0, 0], lyricAmount: 0 });
   });
 
   it("a lean keeps the luma, stays neutral for grey or black, and never turns a saturated colour neon", () => {
@@ -58,7 +61,7 @@ describe("the finish's parameters", () => {
   it("a section change meets in the middle instead of stepping", () => {
     const a = { colorway: [GROUND, PRIMARY, ACCENT] as const, energy: 0.2 };
     const b = { colorway: [[0.1, 0.02, 0.02], [0.2, 0.8, 0.9], [0.3, 0.9, 1]] as unknown as readonly [RGB, RGB, RGB], energy: 0.9 };
-    const lyric = { box: BOX, amount: 1, typeLayer: false };
+    const lyric = LINE;
     const start = finishBetween(b, a, 0, lyric);
     const mid = finishBetween(b, a, 0.5, lyric);
     const end = finishBetween(b, a, 1, lyric);
@@ -207,7 +210,7 @@ describe("the compose pass", () => {
     // no line on screen: nothing is cleared anywhere
     expect(clearanceAt({ lyricBox: BOX, lyricAmount: 0 }, 0.45, 0.45)).toBe(1);
     // the type pass keeps its own contrast: its words take out most, not all
-    expect(clearanceAt(finish({ typeLayer: true }), 0.45, 0.45)).toBeCloseTo(0.3, 9);
+    expect(clearanceAt(finish(0.5, { typeLayer: true }), 0.45, 0.45)).toBeCloseTo(0.3, 9);
   });
 });
 
@@ -299,7 +302,7 @@ describe("the shaders and the mirror stay in step", () => {
   });
 
   it("round 40: carried light reaches the dark, backs off inside the words' box, and adds nothing where there is none", () => {
-    const f = finish({ energy: 0.9 });
+    const f = finish(0.9);
     const dark: RGB = [0.05, 0.05, 0.08];
     const beam: RGB = [0.12, 0.09, 0.03];
     const bare = finishPixel(dark, NONE, NONE, f, 1);
@@ -307,7 +310,7 @@ describe("the shaders and the mirror stay in step", () => {
     const words = finishPixel(dark, NONE, NONE, f, clearanceAt({ lyricBox: BOX, lyricAmount: 1 }, 0.45, 0.45), beam);
     expect(luma(lit)).toBeGreaterThan(luma(bare) + 0.05);
     expect(luma(words)).toBeCloseTo(luma(bare), 6);
-    expect(finish({ energy: 0.1 }).shaft).toBeLessThan(f.shaft);
+    expect(finish(0.1).shaft).toBeLessThan(f.shaft);
     expect(f.shaft).toBeLessThanOrEqual(0.7);
   });
 

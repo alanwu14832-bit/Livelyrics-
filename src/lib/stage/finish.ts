@@ -5,7 +5,8 @@
 import type { ProjectOutput } from "@/lib/types";
 import type { CameraDraw } from "./camera";
 import { FINISH_CORE, FINISH_DENSITY, FINISH_FLOOR, FINISH_HIT, FINISH_KNEE, FINISH_TINT_MIX } from "./scenes/finish";
-import { clearOfWords } from "./scenes/words-mask";
+import { clearOfWords, type HandOver } from "./scenes/words-mask";
+import { handOver, type WordsPlace } from "./words-place";
 
 type RGB = readonly [number, number, number];
 
@@ -26,6 +27,16 @@ export interface FinishDraw {
   lyricBox: [number, number, number, number];
   /** 0..1 how much of the added light the box takes out */
   lyricAmount: number;
+  /** the light's way there from the line before (words-place.ts) */
+  lyricOver?: HandOver;
+}
+
+/** The words the light keeps off: `amount` of them is on the wall, at `place`. */
+export interface FinishWords {
+  place: WordsPlace;
+  amount: number;
+  /** the words are drawn by the type pass, which keeps its own contrast: the box takes out less */
+  typeLayer: boolean;
 }
 
 const W: RGB = [0.2126, 0.7152, 0.0722];
@@ -73,17 +84,15 @@ export function finishEnabled(output: Pick<ProjectOutput, "finish"> | null | und
 
 /**
  * The finish for a frame. `colorway`: the look's [ground, primary, accent] as display sRGB 0..1.
- * `energy` 0..1 (the section's): a chorus spills a little more light than a verse. `typeLayer`: the
- * words are drawn by the type pass, which keeps its own contrast, so the box takes out less.
+ * `energy` 0..1 (the section's): a chorus spills a little more light than a verse.
  */
 export function finishFor(opts: {
   colorway: readonly [RGB, RGB, RGB];
   energy: number;
-  lyricBox: [number, number, number, number];
-  lyricAmount: number;
-  typeLayer: boolean;
+  words: FinishWords;
 }): FinishDraw {
   const e = clamp01(Number.isFinite(opts.energy) ? opts.energy : 0.5);
+  const { place, amount, typeLayer } = opts.words;
   return {
     glow: 0.85 + 0.3 * e,
     mist: 0.3 + 0.1 * e,
@@ -91,8 +100,9 @@ export function finishFor(opts: {
     grade: 1,
     tint: leanOf(opts.colorway[2]),
     shadow: leanOf(opts.colorway[0]),
-    lyricBox: opts.lyricBox,
-    lyricAmount: clamp01(opts.lyricAmount) * (opts.typeLayer ? 0.7 : 1),
+    lyricBox: place.box ?? [0, 0, 0, 0],
+    lyricAmount: place.box ? clamp01(amount) * (typeLayer ? 0.7 : 1) : 0,
+    lyricOver: handOver(place),
   };
 }
 
@@ -127,8 +137,8 @@ export function brightShare(linearLuma: number): number {
 }
 
 /** How much of the added light survives at `uv` (1 well away from the words' box, 1 − amount on it) on a wall `aspect` wide. */
-export function clearanceAt(f: Pick<FinishDraw, "lyricBox" | "lyricAmount">, u: number, v: number, aspect = 16 / 9): number {
-  return clearOfWords([u, v], f.lyricBox, f.lyricAmount, aspect);
+export function clearanceAt(f: Pick<FinishDraw, "lyricBox" | "lyricAmount" | "lyricOver">, u: number, v: number, aspect = 16 / 9): number {
+  return clearOfWords([u, v], f.lyricBox, f.lyricAmount, aspect, f.lyricOver);
 }
 
 /**
@@ -183,15 +193,13 @@ export interface FinishLook {
  * The finish across a section change: the two looks' colours and energy meet along the transition's
  * progress (0 = the outgoing look, 1 = the incoming one), so the light never steps.
  */
-export function finishBetween(current: FinishLook, previous: FinishLook | null, progress: number | null, lyric: { box: [number, number, number, number]; amount: number; typeLayer: boolean }): FinishDraw {
+export function finishBetween(current: FinishLook, previous: FinishLook | null, progress: number | null, words: FinishWords): FinishDraw {
   const p = previous && progress != null ? clamp01(progress) : 1;
   const from = previous ?? current;
   const mixc = (a: RGB, b: RGB): RGB => [a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p, a[2] + (b[2] - a[2]) * p];
   return finishFor({
     colorway: [mixc(from.colorway[0], current.colorway[0]), mixc(from.colorway[1], current.colorway[1]), mixc(from.colorway[2], current.colorway[2])],
     energy: from.energy + (current.energy - from.energy) * p,
-    lyricBox: lyric.box,
-    lyricAmount: lyric.amount,
-    typeLayer: lyric.typeLayer,
+    words,
   });
 }

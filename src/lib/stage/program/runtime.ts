@@ -13,6 +13,7 @@ import { monumentPose, monumentSeed, type MonumentPose } from "../monument/state
 import { storedSculpture } from "../sculpture/stored";
 import { posterFrame } from "../../poster/frame";
 import { posterViewOf } from "../../poster/view";
+import { handOver, NO_PLACE, type WordsPlace } from "../words-place";
 import { activeProgram, canvasZone, planSection, programCode } from "./model";
 
 export interface ProgramFrameInput {
@@ -25,8 +26,8 @@ export interface ProgramFrameInput {
   beatIndex: number;
   /** the operator's master intensity (0..1.5) */
   master: number;
-  /** the lyric's bounds (fractions of the canvas, x0, y0, x1, y1; y down) or null */
-  typeBox: [number, number, number, number] | null;
+  /** where the words are and how much of them is on the wall (words-place.ts) */
+  place: WordsPlace;
   typeAmt: number;
   /** 音樂祭看板: the line that is seen (null between lines, and while the words are off), and the title card in its place */
   lineIndex?: number | null;
@@ -82,7 +83,9 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
   const bpm = f.project.analysis?.bpm;
   const out = f.project.output;
   const z = canvasZone(s.zone, out && out.width > 0 && out.height > 0 ? out.width / out.height : 16 / 9);
-  const tb = f.typeBox;
+  const amt = clamp01(f.typeAmt);
+  // (nothing on the wall, no box: a program may ask for either)
+  const place = amt >= 0.002 && f.place.box ? f.place : NO_PLACE;
   return {
     key: code.key,
     code: code.code,
@@ -101,8 +104,9 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
     palette,
     zone: [z.x, 1 - (z.y + z.h), z.x + z.w, 1 - z.y],
     relation: RELATION_CODE[s.relation] ?? 0,
-    typeBox: tb ? [tb[0], 1 - tb[3], tb[2], 1 - tb[1]] : [0, 0, 0, 0],
-    typeAmt: clamp01(f.typeAmt),
+    typeBox: place.box ?? [0, 0, 0, 0],
+    typeAmt: amt,
+    typeOver: handOver(place),
     turn: s.mode === 3 ? 1 : 0,
     sculpture: storedSculpture(program.sculpture),
     monument: monumentOf(f, program, plan),

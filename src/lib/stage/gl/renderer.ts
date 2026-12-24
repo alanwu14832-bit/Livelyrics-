@@ -30,6 +30,7 @@ import {
 } from "../scenes/safety";
 import { TYPE_FRAGMENT, TYPE_TARGETS, TYPE_UNIFORMS } from "../scenes/type";
 import { afterSafety, contrastRatio } from "../scenes/legibility";
+import { SETTLED, type HandOver } from "../scenes/words-mask";
 import { FINISH_BLUR_FRAGMENT, FINISH_BLUR_UNIFORMS, FINISH_CENTER_FRAGMENT, FINISH_CENTER_UNIFORMS, FINISH_SHAFT_FRAGMENT, FINISH_SHAFT_UNIFORMS, FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DOWN_FRAGMENT, FINISH_DOWN_UNIFORMS } from "../scenes/finish";
 import { litBy, type FinishDraw } from "../finish";
 import { UNIFORM_NAMES, buildFragmentWithHeader, buildSceneFragment, buildVertex } from "../scenes/common";
@@ -44,7 +45,7 @@ import type { Sculpture } from "../sculpture/spec";
 import { photoFit, posterRoom, SIGN_SPLIT, type PosterDraw } from "../../poster/frame";
 import { MOST_BOARDS, RIM, runOf, type SignsDraw } from "../../poster/signs";
 import { MOST_STRIPS, type StripsDraw } from "../../poster/strips";
-import { lampColour, type CameraDraw } from "../camera";
+import { lampColour, underLens, type CameraDraw } from "../camera";
 import { CAMERA_FRAGMENT, CAMERA_UNIFORMS } from "../scenes/camera";
 import { POSTER_UNIFORMS, posterFragment, posterVertex, programStyle } from "../poster/shader";
 import { MODE_CUT, blendProgramDraw, blendSlotColors, sameProgram } from "../program/runtime";
@@ -102,6 +103,8 @@ export interface ProgramDraw {
   /** the lyric's bounds in uv (x0, y0, x1, y1; y up), zeros when none */
   typeBox: [number, number, number, number];
   typeAmt: number;
+  /** …and the light's way there from the line before (words-place.ts) */
+  typeOver?: HandOver;
   /** 立體主角 (round 41): the model standing in the picture (null = none), and 0..1 the bridge's turn of its light */
   sculpture?: Sculpture | null;
   turn?: number;
@@ -289,6 +292,8 @@ export interface RenderRequest {
   finish?: FinishDraw | null;
   /** 律動 (round 46): what the music does to the finished picture (not to a poster, which has its own); null = nothing */
   camera?: CameraDraw | null;
+  /** …and what the hits print behind a poster's words, where the words themselves are left out (the 背景 export); with a type layer it is that one's own */
+  bars?: StripsDraw | null;
 }
 
 interface PendingRead {
@@ -744,6 +749,7 @@ export class StageRenderer {
           master: Math.min(1.5, Math.max(0, pd.master)) * up * up * (3 - 2 * up),
           typeBox: pd.typeBox,
           typeAmt: this.typeReady ? pd.typeAmt : 0,
+          typeOver: pd.typeOver ?? SETTLED,
         },
         target ? target.fbo : null,
         this.width,
@@ -1238,6 +1244,14 @@ export class StageRenderer {
     return t;
   }
 
+  /** The light's way from the line before to this one (words-place.ts), for the pass in use. */
+  private handOver(L: Map<string, WebGLUniformLocation | null>, was: string, move: string, over: HandOver = SETTLED, zoom = 1) {
+    const w = L.get(was);
+    if (w) this.gl.uniform4f(w, ...underLens(over.was, zoom));
+    const m = L.get(move);
+    if (m) this.gl.uniform2f(m, ...over.move);
+  }
+
   /** 專屬畫面: draw the scene program; false when it is not ready (the built-in scene is drawn instead). */
   private drawProgram(draw: SceneDraw, pd: ProgramDraw): boolean {
     if (!this.programSources.has(pd.key)) this.programSources.set(pd.key, pd.code);
@@ -1275,8 +1289,10 @@ export class StageRenderer {
     pd.palette.forEach((c, i) => f3(`uPal${i}`, c));
     f4("uZone", pd.zone);
     f1("uRelation", pd.relation);
-    f4("uTypeBox", pd.typeBox);
+    f4("uTypeBox", underLens(pd.typeBox, this.zoom));
     f1("uTypeAmt", typeReady ? pd.typeAmt : 0);
+    this.handOver(L, "uTypeWas", "uTypeMove", pd.typeOver, this.zoom);
+    f1("uTypeZoom", this.zoom);
     gl.activeTexture(gl.TEXTURE6);
     gl.bindTexture(gl.TEXTURE_2D, typeReady ? this.typeTex : this.emptyTexture());
     const ut = L.get("uType");
@@ -1370,8 +1386,9 @@ export class StageRenderer {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.uniform1i(L.get("uTex")!, 1);
-    gl.uniform4f(L.get("uTypeBox")!, pd.typeBox[0], pd.typeBox[1], pd.typeBox[2], pd.typeBox[3]);
+    gl.uniform4f(L.get("uTypeBox")!, ...underLens(pd.typeBox, this.zoom));
     gl.uniform1f(L.get("uTypeAmt")!, this.typeReady ? pd.typeAmt : 0);
+    this.handOver(L, "uTypeWas", "uTypeMove", pd.typeOver, this.zoom);
     gl.enable(gl.BLEND);
     // the picture's alpha is the program's foreground mask: leave it
     gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
@@ -1671,6 +1688,8 @@ export class StageRenderer {
 
   /** 律動: what the music does to a finished picture in this frame (camera.ts), or null; and the bands under a poster's words */
   private music: CameraDraw | null = null;
+  /** …how many times as large the camera will show it (1 = as it is drawn) */
+  private zoom = 1;
   private bars: StripsDraw | null = null;
   private barAt = new Float32Array(4 * MOST_STRIPS);
   private barTurn = new Float32Array(4 * MOST_STRIPS);
@@ -1697,10 +1716,11 @@ export class StageRenderer {
     // music in its own drawing; the lit piece is never enlarged (its slow gesture is the movement), it takes the light.
     const camera = !poster && req.camera ? (piece ? { ...req.camera, zoom: 1, beam: 0 } : req.camera) : null;
     this.music = camera;
-    this.bars = (poster && type?.poster?.bars) || null;
+    this.bars = poster ? (type ? type.poster?.bars : req.bars) ?? null : null;
     const lens = camera && (camera.zoom > 1.0005 || camera.light > 0.003 || camera.beam > 0.003 || camera.hush > 0.003) ? this.cameraProgram() : null;
     const seen = lens?.program ? this.target(11) : null;
     const out = seen ?? shown;
+    this.zoom = seen && camera ? Math.min(1.12, Math.max(1, camera.zoom)) : 1;
     // a scene program reads the lyric's type mask: upload this frame's plates before the scene
     this.typeReady = false;
     if (req.type && (req.current.program || req.previous?.program)) this.typeReady = this.typeTexture(req.type);
@@ -1743,12 +1763,13 @@ export class StageRenderer {
     if (us) gl.uniform1i(us, 1);
     const ur = L.get("uRes");
     if (ur) gl.uniform2f(ur, this.width, this.height);
-    f1("uZoom", Math.min(1.12, Math.max(1, c.zoom)));
+    f1("uZoom", this.zoom);
     f1("uLight", Math.min(1, Math.max(0, c.light)));
     f1("uSide", c.side);
     const ub = L.get("uBox");
     if (ub) gl.uniform4f(ub, c.box[0], c.box[1], c.box[2], c.box[3]);
     f1("uBoxAmt", c.boxAmount);
+    this.handOver(L, "uWas", "uMove", c.over);
     f1("uBeam", Math.min(1, Math.max(0, c.beam)));
     f1("uFan", Math.min(1, Math.max(0, c.fan)));
     f1("uHush", Math.min(1, Math.max(0, c.hush)));
@@ -1875,8 +1896,9 @@ export class StageRenderer {
     const ush = L.get("uShadow");
     if (ush) gl.uniform3f(ush, f.shadow[0], f.shadow[1], f.shadow[2]);
     const ub = L.get("uBox");
-    if (ub) gl.uniform4f(ub, f.lyricBox[0], f.lyricBox[1], f.lyricBox[2], f.lyricBox[3]);
+    if (ub) gl.uniform4f(ub, ...underLens(f.lyricBox, this.zoom));
     f1("uBoxAmt", f.lyricAmount);
+    this.handOver(L, "uWas", "uMove", f.lyricOver, this.zoom);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     for (const unit of [gl.TEXTURE4, gl.TEXTURE3, gl.TEXTURE2, gl.TEXTURE1]) {
       gl.activeTexture(unit);
@@ -2444,14 +2466,17 @@ export class StageRenderer {
       f2("uBackgroundScale", background.uv.sx, background.uv.sy);
       f3("uBackgroundPrimary", background.primary);
       f3("uBackgroundAccent", background.accent);
-      f4("uTypeBox", ...background.lyricBox);
+      f4("uTypeBox", ...underLens(background.lyricBox, this.zoom));
       f1("uTypeAmt", background.lyricAmount);
+      // (the still's clearance grows and shrinks by itself, background.ts)
+      f4("uTypeWas", ...SETTLED.was);
+      f2("uTypeMove", ...SETTLED.move);
       f1("uBackgroundAmt", Math.min(1, Math.max(0, background.amount)));
       f1("uBackgroundPlate", Math.min(1, Math.max(0, background.plate ?? 0)));
     }
     if (media) {
       f1("uTime", media.time);
-      f4("uLyricBox", ...media.lyricBox);
+      f4("uLyricBox", ...underLens(media.lyricBox, this.zoom));
       f1("uLyricAmt", media.lyricAmount);
     }
     const set = (suffix: "A" | "B", layer: MediaLayerDraw | undefined, tex: MediaTexture | null, unit: number) => {

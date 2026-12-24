@@ -76,6 +76,12 @@ export interface StageState {
   /** song time in seconds at `sentAt` (offset already applied by the console) */
   t: number;
   playing: boolean;
+  /**
+   * TRACK: the song is on, but nothing is heard of it yet (it loads the part that was gone to, or its loudspeaker comes
+   * late). Its clock stands (`playing` is false), and the wall shows what it is about to run on from, not what a pause
+   * shows. Optional (older consoles never send it).
+   */
+  starting?: boolean;
   /** epoch ms (Date.now()) when `t` was sampled; receivers extrapolate while playing */
   sentAt: number;
   /** index into project.lyrics.lines of the line to display; null = none */
@@ -262,6 +268,7 @@ export function sanitizeStageState(raw: unknown, projectId?: string, now: number
     audio: { level: unit(audio.level, 0), bass: unit(audio.bass, 0), onset: unit(audio.onset, 0), beatPhase: unit(audio.beatPhase, 0), ...(audio.clock === true ? { clock: true } : {}), ...(typeof audio.bar === "number" && [0, 1, 2, 3].includes(audio.bar) ? { bar: audio.bar } : {}) },
   };
   if (raw.sectionHeld === true) state.sectionHeld = true;
+  if (raw.starting === true && !state.playing) state.starting = true;
   return state;
 }
 

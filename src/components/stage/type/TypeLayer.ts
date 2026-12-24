@@ -29,7 +29,7 @@ import { posterViewOf } from "@/lib/poster/view";
 import { fieldFoot } from "@/lib/poster/frame";
 import { beatsOf, signsOf } from "@/lib/poster/signs";
 import { lanesOf, stripColor, stripsOf } from "@/lib/poster/strips";
-import { amountOf, type Groove } from "@/lib/stage/groove";
+import { amountOf, shareOf, type Groove } from "@/lib/stage/groove";
 import { BOIL_FPS, boiled, boils, coveredRows, holdSheet, partAt, partsUp, posterEdges, type SheetClock, type SheetHeld } from "@/lib/type/poster";
 import { composeProjectLine } from "@/lib/type/prepare";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
@@ -599,7 +599,7 @@ export class TypeLayer {
     this.syncFonts(project);
     const elapsed = Math.max(0, (now - (this.lastNow || now)) / 1000);
     this.lastNow = now;
-    if (state.playing) this.playedAt = now;
+    if (state.playing || state.starting) this.playedAt = now;
     const target = f.visible ? 1 : 0;
     const step = elapsed / 0.3;
     this.visibleAmt = target > this.visibleAmt ? Math.min(target, this.visibleAmt + step) : Math.max(target, this.visibleAmt - step);
@@ -675,7 +675,7 @@ export class TypeLayer {
       // a leaving line has entered, whatever the clock did since (a seek back must not hide it)
       if (leaving) since = Math.max(since, a.comp.enterDur + 0.6);
       const exit = a.exitAt != null ? clamp01((now - a.exitAt) / 1000 / Math.max(0.05, a.exitDur)) : null;
-      return { since, exit, t: f.t, beat, safe: f.safety.on, intensity: a.comp.motionAmount, speed: sys.params.motionSpeed };
+      return { since, exit, t: f.t, beat, safe: f.safety.on, intensity: a.comp.motionAmount, speed: sys.params.motionSpeed, groove: shareOf(project.output?.groove) };
     };
     this.leaving = this.leaving.filter((a) => a.exitAt == null || (now - a.exitAt) / 1000 < a.exitDur + 0.02);
     for (const a of this.leaving) {

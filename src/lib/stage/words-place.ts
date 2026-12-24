@@ -1,0 +1,71 @@
+// Where the light makes way for the words, and how that goes from one line to the next (round 46).
+//
+// The scene programs, the models, the finish and the lamps all keep their light off the words' box. Another line is
+// another box, and the light used to leave the one place and come back to the other in a single frame: on the beat the
+// line begins on, together with everything else that happens there, half the wall blinked and it was not the music.
+// Now the new place is clear by the time its words are up, while the old ones leave, and the light goes back to where
+// those were after that. Two boxes and not one that travels: whatever stands between two lines keeps its light.
+
+import { SETTLED, type HandOver } from "./scenes/words-mask";
+
+/** A box in uv: x0, y0, x1, y1; y up. */
+export type UvBox = [number, number, number, number];
+
+/** Seconds in which the light has left the place of a new line… */
+export const MAKE_WAY = 0.16;
+/** …and in which it is back where the line before it was. */
+export const COME_BACK = 0.45;
+/** With no more of the last words than this on the wall there is nothing to hand over: the next line has its place at once. */
+const BARELY = 0.05;
+
+export interface WordsPlace {
+  /** the words' box; kept while they fade out; null = there have been none */
+  box: UvBox | null;
+  /** 0–1: how far the light has made way there */
+  here: number;
+  /** where the line before them was, and how much of that is clear still */
+  was: UvBox | null;
+  left: number;
+  /** seconds since the one took over from the other, and how clear the old place was then */
+  since: number;
+  from: number;
+  /** how much of the words was on the wall */
+  amount: number;
+}
+
+export const NO_PLACE: WordsPlace = { box: null, here: 1, was: null, left: 0, since: COME_BACK, from: 0, amount: 0 };
+
+const soft = (x: number) => {
+  const t = x > 0 ? (x < 1 ? x : 1) : 0;
+  return t * t * (3 - 2 * t);
+};
+
+const sound = (b: readonly number[] | null | undefined): b is UvBox => !!b && b.length === 4 && b.every((v) => Number.isFinite(v)) && b[2] > b[0] && b[3] > b[1];
+const same = (a: UvBox, b: UvBox) => a.every((v, i) => Math.abs(v - b[i]) < 1e-3);
+
+/** The same as the shaders take it (scenes/words-mask.ts). */
+export const handOver = (p: WordsPlace): HandOver => (p.was ? { was: p.was, move: [p.here, p.left] } : SETTLED);
+
+/** Fractions of the canvas counted from the top (the type layer's bounds) as uv. */
+export const uvBox = (b: readonly [number, number, number, number] | null): UvBox | null => (b ? [b[0], 1 - b[3], b[2], 1 - b[1]] : null);
+
+/**
+ * One frame, `dt` seconds after the one before. `words`: the box of the words that are up now (null = none: the place
+ * is kept while they fade). `amount`: how much of the words is on the wall, 0–1. The first words after NO_PLACE, and
+ * those that come up on a wall without any, have their place at once: so does a still.
+ */
+export function stepPlace(prev: WordsPlace, words: UvBox | null, amount: number, dt: number): WordsPlace {
+  const box = sound(words) ? words : prev.box;
+  if (!box) return NO_PLACE;
+  // (what was there in the frame before: the new line's own first step is no sign of the old one)
+  if (!prev.box || !(prev.amount > BARELY) || !(amount > 0)) return { ...NO_PLACE, box, amount };
+  if (!same(box, prev.box)) {
+    // (lines that come faster than the light: of the two places that were clear the clearer one is let go slowly)
+    const older = prev.left > prev.here;
+    return { box, here: 0, was: older ? prev.was : prev.box, left: older ? prev.left : prev.here, since: 0, from: older ? prev.left : prev.here, amount };
+  }
+  if (!prev.was) return { ...prev, box, here: 1, amount };
+  const since = prev.since + (dt > 0 ? dt : 0);
+  if (since >= COME_BACK) return { ...NO_PLACE, box, amount };
+  return { box, here: soft(since / MAKE_WAY), was: prev.was, left: prev.from * (1 - soft(since / COME_BACK)), since, from: prev.from, amount };
+}

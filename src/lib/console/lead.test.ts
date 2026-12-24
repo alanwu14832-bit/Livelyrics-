@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ahead, beatAhead, clampScreenDelay, DRAW_DELAY, HeardLater, loadScreenDelay, pictureLead, SCREEN_DELAY_KEY, SCREEN_DELAY_MAX, SOUND_DELAY_MAX, SoundDelay } from "./lead";
+import { ahead, beatAhead, clampScreenDelay, DRAW_DELAY, HeardLater, loadScreenDelay, pictureLead, RunsFrom, SCREEN_DELAY_KEY, SCREEN_DELAY_MAX, SOUND_DELAY_MAX, SoundDelay } from "./lead";
 
 describe("pictureLead", () => {
   it("makes up for the screen, waits for the loudspeaker, and believes nobody who talks nonsense", () => {
@@ -40,6 +40,33 @@ describe("ahead", () => {
     // outside of it (before playback has reached the loop) nothing is bent
     expect(ahead(7.95, 0.1, 40, loop)).toBeCloseTo(8.05, 9);
     expect(ahead(30, 0.1, 40, loop)).toBeCloseTo(30.1, 9);
+  });
+});
+
+describe("RunsFrom", () => {
+  it("knows where the sound was started, and where it was last gone to", () => {
+    const from = new RunsFrom();
+    // (at rest it is wherever the song stands)
+    expect(from.read(10, 100, false)).toBe(10);
+    expect(from.read(12, 101, false)).toBe(12);
+    expect(from.read(12, 102, true)).toBe(12);
+    expect(from.read(12.1, 102.1, true)).toBe(12);
+    // a clock that is a little early or late has not been moved
+    expect(from.read(12.4, 102.2, true)).toBe(12);
+    // forward, and back
+    expect(from.read(30, 102.3, true)).toBe(30);
+    expect(from.read(8, 102.4, true)).toBe(8);
+    expect(from.read(9, 103.4, true)).toBe(8);
+    // stopped and started again
+    expect(from.read(9.1, 103.5, false)).toBe(9.1);
+    expect(from.read(9.1, 110, true)).toBe(9.1);
+  });
+
+  it("counts at the speed the song is played at", () => {
+    const from = new RunsFrom();
+    from.read(0, 0, true, 0.5);
+    expect(from.read(1, 2, true, 0.5)).toBe(0);
+    expect(from.read(3, 4, true, 0.5)).toBe(3);
   });
 });
 

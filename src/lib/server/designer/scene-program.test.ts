@@ -72,7 +72,7 @@ describe("offline composer", () => {
     // the bars thin towards the zone as a gradient and drop segments under the current line only
     const bars = composeSceneProgram({ seed: 4242, forms: ["bars"], sections, voice: "glitch" }).source;
     expect(bars).toMatch(/smoothstep\(-0\.35, 0\.25, gap\)/);
-    expect(bars).toMatch(/uTypeAmt/);
+    expect(bars).toMatch(/wordsMask\(cuv, 0\.0\)/);
     // the prelude's wordsMask is zero without a lyric and scales with the lyric's presence
     expect(PROGRAM_PRELUDE).toMatch(/float wordsMask\(vec2 uv, float soft\)/);
     expect(PROGRAM_PRELUDE).toMatch(/if \(uTypeAmt < 0\.002 \|\| uTypeBox\.z <= uTypeBox\.x[^)]*\) return 0\.0;/);

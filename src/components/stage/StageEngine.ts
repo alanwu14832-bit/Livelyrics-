@@ -8,11 +8,11 @@ import { stageAssets } from "@/lib/asset-scope";
 import { transitionLook } from "@/lib/stage/transition-look";
 import { SCENE_IDS } from "@/lib/schema";
 import { parseHex, rgba, type RGB } from "@/lib/stage/color";
-import { SceneDirector, type SceneSlot, type SceneTarget } from "@/lib/stage/director";
+import { clockRate, SceneDirector, type SceneSlot, type SceneTarget } from "@/lib/stage/director";
 import { TRANSITION_CODE } from "@/lib/stage/scenes/composite";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
-import { cameraOf, driven, struckBy, surged, UNSTRUCK, type Struck } from "@/lib/stage/camera";
-import { grooveAt, LiveGroove, type Groove } from "@/lib/stage/groove";
+import { cameraOf, driven, pictureOf, punchOf, struckBy, surged, takes, UNSTRUCK, type Struck } from "@/lib/stage/camera";
+import { grooveAt, LiveGroove, shareOf, type Groove } from "@/lib/stage/groove";
 import { StageRenderer, type BackgroundDraw, type GridReadback, type MediaDraw, type MediaLayerDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { placementBox, writingModeFor } from "@/lib/stage/lyrics/layout";
@@ -26,6 +26,7 @@ import { MotionBlend } from "./MotionBlend";
 import { isVideoAsset, mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
 import { backdropIsPlate, DEFAULT_OUTPUT, outputAspect, renderSize } from "@/lib/output";
 import { titleCardShowing } from "@/lib/type/title-card";
+import { NO_PLACE, stepPlace, uvBox, type WordsPlace } from "@/lib/stage/words-place";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
 import { stageTime, type StageState, type StageStore } from "@/lib/stage/protocol";
 import { clamp, lyricLookAt, resolveLineDesign, resolveLook, type StageLook } from "@/lib/stage/resolve";
@@ -180,6 +181,8 @@ export class StageEngine {
   private ear = new LiveGroove();
   /** …and everything struck since the page opened: a scene's movement goes on with it (camera.ts) */
   private struck: Struck = UNSTRUCK;
+  /** 跟著節奏動: how much of it the operator leaves, on its way from one setting to another (null = nothing on stage yet) */
+  private share: number | null = null;
   private heardStruck: Struck | null = null;
   /** …and, for a band, since when what is on the wall has been there, on the ear's clock (s): a pose waits until a sheet has been up a while */
   private sheetUp = { key: "", at: 0, now: 0 };
@@ -222,6 +225,8 @@ export class StageEngine {
   private bgFlag = "";
   private mediaKey = "";
   private lyricAmt = 0;
+  /** where the light makes way for the words (words-place.ts) */
+  private place: WordsPlace = NO_PLACE;
   private frozenAt: number | null = null;
   /** 音樂祭看板: the clock of the printed picture (s) */
   private printClock = 0;
@@ -357,10 +362,13 @@ export class StageEngine {
     this.fadeOk = false;
     this.frozenAt = null;
     this.lyricAmt = 0;
+    this.place = NO_PLACE;
     this.textBox = null;
     this.audio = null;
     this.groove = null;
+    this.struck = UNSTRUCK;
     this.heardStruck = null;
+    this.share = null;
     this.ear.reset();
     this.bg = initialLiveBackground();
     this.bgLegacyBox = null;
@@ -689,7 +697,7 @@ export class StageEngine {
   }
 
   /** 後製 (round 35): the finish for this frame, from the looks on screen and where the words are. */
-  private finishDraw(df: { current: SceneSlot; previous: SceneSlot | null; transition: { progress: number } | null }, look: StageLook, lyricLook: StageLook, dt: number): FinishDraw {
+  private finishDraw(df: { current: SceneSlot; previous: SceneSlot | null; transition: { progress: number } | null }, look: StageLook, dt: number): FinishDraw {
     // the section's energy is eased, so a cut between sections does not step the light
     const energy = look.section?.energy ?? 0.5;
     this.finishEnergy = this.finishEnergy == null ? energy : this.finishEnergy + (energy - this.finishEnergy) * (dt > 0 ? 1 - Math.exp(-dt / 0.6) : 1);
@@ -698,11 +706,7 @@ export class StageEngine {
       colorway: [this.color(target.colorway[0]), this.color(target.colorway[1]), this.color(target.colorway[2])] as const,
       energy: eased,
     });
-    const { showing, style } = this.presence;
-    // the type layer knows its words' bounds; the DOM lyrics are given their placement box
-    const textBox = this.typeMode ? this.type.textBounds(this.output) : null;
-    const box = mediaLyricBox(textBox, showing, style, lyricLook, this.output.lyricSafe, outputAspect(this.output));
-    return finishBetween(part(df.current.target), df.transition && df.previous ? part(df.previous.target) : null, df.transition ? df.transition.progress : null, { box, amount: this.lyricAmt, typeLayer: this.typeMode });
+    return finishBetween(part(df.current.target), df.transition && df.previous ? part(df.previous.target) : null, df.transition ? df.transition.progress : null, { place: this.place, amount: this.lyricAmt, typeLayer: this.typeMode });
   }
 
   private finishEnergy: number | null = null;
@@ -777,11 +781,13 @@ export class StageEngine {
 
   private slotDraw(slot: SceneSlot, audio: StageAudioFrame): SceneDraw {
     const t = slot.target;
+    const share = this.share ?? 1;
+    const punch = punchOf(share);
     return {
       scene: t.scene,
       lookKey: t.lookKey,
       uniforms: {
-        time: surged(slot.clock, this.struck.ahead, t.params.reactivity, this.project?.output?.groove),
+        time: surged(slot.clock, this.struck.ahead),
         clock: this.clock,
         bg: this.color(t.colorway[0]),
         primary: this.color(t.colorway[1]),
@@ -789,14 +795,14 @@ export class StageEngine {
         speed: t.params.speed,
         density: t.params.density,
         intensity: t.params.intensity * this.masterIntensity,
-        reactivity: t.params.reactivity,
+        reactivity: t.params.reactivity * share,
         level: audio.level,
-        bass: audio.bass,
-        onset: audio.onset,
+        bass: audio.bass * punch,
+        onset: audio.onset * punch,
         beat: audio.beat,
         beatIndex: this.beatN,
         energy: audio.energy,
-        pulse: audio.pulse,
+        pulse: audio.pulse * punch,
         seed: this.seed,
       },
       program: (t.program as ProgramDraw | null | undefined) ?? null,
@@ -813,7 +819,7 @@ export class StageEngine {
       beat: audio.beat,
       beatIndex: this.beatN,
       master: this.masterIntensity,
-      typeBox: this.typeMode ? this.type.textBounds(this.output) : null,
+      place: this.typeMode ? this.place : NO_PLACE,
       typeAmt: this.typeMode ? this.lyricAmt : 0,
       disabled: this.programOffKeys,
       color: (hex) => this.color(hex),
@@ -999,11 +1005,14 @@ export class StageEngine {
     // 律動: the song's own hits while the track plays; on a live stage what the microphone hears (from the moment the band
     // plays, whether or not a line has been cued) or the beat somebody counts. It holds with the picture, and while the
     // flash limiter has to step in
+    const share = shareOf(project.output?.groove);
+    const way = share - (this.share ?? share);
+    this.share = share - Math.sign(way) * Math.max(0, Math.abs(way) - dt / 0.3);
     const { level, bass, onset, beatPhase, clock, bar } = state.audio;
     const heard = state.mode === "live" ? this.ear.update({ level, bass, onset, beat: beatPhase, clock, bar, expect: look.section?.energy }, now / 1000) : grooveAt(project.analysis, project.plan, t, state.playing);
     if (!frozen && !limiter?.damping) {
       this.groove = heard;
-      this.struck = driven(this.struck, this.heardStruck, heard && struckBy(heard));
+      this.struck = driven(this.struck, this.heardStruck, heard && struckBy(heard), takes(clockRate(look.params.speed, audio.energy), look.params.reactivity, this.share));
     }
     this.heardStruck = heard && struckBy(heard);
     if (audio.beat < this.lastBeat - 0.5) this.beatN++;
@@ -1021,7 +1030,8 @@ export class StageEngine {
     const line = this.seenLine(project, state, lyricLook, typeModeActive(project.plan, ov));
     const run = this.posterRun;
     const live = state.mode === "live";
-    if (state.playing) this.playedAt = now;
+    // (a song that loads the part it was sent to is about to run on: what the wall shows is not a pause)
+    if (state.playing || state.starting) this.playedAt = now;
     // (where lines are cued by hand the clock waits at the next line's start, which may lie within a section's strips:
     // they would tremble there until the cue)
     stepRun(run, look.sectionIndex ?? null, t, state.playing && !live);
@@ -1123,6 +1133,11 @@ export class StageEngine {
         transition: df.transition && sec ? { kind: TRANSITION_CODE[df.transition.kind], progress: df.transition.progress, sectionStart: sec.start, seconds: look.change.seconds * this.transitionScale, arrives: look.change.arrives } : null,
       });
     }
+    // the light makes way where these words are (the type layer knows their bounds; the DOM lyrics have their placement box)
+    const { showing, style } = this.presence;
+    const up = typeMode ? uvBox(this.type.textBounds(this.output)) : showing ? mediaLyricBox(null, false, style, lyricLook, this.output.lyricSafe, outputAspect(this.output)) : null;
+    this.place = stepPlace(this.place, up, this.lyricAmt, dt);
+
     // 字卡質感: while the title card is the type on screen and the song's material was made for this
     // layout, the material colours the letters (a changed layout shows the plain card)
     this.materialDrew = "";
@@ -1162,7 +1177,7 @@ export class StageEngine {
           if (this.errors <= 3) console.error("[Livelyrics] 素材圖層錯誤：", e);
         }
         const alpha = limiter ? limiter.alphaFor(dt) : 1;
-        const finish = this.finishDraw(df, look, lyricLook, dt);
+        const finish = this.finishDraw(df, look, dt);
         const ok = r.render({
           current: this.slotDraw(df.current, audio),
           previous: df.previous ? this.slotDraw(df.previous, audio) : null,
@@ -1175,7 +1190,14 @@ export class StageEngine {
           safety: safety.on ? { soften: safety.soften, gain: safety.gain, alpha, measure: limiter ? { ...grid, sync: false } : null } : null,
           type: typeDraw ? { ...typeDraw, relation: pd ? pd.relation : 0 } : null,
           finish: finishEnabled(project.output) ? finish : null,
-          camera: cameraOf({ groove: this.groove, reactivity: look.params.reactivity, level: project.output?.groove, drive: this.struck.drive, words: { box: finish.lyricBox, amount: finish.lyricAmount } }),
+          camera: cameraOf({
+            groove: this.groove,
+            reactivity: look.params.reactivity,
+            level: this.share,
+            picture: pictureOf(df.current.target.scene, df.transition ? df.previous?.target.scene : null, df.transition?.progress, this.masterIntensity),
+            drive: this.struck.drive,
+            words: finish,
+          }),
         });
         this.checkProgram(project, look, pd, dt);
         if (!ok) backend = "lost";
@@ -1200,7 +1222,7 @@ export class StageEngine {
         now,
         look: lyricLook,
         typography: this.typography,
-        pulse: audio.pulse * look.params.reactivity,
+        pulse: audio.pulse * look.params.reactivity * (this.share ?? 1),
         visible: ov?.lyricsVisible !== false,
         aspect: outputAspect(this.output),
         safe: this.output.lyricSafe,

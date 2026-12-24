@@ -425,6 +425,8 @@ uniform vec2 uRes;
 uniform sampler2D uTex;
 uniform vec4 uTypeBox;
 uniform float uTypeAmt;
+uniform vec4 uTypeWas;
+uniform vec2 uTypeMove;
 ${WORDS_MASK}
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
@@ -433,4 +435,4 @@ void main() {
   FRAG = vec4(max(c.rgb + d * (1.5 / 255.0) * step(0.002, c.a), 0.0), c.a);
 }
 `;
-export const LAY_UNIFORMS = ["uRes", "uTex", "uTypeBox", "uTypeAmt"] as const;
+export const LAY_UNIFORMS = ["uRes", "uTex", "uTypeBox", "uTypeAmt", "uTypeWas", "uTypeMove"] as const;

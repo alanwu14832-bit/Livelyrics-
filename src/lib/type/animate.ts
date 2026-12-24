@@ -22,6 +22,8 @@ export interface TypeClock {
   intensity: number;
   /** 0..1 motion speed */
   speed: number;
+  /** 0..1 跟著節奏動: how much of the beat reaches the letters that beat with it (missing = all) */
+  groove?: number;
 }
 
 export interface GlyphFrame {
@@ -245,7 +247,7 @@ export function glyphFrame(comp: Composition, piece: Piece, g: GlyphBox, i: numb
       }
       case "pulse": {
         const beat = c.beat.known ? Math.exp(-c.beat.phase * 7) : 0.5 + 0.5 * Math.sin(TAU * c.t * 1.6);
-        out.scale *= 1 + amp * (c.safe ? 0.035 : 0.065) * beat;
+        out.scale *= 1 + amp * (c.safe ? 0.035 : 0.065) * beat * clamp01(c.groove ?? 1);
         break;
       }
       case "wave":

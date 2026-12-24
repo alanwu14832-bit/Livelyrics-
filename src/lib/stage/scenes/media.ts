@@ -22,6 +22,8 @@ export const MEDIA_UNIFORMS = [
   "uBackgroundPlate",
   "uTypeBox",
   "uTypeAmt",
+  "uTypeWas",
+  "uTypeMove",
   "uTime",
   "uLyricBox",
   "uLyricAmt",
@@ -59,6 +61,8 @@ uniform float uBackgroundAmt;  // AI 背景圖 opacity 0..1 (blackout look, mast
 uniform float uBackgroundPlate; // round 36: 0 = the dim texture, 1 = the still is the main picture
 uniform vec4 uTypeBox;         // the words' clearance (uv, y up), grown on the CPU by the feather
 uniform float uTypeAmt;
+uniform vec4 uTypeWas;         // (the still's clearance moves by itself: always nowhere, always here)
+uniform vec2 uTypeMove;
 uniform float uTime;        // song time (deterministic grain / weave)
 uniform vec4 uLyricBox;     // lyric area in screen uv: x0, y0, x1, y1
 uniform float uLyricAmt;    // 0..1 a lyric line is on screen

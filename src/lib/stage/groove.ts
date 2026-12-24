@@ -41,6 +41,8 @@ export interface Groove {
   loud: number;
   /** 0–1: the last bar before a louder section, a step nearer with every beat */
   lift: number;
+  /** 0–1: the same, and let go of slowly over the bars after it: the loudest moment is no step back */
+  near: number;
   /** 0–1: the last beat before it: everything holds its breath, and is let go of on the first one */
   hush: number;
   /** the poses and the hits that are known, for a sheet that is up only a while (`standing`): all of a song's, the ones still to come as well; of a band on stage the last ones */
@@ -54,7 +56,7 @@ export interface Groove {
 export const NEVER = 1e6;
 
 /** A wall that hears nothing. */
-export const STILL: Groove = { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, sway: 0, drive: 0, rest: 0, loud: 0, lift: 0, hush: 0, poses: [], accents: [], recent: [] };
+export const STILL: Groove = { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, sway: 0, drive: 0, rest: 0, loud: 0, lift: 0, near: 0, hush: 0, poses: [], accents: [], recent: [] };
 
 /** Two accents are never nearer than this (s): quicker ones would be a tremble, and the LED flash rules count them. */
 export const ACCENT_GAP = 0.24;
@@ -92,6 +94,8 @@ export const STRONG = 0.3;
  * quicker than `quick`: as people nod. Where nobody counts them it never turns round sooner than `least`.
  */
 export const SWAY = { wait: 0.9, back: 1.5, quick: 0.4, least: 0.42 } as const;
+/** What the bar before a louder section has brought near goes back over this long (s; `near`). */
+export const LET_GO = 6;
 
 export interface Accent {
   /** s, on the clock the accents are asked with */
@@ -190,10 +194,13 @@ export const LEVELS = { soft: 0.45, off: 0 } as const;
 export type GrooveLevel = keyof typeof LEVELS;
 
 /** How much of it a section's designer wants (`audioReactivity`, 0–1): nothing at 0, all at about 0.75. The operator's setting is on top of that. */
-export function amountOf(reactivity: number | null | undefined, level?: GrooveLevel | null): number {
+export function amountOf(reactivity: number | null | undefined, level?: GrooveLevel | number | null): number {
   const r = typeof reactivity === "number" && Number.isFinite(reactivity) ? reactivity : 0.4;
-  return r <= 0 ? 0 : clamp(0.55 + 0.6 * r, 0, 1) * (level ? LEVELS[level] : 1);
+  return r <= 0 ? 0 : clamp(0.55 + 0.6 * r, 0, 1) * shareOf(level);
 }
+
+/** What is left of it at that setting (a number: on the way from one to another). */
+export const shareOf = (level: GrooveLevel | number | null | undefined): number => (typeof level === "number" ? clamp(num(level), 0, 1) : level ? LEVELS[level] : 1);
 
 /** How much a section lets the drums move the wall: a chorus and a solo all of it. */
 export function sectionGain(s: Pick<Section, "kind" | "energy"> | null | undefined): number {
@@ -518,7 +525,7 @@ function swayOf(recent: readonly Accent[], t: number): number {
 }
 
 /** The wall's motion at `t` from a run of accents (the song's, or the ones a microphone has heard). */
-export function grooveFrom(accents: readonly Accent[], t: number): Omit<Groove, "loud" | "lift" | "hush" | "poses"> {
+export function grooveFrom(accents: readonly Accent[], t: number): Omit<Groove, "loud" | "lift" | "near" | "hush" | "poses"> {
   const i = lastAt(accents, t);
   if (i < 0) return { press: 0, knock: 0, pose: 0, swing: 0, stamp: 0, shove: 0, since: NEVER, sway: 0, drive: 0, rest: 0, accents, recent: [] };
   let first = i;
@@ -609,16 +616,23 @@ export function grooveAt(analysis: AudioAnalysis | null | undefined, plan: Pick<
   const song = songOf(analysis, plan?.sections ?? NO_SECTIONS);
   const g = grooveFrom(song.accents, t);
   let lift = 0;
+  let near = 0;
   let hush = 0;
   for (const l of song.lifts) {
-    if (t < l.steps[0] || t >= l.end) continue;
+    if (t >= l.end) {
+      const gone = clamp((t - l.end) / LET_GO, 0, 1);
+      near = Math.max(near, 1 - gone * gone * (3 - 2 * gone));
+      continue;
+    }
+    if (t < l.steps[0]) continue;
     for (const s of l.steps) if (t >= s) lift += 1 / l.steps.length;
+    near = Math.max(near, lift);
     // (down before the beat is over, so that it is dark when the first one falls)
     const last = l.steps[l.steps.length - 1];
     const x = clamp((t - last) / clamp(0.75 * (l.end - last), 0.15, 0.45), 0, 1);
     hush = x * x * (3 - 2 * x);
   }
-  return { ...g, ...(running ? {} : { press: 0, knock: 0, stamp: 0, shove: 0, recent: [] }), loud: loudAt(song.loudness, t), lift, hush: running ? hush : 0, poses: song.poses };
+  return { ...g, ...(running ? {} : { press: 0, knock: 0, stamp: 0, shove: 0, recent: [] }), loud: loudAt(song.loudness, t), lift, near, hush: running ? hush : 0, poses: song.poses };
 }
 
 const NO_SECTIONS: readonly Section[] = [];
@@ -722,7 +736,7 @@ export class LiveGroove {
     const tick = counted && this.count(beat, bar, now) && clocked;
     if (deaf && !clocked) {
       this.low = [];
-      return this.accents.length ? { ...grooveFrom(this.accents, now), loud: 0, lift: 0, hush: 0, poses: this.poses } : null;
+      return this.accents.length ? { ...grooveFrom(this.accents, now), loud: 0, lift: 0, near: 0, hush: 0, poses: this.poses } : null;
     }
     const here = deaf ? clamp(num(sound.expect ?? 0.8), 0, 1) : level;
     this.loud = this.accents.length || !deaf ? this.loud + (here - this.loud) * (1 - Math.exp(-dt / 0.8)) : here;
@@ -763,6 +777,6 @@ export class LiveGroove {
       this.accents = [...this.accents.slice(-63), { t: now, weight, low, high, side: this.side, loud: this.loud, attack: 0, next: Infinity, n, beat: place ?? n % 4, over, pose: this.pose, swing: this.swing, drive: this.drive, rest: this.rest, posed: this.posed }];
       this.low = [];
     }
-    return { ...grooveFrom(this.accents, now), loud: this.loud, lift: 0, hush: 0, poses: this.poses };
+    return { ...grooveFrom(this.accents, now), loud: this.loud, lift: 0, near: 0, hush: 0, poses: this.poses };
   }
 }

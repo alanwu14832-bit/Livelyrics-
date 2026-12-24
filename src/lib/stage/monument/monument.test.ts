@@ -6,6 +6,7 @@ import { validateProgram } from "../program/validate";
 import { createDemoProject } from "../demo";
 import { resolveLook } from "../resolve";
 import { trackStateAt } from "../offline";
+import { NO_PLACE } from "../words-place";
 import type { DesignPlan, SectionDesign, SectionKind } from "../../types";
 import { camera } from "./camera";
 import { composeMonumentProgram, monumentDraw } from "./compose";
@@ -156,7 +157,7 @@ describe("雕塑畫面: what a plan stores", () => {
 describe("雕塑畫面: the stage", () => {
   const demo = createDemoProject();
   const project = { ...demo, plan: { ...demo.plan!, sceneProgram: composeMonumentProgram({ form: "ring", sections: demo.plan!.sections, seed: 3 }) } };
-  const at = (t: number) => programFrame({ project, look: resolveLook(project, trackStateAt(project, t), t), t, beat: 0.25, beatIndex: 9, master: 1, typeBox: null, typeAmt: 0 })!;
+  const at = (t: number) => programFrame({ project, look: resolveLook(project, trackStateAt(project, t), t), t, beat: 0.25, beatIndex: 9, master: 1, place: NO_PLACE, typeAmt: 0 })!;
 
   it("every frame carries the piece and its pose; a section change is one moving object", () => {
     const s = project.plan.sections[1];

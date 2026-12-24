@@ -66,7 +66,7 @@ import {
 import { computeWaveformPeaks } from "./peaks";
 import { adoptShared, patchSection, samePart, sceneBank, withoutPoster, type SectionPatch } from "./plan-edit";
 import { loadSession, saveSession } from "./session";
-import { ahead, AHEAD_OF_HEARING, beatAhead, HeardLater, onScreenDelay, pictureLead, screenDelay, SoundDelay } from "./lead";
+import { ahead, AHEAD_OF_HEARING, beatAhead, HeardLater, onScreenDelay, pictureLead, RunsFrom, screenDelay, SoundDelay } from "./lead";
 import { clampOffset, defaultSettings, hasStoredSettings, loadPreferredMode, loadSettings, PLAYBACK_RATES, savePreferredMode, saveSettings, type ConsoleSettings } from "./settings";
 import { TapClock } from "./tap";
 
@@ -307,6 +307,7 @@ export class ConsoleController {
   private readonly tapClock = new TapClock();
   /** how late the song is heard, and what was measured of it until then (lead.ts) */
   private readonly soundDelay = new SoundDelay();
+  private readonly runsFrom = new RunsFrom();
   private readonly heardLater = new HeardLater<LiveAudioFeatures>();
   private screenUnsub: (() => void) | null = null;
   /** 保持段落 / 循環段落 (section indices; null = off) */
@@ -1042,13 +1043,19 @@ export class ConsoleController {
     // a running song is drawn for the moment it is seen (lead.ts); a clock that waits for cues shows what is cued
     const lead = this.leadNow();
     const runs = playing && (this.settings.mode === "track" || this.following);
-    const t = runs ? this.wallTime(this.songTime(now), lead) : this.songTime(now);
+    const song = this.songTime(now);
+    const from = this.runsFrom.read(song, now / 1000, runs, this.following ? 1 : this.settings.playbackRate);
+    const wall = runs ? this.wallTime(song, lead) : song;
+    // (just after a start or a jump a late loudspeaker is silent yet: the wall waits on the frame that was gone to)
+    const waits = runs && lead < 0 && wall < from - 1e-6;
+    const t = waits ? from : wall;
     this.computeIndices(t, now);
     const state: StageState = {
       projectId: this.id,
       mode: this.settings.mode,
       t,
-      playing,
+      playing: playing && !waits,
+      ...(waits || (buffering && !this.following) ? { starting: true } : {}),
       sentAt: now,
       lineIndex: this.lineIndex,
       lineStartedAt: this.lineStartedAt,

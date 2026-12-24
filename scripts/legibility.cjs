@@ -25,6 +25,9 @@
 //
 // Each project's program is swapped for the flat-grey probe while the probe frames are taken (its 立體主角
 // left out, round 41: a white letter in the probe was taken for glyphs) and restored afterwards. Exit code 1 when any line fails.
+// A song that wears a 音樂祭看板 is measured in its 電影感 (round 46): a poster never draws the program, so the
+// probe and the frame were the same picture. Its words are printed on a plate and are checked by the poster's
+// own test (scripts/e2e-poster.cjs). The poster is put back on afterwards, with the program.
 
 /** A scene program that draws flat mid-grey (the probe's picture). */
 const PROBE_PROGRAM = "vec3 scene(vec2 fc) {\n  return vec3(0.5);\n}\n";
@@ -322,8 +325,8 @@ if (require.main === module) {
       swapped = null;
       restoring = restoring.then(() =>
         api("PATCH", `/api/projects/${id}`, { plan }).then(
-          () => console.error(`（已還原 ${id} 的畫面程式）`),
-          (e) => console.error(`無法還原 ${id} 的畫面程式：${e.message}`),
+          () => console.error(`（已還原 ${id} 的畫面）`),
+          (e) => console.error(`無法還原 ${id} 的畫面：${e.message}`),
         ),
       );
     }
@@ -402,16 +405,20 @@ if (require.main === module) {
         continue;
       }
       console.log(`-- ${title} (${id}): ${lines.length} lines${program ? `, ${program.recipe ?? program.title}` : ", built-in scenes"}`);
-      // the probe: the same moments over flat grey (where the glyphs are)
+      // round 46: a song that wears a 看板 is measured in its 電影感 (the poster is off for the probe and the frames)
+      const worn = plan.poster?.on === true;
+      const cinema = worn ? { ...plan, poster: { ...plan.poster, on: false } } : plan;
+      // the probe: the same moments over flat grey (where the glyphs are). From here on restore() puts the
+      // song back as it was, also from the error path below and on Ctrl-C.
       const probes = new Map();
-      try {
-        swapped = { id, plan };
-        if (program) await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { ...program, source: PROBE_PROGRAM, title: "灰階探針" } } });
-        else await api("PATCH", `/api/projects/${id}`, { plan: { ...plan, sceneProgram: { version: 1, engine: "manual", title: "灰階探針", concept: "", source: PROBE_PROGRAM, sections: [], enabled: true } } });
-        for (const l of lines) probes.set(l.index, await grab(id, momentOf(l), "&background=0&model=0"));
-      } finally {
-        await restore();
-      }
+      swapped = { id, plan };
+      const grey = program
+        ? { ...program, source: PROBE_PROGRAM, title: "灰階探針" }
+        : { version: 1, engine: "manual", title: "灰階探針", concept: "", source: PROBE_PROGRAM, sections: [], enabled: true };
+      await api("PATCH", `/api/projects/${id}`, { plan: { ...cinema, sceneProgram: grey } });
+      for (const l of lines) probes.set(l.index, await grab(id, momentOf(l), "&background=0&model=0"));
+      if (worn) await api("PATCH", `/api/projects/${id}`, { plan: cinema });
+      else await restore();
       for (const l of lines) {
         const t = momentOf(l);
         const probe = probes.get(l.index);
@@ -441,6 +448,7 @@ if (require.main === module) {
         console.log(`${ok ? "PASS" : "FAIL"} ${title} #${l.index} @${t}s ${frame.recipe ?? "?"} ${all.ratio == null ? "—" : all.ratio.toFixed(2)}:1${display ? ` display ${display.ratio == null ? "—" : display.ratio.toFixed(2)}:1` : ""} picture ${keep == null ? "—" : `${Math.round(keep * 100)}%`} behind lit ${all.boxLit == null ? "—" : `${(all.boxLit * 100).toFixed(1)}%`} edges ${all.boxEdge == null ? "—" : `${(all.boxEdge * 100).toFixed(1)}%`} 「${l.text}」`);
         if (SHOTS) fs.writeFileSync(path.join(SHOTS, `legibility-${title.replace(/[^\w一-鿿-]+/g, "_")}-${l.index}.png`), frame.png);
       }
+      await restore();
     }
     await browser.close();
     if (SHOTS) fs.writeFileSync(path.join(SHOTS, "legibility.json"), JSON.stringify(rows, null, 2));

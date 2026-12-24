@@ -20,6 +20,7 @@
 import type { SceneProgram, SceneProgramSection, SectionKind, TypeRelation, TypeVoiceId, Zone } from "../../types";
 import { KIND_DEFAULTS } from "./model";
 import { SPATIAL_FORM_IDS, spatialFormGlsl } from "./spatial-forms";
+import { KO_GAPS, KO_MASK } from "../scenes/words-mask";
 
 export const FORM_IDS = ["horizon", "pillars", "orbits", "strata", "bars", "brush", "ribbons", "threads", "beams", "crowd", "skyline", "dust", "burst", ...SPATIAL_FORM_IDS] as const;
 export type FormId = (typeof FORM_IDS)[number];
@@ -341,18 +342,8 @@ float T() { return uTime * K_SPEED; }
 // round 23: a sung song's form does not build up over the song (its choruses do); words share the frame
 float SONG() { return 0.0; }
 float WORDS() { return 1.0; }
-// round 27 (N6): the knockout around the line on screen — full over the type's box (+ a small pad),
-// feathered outward (the feather a little narrower across a wide frame), 0 with no line
-float koMask(vec2 uv) {
-  if (uTypeAmt < 0.002 || uTypeBox.z <= uTypeBox.x || uTypeBox.w <= uTypeBox.y) return 0.0;
-  vec2 pad = vec2(0.022, 0.035);
-  vec2 fe = vec2(0.1 / max(aspect(), 1.0), 0.1);
-  vec2 lo = uTypeBox.xy - pad;
-  vec2 hi = uTypeBox.zw + pad;
-  vec2 a = smoothstep(lo - fe, lo, uv);
-  vec2 b = 1.0 - smoothstep(hi, hi + fe, uv);
-  return a.x * a.y * b.x * b.y * uTypeAmt;
-}
+// round 27 (N6): the knockout around the line on screen
+${KO_MASK}
 `;
 
 /**
@@ -809,11 +800,8 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float lprof = K_LAY < 0.5 ? 1.0 : K_LAY < 1.5 ? exp(-pow((cuv.x - bfu.x) * aspect() / 0.3, 2.0)) : K_LAY < 2.5 ? smoothstep(0.45, 0.8, cuv.y) : smoothstep(0.62, 0.3, cuv.y);
   density *= mix(lprof, 1.0, layT());
   float keep = step(1.0 - mix(density, 1.0, open), hash11(id * 5.3 + floor(sy)));
-  // under the line on screen the segments give way whole, one by one as it fades in (uTypeAmt)
-  vec2 wlo = uTypeBox.xy - 0.015;
-  vec2 whi = uTypeBox.zw + 0.015;
-  float under = step(0.001, uTypeBox.z - uTypeBox.x) * step(wlo.x, cuv.x) * step(wlo.y, cuv.y) * step(cuv.x, whi.x) * step(cuv.y, whi.y);
-  keep *= 1.0 - under * step(hash11(id * 2.9 + floor(sy) * 1.3), uTypeAmt);
+  // under the line on screen the segments give way whole, one by one as it comes in, and come back the same way
+  keep *= 1.0 - ${KO_GAPS};
   float bar = step(fract(s), duty) * present * step(0.2, fract(sy)) * keep;
   vec3 col = uBg * 0.92;
   float accent = step(K_ACC - 0.5, mod(id, K_ACC));
@@ -1130,7 +1118,8 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float band = abs(q.y) / (R * 0.42) + abs(q.x) / (R * 9.0);
   float dist = (K_LAY > 2.5 ? mix(band, blob, openT) : blob) + dot(w, vec2(1.0, -1.0)) * K_SWIRL * 0.8;
   float dens = smoothstep(1.3, 0.0, dist + (fbm(p * 3.0 + w * 2.4 + vec2(0.0, T() * 0.02)) - 0.5) * 0.8);
-  float away = 1.0 - 0.95 * wordsMask(uv, 0.05);
+  // (closer round the words than a broad glow: the dust is all the light there is)
+  float away = 1.0 - 0.95 * wordsMask(uv, 0.035);
   vec3 col = mix(uBg * 0.7, uBg * 1.05, uv.y);
   vec3 cc = mix(uPri, uAcc, 0.3 + 0.45 * sat(dist * 0.5)) * 0.8;
   col = mix(col, cc, sat(dens * (0.44 + 0.4 * light + 0.5 * openT)) * away);

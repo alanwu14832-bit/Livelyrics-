@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { AudioAnalysis, DesignPlan } from "../types";
-import { ACCENT_GAP, accentsFrom, accentsOf, FULL, grooveAt, grooveFrom, LiveGroove, RELEASE, sectionGain, standing, STILL, SWAY, SWELL, TURN_FREE, TURN_GAP } from "./groove";
+import { ACCENT_GAP, accentsFrom, accentsOf, FULL, grooveAt, grooveFrom, LET_GO, LiveGroove, RELEASE, sectionGain, standing, STILL, SWAY, SWELL, TURN_FREE, TURN_GAP } from "./groove";
 
 const RATE = 20;
 interface Stroke {
@@ -166,6 +166,18 @@ describe("grooveAt", () => {
     const steps = [9.9, 10.1, 10.6, 11.1, 11.6, 11.99].map((t) => at(a, t, p).lift);
     expect(steps).toEqual([0, 0.25, 0.5, 0.75, 1, 1]);
     expect(at(a, 12, p).lift).toBe(0);
+    // …what a camera makes of it does not go back on that beat: it is let go of over the bars that follow
+    expect(at(a, 11.99, p).near).toBe(1);
+    expect(at(a, 12, p).near).toBeCloseTo(1, 6);
+    let last = 1;
+    for (let t = 12; t < 12 + LET_GO + 0.5; t += 0.05) {
+      const { near } = at(a, t, p);
+      expect(near).toBeLessThanOrEqual(last + 1e-9);
+      expect(last - near).toBeLessThan(0.02);
+      last = near;
+    }
+    expect(last).toBe(0);
+    expect(at(a, 9.9, p).near).toBe(0);
     // none before a quieter one
     expect(at(song(rock(1, 23), (t) => (t < 12 ? 0.9 : 0.3)), 11.9, plan([0, 12, "chorus", 0.9], [12, 24, "verse", 0.3])).lift).toBe(0);
   });

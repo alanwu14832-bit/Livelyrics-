@@ -16,7 +16,7 @@
 
 import { PRELUDE_NAMES } from "./contract";
 import { withSpaceKit } from "./space";
-import { wordsMaskAt } from "../scenes/words-mask";
+import { SETTLED, withWordsMask, wordsMaskAt } from "../scenes/words-mask";
 
 // ---------------------------------------------------------------------------
 // values
@@ -65,6 +65,11 @@ export interface Uniforms {
   uRelation: number;
   uTypeBox: [number, number, number, number];
   uTypeAmt: number;
+  /** one line taking over from another (words-place.ts); absent = the words have been here all along */
+  uTypeWas?: [number, number, number, number];
+  uTypeMove?: [number, number];
+  /** how much nearer the camera will show the picture (camera.ts); absent = as it is */
+  uTypeZoom?: number;
 }
 
 class GlslError extends Error {}
@@ -529,7 +534,7 @@ function preludeBuiltins(u: Uniforms): Record<string, Builtin> {
     zoneMask: ([a, b]) => zone(asVec(a, "zoneMask"), num(b), [u.uZone[0], u.uZone[1]], [u.uZone[2], u.uZone[3]]),
     zoneCenter: () => [0.5 * (u.uZone[0] + u.uZone[2]), 0.5 * (u.uZone[1] + u.uZone[3])],
     wordsMask: ([a, b]) => {
-      return wordsMaskAt(asVec(a, "wordsMask"), num(b), u.uTypeBox, u.uTypeAmt, u.uRes[0] / Math.max(u.uRes[1], 1));
+      return wordsMaskAt(asVec(a, "wordsMask"), num(b), u.uTypeBox, u.uTypeAmt, u.uRes[0] / Math.max(u.uRes[1], 1), { was: u.uTypeWas ?? SETTLED.was, move: u.uTypeMove ?? SETTLED.move });
     },
     typeMask: () => 0,
     typeGlow: () => 0,
@@ -1217,7 +1222,7 @@ export function compileForCpu(code: string, uniforms: Uniforms): CompiledProgram
   const table: Record<string, Builtin> = {};
   for (const k of Object.keys(natives)) table[k] = (args) => natives[k](args);
   // round 40: the space kit's helpers the program calls, as the GPU build adds them
-  const c = new Compiler(withSpaceKit(code), table);
+  const c = new Compiler(withSpaceKit(withWordsMask(code)), table);
   const slots = new Map<string, number>();
   const G = c.globals;
   const put = (name: string, v: Value) => slots.set(name, c.global(name, v));
@@ -1231,6 +1236,9 @@ export function compileForCpu(code: string, uniforms: Uniforms): CompiledProgram
   for (let k = 0; k < 6; k++) put(`uPal${k}`, [...(u.uPal[k] ?? u.uPal[u.uPal.length - 1] ?? [0, 0, 0])]);
   put("uZone", [...u.uZone]);
   put("uTypeBox", [...u.uTypeBox]);
+  put("uTypeWas", [...(u.uTypeWas ?? SETTLED.was)]);
+  put("uTypeMove", [...(u.uTypeMove ?? SETTLED.move)]);
+  put("uTypeZoom", u.uTypeZoom ?? 1);
   put("PI", 3.14159265);
   put("TAU", 6.28318531);
   const frontSlot = c.global("gFront", 0);
@@ -1253,6 +1261,9 @@ export function compileForCpu(code: string, uniforms: Uniforms): CompiledProgram
     for (let k = 0; k < 6; k++) G[slots.get(`uPal${k}`)!] = [...(nu.uPal[k] ?? nu.uPal[nu.uPal.length - 1] ?? [0, 0, 0])];
     G[slots.get("uZone")!] = [...nu.uZone];
     G[slots.get("uTypeBox")!] = [...nu.uTypeBox];
+    G[slots.get("uTypeWas")!] = [...(nu.uTypeWas ?? SETTLED.was)];
+    G[slots.get("uTypeMove")!] = [...(nu.uTypeMove ?? SETTLED.move)];
+    G[slots.get("uTypeZoom")!] = nu.uTypeZoom ?? 1;
   };
   return {
     setUniforms,

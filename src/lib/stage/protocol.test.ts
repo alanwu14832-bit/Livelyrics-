@@ -60,6 +60,10 @@ describe("sanitizeStageState", () => {
   it("only marks a hold when it is exactly true (older consoles never send it)", () => {
     expect(sanitizeStageState({ projectId: "p1" })!.sectionHeld).toBeUndefined();
     expect(sanitizeStageState({ projectId: "p1", sectionHeld: "true" })!.sectionHeld).toBeUndefined();
+    // a song that is about to run on stands still: the two at once are nonsense
+    expect(sanitizeStageState({ projectId: "p1", starting: true })!.starting).toBe(true);
+    expect(sanitizeStageState({ projectId: "p1", starting: true, playing: true })).not.toHaveProperty("starting");
+    expect(sanitizeStageState({ projectId: "p1", starting: 1 })).not.toHaveProperty("starting");
   });
 
   it("needs a project id, or takes the fixed one", () => {
