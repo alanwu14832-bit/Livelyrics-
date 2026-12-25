@@ -10,17 +10,22 @@
 //    silent, so we resume on the first gesture and whenever the element starts playing
 
 import type { LiveAudioFeatures } from "../stage/protocol";
-import { LiveFeatureExtractor } from "./live-features";
+import { LiveFeatureExtractor, Loudest, type Count } from "./live-features";
 
 export { TapTempo, LiveFeatureExtractor, AdaptiveRange } from "./live-features";
 
 export interface LiveAnalyser {
-  /** sample current features (call once per animation frame / publish tick) */
-  getFeatures(): LiveAudioFeatures;
+  /**
+   * Sample current features (call once per animation frame / publish tick). `ahead` (s): how much earlier than its
+   * sound a counted beat is wanted, for a screen that shows it later; what is only heard cannot be told in advance.
+   */
+  getFeatures(ahead?: number): LiveAudioFeatures;
   /** set the tempo used for beatPhase when no beat grid applies (tap tempo / analysis bpm) */
   setBpm(bpm: number): void;
   /** register a manual beat (tap tempo); re-anchors beatPhase to now */
   tap(): void;
+  /** keep the beat that is counted elsewhere (console/tap.ts), taps made before this was opened as well; null = nobody counts any more */
+  follow(count: Count | null): void;
   dispose(): void;
   /** current tempo driving beatPhase (tap tempo or setBpm), 0 when none */
   getBpm?(): number;
@@ -127,26 +132,27 @@ function createAnalyserNode(ctx: BaseAudioContext): AnalyserNode {
   return analyser;
 }
 
-/** Wrap an analyser node into a LiveAnalyser handle. `release` runs once on dispose. */
-function createHandle(analyser: AnalyserNode, release: () => void): LiveAnalyser {
-  const extractor = new LiveFeatureExtractor({ sampleRate: analyser.context.sampleRate, fftSize: analyser.fftSize });
+/** Wrap an analyser node into a LiveAnalyser handle. `release` runs once on dispose. `room`: it hears one (ExtractorOptions). */
+function createHandle(analyser: AnalyserNode, release: () => void, room?: Loudest): LiveAnalyser {
+  const extractor = new LiveFeatureExtractor({ sampleRate: analyser.context.sampleRate, fftSize: analyser.fftSize, room });
   const timeDomain = new Float32Array(analyser.fftSize);
   const spectrum = new Float32Array(analyser.frequencyBinCount);
   let disposed = false;
   return {
-    getFeatures() {
+    getFeatures(ahead = 0) {
       const now = nowSeconds();
-      if (disposed || analyser.context.state === "closed") return extractor.silent(now);
+      if (disposed || analyser.context.state === "closed") return extractor.silent(now, ahead);
       try {
         analyser.getFloatTimeDomainData(timeDomain);
         analyser.getFloatFrequencyData(spectrum);
       } catch {
-        return extractor.silent(now);
+        return extractor.silent(now, ahead);
       }
-      return extractor.process(timeDomain, spectrum, now);
+      return extractor.process(timeDomain, spectrum, now, ahead);
     },
     setBpm: (bpm: number) => extractor.setBpm(bpm, nowSeconds()),
     tap: () => extractor.tap(nowSeconds()),
+    follow: (count) => extractor.follow(count),
     getBpm: () => extractor.bpm,
     dispose() {
       if (disposed) return;
@@ -176,9 +182,10 @@ const chains = new WeakMap<HTMLMediaElement, ElementChain>();
 function silentHandle(): LiveAnalyser {
   const extractor = new LiveFeatureExtractor({ sampleRate: 48000, fftSize: FFT_SIZE });
   return {
-    getFeatures: () => extractor.silent(nowSeconds()),
+    getFeatures: (ahead = 0) => extractor.silent(nowSeconds(), ahead),
     setBpm: (bpm: number) => extractor.setBpm(bpm, nowSeconds()),
     tap: () => extractor.tap(nowSeconds()),
+    follow: (count) => extractor.follow(count),
     getBpm: () => extractor.bpm,
     dispose: () => {},
   };
@@ -232,6 +239,18 @@ export function createMediaElementAnalyser(el: HTMLMediaElement): LiveAnalyser {
   });
 }
 
+/**
+ * How long what the player has just played still takes until it is heard, s. A player that is analysed plays through
+ * the audio engine, and its own clock stops counting there: the engine's buffer and the loudspeaker (a Bluetooth one:
+ * 100–300 ms) come on top. 0 where the player's clock already counts them (it is not analysed), or the browser does not say.
+ */
+export function outputDelay(el: HTMLMediaElement | null | undefined): number {
+  const ctx = el ? chains.get(el)?.ctx : null;
+  if (!ctx || ctx.state !== "running") return 0;
+  const seconds = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
+  return seconds(ctx.baseLatency) + seconds(ctx.outputLatency);
+}
+
 // ---------------------------------------------------------------------------
 // Microphone / line-in (live band mode)
 // ---------------------------------------------------------------------------
@@ -261,8 +280,22 @@ function micError(err: unknown): LiveAudioError {
   }
 }
 
-/** Analyse the microphone / line-in (live band mode). Rejects if permission is denied. */
-export async function createMicAnalyser(deviceId?: string): Promise<LiveAnalyser> {
+/**
+ * How loud each input has been while it was in use. A show opens its input again for every song, and the room between
+ * two songs is the same room: without this the next song would begin by taking the audience for a band.
+ */
+const rooms = new Map<string, Loudest>();
+
+/** An input that is switched off is started afresh the next time: another gain, another room. */
+export function forgetRooms(): void {
+  rooms.clear();
+}
+
+/**
+ * Analyse the microphone / line-in (live band mode). Rejects if permission is denied. `onEnded`: the input went away
+ * while it was on (it was unplugged, or its permission taken back); not called for a handle that was disposed.
+ */
+export async function createMicAnalyser(deviceId?: string, onEnded?: () => void): Promise<LiveAnalyser> {
   if (typeof window !== "undefined" && window.isSecureContext === false) {
     throw new LiveAudioError("insecure", "瀏覽器只允許在 localhost 或 HTTPS 下使用麥克風，請改用 http://localhost 開啟。");
   }
@@ -302,14 +335,20 @@ export async function createMicAnalyser(deviceId?: string): Promise<LiveAnalyser
     for (const track of stream.getTracks()) track.stop();
     throw micError(err);
   }
-  return createHandle(analyser, () => {
+  // (a track that is stopped from here does not say so)
+  if (onEnded) for (const track of stream.getTracks()) track.addEventListener?.("ended", onEnded, { once: true });
+  const room = rooms.get(deviceId ?? "") ?? new Loudest();
+  rooms.set(deviceId ?? "", room);
+  const release = () => {
     try {
       source.disconnect();
       analyser.disconnect();
     } finally {
+      if (onEnded) for (const track of stream.getTracks()) track.removeEventListener?.("ended", onEnded);
       for (const track of stream.getTracks()) track.stop();
     }
-  });
+  };
+  return createHandle(analyser, release, room);
 }
 
 export interface AudioInputDevice {
@@ -336,6 +375,7 @@ export function silentAnalyser(): LiveAnalyser {
     getFeatures: () => ({ level: 0, bass: 0, onset: 0, beatPhase: 0 }),
     setBpm: () => {},
     tap: () => {},
+    follow: () => {},
     dispose: () => {},
     getBpm: () => 0,
   };

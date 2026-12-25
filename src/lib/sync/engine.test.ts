@@ -91,6 +91,34 @@ describe("SyncEngine", () => {
     e.detach();
   });
 
+  it("MIDI clock: a player that has stopped may go on sending it; that is not called locked", () => {
+    vi.useFakeTimers();
+    try {
+      const e = engine({ settings: { source: "clock" } });
+      /** 24 clocks a beat at 120, for so many beats, while the engine looks at them now and then */
+      const send = (beats: number) => {
+        for (let i = 0; i < beats * 24; i++) {
+          vi.advanceTimersByTime(i % 6 === 5 ? 20 : 21);
+          e.handle({ type: "clock" }, Date.now());
+        }
+      };
+      // (a machine that sends the clock and no Start is followed as it is)
+      send(4);
+      expect(e.getSnapshot().lock).toBe("locked");
+      e.handle({ type: "stop" }, Date.now());
+      send(2);
+      expect(e.getSnapshot().lock).toBe("stopped");
+      e.handle({ type: "continue" }, Date.now());
+      send(2);
+      expect(e.getSnapshot().lock).toBe("locked");
+      vi.advanceTimersByTime(3000);
+      expect(e.getSnapshot().lock).toBe("lost");
+      e.detach();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("learns a pad, runs its command, and remembers the map in this browser", () => {
     const e = engine();
     const got: MidiCommand[] = [];

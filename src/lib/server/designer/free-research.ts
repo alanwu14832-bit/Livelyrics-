@@ -244,7 +244,7 @@ export function freeBrief(input: DesignerInput, f: Findings, st: SongStructure, 
       : "- 段落角色：全程由畫面與燈光敘事，安靜段落退後、能量高的段落跟著節拍爆開。",
     `- 字體：${h.typography ? `${h.typography.note}，字重 ${Math.max(600, h.typography.weight)}` : "粗黑體或宋體，字重 700 以上"}；避開主唱 IMAG 與畫面下緣。`,
     ...(sung ? [`- 字體語言：${VOICES[voice.voice].label}——${voice.why}`] : []),
-    `- 轉場：${h.motion === "soft" ? "柔和（光暈、淡入），不要硬切" : h.motion === "punchy" ? "跟著重拍硬切，爆點用閃白（LED 安全模式會改成淡入）" : "推進用擦除、爆點用閃白（LED 安全模式會改成淡入）、回落用淡出"}。`,
+    `- 轉場：${h.motion === "soft" ? "柔和（光暈、淡入），不要硬切" : h.motion === "punchy" ? "跟著重拍硬切，爆點用閃白（LED 安全模式下不閃白，直接切入）" : "推進用擦除、爆點用閃白（LED 安全模式下不閃白，直接切入）、回落用淡出"}。`,
   ];
 
   const sources = freeSources(info);

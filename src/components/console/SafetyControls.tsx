@@ -260,14 +260,14 @@ export function SafetyCheck({
   variant?: "console" | "page";
 }) {
   const safety = override ?? safetyOf(project);
-  const report = safetyReport(project.plan, activeSafety(safety), { bpm: project.analysis?.bpm ?? null });
+  const report = safetyReport(project.plan, activeSafety(safety));
   const on = safety.enabled;
   const [all, setAll] = useState(false);
   const shown = all ? report.sections : report.sections.slice(0, CHECK_ROWS);
   const byKind = new Map<string, number>();
   for (const sec of report.sections) for (const c of sec.changes) byKind.set(c.kind, (byKind.get(c.kind) ?? 0) + 1);
   const summary = [
-    byKind.get("transition") && `${byKind.get("transition")} 段閃白或光暈轉場改為淡入`,
+    byKind.get("transition") && `${byKind.get("transition")} 段閃白或光暈轉場不加光`,
     byKind.get("reactivity") && `${byKind.get("reactivity")} 段降低音樂反應`,
     byKind.get("red") && `${byKind.get("red")} 段大面積紅色`,
     byKind.get("impact") && `${byKind.get("impact")} 段巨字衝擊放慢`,

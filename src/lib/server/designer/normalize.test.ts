@@ -107,6 +107,18 @@ describe("normalizePlan", () => {
     ]);
   });
 
+  it("a section begins on its bar, wherever between two beats the plan put it", () => {
+    const base = offlineDesign(input);
+    const beat = 60 / input.analysis!.bpm;
+    const off = { ...base, sections: base.sections.map((s, i, all) => ({ ...s, start: i ? s.start + 0.6 * beat : 0, end: i < all.length - 1 ? s.end + 0.6 * beat : s.end })) };
+    const plan = normalizePlan(off, input);
+    expect(plan.sections.map((s) => s.start)).toEqual(base.sections.map((s) => s.start));
+    assertCoverage(plan, input.meta.duration);
+    // (and the offline design's own are there already)
+    const beats = input.analysis!.beats;
+    for (const s of base.sections.slice(1)) expect(Math.min(...beats.map((b) => Math.abs(b - s.start)))).toBeLessThanOrEqual(0.03);
+  });
+
   it("fixes colors: colorway length, invalid hex, lyric contrast", () => {
     const base = offlineDesign(input);
     const broken = structuredClone(base) as unknown as Record<string, unknown> & DesignPlan;

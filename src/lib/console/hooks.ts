@@ -3,7 +3,9 @@
 // React bindings for the ConsoleController and the StageStore.
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { StageState, StageStore } from "@/lib/stage/protocol";
+import { movedBy, offsetIn } from "@/lib/shift";
+import { songState, type StageState, type StageStore } from "@/lib/stage/protocol";
+import type { Project } from "@/lib/types";
 import { ConsoleController, type ConsoleSnapshot } from "./controller";
 
 /** One controller per mounted console; attach/detach follow the component lifecycle. */
@@ -51,8 +53,19 @@ export function useStageValue<T>(store: StageStore, select: (s: StageState) => T
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
+/**
+ * The song as the console shows it along `songTime()`: its words, and what goes with them, where 歌詞偏移 has them now
+ * (shift.ts). For showing only: the project itself is what is edited and saved, and what a stage is given (it moves
+ * the words itself).
+ */
+export function projectInTime(snap: Pick<ConsoleSnapshot, "mode" | "offset">, project: Project): Project {
+  return movedBy(project, offsetIn(snap.mode, snap.offset));
+}
+
 export const selectLineIndex = (s: StageState) => s.lineIndex;
 export const selectSectionIndex = (s: StageState) => s.sectionIndex;
+/** 手動切換, but a timecode brings the lines */
+export const selectTimed = (s: StageState) => s.mode === "live" && s.timed === true;
 export const selectOverrides = (s: StageState) => s.overrides;
-/** song time rounded to 0.1 s (for UI that does not need every frame) */
-export const selectTimeDecis = (s: StageState) => Math.floor(s.t * 10) / 10;
+/** the song's own time, rounded to 0.1 s (for UI that does not need every frame) */
+export const selectTimeDecis = (s: StageState) => Math.floor(songState(s).t * 10) / 10;

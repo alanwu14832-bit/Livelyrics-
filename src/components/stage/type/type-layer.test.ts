@@ -7,7 +7,7 @@ import { composeProjectLine } from "@/lib/type/prepare";
 import { approxMeasure } from "@/lib/type/text";
 import { createDemoProject } from "@/lib/stage/demo";
 import type { Composition } from "@/lib/type/model";
-import { boundsOverlap, displayBox, entranceDelay, wordsBox } from "./TypeLayer";
+import { boundsOverlap, displayBox, handOver, wordsBox } from "./TypeLayer";
 
 const C169 = { width: 1920, height: 1080, safe: { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 } };
 
@@ -21,23 +21,29 @@ function demoComps(): Composition[] {
 
 const fake = (bounds: { x: number; y: number; w: number; h: number }, exitDur = 0.5): Composition => ({ bounds, exitDur, pieces: [], readBounds: bounds }) as unknown as Composition;
 
-describe("entrance delay (M6)", () => {
-  it("an incoming line over the outgoing one waits for the rest of its exit, at most 0.6 s", () => {
-    const leaving = fake({ x: 100, y: 100, w: 800, h: 400 }, 0.5);
+describe("one line takes the place of another (M6, round 46)", () => {
+  it("an incoming line over the outgoing one starts within a tenth of a second, and the old one hurries off", () => {
     const over = fake({ x: 300, y: 200, w: 600, h: 300 });
-    expect(entranceDelay(over, leaving, 0)).toBeCloseTo(0.5, 5);
-    expect(entranceDelay(over, leaving, 0.3)).toBeCloseTo(0.2, 5);
-    expect(entranceDelay(over, fake({ x: 100, y: 100, w: 800, h: 400 }, 2), 0)).toBe(0.6);
+    for (const long of [0.45, 0.85, 1.4]) {
+      const h = handOver(over, fake({ x: 100, y: 100, w: 800, h: 400 }, long), 0);
+      expect(h.exitDur).toBeCloseTo(0.15, 5);
+      expect(h.wait).toBeCloseTo(0.09, 5);
+    }
+    // half gone already (fast cueing): half of it is left to wait for
+    expect(handOver(over, fake({ x: 100, y: 100, w: 800, h: 400 }, 0.85), 0.5).wait).toBeCloseTo(0.045, 5);
+    // a quick exit keeps its own length
+    expect(handOver(over, fake({ x: 100, y: 100, w: 800, h: 400 }, 0.1), 0)).toEqual({ exitDur: 0.1, wait: expect.closeTo(0.06, 5) });
   });
 
   it("no wait for a cut exit, an exit nearly done, or a line elsewhere on the frame", () => {
     const leaving = fake({ x: 100, y: 100, w: 800, h: 400 }, 0.05);
     const over = fake({ x: 300, y: 200, w: 600, h: 300 });
-    expect(entranceDelay(over, leaving, 0)).toBe(0);
-    expect(entranceDelay(over, fake({ x: 100, y: 100, w: 800, h: 400 }, 0.5), 0.45)).toBe(0);
+    expect(handOver(over, leaving, 0)).toEqual({ exitDur: 0.05, wait: 0 });
+    expect(handOver(over, fake({ x: 100, y: 100, w: 800, h: 400 }, 0.5), 0.9).wait).toBe(0);
     const elsewhere = fake({ x: 1100, y: 100, w: 600, h: 300 });
     expect(boundsOverlap(elsewhere, leaving)).toBe(false);
-    expect(entranceDelay(elsewhere, fake({ x: 100, y: 100, w: 800, h: 400 }, 0.5), 0)).toBe(0);
+    // (and leaves at its own pace)
+    expect(handOver(elsewhere, fake({ x: 100, y: 100, w: 800, h: 400 }, 0.5), 0)).toEqual({ exitDur: 0.5, wait: 0 });
     // a touch is not an overlap
     expect(boundsOverlap(fake({ x: 0, y: 0, w: 100, h: 100 }), fake({ x: 98, y: 98, w: 100, h: 100 }))).toBe(false);
   });

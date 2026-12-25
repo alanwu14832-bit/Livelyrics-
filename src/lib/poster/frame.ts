@@ -4,19 +4,21 @@
 // alone and larger than the wall — never a tint behind them. Pure: the live stage and the export share it.
 
 import { parseHex, type RGB } from "../stage/color";
+import { standing, type Groove, type GrooveLevel, type LiveCount } from "../stage/groove";
 import { HALF_AT, TORN, type PaperEdge } from "../stage/poster/edge";
 import type { Sculpture } from "../stage/sculpture/spec";
 import { QUIET_FLOOR, QUIET_FLOOR_TALL } from "../type/poster";
 import { hash32, mixUnit } from "../type/rng";
-import { lineIndexAt, sectionIndexAt } from "../timeline";
+import { lineIndexAt, sectionIndexAt, type SectionRange } from "../timeline";
 import { BOTTOM_BAND } from "../type/frame";
 import type { DesignPlan, LyricSafeArea } from "../types";
 import { sculptureMesh } from "../stage/sculpture/mesh";
 import type { Bars } from "../audio/bars";
 import { apart, contrast, inksFor, luminance, printsOn, type Pair } from "./inks";
-import { giantDress, HOME, NEAR, paceOf, plateAt, WHOLE, WIDE, type Crop, type Plate, type PlateInks } from "./plates";
+import { movesOf, type Moves } from "./moves";
+import { giantDress, HOME, NEAR, paceOf, plateOn, WHOLE, WIDE, type Crop, type Plate, type PlateInks } from "./plates";
 import { BREATH, type PosterStyle } from "./spec";
-import { lineShown, posterLookAt, sheetLine, type AloneSpan, type PosterLook } from "./state";
+import { hasSheet, lineShown, posterLookAt, sheetEnd, sheetLine, type AloneSpan, type PosterLook } from "./state";
 import type { PosterView } from "./view";
 
 /** Pictures a second of the printed things. */
@@ -28,6 +30,8 @@ export const DOT_PITCH = 1 / 52;
 /** Where the flat field of a quiet sheet begins (of the height, from the top): right under the words. */
 export const FIELD_TOP = QUIET_FLOOR + 0.03;
 export const FIELD_TOP_TALL = QUIET_FLOOR_TALL + 0.03;
+/** …in heights from the middle of a wall of this shape, y up (as `fieldTop` in stage/poster/shader.ts has it). */
+export const fieldFoot = (aspect: number): number => 0.5 - (aspect < 0.8 ? FIELD_TOP_TALL : FIELD_TOP);
 
 type Room = [number, number, number, number];
 
@@ -94,6 +98,9 @@ export interface PosterDraw {
   crop: Crop;
   /** nothing sung: which plate of the section's picture this is (plates.ts; 0 = its first, and wherever the wall has words) */
   plate: number;
+  /** what the music's hits do to it now (moves.ts), and the ink of the prints they throw out behind the picture */
+  moves: Moves;
+  trail: RGB;
   master: number;
 }
 
@@ -179,11 +186,11 @@ export function posterRoom(side: number, aspect: number, split: readonly [number
  * Beside words: the edge of the paper under the picture, where that is another than the words' (a half of the wall, a
  * slant, a torn sheet: poster/shader.ts draws the same line). A sticker's own white edge ends in it too.
  */
-function paperEdge(look: PosterLook, kind: number, lean: readonly [number, number], vary: readonly number[], split: readonly [number, number], aspect: number, rim: number): PaperEdge | null {
+function paperEdge(look: PosterLook, kind: number, lean: readonly [number, number], vary: readonly number[], split: readonly [number, number], aspect: number, rim: number, print: number): PaperEdge | null {
   if (look.side === 0) return null;
   const line = (x: number, y: number, distance: number, tear = -1): PaperEdge => {
     const l = Math.hypot(x, y);
-    return { side: look.side, split: split[aspect < 0.8 ? 1 : 0], normal: [x / l, y / l], distance: (tear < 0 ? distance / l - rim : distance), tear };
+    return { side: look.side, split: split[aspect < 0.8 ? 1 : 0], normal: [x / l, y / l], distance: tear < 0 ? distance / l - rim : distance, tear, print: tear < 0 ? 0 : print };
   };
   if (look.style === "collage") return line(-1, TORN.lean * (vary[1] - 0.5), -TORN.at, Math.floor(vary[0] * 91));
   if (kind === 2) return line(-1, 0, -HALF_AT);
@@ -206,11 +213,11 @@ export function markColor(p: Pair): string {
   return [p.light, p.accent, p.dark].reduce((a, b) => (seen(b) > seen(a) ? b : a));
 }
 
-/** The flat colour of a quiet sheet's lower third: the second colour that leaves the ground most clearly. */
-export function fieldColor(p: Pair): string {
-  const seen = (c: string) => apart(c, p.ground) + 0.12 * Math.min(4, contrast(c, p.ground));
-  return seen(p.accent) > seen(p.light) * 1.15 ? p.accent : p.light;
-}
+/** The flat colour of a quiet sheet's lower third: the one the hits print in under the words of a loud one (inks.ts `under`), since there it is this field that they lift (strips.ts). */
+export const fieldColor = (p: Pair): string => p.under;
+
+/** The paper pictures are cut out of in a collage (shader.ts). */
+const CUT_PAPER = "#f9f6f0";
 
 const OPEN: Record<PosterLook["state"], number> = { calm: 0.5, rise: 0.62, loud: 0.85, flip: 0.85 };
 
@@ -239,6 +246,8 @@ function secondGround(p: Pair): string | null {
 /** What is printed while nothing is sung, before it is known where: which plate this is, in which inks, the character on it. */
 interface Print {
   plate: Plate;
+  /** since when it has been up, and until when it stays (song time, s) */
+  up: readonly [from: number, to: number];
   pair: Pair;
   /** the giant character is what the wall shows, not a picture */
   giant: boolean;
@@ -252,12 +261,12 @@ function printOf(view: PosterView, look: PosterLook, span: AloneSpan | undefined
   // (street signs give the character a board of its own beside the picture, a board of lamps every second plate)
   const speaks = !!view.glyph && (!picture || (!photo && (look.style === "showtime" || look.style === "matrix")));
   const pace = paceOf(look);
-  const plate = span && bars ? plateAt(bars, span, pace, t, speaks ? view.spelt.length : 0) : HOME;
+  const { plate, from, to } = span && bars ? plateOn(bars, span, pace, t, speaks ? view.spelt.length : 0) : { plate: HOME, from: span?.from ?? -Infinity, to: span?.to ?? Infinity };
   const giant = !!view.glyph && (!picture || (look.style === "matrix" && !photo && (plate.letter >= 0 || (look.seed + plate.n) % 2 === 1)));
   const dress = giantDress(plate, hash32(`crop|${look.seed}`) % 3, pace);
   const wants: PlateInks = giant && look.style !== "showtime" ? dress.inks : plate.turn ? "other" : "own";
   const pair = (wants === "other" ? (otherInks(view, look) ?? turnedOver(look)) : wants === "swap" ? turnedOver(look) : null) ?? look.pair;
-  return { plate, pair, giant, glyph: plate.letter >= 0 ? view.spelt[plate.letter] : view.glyph, crop: dress.crop, parted: wants !== "own" && pair === look.pair };
+  return { plate, up: [from, to], pair, giant, glyph: plate.letter >= 0 ? view.spelt[plate.letter] : view.glyph, crop: dress.crop, parted: wants !== "own" && pair === look.pair };
 }
 
 /** A tall wall is narrower than the character: it lies nearer the middle there, and smaller; one that has to be seen whole is as wide as the wall. */
@@ -273,6 +282,8 @@ export interface PosterFrameInput {
   held?: boolean;
   /** the operator switched the words off: the picture has the wall all through */
   muted?: boolean;
+  /** the only sections whose lines are part of what is played (循環段落, a section somebody went to; null = all) */
+  among?: SectionRange | null;
   /** the song has just played from the section before into this one: only then is that one's sheet still being covered (not after a jump, in a loop, or while the song stands still) */
   crossed?: boolean;
   /** song time (s) */
@@ -291,6 +302,15 @@ export interface PosterFrameInput {
   picked?: number;
   /** one picture that stands for the section (a thumbnail, a cover): its first plate */
   still?: boolean;
+  /** what the music does at this moment (stage/groove.ts; null = nothing is heard), and how much of it the operator left */
+  groove?: Groove | null;
+  level?: GrooveLevel | number | null;
+  /**
+   * A live stage, where no sheet's time is known in advance: since when this one has been up, and the time now, on the
+   * clock the groove is heard with (s); and the bars that have been counted there (null = none). With `bars`, a song
+   * that stands still while a band plays: its picture stays on the plate where it stopped, and the band moves that one.
+   */
+  up?: { at: number; now: number; count?: LiveCount | null } | null;
   master: number;
   /** the song's title card is what is on the wall */
   title?: boolean;
@@ -299,7 +319,7 @@ export interface PosterFrameInput {
 
 export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const { view, t } = f;
-  const at = posterLookAt(view.table, view.lines, view.duration, f.sectionIndex, f.lineIndex, f.read ?? t, { held: f.held, muted: f.muted, running: f.running, timed: f.running !== false || !!f.bars, card: view.card });
+  const at = posterLookAt(view.table, view.lines, view.duration, f.sectionIndex, f.lineIndex, f.read ?? t, { held: f.held, muted: f.muted, running: f.running, timed: f.running !== false || !!f.bars, card: view.card, among: f.among });
   const carded = !!f.title && at.line == null && !!view.title;
   const look = carded ? view.title : at.look;
   if (!look) return null;
@@ -307,10 +327,13 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   const alone = look.layout === "none";
   const section = f.sectionIndex != null ? f.plan.sections[f.sectionIndex] : null;
   const photo = !!section?.media?.assetId;
-  // nothing sung: the wall goes through the section's plates (plates.ts). Without the song's bars it keeps to the
-  // first, and its picture turns with the stage's own count of beats
-  const counted = alone && !carded && !!at.alone && !!f.bars && !f.still;
-  const print = printOf(view, look, counted ? at.alone : undefined, f.bars, f.picked ?? t, photo);
+  // nothing sung: the wall goes through the section's plates (plates.ts), on the song's bars; on a live stage on the
+  // ones that are counted there, from when the sheet came up. Without either it keeps to the first, and its picture
+  // turns with the stage's own count of beats
+  const told = f.up?.count;
+  const played = f.bars && at.alone ? { bars: f.bars, span: at.alone, t: f.picked ?? t } : f.up && told ? { bars: told.bars, span: { opens: f.up.at, from: f.up.at, to: Infinity, closes: Infinity }, t: told.at } : null;
+  const counted = alone && !carded && !!played && !f.still;
+  const print = printOf(view, look, counted ? played?.span : undefined, played?.bars, played?.t ?? f.picked ?? t, photo);
   const n = alone ? print.plate.n : 0;
   const p = alone ? print.pair : look.pair;
   const words = carded || at.line != null;
@@ -404,6 +427,68 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   // (a board of lamps has few of them: there the whole outline is what is recognized)
   const near = alone && copies < 2 && !signs && look.style !== "matrix" && !(second && !thin);
   const fill: PosterDraw["fill"] = !alone || copies > 1 || signs ? null : near ? [...FILL.large] : look.style === "matrix" ? [...FILL.lamps] : [...FILL.whole];
+  // (a section's first line comes onto a sheet that has been up since the section began: it is one sheet, with one
+  // count of what the hits have thrown out. By the line's own section, not the one on the wall: sung on into the next
+  // one, it is still that sheet)
+  const sheetUp = (i: number): readonly [number, number] => {
+    const start = view.lines[i]?.start ?? -Infinity;
+    const own = view.table.sectionOf[i];
+    const opens = view.table.spans[own ?? -1]?.[0] ?? start;
+    let b = i - 1;
+    while (b >= 0 && !hasSheet(view.table, view.lines, b, f.among)) b--;
+    const early = start > opens && start - opens < BREATH && (b < 0 || view.table.sectionOf[b] !== own);
+    const from = early ? Math.min(start, Math.max(opens, b < 0 ? opens : (sheetEnd(view.table, view.lines, view.duration, b, f.held, f.among) ?? opens))) : start;
+    // (its poses are counted by the end it was planned with, whether a loop keeps the next line off the wall or not:
+    // pressing 循環段落 must not turn it)
+    return [from, sheetEnd(view.table, view.lines, view.duration, i, f.held) ?? Infinity];
+  };
+  const coming = view.lines.findIndex((l, i) => hasSheet(view.table, view.lines, i, f.among) && (l.start as number) > (f.read ?? t));
+  // 律動: what the music does to it. This sheet, or this plate, takes the poses that are struck well inside its own time
+  const up: readonly [number, number] = f.up
+    ? counted && !f.bars
+      ? print.up
+      : [f.up.at, Infinity]
+    : carded
+      ? (view.card ?? [-Infinity, Infinity])
+      : at.line != null
+        ? sheetUp(at.line)
+        : counted
+          ? print.up
+          : at.alone
+            ? [at.alone.from, at.alone.to]
+            : // (an empty sheet, just before its words)
+              coming >= 0
+              ? sheetUp(coming)
+              : [section?.start ?? -Infinity, (section?.start ?? -Infinity) + BREATH];
+  // (one picture stands for its section: nothing is struck in it)
+  const groove = f.still ? null : f.groove;
+  const heard = f.up?.now ?? f.picked ?? t;
+  const stand = standing(groove, heard, up[0], up[1]);
+  // what the prints behind the picture go over
+  const striped = look.style === "wave" && alone;
+  const over = signs ? [back] : [p.ground, ...(shapeKind > 0 || copies > 1 || striped || look.style === "collage" ? [back] : []), ...(copies > 1 || look.style === "collage" ? [p.accent] : []), ...(look.field ? [fieldColor(p)] : [])];
+  const moves = movesOf({
+    groove,
+    stand,
+    now: heard,
+    from: up[0],
+    reactivity: section?.sceneParams?.audioReactivity,
+    level: f.level,
+    style: look.style,
+    pair: p,
+    alone,
+    letter: letter || giant,
+    behind: over,
+    paper: look.style === "collage" ? CUT_PAPER : paper,
+    shape: shapeKind > 0 || striped ? back : null,
+    side: look.side,
+    tall: aspect < 0.8,
+    copies,
+    aspect,
+    seed,
+  });
+  // (without the song's bars the picture turns with its poses, or with the stage's own count of beats)
+  const turns = groove ? Math.floor(stand.n / 4) : Math.floor(f.beatIndex / 8);
   const zone = signs ? ((flip ? [1 - sign - 0.55, 0.1, 1 - sign, 0.9] : [sign, 0.1, sign + 0.55, 0.9]) as Room) : copies > 1 ? ([-0.05, 0.4, -0.01, 0.6] as Room) : posterRoom(look.side, aspect, view.split).words;
   const vary = [0, 1, 2, 3].map((i) => mixUnit(`v|${view.poster.vary}|${seed}|${i}`)) as PosterDraw["vary"];
   // it passes the lower end of the words with a little air, and leans in under them where they end high
@@ -441,16 +526,18 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
     time: step,
     beat: f.beat,
     beatIndex: f.beatIndex,
-    subject: model ? printedModel(model, look.turn + (alone ? (counted || f.still ? n : Math.floor(f.beatIndex / 8)) : 0), scale, near ? TURN_NEAR : TURN) : null,
-    aside: look.side === 0 ? null : (paperEdge(look, shapeKind, lean, vary, view.split, aspect, rim) ?? posterRoom(look.side, aspect, view.split).free),
+    subject: model ? printedModel(model, look.turn + (alone ? (counted || f.still ? n : turns) : 0), scale, near ? TURN_NEAR : TURN) : null,
+    aside: look.side === 0 ? null : (paperEdge(look, shapeKind, lean, vary, view.split, aspect, rim, moves.print) ?? posterRoom(look.side, aspect, view.split).free),
     still: pictured && !letter && view.poster.subject === "still",
     open: alone ? 1 : OPEN[look.state],
     songProgress: view.duration > 0 ? Math.min(1, Math.max(0, t / view.duration)) : 0,
     // (the character stands alone, or on the board beside the picture; never as the leftover of a sheet of words)
     glyph: alone ? print.glyph : "",
     // (with the plate; where there are none, every second bar: a whole wall of black and white must not change more often)
-    crop: laid(counted || f.still ? print.crop : [...WIDE, ...NEAR][hash32(`crop|${look.seed}|${Math.floor(f.beatIndex / 8)}`) % 6], aspect),
+    crop: laid(counted || f.still ? print.crop : [...WIDE, ...NEAR][hash32(`crop|${look.seed}|${turns}`) % 6], aspect),
     plate: n,
+    moves,
+    trail: moves.trailInk ? color(moves.trailInk) : ground,
     master: f.master,
   };
 }

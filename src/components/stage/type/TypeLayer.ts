@@ -15,7 +15,8 @@ import { barAt, barsOf } from "@/lib/audio/bars";
 import { beatAt, beatStarts } from "@/lib/stage/media/model";
 import { parseHex, type RGB } from "@/lib/stage/color";
 import type { TypeDraw } from "@/lib/stage/gl/renderer";
-import type { StageState } from "@/lib/stage/protocol";
+import { isTimed, type StageState } from "@/lib/stage/protocol";
+import { changeElapsed } from "@/lib/stage/change";
 import { resolveLineDesign, type StageLook } from "@/lib/stage/resolve";
 import { transformHex, type ActiveSafety } from "@/lib/stage/safety";
 import { lineSpan } from "@/lib/timeline";
@@ -26,9 +27,14 @@ import { ORNAMENT_CHARS } from "@/lib/type/compose";
 import { EMPTY_BOX, pieceBox, unionBox, type Box, type CanvasSpec, type Composition } from "@/lib/type/model";
 import { sheetEnd } from "@/lib/poster/state";
 import { posterViewOf } from "@/lib/poster/view";
+import { fieldFoot } from "@/lib/poster/frame";
+import { beatsOf, signsOf } from "@/lib/poster/signs";
+import { lanesOf, stripColor, stripsOf } from "@/lib/poster/strips";
+import { amountOf, shareOf, type Groove } from "@/lib/stage/groove";
 import { BOIL_FPS, boiled, boils, coveredRows, holdSheet, partAt, partsUp, posterEdges, type SheetClock, type SheetHeld } from "@/lib/type/poster";
 import { composeProjectLine } from "@/lib/type/prepare";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
+import { aheadOf, lightsKey, lightsOf, litByVoice, type Lights } from "@/lib/type/sung";
 import { SEAL_COLOR } from "@/lib/type/vocab";
 import type { AudioAnalysis, Project, ProjectOutput } from "@/lib/types";
 import { TITLE_CARD_INDEX, TITLE_CARD_SCALES, titleCardEnabled, titleCardLine, titleCardShowing, titleCardText, titleCardWindow } from "@/lib/type/title-card";
@@ -59,12 +65,19 @@ export interface TypeLayerFrame {
   generated?: boolean;
   /** a still picture is being made (a file, or the layout editor's stopped preview): a 音樂祭看板 sheet is shown complete, whichever of its parts the voice has reached */
   whole?: boolean;
+  /** 律動 (round 46): what the music does to the wall now; null = it hears nothing */
+  groove?: Groove | null;
+  /** …and as much of it (0–1) as the operator leaves (default: the song's setting; the live stage slides from one to the other) */
+  share?: number | null;
+  /** …and the time now on the clock it is heard with (s), where that is not the song's (`t`): a band's */
+  heardAt?: number;
   /**
    * Round 12: the section transition running this frame (the shaders' code, progress 0–1, the
    * section's start in song time and the transition's length), so the words that enter with the
-   * section are revealed by the same event; null = none.
+   * section are revealed by the same event; null = none. `arrives` (round 46, change.ts): the new
+   * picture lands on the first beat, and the old words go with the old one.
    */
-  transition?: { kind: number; progress: number; sectionStart: number; seconds: number } | null;
+  transition?: { kind: number; progress: number; sectionStart: number; seconds: number; arrives: boolean } | null;
 }
 
 /**
@@ -81,14 +94,24 @@ interface Active {
   index: number;
   key: string;
   comp: Composition;
+  /** the song it was read from: with its words moved (歌詞偏移) it came up at another moment */
+  of: Project;
   /** song time of the entrance (timed lines), or null: the cue clock */
   enterAt: number | null;
   cueAt: number;
   exitAt: number | null;
+  /** seconds its exit takes (a line in the way of the next one hurries, handOver) */
+  exitDur: number;
   /** seconds the entrance waits for an outgoing line it would overlap (M6: no line drawn over another) */
   delay: number;
-  /** 音樂祭看板: the sheet that is up (a long line has two) */
+  /** it came up inside a section change with nothing else on the wall: the change reveals it */
+  revealed: boolean;
+  /** 音樂祭看板: the sheet that is up (a long line has two); 電影感: the line, for its words that light up with the voice */
   sheet?: SheetHeld;
+  /** 電影感: when its words light up, seconds from `start` (worked out once, and again when the song is changed) */
+  lights?: { of: Project; start: number; at: Lights | null };
+  /** …and how far they were when it was drawn last: it leaves as it stood, or the words nobody had sung yet would flare up on their way out */
+  lit?: PaintItem["lights"];
 }
 
 /** A player that seeks says for a moment that it stands still: a stop counts once it has lasted this long (ms). */
@@ -106,15 +129,38 @@ export function boundsOverlap(a: Composition, b: Composition): boolean {
 }
 
 /**
- * How long an incoming line waits when the line it replaces is still leaving over the same part
- * of the frame: the rest of that exit (at most 0.6 s), nothing when the exit is a cut or the two
- * do not meet.
+ * A line in the way of the next one is off the wall within this many seconds, whatever its exit takes on its own. With
+ * twice as long it went dark in two steps, a drum's answer lit up between them, and one line taking over from another
+ * was four changes of the wall's light: all that the flash limit has for a second.
  */
-export function entranceDelay(incoming: Composition, leaving: Composition, exitElapsed: number): number {
-  if (!boundsOverlap(incoming, leaving)) return 0;
-  const left = leaving.exitDur - exitElapsed;
-  return left > 0.08 ? Math.min(0.6, left) : 0;
+const HURRY = 0.15;
+/** The next one starts when this much of that is over. */
+const HAND_OVER = 0.6;
+
+/**
+ * One line takes the place of another. Where the two would be drawn over each other the old one hurries off, and the
+ * new one, which is being sung now, starts when it is all but gone, a tenth of a second later; lines that do not meet do
+ * not wait. (Until round 46 the new one waited for the rest of the old one's exit, up to 0.6 s: the words of a chorus
+ * came well after the voice.)
+ * `gone`: how much of the old line's exit is over, 0–1.
+ */
+export function handOver(incoming: Composition, leaving: Composition, gone: number): { exitDur: number; wait: number } {
+  if (!boundsOverlap(incoming, leaving)) return { exitDur: leaving.exitDur, wait: 0 };
+  const exitDur = Math.min(leaving.exitDur, HURRY);
+  const left = (1 - clamp01(gone)) * exitDur;
+  return { exitDur, wait: left > 0.06 ? left * HAND_OVER : 0 };
 }
+
+/** The picture of a new section is arriving, or has just been cut to: the words of the one before are not kept over it. */
+function arriving(f: TypeLayerFrame): boolean {
+  if (f.transition) return f.transition.arrives;
+  const { change, section, sectionIndex } = f.look;
+  const since = isTimed(f.state) && section && sectionIndex ? f.t - section.start : -1;
+  return change.seconds === 0 && since >= 0 && since < HURRY;
+}
+
+/** …and that is just now. A line the last section's singer holds over the bar is relieved later in the change, off the beat: the light goes from the one to the other as between any two lines. */
+const justArrived = (f: TypeLayerFrame): boolean => arriving(f) && (!f.transition || changeElapsed(f.transition.progress, f.transition.seconds, true) < HURRY);
 
 export { beatStarts };
 
@@ -186,6 +232,8 @@ export class TypeLayer {
   private current: Active | null = null;
   /** what of the current line is on the wall: all of it, or (音樂祭看板) the sheet of a long line that is up */
   private shown: Composition | null = null;
+  /** The picture of a new section has just arrived: the words of the one before are gone with the old picture, and nothing of them fades (`justArrived`). */
+  arrives = false;
   private leaving: Active[] = [];
   private cache = new Map<string, Composition>();
   private visibleAmt = 1;
@@ -519,6 +567,7 @@ export class TypeLayer {
   }
 
   update(f: TypeLayerFrame): TypeDraw | null {
+    this.arrives = false;
     const line = `${f.project.id}|${f.state.lineIndex ?? "-"}`;
     if (this.failed.size > 6 || this.failed.has(line)) return null;
     try {
@@ -529,6 +578,7 @@ export class TypeLayer {
       this.failed.add(line);
       this.current = null;
       this.leaving = [];
+      this.arrives = false;
       this.staticKey = "";
       console.error("[Livelyrics] 這一行歌詞排版時發生錯誤，已略過：", e);
       return null;
@@ -540,6 +590,33 @@ export class TypeLayer {
     return (a.enterAt != null ? f.t - a.enterAt : (f.nowEpoch - a.cueAt) / 1000) - a.delay;
   }
 
+  /**
+   * 電影感: the line's words light up as they are sung (src/lib/type/sung.ts). Only while the song brings its lines by
+   * itself: a line cued by hand, and one that is gone to while the song stands still, is up whole.
+   */
+  private lightsNow(a: Active, f: TypeLayerFrame): PaintItem["lights"] {
+    const { project, state, now } = f;
+    const share = shareOf(f.share ?? project.output?.groove);
+    if (f.whole || share <= 0 || a.index < 0 || a.enterAt == null || !litByVoice(a.comp)) return undefined;
+    if (a.lights?.of !== project) {
+      const lines = project.lyrics?.lines ?? [];
+      const duration = project.meta?.duration || project.analysis?.duration || 0;
+      // (a word a hair before a beat is on it)
+      const at = lightsOf(lines, a.index, { duration, beat: (t) => beatAt(project.analysis, t + 0.03)?.start ?? null });
+      a.lights = { of: project, start: lineSpan(lines, a.index, duration)?.[0] ?? 0, at };
+    }
+    const { at, start } = a.lights;
+    if (!at) return undefined;
+    const t = f.t - start;
+    return this.hold(a, a.key, t, isTimed(state), state, now).voice ? { at, t, ahead: aheadOf(share) } : undefined;
+  }
+
+  /** The sheet on the wall now (holdSheet). Where lines are cued by hand it is up whole, also the one the song had begun: nobody sings it on. */
+  private hold(a: Active, key: string, since: number, byItself: boolean, state: StageState, now: number): SheetHeld {
+    const on = holdSheet(a.sheet, key, since, byItself && state.playing, !byItself || now - this.playedAt >= STOPPED);
+    return (a.sheet = !byItself && on.voice ? { ...on, voice: false } : on);
+  }
+
   private frame(f: TypeLayerFrame): TypeDraw | null {
     const { project, state, now } = f;
     const plan = project.plan;
@@ -547,7 +624,7 @@ export class TypeLayer {
     this.syncFonts(project);
     const elapsed = Math.max(0, (now - (this.lastNow || now)) / 1000);
     this.lastNow = now;
-    if (state.playing) this.playedAt = now;
+    if (state.playing || state.starting) this.playedAt = now;
     const target = f.visible ? 1 : 0;
     const step = elapsed / 0.3;
     this.visibleAmt = target > this.visibleAmt ? Math.min(target, this.visibleAmt + step) : Math.max(target, this.visibleAmt - step);
@@ -565,7 +642,13 @@ export class TypeLayer {
     // the current line: a new line enters (the old one leaves); a changed layout of the same line swaps in place
     const next = valid != null ? this.compose(project, valid, canvas, !!f.generated, { section: state.sectionIndex ?? null, held: state.sectionHeld === true }) : card;
     const nextIndex = valid != null ? valid : card ? TITLE_CARD_INDEX : null;
+    const opensAt = (comp: Composition): number | null => {
+      const span = valid != null ? lineSpan(lines, valid, project.meta?.duration || project.analysis?.duration || 0) : (card?.window ?? null);
+      return span ? (comp.snap ? snapToBeat(project.analysis, span[0]) : span[0]) : null;
+    };
     const cur = this.current;
+    const comes = arriving(f);
+    this.arrives = justArrived(f);
     if (!next || !cur || cur.index !== nextIndex) {
       // a cut exit is gone at once (never drawn under the incoming line, not even for the one
       // frame a throttled tab renders); the other exits leave over their duration
@@ -574,18 +657,38 @@ export class TypeLayer {
         this.leaving.push(cur);
       }
       this.current = null;
+      if (comes) this.leaving = [];
       if (next && nextIndex != null) {
-        const span = valid != null ? lineSpan(lines, valid, project.meta?.duration || project.analysis?.duration || 0) : (card?.window ?? null);
-        const enterAt = span ? (next.comp.snap ? snapToBeat(project.analysis, span[0]) : span[0]) : null;
-        // the incoming line waits for an outgoing one it would be drawn over
+        const enterAt = opensAt(next.comp);
+        const cueAt = Number.isFinite(state.lineStartedAt) ? state.lineStartedAt : f.nowEpoch;
+        // the incoming line waits for an outgoing one it would be drawn over, and that one hurries
         let delay = 0;
-        for (const a of this.leaving) if (a.exitAt != null) delay = Math.max(delay, entranceDelay(next.comp, a.comp, (now - a.exitAt) / 1000));
-        this.current = { index: nextIndex, key: next.key, comp: next.comp, enterAt, cueAt: Number.isFinite(state.lineStartedAt) ? state.lineStartedAt : f.nowEpoch, exitAt: null, delay };
+        for (const a of this.leaving) {
+          if (a.exitAt == null) continue;
+          const gone = clamp01((now - a.exitAt) / 1000 / Math.max(0.05, a.exitDur));
+          const h = handOver(next.comp, a.comp, gone);
+          delay = Math.max(delay, h.wait);
+          if (h.exitDur < a.exitDur) {
+            a.exitDur = h.exitDur;
+            a.exitAt = now - gone * h.exitDur * 1000;
+          }
+        }
+        // (a change that would reveal both would take the old words away and bring them back: it reveals a line that has the wall to itself)
+        const revealed = !!f.transition && this.leaving.length === 0 && entersWithSection({ enterAt, cueAt }, f.transition, f.nowEpoch);
+        this.current = { index: nextIndex, key: next.key, comp: next.comp, of: project, enterAt, cueAt, exitAt: null, exitDur: next.comp.exitDur, delay, revealed };
       }
-    } else if (cur.key !== next.key) {
-      cur.key = next.key;
-      cur.comp = next.comp;
+    } else {
+      if (cur.key !== next.key) {
+        cur.key = next.key;
+        cur.comp = next.comp;
+        cur.exitDur = next.comp.exitDur;
+      }
+      if (cur.of !== project) {
+        cur.of = project;
+        if (cur.enterAt != null) cur.enterAt = opensAt(next.comp) ?? cur.enterAt;
+      }
     }
+    if (comes) this.leaving = [];
     this.shown = this.current ? partAt(this.current.comp, this.sinceOf(this.current, f)).comp : null;
     // at most three lines leaving (fast cueing)
     while (this.leaving.length > 3) this.leaving.shift();
@@ -601,19 +704,20 @@ export class TypeLayer {
     } else beat = { phase: 0, index: 0, known: false };
 
     const sys = resolveSystem(plan.typeSystem);
+    const share = shareOf(f.share ?? project.output?.groove);
     const items: PaintItem[] = [];
     const uniforms = [];
     const clockOf = (a: Active, leaving: boolean): TypeClock => {
       let since = this.sinceOf(a, f);
       // a leaving line has entered, whatever the clock did since (a seek back must not hide it)
       if (leaving) since = Math.max(since, a.comp.enterDur + 0.6);
-      const exit = a.exitAt != null ? clamp01((now - a.exitAt) / 1000 / Math.max(0.05, a.comp.exitDur)) : null;
-      return { since, exit, t: f.t, beat, safe: f.safety.on, intensity: a.comp.motionAmount, speed: sys.params.motionSpeed };
+      const exit = a.exitAt != null ? clamp01((now - a.exitAt) / 1000 / Math.max(0.05, a.exitDur)) : null;
+      return { since, exit, t: f.t, beat, safe: f.safety.on, intensity: a.comp.motionAmount, speed: sys.params.motionSpeed, groove: share };
     };
-    this.leaving = this.leaving.filter((a) => a.exitAt == null || (now - a.exitAt) / 1000 < a.comp.exitDur + 0.02);
+    this.leaving = this.leaving.filter((a) => a.exitAt == null || (now - a.exitAt) / 1000 < a.exitDur + 0.02);
     for (const a of this.leaving) {
       const clock = clockOf(a, true);
-      items.push({ comp: a.comp, clock, alpha: ease(this.visibleAmt) });
+      items.push({ comp: a.comp, clock, alpha: ease(this.visibleAmt), lights: a.lit });
       uniforms.push(compositionUniforms(a.comp, clock, sys.params.texture, sys.color === "overprint"));
     }
     // 音樂祭看板: a long line is two sheets, and the words of a sheet are there or not there
@@ -627,25 +731,28 @@ export class TypeLayer {
       if (comp.poster) {
         const timed = a.enterAt != null && a.index >= 0;
         const view = timed ? posterViewOf(plan) : null;
-        const gone = view ? Math.max(0, (sheetEnd(view.table, view.lines, view.duration, a.index, state.sectionHeld === true) ?? Infinity) - f.t) : Infinity;
+        // (as the song has it, whatever goes round before its next line: rows that no longer grow because the sheet is about
+        // to leave must not do so after all, in the middle of a bar, because 循環段落 was pressed)
+        const gone = view ? (sheetEnd(view.table, view.lines, view.duration, a.index, state.sectionHeld === true) ?? Infinity) - f.t : Infinity;
         const part = partAt(comp, clock.since);
         comp = part.comp;
         clock = { ...clock, since: part.since };
         // its parts come with the voice where the song brings its lines by itself: a line cued by hand, and one of a
         // song that stands still, is there at once
-        const byItself = a.enterAt != null && state.mode === "track";
-        const held = (a.sheet = holdSheet(a.sheet, comp.key, part.since, byItself && state.playing, !byItself || now - this.playedAt >= STOPPED));
+        const byItself = a.enterAt != null && isTimed(state);
+        const held = this.hold(a, comp.key, part.since, byItself, state, now);
         // (the song's own grid, and only while its clock runs with the line's: a live level or a cue has no bars)
         const mark = comp.poster ?? null;
         const starts = a.enterAt != null && (mark?.rows || mark?.arrive) ? beatStarts(project.analysis) : null;
         const bars = starts ? barsOf(project.analysis, plan.sections) : null;
         const one = bars ? beatAt(project.analysis, bars.starts[barAt(bars, f.t)] + 0.02)?.index : undefined;
-        sheetClock = { since: part.since, left: Math.min(part.left, gone), t: f.t, grid: starts && beatInfo ? { index: beatInfo.index, start: starts, one } : null, voice: held.voice, whole: !!f.whole, up: held.up };
+        sheetClock = { since: part.since, left: Math.min(part.left, gone), t: f.t, grid: starts && beatInfo ? { index: beatInfo.index, start: starts, one } : null, voice: held.voice, whole: !!f.whole, up: held.up, calm: share <= 0 };
         // (labels, boards, columns: a part is on the wall or it is not; rows are uncovered by the type pass)
         if (mark && !mark.rows && mark.arrive) held.up = parts = partsUp(mark, sheetClock);
         alpha = f.visible ? 1 : 0;
       }
-      items.push({ comp, clock, alpha, parts });
+      a.lit = this.lightsNow(a, f);
+      items.push({ comp, clock, alpha, parts, lights: a.lit });
       uniforms.push(compositionUniforms(comp, clock, sys.params.texture, sys.color === "overprint"));
     }
 
@@ -682,7 +789,7 @@ export class TypeLayer {
     // its rows' edges as they are now (the letters of the rows that have not begun are not on the wall yet)
     const edges = sheet && sheetClock ? posterEdges(shown, sheetClock) : null;
     if (edges) last.covered = coveredRows(edges);
-    const staticKey = this.isStatic(items) ? `${items.map((i) => `${i.comp.key}${i.parts != null ? `+${i.parts}` : ""}${i.covered ? `-${i.covered[0]}` : ""}`).join(",")}|${W}x${H}|${this.visibleAmt.toFixed(3)}` : "";
+    const staticKey = this.isStatic(items) ? `${items.map((i) => `${i.comp.key}${i.parts != null ? `+${i.parts}` : ""}${i.covered ? `-${i.covered[0]}` : ""}${i.lights ? `*${lightsKey(i.lights.at, i.lights.t, i.lights.ahead)}` : ""}`).join(",")}|${W}x${H}|${this.visibleAmt.toFixed(3)}` : "";
     if (!staticKey || staticKey !== this.staticKey) {
       this.painter.resize(W, H);
       this.painter.paint(items, scale, "plates");
@@ -698,8 +805,28 @@ export class TypeLayer {
       while (full < edges.open.length && edges.open[full] >= 1) full++;
       this.current.sheet.up = Math.max(this.current.sheet.up, full);
     }
+    // 律動: the letters are read and stand still; what the hits throw in lies behind them, on the sheet's own ground (on
+    // a live stage the ear's clock counts, not the song's)
+    const groove = f.whole || !f.visible ? null : (f.groove ?? null);
+    const heard = f.heardAt ?? f.t;
+    const lanes = sheet && sheetClock && groove ? lanesOf(shown, edges, sheetClock, canvas, fieldFoot(canvas.width / canvas.height)) : [];
+    const hits =
+      sheetClock && groove
+        ? { recent: groove.recent, now: heard, start: heard - sheetClock.since, amount: amountOf(plan.sections?.[state.sectionIndex ?? -1]?.sceneParams?.audioReactivity, share), lift: groove.lift }
+        : null;
+    const strips = hits ? stripsOf({ lanes, ...hits }) : [];
     const poster = sheet
       ? {
+          under: rgb(sheet.colors.under),
+          signs: sheet.signs && groove && hits && hits.amount > 0 ? signsOf(sheet.signs, canvas, groove.drive, beatsOf(hits)) : null,
+          bars: strips.length
+            ? {
+                strips,
+                color: rgb(stripColor(sheet, lanes)),
+                wave: (edges ? [edges.wave[0] / canvas.height, edges.wave[1], edges.wave[2]] : [0, 0, 0]) as [number, number, number],
+                box: (edges ? [edges.x0 / canvas.width, edges.x1 / canvas.width] : [0, 1]) as [number, number],
+              }
+            : null,
           dots: (sheet.dots / canvas.height) * H,
           print: sheet.small ? ([sheet.small.x / canvas.width - 0.01, 1 - (sheet.small.y + sheet.small.h * 1.2) / canvas.height, (sheet.small.x + sheet.small.w) / canvas.width + 0.01, 1 - (sheet.small.y - sheet.small.h * 0.12) / canvas.height] as [number, number, number, number]) : null,
           warp: edges
@@ -736,7 +863,7 @@ export class TypeLayer {
     const display: [number, number, number, number] | null = db ? [db.x / canvas.width - dpad, 1 - (db.y + db.h) / canvas.height - dpad * (W / H), (db.x + db.w) / canvas.width + dpad, 1 - db.y / canvas.height + dpad * (W / H)] : null;
     // the section transition reaches the words only when the line on screen entered with the section
     const tr = f.transition;
-    const transition = tr && this.current && entersWithSection(this.current, tr, f.nowEpoch) ? { kind: tr.kind, progress: tr.progress } : null;
+    const transition = tr && this.current?.revealed && entersWithSection(this.current, tr, f.nowEpoch) ? { kind: tr.kind, progress: tr.progress } : null;
     // 字卡質感: the card's layout key while the card is all the type on screen (entering, held or leaving)
     const actives = [...this.leaving, ...(this.current ? [this.current] : [])];
     const cardKey = actives.length > 0 && actives.every((a) => a.index === TITLE_CARD_INDEX && a.key === actives[0].key) && this.cardLayout?.key === actives[0].key ? this.cardLayout.layout : null;
@@ -761,6 +888,7 @@ export class TypeLayer {
       // the lyrics switched off)
       windowFill: u.windowFill * ease(this.visibleAmt),
       halo: 0.62,
+      ahead: last.lights?.ahead,
       px: scale,
       time: f.t,
     };

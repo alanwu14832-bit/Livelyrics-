@@ -157,6 +157,27 @@ export function OutputSettings({ controller, project, output }: { controller: Co
         </label>
         <Switch id={finishId} checked={o.finish !== false} onChange={(on) => controller.updateOutput({ finish: on })} data-output-finish="" />
       </div>
+      {/* 跟著節奏動 (round 46): all of it unless turned down here */}
+      <div className="mt-3 flex flex-col gap-1.5">
+        <span className="text-c-body text-label">跟著節奏動</span>
+        <span className="text-c-footnote text-label-2" data-output-groove-note="">
+          {activePoster(project.plan)
+            ? "鼓點落下時，畫面主角和歌詞後面的色塊會跟著動；副歌的大字只在小節的第一拍換大小。慢歌想安靜一點就調輕。"
+            : "鼓點落下時，畫面主角和燈光會跟著動。跟著音檔播放時，歌詞唱到哪裡亮到哪裡；會跟著拍子動的只有「心」「跳」「鼓」這類字和故障感的字。慢歌想安靜一點就調輕。"}
+        </span>
+        <SegmentedControl<"full" | "soft" | "off">
+          label="跟著節奏動"
+          blurOnPointer
+          fullWidth
+          value={o.groove ?? "full"}
+          onChange={(groove) => controller.updateOutput({ groove })}
+          options={[
+            { value: "full", label: "標準" },
+            { value: "soft", label: "輕" },
+            { value: "off", label: "關" },
+          ]}
+        />
+      </div>
       {/* 歌名字卡 (round 38): off unless turned on here; the line under it says when the card shows for this song */}
       <div className="mt-3 flex items-center justify-between gap-3">
         <label htmlFor={titleCardId} className="flex min-w-0 flex-col">

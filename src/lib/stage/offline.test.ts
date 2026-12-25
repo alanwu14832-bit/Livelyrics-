@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { SCENE_CLOCK_STEP, beatIndexAt, buildSceneClock, offlineSceneFrame, trackStateAt } from "./offline";
-import { TRANSITION_SECONDS, clockRate } from "./director";
+import { changeProgress, sectionChange } from "./change";
+import { clockRate } from "./director";
+import { LEVELS } from "./groove";
+import { EXAMPLE_PROGRAMS, instantiateExample } from "./program/examples";
 import { section, testLyrics, testPlan } from "../console/test-fixtures";
 import type { AudioAnalysis, Project } from "../types";
 
@@ -93,6 +96,33 @@ describe("deterministic scene clock", () => {
     expect(c.energyAt(23)).toBeCloseTo(0.9, 2);
   });
 
+  it("goes on with the hits as each section takes them: without a leap at its border, and never backwards", () => {
+    const p = project();
+    const a = p.analysis!;
+    // a kick on every beat
+    a.onset = a.onset.map((_, i) => (i % 10 === 0 ? 1 : 0.05));
+    a.bass = a.bass.map((_, i) => (i % 10 < 2 ? 0.9 : 0.1));
+    const sections = p.plan!.sections;
+    sections[1].sceneParams.audioReactivity = 0;
+    const c = buildSceneClock(p);
+    const span = (from: number, to: number) => c.ahead(to) - c.ahead(from);
+    // the first section is a slow one and takes a part of them, the second none, the third what it can
+    expect(span(2, 7.5)).toBeGreaterThan(0);
+    expect(span(8.1, 23.9)).toBeCloseTo(0, 6);
+    expect(span(24.5, 39)).toBeGreaterThan(0.5);
+    let last = c.raw(0) + c.ahead(0);
+    for (let t = 0.02; t < 40; t += 0.02) {
+      const now = c.raw(t) + c.ahead(t);
+      expect(now - last, `${t}`).toBeGreaterThan(-1e-6);
+      expect(now - last, `${t}`).toBeLessThan(0.02 * 6);
+      last = now;
+    }
+    // as much of it as the operator leaves
+    const at = (groove?: "soft" | "off") => buildSceneClock({ ...p, output: { ...p.output!, groove } } as Project).ahead(39);
+    expect(at("off")).toBe(0);
+    expect(at("soft")).toBeCloseTo(LEVELS.soft * at(), 6);
+  });
+
   it("wraps like the live director", () => {
     const c = buildSceneClock(project());
     expect(c.at(10)).toBeGreaterThanOrEqual(0);
@@ -104,11 +134,13 @@ describe("offlineSceneFrame", () => {
   it("runs the section transition from the boundary by song time", () => {
     const p = project();
     const c = buildSceneClock(p);
-    const d = TRANSITION_SECONDS.bloom;
+    const change = sectionChange(p.plan, 1, true);
+    const d = change.seconds;
+    expect(d).toBeGreaterThan(0.3);
     expect(offlineSceneFrame(p, 7.9, c).transition).toBeNull();
     const f = offlineSceneFrame(p, 8 + d / 2, c);
     expect(f.transition?.kind).toBe("bloom");
-    expect(f.transition?.progress).toBeCloseTo(0.5, 9);
+    expect(f.transition?.progress).toBeCloseTo(changeProgress(0.5, change.arrives), 9);
     expect(f.previous?.target.scene).toBe("nebula");
     expect(f.current.target.scene).toBe("tunnel");
     expect(offlineSceneFrame(p, 8 + d + 0.01, c).transition).toBeNull();
@@ -116,6 +148,27 @@ describe("offlineSceneFrame", () => {
     expect(offlineSceneFrame(p, 24.1, c).transition).toBeNull();
     // the first section has nothing to come from
     expect(offlineSceneFrame(p, 0.1, c).transition).toBeNull();
+  });
+
+  it("a song with its own picture runs its change into a section that looks the same, as the live stage does (round 46)", () => {
+    const look = { scene: "tunnel" as const, transitionIn: "fade" as const };
+    const of = (own: boolean, over: Partial<ReturnType<typeof section>> = {}) => {
+      const sections = [section("s0", 0, 8, look), section("s1", 8, 24, look), section("s2", 24, 40, { ...look, ...over })];
+      const p = project();
+      return { ...p, plan: { ...testPlan(sections), ...(own ? { sceneProgram: instantiateExample(EXAMPLE_PROGRAMS[0], testPlan(sections)) } : {}) } } as Project;
+    };
+    const [plain, own, dark] = [of(false), of(true), of(true, { scene: "blackout" })];
+    const at = (p: Project, t: number) => offlineSceneFrame(p, t, buildSceneClock(p)).transition;
+    const { seconds, arrives } = sectionChange(own.plan, 1, true);
+    // (the scenes are one and the same: only a picture that knows its section has something to change)
+    expect(at(plain, 8 + seconds / 2)).toBeNull();
+    const change = at(own, 8 + seconds / 2)!;
+    expect(change).toMatchObject({ kind: "fade", arrives });
+    expect(change.progress).toBeCloseTo(changeProgress(0.5, arrives), 9);
+    expect(at(own, 8 + seconds + 0.01)).toBeNull();
+    // (into the dark the picture is gone: the scene's own way there, as before)
+    expect(at(dark, 24 + 0.1)).toMatchObject({ kind: "fade" });
+    expect(offlineSceneFrame(dark, 24.1, buildSceneClock(dark)).current.target.scene).toBe("blackout");
   });
 
   it("gives the same frame however it is reached", () => {
@@ -136,7 +189,7 @@ describe("offlineSceneFrame in LED 安全模式", () => {
     const p = project();
     const safe = { ...p, output: { ...p.output, safety: { ...p.output.safety, enabled: true } } } as Project;
     const c = buildSceneClock(safe);
-    const f = offlineSceneFrame(safe, 8 + TRANSITION_SECONDS.fade / 2, c);
+    const f = offlineSceneFrame(safe, 8 + sectionChange(safe.plan, 1).seconds / 2, c);
     expect(f.transition?.kind).toBe("fade");
     expect(f.current.target.params.reactivity).toBeLessThanOrEqual(0.5);
     // an old project file without the field is safe too

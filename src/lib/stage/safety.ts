@@ -21,6 +21,7 @@
 //    source calms down. Given the same frames it always produces the same α sequence.
 
 import type { DesignPlan, OutputSafety, SafetyPresetId, SectionDesign } from "../types";
+import { changeName, sectionChange } from "./change";
 import { parseHex, toHex, type RGB } from "./color";
 
 // ---------------------------------------------------------------------------
@@ -275,7 +276,7 @@ export const SAFE_PULSE_HZ = 3;
 
 export type TransitionKind = SectionDesign["transitionIn"];
 
-/** flash and bloom (full-field white / bloom peaks) become fades in safe mode. */
+/** flash and bloom (full-field white / bloom peaks) add no light in safe mode; when the new picture is there is change.ts's. */
 export function safeTransition(kind: TransitionKind, safety: ActiveSafety): TransitionKind {
   if (!safety.on) return kind;
   return kind === "flash" || kind === "bloom" ? "fade" : kind;
@@ -305,7 +306,7 @@ export interface SafetySectionReport {
 
 export interface SafetyReport {
   sections: SafetySectionReport[];
-  /** song-wide notes (tempo) */
+  /** song-wide notes */
   notes: string[];
 }
 
@@ -313,30 +314,28 @@ export interface SafetyReport {
  * Pre-show check: which sections safe mode changes, and how (the operator sees it in the design tab
  * and on the export page before the show). Uses the same rules as resolveLook / the lyric layer.
  */
-export function safetyReport(plan: DesignPlan | null | undefined, safety: ActiveSafety, opts: { bpm?: number | null } = {}): SafetyReport {
+export function safetyReport(plan: DesignPlan | null | undefined, safety: ActiveSafety): SafetyReport {
   const sections: SafetySectionReport[] = [];
   const notes: string[] = [];
   if (!safety.on || !plan || !Array.isArray(plan.sections)) return { sections, notes };
   // a 音樂祭看板 has none of what is checked below: no white flash, no bloom, no pulse, and no saturated red ground
-  if (plan.poster?.on) return { sections, notes: ["音樂祭看板只有直接換張，沒有閃白與光暈；副歌的字列只在小節的第一拍換大小"] };
+  if (plan.poster?.on) return { sections, notes: ["音樂祭看板沒有閃白與光暈；鼓點帶出的色塊會慢慢收回，慢到不算閃爍"] };
   const impactLines = new Set((plan.lines ?? []).filter((l) => l?.styleOverride === "impact").map((l) => l.lineId));
   plan.sections.forEach((s, index) => {
     if (!s) return;
     const changes: SafetyChange[] = [];
     const t = safeTransition(s.transitionIn, safety);
-    if (t !== s.transitionIn && index > 0) changes.push({ kind: "transition", text: `${TRANSITION_NAMES[s.transitionIn]}轉場改為${TRANSITION_NAMES[t]}` });
+    if (t !== s.transitionIn && index > 0) changes.push({ kind: "transition", text: `${TRANSITION_NAMES[s.transitionIn]}轉場不加光：改為${changeName(sectionChange(plan, index))}` });
     const react = Number.isFinite(s.sceneParams?.audioReactivity) ? s.sceneParams.audioReactivity : 0.4;
     const colorway = Array.isArray(s.colorway) ? s.colorway : [];
     const safe = safeReactivity(react, colorway, safety);
     const red = safety.redProtect && colorway.slice(0, 2).some((c) => typeof c === "string" && isSaturatedRedHex(c));
     if (red) changes.push({ kind: "red", text: "大面積飽和紅色：減弱脈動，紅色閃爍另外計數" });
-    if (safe < react - 1e-6) changes.push({ kind: "reactivity", text: `音樂反應 ${Math.round(react * 100)}% 降到 ${Math.round(safe * 100)}%，拍點脈動每秒最多 ${SAFE_PULSE_HZ} 次` });
+    if (safe < react - 1e-6) changes.push({ kind: "reactivity", text: `音樂反應 ${Math.round(react * 100)}% 降到 ${Math.round(safe * 100)}%；鼓點帶出的亮光每一下都壓在一成以下` });
     if (s.lyricStyle === "impact") changes.push({ kind: "impact", text: "巨字衝擊：字卡切換放慢，不隨拍點縮放" });
     if (changes.length) sections.push({ index, label: s.label || s.kind, start: s.start, end: s.end, changes });
   });
   if (impactLines.size && !plan.sections.some((s) => s?.lyricStyle === "impact")) notes.push(`有 ${impactLines.size} 行歌詞使用巨字衝擊：字卡切換放慢`);
-  const bpm = opts.bpm ?? 0;
-  if (bpm > SAFE_PULSE_HZ * 60) notes.push(`拍速 ${Math.round(bpm)} BPM 超過每秒 ${SAFE_PULSE_HZ} 拍：拍點脈動會隔拍觸發`);
   return { sections, notes };
 }
 

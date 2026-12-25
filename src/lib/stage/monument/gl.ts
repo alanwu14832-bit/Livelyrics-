@@ -26,7 +26,8 @@ import {
   SETTLE_FRAGMENT,
   shapeFragment,
 } from "./shader";
-import type { MonumentState } from "./state";
+import { STRUCK, type MonumentState } from "./state";
+import type { HandOver } from "../scenes/words-mask";
 
 type GL2 = WebGL2RenderingContext;
 
@@ -48,6 +49,8 @@ export interface MonumentFrame {
   /** the lyric's bounds in uv (y up), and how much of it is on screen */
   typeBox: readonly [number, number, number, number];
   typeAmt: number;
+  /** …and the light's way there from the line before (words-place.ts) */
+  typeOver: HandOver;
 }
 
 interface Prog {
@@ -464,7 +467,7 @@ export class MonumentPass {
     const st = d.state;
     const m = materialOf(d.material);
     const t = tonesOf(d.tone, f.colors);
-    const lamps = hangLamps(t, m, { phase: st.phase, open: st.open, swing: st.swing, level: st.lit * (1 + 0.14 * st.surge), back: st.back }, form.key);
+    const lamps = hangLamps(t, m, { phase: st.phase, open: st.open, swing: st.swing, level: st.lit * (1 + 0.14 * st.surge + STRUCK.lamps * st.hit), back: st.back }, form.key);
     const cam: MonumentCamera = camera(st, w / Math.max(1, h), d.mirror);
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
@@ -477,7 +480,7 @@ export class MonumentPass {
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
       }
       const room: Record<string, U> = {
-        uLd: lamps.dir, uLu: lamps.axis, uLv: lamps.side, uLc: lamps.color, uCeil: t.ceil, uEye: cam.eye, uPh: st.phase, uE: st.open, uWave: st.wave, uSurge: st.surge, uLit: st.lit, uKick: st.kick, uLiquid: m.liquid,
+        uLd: lamps.dir, uLu: lamps.axis, uLv: lamps.side, uLc: lamps.color, uCeil: t.ceil, uEye: cam.eye, uPh: st.phase, uE: st.open, uWave: st.wave, uSurge: st.surge, uLit: st.lit, uKick: st.kick, uHit: st.hit, uLiquid: m.liquid,
         uHaze: t.haze, uDeep: t.deep, uAsp: w / Math.max(1, h), uMirror: d.mirror ? 1 : 0,
         uF0: m.F0, uBody: m.body, uSheen: m.sheen, uRough: m.rough, uGlassAt: form.glass, uCoat: m.coat,
         uSmoke: t.smoke.map((x) => x * m.smoke), uGlow: t.glow.map((x) => x * m.glow), uEdge: t.edge.map((x) => x * m.glow),
@@ -589,7 +592,7 @@ export class MonumentPass {
       soften(c, e, 1);
       soften(c, e, 1.2);
       this.into(target, w, h);
-      this.use("finish", { tSrc: v.front.tex, uPx: inv, tNear: a.tex, tWide: c.tex, uShade: t.shade, uMaster: 1.05 * f.master, uTypeBox: f.typeBox, uTypeAmt: f.typeAmt, uSpread: 1 });
+      this.use("finish", { tSrc: v.front.tex, uPx: inv, tNear: a.tex, tWide: c.tex, uShade: t.shade, uMaster: 1.05 * f.master, uTypeBox: f.typeBox, uTypeAmt: f.typeAmt, uTypeWas: f.typeOver.was, uTypeMove: f.typeOver.move, uSpread: 1 });
       this.full();
       return true;
     } catch (err) {

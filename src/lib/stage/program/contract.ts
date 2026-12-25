@@ -12,7 +12,7 @@
 // GLSL ES 1.00 / 3.00 common subset (WebGL2 with the WebGL1 fallback): constant loop bounds, no
 // arrays of uniforms, no round() / tanh(), no bit operations, no derivatives.
 
-import { WORDS_MASK } from "../scenes/words-mask";
+import { WORDS_MASK, withWordsMask } from "../scenes/words-mask";
 import { withSpaceKit } from "./space";
 import { SECTION_KINDS, TYPE_RELATIONS } from "../../schema";
 import type { SectionKind, TypeRelation } from "../../types";
@@ -56,6 +56,9 @@ export const PROGRAM_UNIFORMS = [
   "uRelation",
   "uTypeBox",
   "uTypeAmt",
+  "uTypeWas",
+  "uTypeMove",
+  "uTypeZoom",
   "uType",
   "uMotif",
 ] as const;
@@ -114,7 +117,7 @@ export const PROGRAM_CONTRACT_DOC = `你寫的是一段 GLSL 函式本體（GLSL
 
 uniform（全部由系統提供，不能自己宣告）：
   vec2  uRes              畫布像素（寬, 高）
-  float uTime             場景時鐘（秒，依段落速度與能量累積，凍結時停止）
+  float uTime             場景時鐘（秒，依段落速度與能量累積，凍結時停止）；每一下鼓點把它往前推一步、兩下之間放慢，所以主角與場景的動作都跟著 uTime 走，就會踩在拍子上
   float uClock            牆上時鐘（秒，給顆粒用）
   float uSongTime         歌曲時間（秒）
   float uSongProgress     整首歌進度 0–1
@@ -133,15 +136,17 @@ uniform（全部由系統提供，不能自己宣告）：
   float uSectionKind      段落種類：0 intro 1 verse 2 pre-chorus 3 chorus 4 bridge 5 solo 6 breakdown 7 outro 8 interlude
   float uSectionEnergy    段落能量 0–1
   float uSectionProgress  段落內進度 0–1
-  float uMode             這一段的模式（整數 0–3，由你在 sections 裡指定）
+  float uMode             這一段的模式（整數 0–3，由你在 sections 裡指定）；換段時會經過中間值：進 2（副歌）從第一拍起由 1.5 走到 2，主角用 smoothstep(1.5, 2.0, uMode) 打開，不要用 == 判斷
   vec4  uParams           這一段的四個參數 0–1（由你在 sections 裡指定）
   vec3  uBg, uPri, uAcc   這一段的配色：背景、主色、點綴
   vec3  uInk              這一段的歌詞色
   vec3  uPal0, uPal1, uPal2, uPal3, uPal4, uPal5   整首歌的色票（uPal0 最深；不足六色時重複）
-  vec4  uZone             這一段的文字區（uv：x0, y0, x1, y1，y 向上，0–1）
+  vec4  uZone             這一段的文字區（uv：x0, y0, x1, y1，y 向上，0–1）；換段時文字換到另一側的話，和 uMode 同一格整個換過去，不會停在中間，所以主角站哪一側直接用 zoneCenter() 判斷就好
   float uRelation         字與畫面的關係：0 plain 1 knockout 2 behind 3 lit
   vec4  uTypeBox          目前歌詞實際的範圍（uv：x0, y0, x1, y1；沒有歌詞時全為 0）
   float uTypeAmt          歌詞可見程度 0–1
+  vec4  uTypeWas; vec2 uTypeMove   換句時上一句的範圍與交接進度（wordsMask 會處理，不用自己讀）
+  float uTypeZoom         鏡頭推近的倍率（typeMask／typeGlow 會處理，不用自己讀）
   sampler2D uType, uMotif 歌詞字形與主視覺符號的貼圖：只能透過下面的 typeMask／typeGlow／motifMask 讀
 
 輔助（已定義，直接用，不能重新定義）：
@@ -152,7 +157,8 @@ uniform（全部由系統提供，不能自己宣告）：
   grain(fc, amount) → 顆粒; kick() → uPulse × uReact; isSection(k) → 目前段落種類是否為 k（1 或 0）
   zoneMask(uv, soft) → 文字區的柔和遮罩 0–1（只拿來決定形狀站哪裡、密度往哪邊變稀；不要用它把畫面乘暗：沒有歌詞時那會是一塊黑方塊）
   zoneCenter() → 文字區中心（uv）
-  wordsMask(uv, soft) → 此刻螢幕上那一句字塊周圍的柔和遮罩 0–1，隨歌詞淡入淡出、沒有歌詞時為 0（要讓位給字就用這個）
+  wordsMask(uv, soft) → 此刻螢幕上那一句字塊周圍的柔和遮罩 0–1，隨歌詞淡入淡出、沒有歌詞時為 0，換句時自己從舊位置平順地移到新位置
+                        （要讓位給字就用這個；自己拿 uTypeBox 算，換句時畫面會跳一下）
   typeMask(uv) → 此刻歌詞字形的覆蓋率 0–1（字的形狀）; typeGlow(uv, r) → 字形周圍 r（uv）內的柔光 0–1
   motifMask(uv, bias) → 主視覺符號（白底透明）的覆蓋率
 
@@ -231,6 +237,9 @@ uniform vec4 uZone;
 uniform float uRelation;
 uniform vec4 uTypeBox;
 uniform float uTypeAmt;
+uniform vec4 uTypeWas;
+uniform vec2 uTypeMove;
+uniform float uTypeZoom;
 uniform sampler2D uType;
 uniform sampler2D uMotif;
 
@@ -301,10 +310,11 @@ float zoneMask(vec2 uv, float soft) {
 vec2 zoneCenter() { return 0.5 * (uZone.xy + uZone.zw); }
 ${WORDS_MASK}
 float typeMask(vec2 uv) {
-  vec4 t = TEX(uType, clamp(uv, 0.0, 1.0));
+  vec4 t = TEX(uType, clamp((uv - 0.5) * uTypeZoom + 0.5, 0.0, 1.0));
   return max(max(t.r, t.g), t.b) * uTypeAmt;
 }
 float typeGlow(vec2 uv, float r) {
+  uv = (uv - 0.5) * uTypeZoom + 0.5;
   float g = 0.0;
   for (int i = 0; i < 8; i++) {
     float a = float(i) * 0.785398 + 0.39;
@@ -342,7 +352,8 @@ void main() {
 export function buildProgramFragment(body: string, gl2: boolean): string {
   // "#line 1" keeps compile errors pointing at the program's own lines (GLSL ES 1.00 and 3.00)
   // round 40: the space kit's helpers the program calls (space.ts) go in front of it, on the same line
-  return header(gl2) + PROGRAM_PRELUDE + withSpaceKit(body) + PROGRAM_EPILOGUE;
+  // round 46: …and a picture composed earlier makes way for the words as every other does (words-mask.ts)
+  return header(gl2) + PROGRAM_PRELUDE + withSpaceKit(withWordsMask(body)) + PROGRAM_EPILOGUE;
 }
 
 /** Map a compiler log's line numbers (after #line 1) to the program's lines, trimmed for the operator. */

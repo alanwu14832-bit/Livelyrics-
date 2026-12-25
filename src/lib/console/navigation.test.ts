@@ -33,15 +33,29 @@ describe("track navigation", () => {
   });
 
   it("previous line goes to the line before the active one", () => {
-    expect(trackPrevLine(lyrics, 12.5, 60)).toBe(0);
-    expect(trackPrevLine(lyrics, 16.2, 60)).toBe(1); // skips untimed l2
-    expect(trackPrevLine(lyrics, 9, 60)).toBeNull();
+    expect(trackPrevLine(lyrics, 12.5, 1)).toBe(0);
+    expect(trackPrevLine(lyrics, 16.2, 3)).toBe(1); // skips untimed l2
+    expect(trackPrevLine(lyrics, 9, 0)).toBeNull();
   });
 
   it("previous line during a gap replays the most recent line", () => {
     // l3 ends at 20, l4 starts at 26 -> 22 is a gap
-    expect(trackPrevLine(lyrics, 22, 60)).toBe(3);
-    expect(trackPrevLine(lyrics, 2, 60)).toBeNull();
+    expect(trackPrevLine(lyrics, 22, null)).toBe(3);
+    expect(trackPrevLine(lyrics, 2, null)).toBeNull();
+  });
+
+  it("a line that has begun and is kept off the wall is the next one, not one that has been (round 46)", () => {
+    // (l4 begins at 26, inside a loop that goes round before it)
+    const toCome = (i: number) => i === 4;
+    expect(trackNextLine(lyrics, 26.3, toCome)).toBe(4);
+    expect(trackNextLine(lyrics, 17, toCome)).toBe(4);
+    expect(trackNextLine(lyrics, 9, toCome)).toBe(1);
+    expect(trackPrevLine(lyrics, 26.3, null, toCome)).toBe(3);
+    expect(trackPrevLine(lyrics, 26.3, 3, toCome)).toBe(1);
+    expect(lastStartedLine(lines, 26.3, toCome)).toBe(3);
+    // (a loop on what comes before the first line, which has its first word there)
+    expect(lastStartedLine(lines, 8.3, (i) => i === 0)).toBeNull();
+    expect(trackNextLine(lyrics, 8.3, (i) => i === 0)).toBe(0);
   });
 
   it("lastStartedLine / nextTimedLineAfter", () => {

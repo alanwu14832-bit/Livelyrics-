@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { compileForCpu, type Uniforms } from "../program/glsl-eval";
 import { keyMomentOf, normalizeSceneProgram, sectionComposition } from "../program/model";
-import { blendProgramDraw, programFrame, sameProgram } from "../program/runtime";
+import { blendProgramDraw, cutsOver, programFrame, sameProgram } from "../program/runtime";
 import { validateProgram } from "../program/validate";
 import { createDemoProject } from "../demo";
 import { resolveLook } from "../resolve";
 import { trackStateAt } from "../offline";
+import { NO_PLACE } from "../words-place";
+import { LINE_PICKUP_SECONDS } from "../../timeline";
 import type { DesignPlan, SectionDesign, SectionKind } from "../../types";
 import { camera } from "./camera";
 import { composeMonumentProgram, monumentDraw } from "./compose";
@@ -13,7 +15,7 @@ import { FORMS, FORM_IDS, FORM_KIT, type FormId } from "./forms";
 import { hangLamps, MATERIAL_IDS, materialOf, tonesOf } from "./light";
 import { BEHIND_FRAGMENT, GLASS_FRAGMENT, LAMPS, METAL_FRAGMENT, shapeFragment } from "./shader";
 import { monumentKey, monumentName, normalizeMonument, storedMonument } from "./spec";
-import { loopPose, monumentPose, monumentState, monumentTrack, settledPose } from "./state";
+import { loopPose, monumentPose, monumentState, monumentTrack, settledPose, stepped, STRUCK } from "./state";
 
 const sec = (kind: SectionKind, start: number, end: number, energy = 0.5): SectionDesign => ({ id: `s${start}`, kind, start, end, energy }) as unknown as SectionDesign;
 const SONG = [sec("intro", 0, 12, 0.3), sec("verse", 12, 40, 0.4), sec("pre-chorus", 40, 52, 0.6), sec("chorus", 52, 78, 0.9), sec("verse", 78, 104, 0.45), sec("chorus", 104, 130, 0.9), sec("chorus", 130, 150, 0.9), sec("bridge", 150, 170, 0.5), sec("chorus", 170, 200, 1), sec("outro", 200, 222, 0.3)];
@@ -80,6 +82,47 @@ describe("雕塑畫面: the curve over the song", () => {
     expect(monumentPose(plan, 3, 60)).toEqual(track.at(60));
     expect(monumentPose(plan, 3, 5)).toEqual(settledPose("chorus", 0.9));
     expect(monumentPose({ sections: [] } as unknown as DesignPlan, null, 3)).toEqual(settledPose("verse"));
+  });
+
+  it("a section that goes round comes after itself: no seam anywhere in it (round 46)", () => {
+    // (循環段落 on a chorus used to fall shut in one frame at every pass, and to open again for a second and a half)
+    const plan = { sections: SONG } as unknown as DesignPlan;
+    SONG.forEach((s, i) => {
+      const at = (t: number) => monumentPose(plan, i, t, true);
+      const [end, start] = [at(s.end), at(s.start)];
+      for (const k of ["open", "lit", "back", "surge"] as const) expect(start[k], `${s.kind} ${k}`).toBeCloseTo(end[k], 2);
+      let last = start;
+      for (let t = s.start; t <= s.end; t += 1 / 60) {
+        const p = at(t);
+        expect(Math.abs(p.open - last.open), `${s.kind} ${t}`).toBeLessThan(0.032);
+        last = p;
+      }
+    });
+    // a chorus that goes round is open all the while, one that only begins opens
+    for (let t = 52; t < 78; t += 0.25) expect(monumentPose(plan, 3, t, true).open).toBeGreaterThan(0.75);
+    expect(monumentPose(plan, 3, 52.05).open).toBeLessThan(0.55);
+  });
+
+  it("a section that is held stays as it ended, however far the song has gone on (round 46)", () => {
+    // (it drifted into the next section for three quarters of a second, and then snapped to a pose of its own)
+    const plan = { sections: SONG } as unknown as DesignPlan;
+    SONG.forEach((s, i) => {
+      const held = monumentPose(plan, i, s.end, true);
+      for (const past of [0.02, 0.5, 0.74, 0.76, 3, 60]) expect(monumentPose(plan, i, s.end + past, true)).toEqual(held);
+      expect(monumentPose(plan, i, s.start - 5, true)).toEqual(monumentPose(plan, i, s.start, true));
+    });
+    // (a section that has no length has no place in the curve: its own settled pose)
+    const odd = { sections: [sec("chorus", 10, 10, 0.6)] } as unknown as DesignPlan;
+    expect(monumentPose(odd, 0, 10, true)).toEqual(settledPose("chorus", 0.6));
+  });
+
+  it("a section that is on before its bar line, with a line that is sung into it, goes with the song (round 46)", () => {
+    // (in the pickup it stood as the section ends, and three quarters of a second before the bar it was back in the song)
+    const plan = { sections: SONG } as unknown as DesignPlan;
+    SONG.forEach((s, i) => {
+      for (let t = s.start - LINE_PICKUP_SECONDS; t < s.start + 3; t += 1 / 60) expect(monumentPose(plan, i, t), `${s.kind} ${t}`).toEqual(track.at(t));
+      expect(monumentPose(plan, i, s.start - 3)).toEqual(settledPose(s.kind, s.energy));
+    });
   });
 
   it("very short sections and a song without a chorus stay inside the range", () => {
@@ -156,7 +199,7 @@ describe("雕塑畫面: what a plan stores", () => {
 describe("雕塑畫面: the stage", () => {
   const demo = createDemoProject();
   const project = { ...demo, plan: { ...demo.plan!, sceneProgram: composeMonumentProgram({ form: "ring", sections: demo.plan!.sections, seed: 3 }) } };
-  const at = (t: number) => programFrame({ project, look: resolveLook(project, trackStateAt(project, t), t), t, beat: 0.25, beatIndex: 9, master: 1, typeBox: null, typeAmt: 0 })!;
+  const at = (t: number) => programFrame({ project, look: resolveLook(project, trackStateAt(project, t), t), t, beat: 0.25, beatIndex: 9, master: 1, place: NO_PLACE, typeAmt: 0 })!;
 
   it("every frame carries the piece and its pose; a section change is one moving object", () => {
     const s = project.plan.sections[1];
@@ -169,6 +212,47 @@ describe("雕塑畫面: the stage", () => {
     expect(m.monument!.pose.open).toBeLessThanOrEqual(Math.max(a.monument!.pose.open, b.monument!.pose.open));
   });
 
+  it("has its place for the whole song: where the words go to the other side it is not cut, and it does not go dark (round 46)", () => {
+    const s = project.plan.sections[project.plan.sections.findIndex((x) => x.kind === "chorus")];
+    const LEFT: [number, number, number, number] = [0.08, 0.3, 0.46, 0.8];
+    const RIGHT: [number, number, number, number] = [0.54, 0.3, 0.92, 0.8];
+    const [a, b] = [{ ...at(s.start - 8), zone: LEFT, master: 0.8 }, { ...at(s.start + 6), zone: RIGHT, master: 0.8 }];
+    const [from, to] = [a.monument!.pose.open, b.monument!.pose.open];
+    expect(to - from).toBeGreaterThan(0.2);
+    // (a jump into the chorus: the piece opens on the way there, with the beat as well as where the music lets go)
+    for (const cut of [0, 0.5]) {
+      let was = from;
+      for (let i = 0; i <= 60; i++) {
+        const m = blendProgramDraw(a, b, i / 60, cut);
+        expect(m.monument!.pose.open - was).toBeGreaterThanOrEqual(-1e-9);
+        expect(m.monument!.pose.open - was).toBeLessThan(0.05);
+        expect(m.master).toBeCloseTo(0.8, 9);
+        was = m.monument!.pose.open;
+      }
+      expect(was).toBe(to);
+    }
+    // (any other picture is there whole with the beat: what is opposite the words lands where it will stand)
+    expect(cutsOver(a, b, 0)).toBe(false);
+    const [was, is] = [a, b].map((d) => ({ ...d, monument: null }));
+    expect(cutsOver(was, is, 0)).toBe(true);
+  });
+
+  it("the picture that leaves goes as its section left it, and a frozen one stands at its own moment (round 46)", () => {
+    const i = project.plan.sections.findIndex((s) => s.kind === "chorus");
+    const s = project.plan.sections[i];
+    const look = resolveLook(project, { ...trackStateAt(project, s.end + 0.5), sectionIndex: i }, s.end + 0.5);
+    const of = (t: number, more: { leaving?: boolean; at?: number; kept?: boolean } = {}) => programFrame({ project, look, t, beat: 0.25, beatIndex: 9, master: 1, place: NO_PLACE, typeAmt: 0, ...more })!;
+    const end = of(s.end).monument!.pose;
+    // (without that it already fell shut under the change that takes it away)
+    expect(of(s.end + 0.5).monument!.pose.open).toBeLessThan(end.open - 0.01);
+    expect(of(s.end + 0.5, { leaving: true }).monument!.pose).toEqual(end);
+    expect(of(s.end + 30, { kept: true }).monument!.pose).toEqual(of(s.end, { kept: true }).monument!.pose);
+    const still = of(s.end + 9, { at: s.start + 5 });
+    const there = of(s.start + 5);
+    expect(still.monument!.pose).toEqual(there.monument!.pose);
+    expect([still.songTime, still.songProgress, still.sectionProgress]).toEqual([there.songTime, there.songProgress, there.sectionProgress]);
+  });
+
   it("the light runs with the beats and the slow phase never jumps", () => {
     const st = (clock: number, beats: number) => monumentState(settledPose("chorus"), { clock, beats, energy: 0.4, bass: 0.2, seed: 1 });
     expect(st(0, 0).wave).toBe(0);
@@ -176,6 +260,81 @@ describe("雕塑畫面: the stage", () => {
     expect(st(0, 4).wave).toBe(0.5);
     expect(st(22, 0).phase).toBeCloseTo(0, 6);
     expect(st(-3, -1).phase).toBeGreaterThanOrEqual(0);
+  });
+
+  it("律動: a hit lights the air and the lamps, opens the folds a little and swings the lamps on; the beat sends the piece over and back", () => {
+    type Hits = { low: number; high: number; share: number; turn: [number, number, number]; sway: number };
+    const of = (hits?: Hits | null, beats = 3) => monumentState(settledPose("verse", 0.4), { clock: 9, beats, energy: 0.4, bass: 0.2, seed: 1, hits });
+    const rest = of(null);
+    const kick = of({ low: 1, high: 0, share: 1, turn: [8, 1, 0], sway: 1 });
+    const snare = of({ low: 0, high: 1, share: 1, turn: [-8, 0, 0], sway: -1 });
+    const between = of({ low: 0, high: 0, share: 1, turn: [0, 0, 0], sway: 0 });
+    expect(of()).toEqual(rest);
+    expect(kick.surge).toBeGreaterThan(rest.surge + 0.15);
+    expect(snare.surge).toBeGreaterThan(rest.surge);
+    expect(kick.kick).toBeGreaterThan(rest.kick);
+    // (the lamps go to and fro: a tenth of a turn's radian each way)
+    expect(kick.swing - rest.swing).toBeCloseTo(0.096, 3);
+    expect(snare.swing - rest.swing).toBeCloseTo(-0.096, 3);
+    for (const s of [kick, snare, between]) expect([s.lit, s.back, s.phase]).toEqual([rest.lit, rest.back, rest.phase]);
+    expect([between.hit, snare.hit, kick.hit]).toEqual([0, 0.7, 1]);
+    // between two hits it stands a little less open than its section has it; a full one opens it that far, never further
+    expect(kick.open).toBeCloseTo(rest.open, 9);
+    expect(between.open).toBeCloseTo(rest.open * (1 - STRUCK.open), 9);
+    expect(snare.open).toBeGreaterThan(between.open);
+    expect([rest.turn, kick.turn, snare.turn]).toEqual([0, STRUCK.turn, -STRUCK.turn]);
+    // the run of light is where it was on every beat, and further on just after it
+    expect(kick.wave).toBeCloseTo(rest.wave, 9);
+    expect(of(null, 3.25).wave).toBeCloseTo(3.25 / 8, 9);
+    expect(of({ low: 0, high: 0, share: 1, turn: [0, 0, 0], sway: 0 }, 3.25).wave).toBeCloseTo((4 - 0.75 ** 3) / 8, 9);
+    const wild = of({ low: 9, high: 9, share: 1, turn: [0, 0, 0], sway: 40 });
+    expect(wild.surge).toBeLessThanOrEqual(1);
+    expect(wild.turn).toBeLessThanOrEqual(1.2 * STRUCK.turn);
+  });
+
+  it("律動 turned down or off while the piece is up: nothing of it steps", () => {
+    const pose = settledPose("chorus", 0.8);
+    // (just after a beat, where a struck run of light is furthest ahead of an even one)
+    const of = (share: number) => monumentState(pose, { clock: 9, beats: 11.35, energy: 0.4, bass: 0.2, seed: 1, hits: share > 0 ? { low: 0, high: 0, share, turn: [0, 0, 0], sway: 0 } : null });
+    let was = of(1);
+    for (let k = 1; k <= 18; k++) {
+      const now = of(Math.max(0, 1 - k / 18));
+      expect(Math.abs(now.open - was.open)).toBeLessThan(0.005);
+      expect(Math.abs(now.wave - was.wave)).toBeLessThan(0.004);
+      was = now;
+    }
+    // (in one frame it would have been a twenty-fifth of the way and more than a tenth of a beat's run)
+    expect(of(0).open - of(1).open).toBeGreaterThan(0.03);
+    expect(of(1).wave - of(0).wave).toBeGreaterThan(0.03);
+  });
+
+  it("the beats as something struck goes through them: never back, on the beat where the beat is", () => {
+    let before = stepped(-0.01);
+    for (let b = 0; b <= 9; b += 1 / 48) {
+      const x = stepped(b);
+      expect(x).toBeGreaterThanOrEqual(before - 1e-9);
+      expect(x - b).toBeGreaterThanOrEqual(-1e-9);
+      expect(x - b).toBeLessThan(0.4);
+      before = x;
+    }
+    for (const b of [0, 1, 7, 128]) expect(stepped(b)).toBe(b);
+    expect(stepped(2 + 1 / 3)).toBeGreaterThan(2.7);
+  });
+
+  it("turned by the beat, what stands before its middle goes one way and what stands behind it the other", () => {
+    const at = (turn: number, p: number[]) => {
+      const { vp } = camera({ phase: 0.3, open: 1, turn }, 16 / 9, false);
+      const w = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
+      return (vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12]) / w;
+    };
+    const middle = [0.1, 0.1, 0];
+    expect(at(3, middle)).toBeCloseTo(at(0, middle), 6);
+    const front = at(3, [0.1, 0.1, 2]) - at(0, [0.1, 0.1, 2]);
+    const back = at(3, [0.1, 0.1, -2]) - at(0, [0.1, 0.1, -2]);
+    expect(Math.sign(front)).toBe(-Math.sign(back));
+    expect(Math.abs(front)).toBeGreaterThan(0.01);
+    expect(Math.abs(front)).toBeLessThan(0.06);
+    expect(camera({ phase: 0.3, open: 1 }, 1.6, false).vp).toEqual(camera({ phase: 0.3, open: 1, turn: 0 }, 1.6, false).vp);
   });
 
   it("the tall canvas seats the piece in the half the words leave", () => {

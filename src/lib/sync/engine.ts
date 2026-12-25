@@ -496,7 +496,8 @@ export class SyncEngine {
       case "clock": {
         const s = this.clock.status(now);
         if (s.locked) this.clockEverLocked = true;
-        return { lock: s.locked ? "locked" : this.clockEverLocked ? "lost" : "waiting", rate: null };
+        // (a player that has stopped may go on sending its clock: it is there, but nothing follows it)
+        return { lock: s.locked ? (s.running ? "locked" : "stopped") : this.clockEverLocked ? "lost" : "waiting", rate: null };
       }
       default: {
         const s = this.chase.state(now);

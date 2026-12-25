@@ -253,13 +253,21 @@ async function api(method, url, body) {
     // ------------------------------------------------------------- 3. the projection's waiting pill
     const out = await context.newPage();
     watch(out, "output");
+    // (on the page's own clock, which is set on from here: how busy the machine is has no part in it. It runs by itself
+    // too, so the first look is at the page as it opens: on a busy machine the stage alone takes longer than the pill is up)
+    await out.clock.install();
     await page.goto(`${BASE}/`, { waitUntil: "networkidle" }); // no console on this channel
     await out.goto(`${BASE}/p/${created.id}/output`, { waitUntil: "domcontentloaded" });
-    await out.waitForTimeout(1500);
-    const early = await out.locator("[data-waiting-hint]").getAttribute("data-waiting-hint");
-    await out.waitForTimeout(5000);
-    const late = await out.locator("[data-waiting-hint]").getAttribute("data-waiting-hint");
-    check("the waiting pill shows at first and is gone from the wall after 5 s", early === "on" && late === "off", `${early} → ${late}`);
+    const pill = () => out.locator("[data-waiting-hint]").getAttribute("data-waiting-hint");
+    const early = await pill();
+    await out.waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-stage-backend"), null, { timeout: 60_000 });
+    const waited = [];
+    for (const ms of [5000, 60_000]) {
+      await out.clock.fastForward(ms);
+      await out.waitForTimeout(500);
+      waited.push(await pill());
+    }
+    check("the waiting pill shows at first, is gone from the wall 5 s later and stays away", early === "on" && waited.every((x) => x === "off"), `${early} → ${waited.join(" → ")}`);
     await out.close();
   } catch (err) {
     check("no exception", false, err instanceof Error ? err.stack : String(err));

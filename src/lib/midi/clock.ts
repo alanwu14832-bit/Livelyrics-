@@ -36,6 +36,8 @@ export interface ClockStatus {
   phase: number | null;
   /** the phase follows a Start / Song Position (false: the downbeat is a guess) */
   aligned: boolean;
+  /** which beat of a bar of four is running (0 = the first, counted from Start); null when nobody knows */
+  bar: number | null;
 }
 
 export class MidiClock {
@@ -184,12 +186,14 @@ export class MidiClock {
     const locked = this.period != null && this.win.length >= 2 && now - this.lastTickAt <= CLOCK_LOCK_TIMEOUT_MS;
     const running = this.transport !== "stopped";
     let phase: number | null = null;
+    let bar: number | null = null;
     if (locked && running && this.period) {
       const frac = Math.min(1, Math.max(0, (now - this.lastTickAt) / this.period));
       const pos = this.position + frac;
       phase = (((pos % CLOCKS_PER_BEAT) + CLOCKS_PER_BEAT) % CLOCKS_PER_BEAT) / CLOCKS_PER_BEAT;
+      if (this.aligned) bar = ((Math.floor(pos / CLOCKS_PER_BEAT) % 4) + 4) % 4;
     }
-    return { locked, running, bpm: locked ? this.display : null, phase, aligned: this.aligned };
+    return { locked, running, bpm: locked ? this.display : null, phase, aligned: this.aligned, bar };
   }
 
   private fit(): void {

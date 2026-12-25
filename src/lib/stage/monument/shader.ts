@@ -12,7 +12,7 @@
 // Silver has no colour of its own: it is the lamps it reflects, beside black. Everything about the look
 // is therefore in the lamps (light.ts) and in what is left dark.
 
-import { WORDS_MASK } from "../scenes/words-mask";
+import { wordsMaskGlsl } from "../scenes/words-mask";
 import { FAR_FORM, FORM_KIT, FORMS, type FormId } from "./forms";
 
 export const LAMPS = 6;
@@ -167,7 +167,7 @@ uniform vec4 uLc[${LAMPS}];   // colour x power, half its height
 uniform vec4 uLv[${LAMPS}];   // its short axis
 uniform vec3 uCeil;
 uniform vec3 uEye;
-uniform float uPh; uniform float uE; uniform float uWave; uniform float uLit; uniform float uKick;
+uniform float uPh; uniform float uE; uniform float uWave; uniform float uLit; uniform float uKick; uniform float uHit;
 // one lamp seen in direction d by a surface of roughness r: one hard edge, one that falls away
 float lamp(int i, vec3 d, float r) {
   float z = dot(d, uLd[i].xyz);
@@ -243,8 +243,9 @@ vec3 metal(vec3 P, vec3 n, vec3 v, float nv, float s, float open, float r, vec4 
     for (int i = 0; i < ${LAMPS}; i++) { float k = max(dot(n, uLd[i].xyz) * 0.88 + 0.12, 0.0); lit += uLc[i].rgb * min(uLu[i].w * uLc[i].w, 0.5) * k * k * 1.5; }
     c += (uBody + uSheen * pow(1.0 - nv, 3.0)) * lit * open * open;
   }
-  // light that runs through the metal
-  return c * (1.0 + 0.85 * uE * wave(s));
+  // light that runs through the metal: what it reflects burns brighter there. (Nothing is laid over the whole skin with
+  // it: on folds as large as these that brightens and darkens a quarter of the wall with every beat.)
+  return c * (1.0 + (0.25 + 0.60 * uE) * wave(s));
 }
 float rough(float s) { return uRough * (1.0 + 0.35 * sin(TAU * s + 1.0)); }`;
 
@@ -380,7 +381,7 @@ vec3 inside(vec3 n, vec3 v, float nv, vec2 sa, float open) {
   // it is not an outline: the light comes and goes along the edge
   float some = 0.22 + 0.78 * smoothstep(-0.35, 0.95, sin(TAU * (sa.x + uPh) + 2.0) * 0.7 + sin(TAU * (2.0 * sa.x - uPh)) * 0.4);
   vec3 c = uGlow * (through * (0.02 + 0.05 * rim + 0.26 * edge * some) + lens * (0.03 + 0.52 * edge * some)) * (0.4 + 0.6 * open);
-  c += uEdge * wave(sa.x) * (0.010 + 0.22 * uE) * (0.03 + 0.70 * edge + 0.08 * rim);
+  c += uEdge * wave(sa.x) * (0.010 + 0.22 * uE + 0.12 * uHit) * (0.03 + 0.70 * edge + 0.08 * rim);
   return c;
 }`;
 
@@ -514,9 +515,9 @@ void main() {
 
 export const FINISH_FRAGMENT = `${HEAD}
 in vec2 uv; layout(location = 0) out vec4 o;
-uniform sampler2D tSrc; uniform sampler2D tNear; uniform sampler2D tWide; uniform vec3 uShade; uniform float uMaster; uniform vec4 uTypeBox; uniform float uTypeAmt; uniform float uSpread;
+uniform sampler2D tSrc; uniform sampler2D tNear; uniform sampler2D tWide; uniform vec3 uShade; uniform float uMaster; uniform vec4 uTypeBox; uniform float uTypeAmt; uniform vec4 uTypeWas; uniform vec2 uTypeMove; uniform float uSpread;
 uniform vec2 uPx;
-${PACK}${WORDS_MASK}
+${PACK}${wordsMaskGlsl("uPx.y / uPx.x")}
 // a highlight a pixel wide is broken into dots along its way: read along the edge, not across it (FXAA, on the squeezed light)
 vec3 along(vec2 at) {
   const vec3 L = vec3(0.299, 0.587, 0.114);
@@ -545,7 +546,7 @@ void main() {
   c += (texture(tNear, uv).rgb * 0.055 + texture(tWide, uv).rgb * 0.095) * uSpread;
   c *= 1.0 - 0.30 * smoothstep(0.45, 1.05, length((uv - 0.5) * vec2(1.12, 1.0)) * 1.25);
   // the words stand on quiet ground
-  c *= 1.0 - 0.72 * wordsMask(uv, 0.10);
+  c *= 1.0 - 0.72 * wordsMask(uv, 0.02);
   c = pow(max(tone(c * uMaster), 0.0), vec3(1.0 / 2.2));
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(c, c * uShade, 0.65 * (1.0 - smoothstep(0.35, 0.9, l)));

@@ -20,6 +20,7 @@
 import type { SceneProgram, SceneProgramSection, SectionKind, TypeRelation, TypeVoiceId, Zone } from "../../types";
 import { KIND_DEFAULTS } from "./model";
 import { SPATIAL_FORM_IDS, spatialFormGlsl } from "./spatial-forms";
+import { KO_GAPS, KO_MASK } from "../scenes/words-mask";
 
 export const FORM_IDS = ["horizon", "pillars", "orbits", "strata", "bars", "brush", "ribbons", "threads", "beams", "crowd", "skyline", "dust", "burst", ...SPATIAL_FORM_IDS] as const;
 export type FormId = (typeof FORM_IDS)[number];
@@ -341,18 +342,8 @@ float T() { return uTime * K_SPEED; }
 // round 23: a sung song's form does not build up over the song (its choruses do); words share the frame
 float SONG() { return 0.0; }
 float WORDS() { return 1.0; }
-// round 27 (N6): the knockout around the line on screen — full over the type's box (+ a small pad),
-// feathered outward (the feather a little narrower across a wide frame), 0 with no line
-float koMask(vec2 uv) {
-  if (uTypeAmt < 0.002 || uTypeBox.z <= uTypeBox.x || uTypeBox.w <= uTypeBox.y) return 0.0;
-  vec2 pad = vec2(0.022, 0.035);
-  vec2 fe = vec2(0.1 / max(aspect(), 1.0), 0.1);
-  vec2 lo = uTypeBox.xy - pad;
-  vec2 hi = uTypeBox.zw + pad;
-  vec2 a = smoothstep(lo - fe, lo, uv);
-  vec2 b = 1.0 - smoothstep(hi, hi + fe, uv);
-  return a.x * a.y * b.x * b.y * uTypeAmt;
-}
+// round 27 (N6): the knockout around the line on screen
+${KO_MASK}
 `;
 
 /**
@@ -423,7 +414,9 @@ export const CHORUS_ESCALATE = 0.2;
  * state (mode 1: a pre-chorus, or the verse that leads into a chorus) rising through the section,
  * ESC() which chorus this is (0 the first … 1 the last, from the composer's section list; past the
  * list, the song's progress), and SC() the form's scale — K_SCALE in a verse, × CHORUS_GROW in a
- * chorus, a little more each later chorus, halfway there by the end of a build.
+ * chorus, a little more each later chorus, halfway there by the end of a build. (A section change
+ * takes a build straight up into its release: between.ts reads these lines, and puts what lies
+ * between the two into them as the stage reads the picture. Change one, change the other.)
  */
 function stageGrammar(form: FormId, sections: readonly ComposerSection[], chorusTune = 1): string {
   const choruses = sections.map((s, i) => ({ s, i })).filter((x) => x.s.kind === "chorus");
@@ -809,11 +802,8 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float lprof = K_LAY < 0.5 ? 1.0 : K_LAY < 1.5 ? exp(-pow((cuv.x - bfu.x) * aspect() / 0.3, 2.0)) : K_LAY < 2.5 ? smoothstep(0.45, 0.8, cuv.y) : smoothstep(0.62, 0.3, cuv.y);
   density *= mix(lprof, 1.0, layT());
   float keep = step(1.0 - mix(density, 1.0, open), hash11(id * 5.3 + floor(sy)));
-  // under the line on screen the segments give way whole, one by one as it fades in (uTypeAmt)
-  vec2 wlo = uTypeBox.xy - 0.015;
-  vec2 whi = uTypeBox.zw + 0.015;
-  float under = step(0.001, uTypeBox.z - uTypeBox.x) * step(wlo.x, cuv.x) * step(wlo.y, cuv.y) * step(cuv.x, whi.x) * step(cuv.y, whi.y);
-  keep *= 1.0 - under * step(hash11(id * 2.9 + floor(sy) * 1.3), uTypeAmt);
+  // under the line on screen the segments give way whole, one by one as it comes in, and come back the same way
+  keep *= 1.0 - ${KO_GAPS};
   float bar = step(fract(s), duty) * present * step(0.2, fract(sy)) * keep;
   vec3 col = uBg * 0.92;
   float accent = step(K_ACC - 0.5, mod(id, K_ACC));
@@ -852,13 +842,16 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float limX = max(0.5 * aspect() - 0.05 - hx, 0.0);
   float limY = max(0.42 - hy, 0.0);
   c = mix(c, clamp(c, vec2(-limX, -limY), vec2(limX, limY)), (1.0 - OPEN()) * (1.0 - around));
-  float sweep = min(uParams.x, 0.08 + 0.92 * smoothstep(0.0, 0.7, uSectionProgress)) * 0.97;
+  // the stroke is written across the section; a chorus lands it whole (round 46: it began with an empty sheet,
+  // on the beat everything before it had led to)
+  float sweep = min(uParams.x, max(0.08 + 0.92 * smoothstep(0.0, 0.7, uSectionProgress), OPEN())) * 0.97;
   vec3 col = uBg * (0.9 + 0.1 * vnoise(fc * 0.02));
   float wash = fbm(uv * vec2(aspect(), 1.0) * 2.0 + vec2(T() * 0.01, 0.0));
   col = mix(col, mix(uBg, mix(uPri, uBg, 0.4), 0.3), smoothstep(0.62, 0.0, length((uv - vec2(zc.x < 0.5 ? 1.0 : 0.0, 0.0)) * vec2(aspect(), 1.0)) - wash * 0.3) * (0.2 + 0.25 * uParams.y));
   float ink = 0.0;
   float inkB = 0.0; // round 28: the chorus' second and third strokes are the accent (a clash, not one colour)
-  float w = R * (0.1 + 0.05 * uParams.y) * (1.0 + 0.9 * OPEN() * (1.0 - 0.45 * ESC()));
+  // (a chorus's stroke is on the wall for the whole of it now, so it is a little thinner than it was: 0.8, not 0.9)
+  float w = R * (0.1 + 0.05 * uParams.y) * (1.0 + 0.8 * OPEN() * (1.0 - 0.45 * ESC()));
   if (uMode > 2.5) {
     float d = length(p - c);
     for (int i = 0; i < 4; i++) ink += stroke(d - R * (0.35 + 0.25 * float(i)), 0.0015) * (1.0 - 0.2 * float(i));
@@ -1130,7 +1123,8 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   float band = abs(q.y) / (R * 0.42) + abs(q.x) / (R * 9.0);
   float dist = (K_LAY > 2.5 ? mix(band, blob, openT) : blob) + dot(w, vec2(1.0, -1.0)) * K_SWIRL * 0.8;
   float dens = smoothstep(1.3, 0.0, dist + (fbm(p * 3.0 + w * 2.4 + vec2(0.0, T() * 0.02)) - 0.5) * 0.8);
-  float away = 1.0 - 0.95 * wordsMask(uv, 0.05);
+  // (closer round the words than a broad glow: the dust is all the light there is)
+  float away = 1.0 - 0.95 * wordsMask(uv, 0.035);
   vec3 col = mix(uBg * 0.7, uBg * 1.05, uv.y);
   vec3 cc = mix(uPri, uAcc, 0.3 + 0.45 * sat(dist * 0.5)) * 0.8;
   col = mix(col, cc, sat(dens * (0.44 + 0.4 * light + 0.5 * openT)) * away);
@@ -1168,12 +1162,16 @@ vec3 form(vec2 fc, vec2 uv, vec2 p) {
   vec2 q = p - pv;
   float r = length(q);
   float ang = atan(q.y, q.x + 1e-4);
-  float s = ang / TAU * K_N + T() * K_SPIN * K_N;
-  float id = floor(s);
+  // round 46 (steady.ts): the fan turns by a tenth of the space between two rays on a hit, and the hit throws the rays
+  // outward; they are numbered round the whole circle, so nothing changes where the count meets itself, and the few that
+  // stand in a verse stand all round it, so that one of them is always in the picture as the fan turns (where the point
+  // lies below the frame, a verse's rays are that much longer: they were slivers along the edge)
+  float s = ang / TAU * K_N + T() * K_SPIN * 4.0;
+  float id = floor(mod(floor(s) + 0.5, K_N));
   float fr = fract(s);
   float duty = (0.22 + 0.4 * hash11(id * 2.3 + uSeed)) * (0.7 + 0.5 * openT);
-  float present = step(1.0 - (0.28 + 0.7 * openT + 0.07 * ESC() * OPEN()), hash11(id * 7.1 + 3.0));
-  float L = (0.14 + 0.85 * hash11(id * 3.3 + 1.0)) * SC() * (0.55 + 0.85 * openT) * (1.0 + 0.2 * ESC() * OPEN());
+  float present = step(1.0 - (0.28 + 0.7 * openT + 0.07 * ESC() * OPEN()), fract(id * 0.618 + 0.87));
+  float L = (0.14 + 0.85 * hash11(id * 3.3 + 1.0)) * SC() * (0.55 + 0.85 * openT) * (1.0 + 0.2 * ESC() * OPEN()) * (1.0 + 0.14 * kick()) + (K_LAY > 2.5 ? 0.1 - 0.1 * openT : 0.0);
   float ray = smoothstep(0.0, 0.1, fr) * (1.0 - smoothstep(duty - 0.1, duty, fr)) * present * (1.0 - smoothstep(L * 0.45, L, r)) * smoothstep(0.0, 0.03, r);
   float haze = exp(-r * (7.0 - 4.3 * openT) / SC()) * (0.08 + 0.62 * openT);
   float away = 1.0 - 0.95 * wordsMask(uv, 0.05);

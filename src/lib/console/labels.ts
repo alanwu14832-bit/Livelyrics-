@@ -1,7 +1,8 @@
 // Operator-facing Traditional Chinese names for the DesignPlan vocabularies. Scene names come from
 // the one source (src/lib/stage/scenes/labels.ts) the stage lab and the designer's catalogue use too.
 
-import type { CueNote, LyricPlacement, LyricStyleId, MediaTreatment, SceneId, SectionDesign, SectionKind } from "@/lib/types";
+import { changeName, sectionChange } from "@/lib/stage/change";
+import type { CueNote, DesignPlan, LyricPlacement, LyricStyleId, MediaTreatment, SceneId, SectionDesign, SectionKind } from "@/lib/types";
 
 export { SCENE_LABELS } from "@/lib/stage/scenes/labels";
 
@@ -73,6 +74,13 @@ export const TRANSITION_LABELS: Record<SectionDesign["transitionIn"], string> = 
   wipe: "擦除",
   bloom: "光暈綻放",
 };
+
+/** How the wall goes into a section, as it is on this stage (change.ts). */
+export function changeLabel(plan: Pick<DesignPlan, "sections"> | null | undefined, index: number | null | undefined, safe: boolean): string {
+  if (index == null || index <= 0) return "開場";
+  if (!safe && plan?.sections?.[index]?.transitionIn === "flash") return TRANSITION_LABELS.flash;
+  return changeName(sectionChange(plan, index, !safe));
+}
 
 export const CUE_KIND_LABELS: Record<CueNote["kind"], string> = {
   drop: "爆發",

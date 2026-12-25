@@ -239,6 +239,41 @@ describe("POST /api/projects/[id]/poster { look }: one song of 整批換風格",
     }
   });
 
+  it("…nor the ones of a poster that is switched off beside it: the run brings that one back a moment later (round 46)", async () => {
+    // (the songs are made alike: only what is beside it keeps the upper one from the very same poster)
+    for (let i = 0; i < 6; i++) {
+      const below = await makeSong();
+      await tick();
+      const above = await makeSong();
+      await tick();
+      await turn(below.id, "poster");
+      await turn(below.id, "cinema");
+      expect((await listProjects()).slice(0, 2).map((p) => [p.id, p.look?.poster])).toEqual([[above.id, undefined], [below.id, undefined]]);
+      await turn(above.id, "poster");
+      await turn(below.id, "poster");
+      const [a, b] = (await listProjects()).map((p) => p.look!);
+      expect([a.poster, a.inks].every(Boolean)).toBe(true);
+      expect(a.poster, `pair ${i}`).not.toBe(b.poster);
+      expect(a.inks, `pair ${i}`).not.toBe(b.inks);
+    }
+  });
+
+  it("a song whose file is damaged does not keep the ones beside it from changing (round 46)", async () => {
+    const songs: Project[] = [];
+    for (let i = 0; i < 3; i++) {
+      songs.push(await makeSong());
+      await tick();
+    }
+    const file = path.join(root, "projects", songs[1].id, "project.json");
+    const { atime, mtime } = await fs.stat(file);
+    await fs.writeFile(file, (await fs.readFile(file, "utf8")).slice(0, 400));
+    await fs.utimes(file, atime, mtime);
+    // (the library lists it, so that it can be deleted, between the two)
+    expect((await listProjects()).map((p) => p.id)).toEqual([songs[2].id, songs[1].id, songs[0].id]);
+    await expect(getProject(songs[1].id)).rejects.toThrow(/已損毀/);
+    for (const i of [2, 0]) expect((await turn(songs[i].id, "poster")).changed, `song ${i}`).toBe(true);
+  });
+
   it("is a pick by hand: no paid look at the picture starts on its own afterwards", async () => {
     const song = await claudeDesigns((await makeSong({ ...bare, poster: worn })).id, { ...bare, poster: worn });
     expect(auto(song)).toBe(true);

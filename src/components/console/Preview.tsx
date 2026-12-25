@@ -12,13 +12,13 @@ import { HUD, StatusCapsule, Tag, cx, type HudHandle } from "@/components/ui";
 import type { ConsoleController, OutputStatus } from "@/lib/console/controller";
 import { formatCountdown } from "@/lib/console/format";
 import { selectLineIndex, selectOverrides, selectSectionIndex, selectTimeDecis, useStageValue } from "@/lib/console/hooks";
-import { CUE_KIND_LABELS, LYRIC_STYLE_LABELS, PLACEMENT_LABELS, SCENE_LABELS, SECTION_KIND_LABELS, TRANSITION_LABELS, cueColor } from "@/lib/console/labels";
+import { CUE_KIND_LABELS, LYRIC_STYLE_LABELS, PLACEMENT_LABELS, SCENE_LABELS, SECTION_KIND_LABELS, changeLabel, cueColor } from "@/lib/console/labels";
 import { sortedCues, upcomingCue } from "@/lib/console/navigation";
 import { DEFAULT_OUTPUT, aspectLabel, outputAspect } from "@/lib/output";
 import type { PlaybackMode, StageStore } from "@/lib/stage/protocol";
 import type { LyricStyleId, Project, SectionDesign } from "@/lib/types";
 import { limiterView, publishLimiter, useLimiterStats } from "@/lib/console/limiter-status";
-import { projectSafety, safeTransition } from "@/lib/stage/safety";
+import { projectSafety } from "@/lib/stage/safety";
 import { LedSimControls, LedSimStage, ledGeometry, useLedSim } from "./LedSim";
 import { StageSlot, useSharedStats, type SharedStage } from "./SharedStage";
 import { Dot, KeyValues, Pane } from "./ui";
@@ -271,14 +271,7 @@ function StageReadoutImpl({ controller, project, mode }: { controller: ConsoleCo
               style && { key: "歌詞", value: poster && style !== "hidden" ? "由看板排版" : (LYRIC_STYLE_LABELS[style] ?? style), tone: style === "hidden" ? "orange" : "default" },
               !poster && section && { key: "位置", value: PLACEMENT_LABELS[section.lyricPlacement] ?? section.lyricPlacement },
               !poster && section && { key: "字級", value: `×${(section.lyricScale * ov.lyricScale).toFixed(2)}` },
-              !poster && section && {
-                key: "轉場",
-                // LED 安全模式 softens flash / bloom into a fade
-                value:
-                  safeTransition(section.transitionIn, projectSafety(project)) !== section.transitionIn
-                    ? `${TRANSITION_LABELS.fade}（安全模式，原為${TRANSITION_LABELS[section.transitionIn]}）`
-                    : (TRANSITION_LABELS[section.transitionIn] ?? section.transitionIn),
-              },
+              !poster && section && { key: "轉場", value: changeLabel(plan, sectionIndex, projectSafety(project).on) },
               section && { key: "能量", value: `${Math.round(section.energy * 100)}%` },
               !plan && { key: "設計", value: "尚無設計方案", tone: "orange" },
             ]}

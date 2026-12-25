@@ -3,7 +3,10 @@
 // src/lib/stage/scenes/finish.ts.
 
 import type { ProjectOutput } from "@/lib/types";
-import { FINISH_CORE, FINISH_DENSITY, FINISH_FEATHER, FINISH_FLOOR, FINISH_KNEE, FINISH_TINT_MIX } from "./scenes/finish";
+import type { CameraDraw } from "./camera";
+import { FINISH_CORE, FINISH_DENSITY, FINISH_FLOOR, FINISH_HIT, FINISH_KNEE, FINISH_TINT_MIX } from "./scenes/finish";
+import { clearOfWords, type HandOver } from "./scenes/words-mask";
+import { handOver, type WordsPlace } from "./words-place";
 
 type RGB = readonly [number, number, number];
 
@@ -24,6 +27,16 @@ export interface FinishDraw {
   lyricBox: [number, number, number, number];
   /** 0..1 how much of the added light the box takes out */
   lyricAmount: number;
+  /** the light's way there from the line before (words-place.ts) */
+  lyricOver?: HandOver;
+}
+
+/** The words the light keeps off: `amount` of them is on the wall, at `place`. */
+export interface FinishWords {
+  place: WordsPlace;
+  amount: number;
+  /** the words are drawn by the type pass, which keeps its own contrast: the box takes out less */
+  typeLayer: boolean;
 }
 
 const W: RGB = [0.2126, 0.7152, 0.0722];
@@ -71,17 +84,15 @@ export function finishEnabled(output: Pick<ProjectOutput, "finish"> | null | und
 
 /**
  * The finish for a frame. `colorway`: the look's [ground, primary, accent] as display sRGB 0..1.
- * `energy` 0..1 (the section's): a chorus spills a little more light than a verse. `typeLayer`: the
- * words are drawn by the type pass, which keeps its own contrast, so the box takes out less.
+ * `energy` 0..1 (the section's): a chorus spills a little more light than a verse.
  */
 export function finishFor(opts: {
   colorway: readonly [RGB, RGB, RGB];
   energy: number;
-  lyricBox: [number, number, number, number];
-  lyricAmount: number;
-  typeLayer: boolean;
+  words: FinishWords;
 }): FinishDraw {
   const e = clamp01(Number.isFinite(opts.energy) ? opts.energy : 0.5);
+  const { place, amount, typeLayer } = opts.words;
   return {
     glow: 0.85 + 0.3 * e,
     mist: 0.3 + 0.1 * e,
@@ -89,8 +100,34 @@ export function finishFor(opts: {
     grade: 1,
     tint: leanOf(opts.colorway[2]),
     shadow: leanOf(opts.colorway[0]),
-    lyricBox: opts.lyricBox,
-    lyricAmount: clamp01(opts.lyricAmount) * (opts.typeLayer ? 0.7 : 1),
+    lyricBox: place.box ?? [0, 0, 0, 0],
+    lyricAmount: place.box ? clamp01(amount) * (typeLayer ? 0.7 : 1) : 0,
+    lyricOver: handOver(place),
+  };
+}
+
+/** What the light does in this moment. */
+export interface FinishLight extends Pick<FinishDraw, "glow" | "mist" | "shaft"> {
+  /** …and what the hits add to those three where there is little light around (scenes/finish.ts, FINISH_HIT) */
+  more: [number, number, number];
+  /** 0..1 how much brighter what is lit burns, likewise */
+  hit: number;
+}
+
+/**
+ * 律動: the finish's light with the hits in it. A low one (a kick) swells wide and soft through the air, a high one (a
+ * snare) flares close to the lit shapes and down the shafts.
+ */
+export function litBy(f: Pick<FinishDraw, "glow" | "mist" | "shaft">, music: Pick<CameraDraw, "low" | "high"> | null | undefined): FinishLight {
+  const of = (x: number | undefined) => (typeof x === "number" && Number.isFinite(x) ? clamp01(x) : 0);
+  const low = of(music?.low);
+  const high = of(music?.high);
+  return {
+    glow: f.glow,
+    mist: f.mist,
+    shaft: f.shaft,
+    more: [f.glow * (0.8 * low + 0.9 * high), f.mist * (1.6 * low + 0.3 * high), f.shaft * (0.8 * low + 1.2 * high)],
+    hit: clamp01(low + high),
   };
 }
 
@@ -99,21 +136,24 @@ export function brightShare(linearLuma: number): number {
   return smoothstep(FINISH_KNEE[0], FINISH_KNEE[1], linearLuma);
 }
 
-/** How much of the added light survives at `uv` (1 outside the words' box and its feather, 1 − amount inside). */
-export function clearanceAt(f: Pick<FinishDraw, "lyricBox" | "lyricAmount">, u: number, v: number): number {
-  const [x0, y0, x1, y1] = f.lyricBox;
-  const d = Math.max(Math.max(x0 - u, u - x1), Math.max(y0 - v, v - y1));
-  const outside = smoothstep(0, FINISH_FEATHER, d);
-  return 1 + (outside - 1) * f.lyricAmount;
+/** How much of the added light survives at `uv` (1 well away from the words' box, 1 − amount on it) on a wall `aspect` wide. */
+export function clearanceAt(f: Pick<FinishDraw, "lyricBox" | "lyricAmount" | "lyricOver">, u: number, v: number, aspect = 16 / 9): number {
+  return clearOfWords([u, v], f.lyricBox, f.lyricAmount, aspect, f.lyricOver);
 }
 
 /**
  * The compose pass for one pixel (without the dither): `base` is the picture (display sRGB),
- * `glow`, `mist` and `shaft` the blurred and carried light there (linear), `clear` the words' clearance (clearanceAt).
+ * `glow`, `mist` and `shaft` the blurred and carried light there (linear), `clear` the words' clearance (clearanceAt),
+ * `all` the luma of all the light around it (the mist holds only what is above the knee).
  */
-export function finishPixel(base: RGB, glow: RGB, mist: RGB, f: Pick<FinishDraw, "glow" | "mist" | "shaft" | "grade" | "tint" | "shadow">, clear = 1, shaft: RGB = [0, 0, 0]): [number, number, number] {
+export function finishPixel(base: RGB, glow: RGB, mist: RGB, f: Pick<FinishDraw, "glow" | "mist" | "shaft" | "grade" | "tint" | "shadow"> & Partial<Pick<FinishLight, "hit" | "more">>, clear = 1, shaft: RGB = [0, 0, 0], all = luma(mist)): [number, number, number] {
+  // the hit: what is lit burns brighter, the more the less light there is around it
+  const still = base.map((v) => v * v) as [number, number, number];
+  const alone = Math.min(1, FINISH_HIT.room / (all + 0.0005));
+  const burn = 1 + (f.hit ?? 0) * clear * FINISH_HIT.most * alone * smoothstep(0.003, 0.05, luma(still));
+  const [glows, mists, shafts] = [f.glow, f.mist, f.shaft].map((v, i) => v + (f.more?.[i] ?? 0) * alone);
+  const own0 = still.map((v) => Math.min(1, v * burn)) as [number, number, number];
   // a thin light burns hotter in its core
-  const own0 = base.map((v) => v * v) as [number, number, number];
   const core = smoothstep(0.08, 0.5, luma(own0) - 1.6 * luma(mist)) * FINISH_CORE * f.grade;
   const top = Math.max(...own0);
   const lin0 = own0.map((v) => v + (top - v) * core);
@@ -121,7 +161,7 @@ export function finishPixel(base: RGB, glow: RGB, mist: RGB, f: Pick<FinishDraw,
   let spread: number[] = [0, 1, 2].map((i) => {
     const own = lin0[i];
     // busy light backs off (the wide blur's luma): with a lot of light around, the spread lifts the dark less
-    return ((Math.max(glow[i] - own, 0) * f.glow + Math.max(mist[i] - own, 0) * f.mist + Math.max(shaft[i] - own, 0) * f.shaft) * clear) / (1 + FINISH_DENSITY * luma(mist));
+    return ((Math.max(glow[i] - own, 0) * glows + Math.max(mist[i] - own, 0) * mists + Math.max(shaft[i] - own, 0) * shafts) * clear) / (1 + FINISH_DENSITY * luma(mist));
   });
   // faint tails fade to nothing: black stays black away from the lit shapes
   const gate = smoothstep(0, FINISH_FLOOR, luma(spread as unknown as RGB));
@@ -153,15 +193,13 @@ export interface FinishLook {
  * The finish across a section change: the two looks' colours and energy meet along the transition's
  * progress (0 = the outgoing look, 1 = the incoming one), so the light never steps.
  */
-export function finishBetween(current: FinishLook, previous: FinishLook | null, progress: number | null, lyric: { box: [number, number, number, number]; amount: number; typeLayer: boolean }): FinishDraw {
+export function finishBetween(current: FinishLook, previous: FinishLook | null, progress: number | null, words: FinishWords): FinishDraw {
   const p = previous && progress != null ? clamp01(progress) : 1;
   const from = previous ?? current;
   const mixc = (a: RGB, b: RGB): RGB => [a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p, a[2] + (b[2] - a[2]) * p];
   return finishFor({
     colorway: [mixc(from.colorway[0], current.colorway[0]), mixc(from.colorway[1], current.colorway[1]), mixc(from.colorway[2], current.colorway[2])],
     energy: from.energy + (current.energy - from.energy) * p,
-    lyricBox: lyric.box,
-    lyricAmount: lyric.amount,
-    typeLayer: lyric.typeLayer,
+    words,
   });
 }

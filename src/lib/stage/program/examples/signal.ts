@@ -22,16 +22,7 @@ export const SIGNAL: ExampleProgram = {
 
 // a colour at full value (same pigment, never toward white); the line on screen gets the picture's quiet
 vec3 inkOf(vec3 c) { return c / max(max(c.r, max(c.g, c.b)), 0.02) * 0.92; }
-float koMask(vec2 uv) {
-  if (uTypeAmt < 0.002 || uTypeBox.z <= uTypeBox.x || uTypeBox.w <= uTypeBox.y) return 0.0;
-  vec2 pad = vec2(0.022, 0.035);
-  vec2 fe = vec2(0.1 / max(aspect(), 1.0), 0.1);
-  vec2 lo = uTypeBox.xy - pad;
-  vec2 hi = uTypeBox.zw + pad;
-  vec2 a = smoothstep(lo - fe, lo, uv);
-  vec2 b = 1.0 - smoothstep(hi, hi + fe, uv);
-  return a.x * a.y * b.x * b.y * uTypeAmt;
-}
+float koMask(vec2 uv) { return wordsMask(uv, 0.015); }
 
 vec3 scene(vec2 fc) {
   vec2 uv = fc / uRes;
@@ -63,12 +54,9 @@ vec3 scene(vec2 fc) {
   float gap = zoneCenter().x < 0.5 ? cuv.x - uZone.z : uZone.x - cuv.x;
   float density = aspect() < 0.8 ? 1.0 : smoothstep(-0.35, 0.25, gap);
   float keepSeg = step(1.0 - mix(density, 1.0, open), hash11(id * 5.3 + floor(sy)));
-  // under the line on screen (uTypeBox) the segments give way whole, one by one as it fades in
-  // (uTypeAmt); in the chorus the words are also cut out of the bars that still run through
-  vec2 wlo = uTypeBox.xy - 0.015;
-  vec2 whi = uTypeBox.zw + 0.015;
-  float under = step(0.001, uTypeBox.z - uTypeBox.x) * step(wlo.x, cuv.x) * step(wlo.y, cuv.y) * step(cuv.x, whi.x) * step(cuv.y, whi.y);
-  keepSeg *= 1.0 - under * step(hash11(id * 2.9 + floor(sy) * 1.3), uTypeAmt);
+  // under the line on screen the segments give way whole, one by one as it comes in, and come back the same
+  // way; in the chorus the words are also cut out of the bars that still run through
+  keepSeg *= 1.0 - step(0.002 + 0.998 * hash11(id * 2.9 + floor(sy) * 1.3), wordsMask(cuv, 0.0));
   float bar = step(within, duty) * present * segOn * keepSeg;
   float field = keepSeg;
 

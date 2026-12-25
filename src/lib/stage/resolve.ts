@@ -4,6 +4,7 @@
 import { LYRIC_PLACEMENTS, LYRIC_STYLE_IDS, SCENE_IDS } from "../schema";
 import { sectionIndexAt, sectionIndexForLine } from "../timeline";
 import type { DesignPlan, LyricPlacement, LyricStyleId, Project, SceneId, SectionDesign } from "../types";
+import { sectionChange, type SectionChange } from "./change";
 import { ensureContrast, isHex } from "./color";
 import type { StageOverrides, StageState } from "./protocol";
 import { projectSafety, safeReactivity, safeTransition } from "./safety";
@@ -33,6 +34,8 @@ export interface StageLook {
   /** emphasis / highlight color, legible against the background */
   accentColor: string;
   transitionIn: TransitionKind;
+  /** round 46: how the wall goes into this section, and how fast (change.ts) */
+  change: SectionChange;
   /** LED 安全模式 is on: params and transition above are already the safe ones */
   safe: boolean;
   /**
@@ -130,6 +133,7 @@ export function resolveLook(project: Project | null, state: StageState, t: numbe
     lyricColor,
     accentColor,
     transitionIn,
+    change: sectionChange(plan, sectionIndex, !safety.on),
     safe: safety.on,
     sceneForced: isSceneId(overrides?.scene),
     lookKey: isSceneId(overrides?.scene) ? `${lookKey}|forced` : lookKey,

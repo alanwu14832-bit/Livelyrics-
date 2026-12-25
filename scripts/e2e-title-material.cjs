@@ -79,6 +79,12 @@ function watch(page, label) {
   });
 }
 
+/**
+ * Two loads of one moment are the same picture only when the stage is frozen: with the song merely stopped the scene goes
+ * on drifting by its own clock, and how far it has come after five seconds depends on how busy the machine is.
+ */
+const STILL = "&freeze=1";
+
 /** The stage lab on a stored song at song time `t` (frozen clock): what the type layer says it shows, the loaded web faces, and the frame. */
 async function stageAt(page, id, t, extra = "") {
   await page.goto(`${BASE}/stage-lab?chrome=0&play=0&aq=0&project=${id}&program=plan&t=${t}${extra}`, { waitUntil: "load", timeout: WAIT });
@@ -91,6 +97,9 @@ async function stageAt(page, id, t, extra = "") {
     { timeout: WAIT },
   );
   await page.waitForTimeout(5000);
+  // (on a busy machine the picture of the material can still be on its way: it is what the stage shows then that is looked at)
+  await page.waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-stage-title-material") !== "loading", null, { timeout: WAIT });
+  await page.waitForTimeout(300);
   const info = await page.evaluate(() => {
     const el = document.querySelector("[data-type-layer]");
     return {
@@ -202,8 +211,8 @@ async function post(url, body) {
     await start.waitFor({ timeout: WAIT });
     await page.waitForFunction(() => document.querySelector("[data-title-material-start]") && !document.querySelector("[data-title-material-start]").disabled, null, { timeout: WAIT });
     check("turning the card on stores it and offers 上質感", (await api("GET", `/api/projects/${id}`)).output?.titleCard === true && ((await start.textContent()) ?? "").includes("上質感"));
-    const plainCard = await stageAt(lab, id, 4);
-    const noise = (await difference(lab, plainCard.png, (await stageAt(lab, id, 4)).png)).mean;
+    const plainCard = await stageAt(lab, id, 4, STILL);
+    const noise = (await difference(lab, plainCard.png, (await stageAt(lab, id, 4, STILL)).png)).mean;
     check("on stage the plain card shows, with no material", plainCard.text === TITLE && plainCard.material === null, `material=${plainCard.material}`);
 
     // --- 2. the press is confirmed with what is sent and what it costs; cancelling buys nothing
@@ -242,7 +251,7 @@ async function post(url, body) {
     if (SHOTS) await panel.screenshot({ path: path.join(SHOTS, "material-02-made.png") });
 
     // --- 4. on stage: the letters carry it, only while the card shows, only inside the glyphs
-    const withMat = await stageAt(lab, id, 4);
+    const withMat = await stageAt(lab, id, 4, STILL);
     check("the stage draws the card with the material", withMat.text === TITLE && withMat.material === "on", `material=${withMat.material}`);
     const d = await difference(lab, plainCard.png, withMat.png);
     check("the frame changes with it, beyond the frame-to-frame noise", d.mean > Math.max(0.25, 1.6 * noise), `${fmt(d)}, noise ${noise.toFixed(3)}`);
@@ -250,11 +259,11 @@ async function post(url, body) {
       fs.writeFileSync(path.join(SHOTS, "material-03-stage-plain.png"), plainCard.png);
       fs.writeFileSync(path.join(SHOTS, "material-04-stage-material.png"), withMat.png);
     }
-    const sungPlain = await stageAt(lab, id, 12, "&background=0");
+    const sungPlain = await stageAt(lab, id, 12, `&background=0${STILL}`);
     await api("PATCH", `/api/projects/${id}/assets/${first.id}`, { stageOff: true });
-    const offCard = await stageAt(lab, id, 4);
-    const sungOff = await stageAt(lab, id, 12, "&background=0");
-    const sungNoise = (await difference(lab, sungOff.png, (await stageAt(lab, id, 12, "&background=0")).png)).mean;
+    const offCard = await stageAt(lab, id, 4, STILL);
+    const sungOff = await stageAt(lab, id, 12, `&background=0${STILL}`);
+    const sungNoise = (await difference(lab, sungOff.png, (await stageAt(lab, id, 12, `&background=0${STILL}`)).png)).mean;
     const sungDiff = await difference(lab, sungPlain.png, sungOff.png);
     check("a sung line is not touched by it (the material is the card's only)", sungPlain.material === null && sungDiff.mean <= Math.max(0.3, 2.5 * sungNoise), `${fmt(sungDiff)}, noise ${sungNoise.toFixed(3)}`);
     const back = await difference(lab, plainCard.png, offCard.png);

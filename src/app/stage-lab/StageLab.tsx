@@ -163,6 +163,8 @@ export function StageLab({ initial }: { initial: StageLabInitial }) {
   const demo = useMemo(() => createDemoProject(), []);
   // 字體藝術: a stored project (?project=), a voice (?voice=) and a canvas aspect (?aspect=)
   const [remote, setRemote] = useState<Project | null>(null);
+  // (the demo song stands in until the stored one is here: the moment asked for is not cut to the demo's length)
+  const [waiting, setWaiting] = useState(() => !!initial.project);
   useEffect(() => {
     if (!initial.project) return;
     let live = true;
@@ -171,7 +173,10 @@ export function StageLab({ initial }: { initial: StageLabInitial }) {
       .then((p) => {
         if (live) setRemote(p);
       })
-      .catch((err: unknown) => console.warn("[Livelyrics] 舞台實驗室讀不到專案：", err));
+      .catch((err: unknown) => console.warn("[Livelyrics] 舞台實驗室讀不到專案：", err))
+      .finally(() => {
+        if (live) setWaiting(false);
+      });
     return () => {
       live = false;
     };
@@ -183,6 +188,7 @@ export function StageLab({ initial }: { initial: StageLabInitial }) {
     return initial.background === "0" ? { ...project, assets: project.assets.filter((asset) => !isAiBackground(asset) || isTitleMaterial(asset)) } : project;
   }, [remote, demo, initial.aspect, voice, gen, initial.program, initial.background]);
   const duration = baseProject.meta.duration;
+  const [from] = useState(() => num(initial.t, 0, 0, waiting ? Number.MAX_SAFE_INTEGER : duration));
 
   const [scene, setScene] = useState<SceneId | null>(isSceneId(initial.scene) ? initial.scene : null);
   const [style, setStyle] = useState<LyricStyleId | null>(isLyricStyleId(initial.style) ? initial.style : null);
@@ -196,7 +202,7 @@ export function StageLab({ initial }: { initial: StageLabInitial }) {
   const [testPattern, setTestPattern] = useState(() => flag(initial.tp, false));
   const [guides, setGuides] = useState(() => flag(initial.guides, false));
   const [playing, setPlaying] = useState(() => flag(initial.play, true));
-  const [displayT, setDisplayT] = useState(() => num(initial.t, 0, 0, duration));
+  const [displayT, setDisplayT] = useState(from);
   const [stats, setStats] = useState<StageStats | null>(null);
   const chrome = flag(initial.chrome, true);
   const forceWebGL1 = flag(initial.gl, false);
@@ -217,9 +223,9 @@ export function StageLab({ initial }: { initial: StageLabInitial }) {
     return safe ? c : { ...c, output: { ...c.output, safety: { ...c.output.safety, enabled: false } } };
   }, [baseProject, placement, colorway, safe, finish, initial.plate, initial.titlecard]);
 
-  const [store] = useState(() => createStageStore({ ...initialStageState(baseProject.id), t: num(initial.t, 0, 0, duration) }));
+  const [store] = useState(() => createStageStore({ ...initialStageState(baseProject.id), t: from }));
   // `at` is re-anchored on the first publish (Date.now() is impure during render)
-  const clock = useRef({ t: num(initial.t, 0, 0, duration), at: 0, playing: flag(initial.play, true) });
+  const clock = useRef({ t: from, at: 0, playing: flag(initial.play, true) });
 
   const overrides: StageOverrides = useMemo(
     () => ({ ...DEFAULT_OVERRIDES, scene, lyricStyle: style, intensity, lyricScale, freeze, blackout, lyricsVisible, testPattern }),
@@ -238,7 +244,7 @@ export function StageLab({ initial }: { initial: StageLabInitial }) {
     const c = clock.current;
     const now = Date.now();
     let t = currentTime();
-    if (t >= duration) {
+    if (t >= duration && !waiting) {
       t = 0;
       c.t = 0;
       c.at = now;
@@ -259,7 +265,7 @@ export function StageLab({ initial }: { initial: StageLabInitial }) {
     };
     store.set(next);
     return t;
-  }, [currentTime, duration, store]);
+  }, [currentTime, duration, store, waiting]);
 
   useEffect(() => {
     overridesRef.current = overrides;

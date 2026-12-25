@@ -22,6 +22,8 @@ export interface TypeClock {
   intensity: number;
   /** 0..1 motion speed */
   speed: number;
+  /** 0..1 跟著節奏動: how much of the beat reaches the letters that beat with it (missing = all) */
+  groove?: number;
 }
 
 export interface GlyphFrame {
@@ -110,11 +112,12 @@ export function stutterOn(comp: Composition, beatIndex: number, safe: boolean): 
   return hashUnit(`stutter|${comp.key}|${beatIndex}`) < (safe ? 0.5 : 0.62);
 }
 
+/** How far the letters are torn now, 0–1 (at 關 the beat tears nothing). */
 function stutterAmount(comp: Composition, c: TypeClock): number {
   if (!c.beat.known || c.since < 0) return 0;
   if (!stutterOn(comp, c.beat.index, c.safe)) return 0;
   const window = 0.14;
-  return c.beat.phase < window ? 1 - c.beat.phase / window : 0;
+  return c.beat.phase < window ? (1 - c.beat.phase / window) * clamp01(c.groove ?? 1) : 0;
 }
 
 /** Entrance start of glyph `i` of `piece` (seconds after the composition's entrance). */
@@ -245,7 +248,7 @@ export function glyphFrame(comp: Composition, piece: Piece, g: GlyphBox, i: numb
       }
       case "pulse": {
         const beat = c.beat.known ? Math.exp(-c.beat.phase * 7) : 0.5 + 0.5 * Math.sin(TAU * c.t * 1.6);
-        out.scale *= 1 + amp * (c.safe ? 0.035 : 0.065) * beat;
+        out.scale *= 1 + amp * (c.safe ? 0.035 : 0.065) * beat * clamp01(c.groove ?? 1);
         break;
       }
       case "wave":

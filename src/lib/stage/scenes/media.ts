@@ -22,9 +22,13 @@ export const MEDIA_UNIFORMS = [
   "uBackgroundPlate",
   "uTypeBox",
   "uTypeAmt",
+  "uTypeWas",
+  "uTypeMove",
   "uTime",
   "uLyricBox",
   "uLyricAmt",
+  "uWas",
+  "uMove",
   "uTexA",
   "uWA",
   "uModeA",
@@ -59,9 +63,13 @@ uniform float uBackgroundAmt;  // AI 背景圖 opacity 0..1 (blackout look, mast
 uniform float uBackgroundPlate; // round 36: 0 = the dim texture, 1 = the still is the main picture
 uniform vec4 uTypeBox;         // the words' clearance (uv, y up), grown on the CPU by the feather
 uniform float uTypeAmt;
+uniform vec4 uTypeWas;         // (the still's clearance moves by itself: always nowhere, always here)
+uniform vec2 uTypeMove;
 uniform float uTime;        // song time (deterministic grain / weave)
 uniform vec4 uLyricBox;     // lyric area in screen uv: x0, y0, x1, y1
 uniform float uLyricAmt;    // 0..1 a lyric line is on screen
+uniform vec4 uWas;          // where the line before it was, and the light's way from there to here (words-mask.ts)
+uniform vec2 uMove;
 
 uniform sampler2D uTexA;
 uniform float uWA;          // weight (opacity x cross-fade), 0 = off
@@ -220,7 +228,9 @@ vec3 layer(vec3 s, vec2 suv, sampler2D tex, vec4 mode, vec4 xf, vec2 size, vec3 
     // mask-lyrics: the material stays, graded a little into the palette; where the lyrics sit
     // it recedes into the background tone while a line is on screen
     c = mix(c, duo(luma(c), c0, c1, c2), 0.35);
-    float m = boxMask(suv, uLyricBox) * uLyricAmt;
+    float here = boxMask(suv, uLyricBox) * uMove.x;
+    float was = boxMask(suv, uWas) * uMove.y;
+    float m = (here + was - here * was) * uLyricAmt;
     c = mix(c, c0 * 0.55 + c * 0.12, m * 0.88);
   } else if (treat > 5.5 && treat < 6.5) {
     // slow-drift: gentle grade so a raw photo still sits in the palette
@@ -249,7 +259,7 @@ vec3 behindScene(vec3 scene, vec2 uv) {
   // added by luma headroom: a scene pixel as bright as the ink keeps its colour, a darker one is
   // lifted toward the ink's luma and never past it (monotonic, the scene's hue is kept)
   float room = clamp(1.0 - luma(scene) / max(luma(ink), 1e-3), 0.0, 1.0);
-  float clearance = 1.0 - wordsMask(uv, ${glslFloat(BACKGROUND_FEATHER)});
+  float clearance = 1.0 - wordsMask(uv, 0.0);
   float shown = clearance * photo.a * clamp(uBackgroundAmt, 0.0, 1.0);
   vec3 texture = scene + ink * (room * shown);
   if (uBackgroundPlate < 0.001) return texture;

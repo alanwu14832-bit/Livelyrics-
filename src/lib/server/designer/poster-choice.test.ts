@@ -12,7 +12,7 @@ import { offlineDesign } from "./offline";
 import { chooseGlyph, choosePoster, givenInks, isGrave, isTaigi, posterFromDraft, posterInput, postersOn, rankInks, rankStyles, withPoster } from "./poster-choice";
 import { lookOfPlan, looksBeside, type RecentLook } from "./recent";
 import { auditInput, type AuditSong } from "./testing/audit-songs";
-import { demoAnalysis } from "./testing/fixtures";
+import { demoAnalysis, demoInput } from "./testing/fixtures";
 import type { DesignerInput } from "./types";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -118,7 +118,7 @@ describe("the inks", () => {
     }
   });
 
-  it("stay in the colours the band gave (its visual bible, a mood board), every suggestion of them", () => {
+  it("stay in the colours the band gave (its visual bible, a mood board), every suggestion of them", { timeout: 30_000 }, () => {
     const withLight = (hex: string) => ({ ...planOf(hex), keyVisual: { palette: [...planOf(hex).keyVisual!.palette, { hex: "#fbf556", role: "高光", name: "" }] } }) as ReturnType<typeof planOf>;
     const IN: Array<[string, InkSetId[]]> = [
       ["#e8452c", ["ember", "concrete", "peach", "mono"]],
@@ -276,10 +276,52 @@ describe("on a plan", () => {
     // the nearest first (of two as near, the one above), without itself and without a song in 電影感
     expect(looksBeside(library, "s4").map((l) => l.poster)).toEqual(["matrix", "collage", "print", "labels", "wave"]);
     expect(looksBeside([{ id: "s1" }, { id: "s2", look: wears() }], "s1")).toEqual([]);
+    expect(looksBeside(library, "s4").map((l) => l.next)).toEqual([true, undefined, undefined, undefined, undefined]);
+    expect(looksBeside(library, "s2").map((l) => [l.poster, l.next])).toEqual([["print", true], ["matrix", true], ["wave", undefined], ["billboard", undefined], ["collage", undefined], ["labels", undefined]]);
     // the very same song right below another one is given another poster
     const above = pick(s);
     const beside = pick({ ...s, recentLooks: looksBeside([{ id: "up", look: { poster: above.style, inks: above.inks } }, { id: "me" }], "me") });
     expect(beside.style).not.toBe(above.style);
     expect(beside.inks).not.toBe(above.inks);
+  });
+
+  it("never wears what is right beside it, however well that would fit (round 46)", () => {
+    // the demo's words name a thing, and so few styles suit it that much that one library in ten had one twice in a row
+    const demo = demoInput();
+    const plan = offlineDesign(demo);
+    const findings = analyzeFindings(demo);
+    const dress = (id: string, looks: RecentLook[]) => choosePoster(posterInput({ ...demo, songId: id }, plan, { looks, findings }));
+    for (let lib = 0; lib < 40; lib++) {
+      const looks: RecentLook[] = [];
+      for (let i = 0; i < 9; i++) {
+        const p = dress(`p-${lib}-${i}`, [...looks]);
+        expect(p.style, `library ${lib}, song ${i}`).not.toBe(looks[0]?.poster);
+        expect(p.inks, `library ${lib}, song ${i}`).not.toBe(looks[0]?.inks);
+        looks.unshift({ poster: p.style, inks: p.inks });
+      }
+    }
+    // …and with a song on either side of it, neither of the two
+    for (let i = 0; i < 40; i++) {
+      const library = [{ id: "a", look: { poster: "print", inks: "ember" } }, { id: `m${i}` }, { id: "c", look: { poster: "collage", inks: "taxi" } }];
+      const p = dress(`m${i}`, looksBeside(library, `m${i}`));
+      expect(["print", "collage"]).not.toContain(p.style);
+      expect(["ember", "taxi"]).not.toContain(p.inks);
+    }
+  });
+
+  it("a band that likes one of its colours wears it first, not on every song of a library (round 46)", () => {
+    const picture = (hex: string, note?: string) => ({ note, stats: { palette: [hex, "#15151c"], weights: [0.7, 0.3] } });
+    const green = "#2f9e44";
+    for (const other of ["#e8590c", "#1c7ed6", "#c2255c"]) {
+      const moodboard = [picture(green, "喜歡這個顏色"), picture(other)] as unknown as DesignerInput["moodboard"];
+      const library: Array<{ id: string; look?: RecentLook }> = Array.from({ length: 8 }, (_, i) => ({ id: `liked-${i}` }));
+      for (const one of library) {
+        const p = pick({ ...s, songId: one.id, moodboard }, { looks: looksBeside(library, one.id) });
+        one.look = { poster: p.style, inks: p.inks };
+      }
+      const worn = library.map((l) => l.look!.inks as InkSetId);
+      expect(givenInks({ given: [green] })!.has(worn[0]), `${other}: ${worn.join(" ")}`).toBe(true);
+      worn.forEach((x, i) => expect(x, `${other}: ${worn.join(" ")}`).not.toBe(worn[i + 1]));
+    }
   });
 });

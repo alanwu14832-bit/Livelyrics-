@@ -257,7 +257,7 @@ export function outputBlock(output: ProjectOutput | null | undefined): string {
   if (activeSafety(s).on) {
     rows.push(
       `- ${safetySummary(s)}。`,
-      `- 現場會自動套用：flash 與 bloom 轉場改成淡入（fade）、音樂反應 audioReactivity 最高 ${SAFE_MAX_REACTIVITY}（背景或主色是大面積飽和紅色時 ${SAFE_RED_REACTIVITY}）、拍點脈動每秒最多 ${SAFE_PULSE_HZ} 次、巨字衝擊切換放慢。`,
+      `- 現場會自動套用：flash 與 bloom 轉場不加光（只換上新畫面）、音樂反應 audioReactivity 最高 ${SAFE_MAX_REACTIVITY}（背景或主色是大面積飽和紅色時 ${SAFE_RED_REACTIVITY}）、拍點脈動每秒最多 ${SAFE_PULSE_HZ} 次、巨字衝擊切換放慢。`,
       "- 所以設計時就：爆點用 cut、wipe 或提高 intensity，而不是全白閃爍；避免大面積飽和紅色的快速明暗變化；audioReactivity 大多在 0.5 以下。",
     );
   } else {

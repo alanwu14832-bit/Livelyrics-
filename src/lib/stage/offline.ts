@@ -11,14 +11,17 @@
 //   transition) computed from the section boundaries instead of the moment a change arrived.
 
 import { beatAt } from "./media/model";
-import { TRANSITION_SECONDS, clockRate, type DirectorFrame, type SceneSlot, type SceneTarget } from "./director";
+import { struckBy, takes } from "./camera";
+import { changeProgress } from "./change";
+import { clockRate, type DirectorFrame, type SceneSlot, type SceneTarget } from "./director";
 import { follow, rawFeatures } from "./features";
+import { grooveAt } from "./groove";
 import { DEFAULT_OVERRIDES, type StageState } from "./protocol";
 import { clamp, lyricLookAt, resolveLook, type StageLook } from "./resolve";
 import { posterState } from "../poster/view";
 import { lineIndexAt, sectionIndexAt } from "../timeline";
 import type { Project } from "../types";
-import { programModeKey } from "./program/model";
+import { activeProgram, programCode } from "./program/model";
 
 /** The console's published state while TRACK playback passes song time t. */
 export function trackStateAt(project: Project, t: number): StageState {
@@ -48,13 +51,15 @@ export interface SceneClock {
   raw(t: number): number;
   /** smoothed energy the clock integrates with at t */
   energyAt(t: number): number;
+  /** 律動: how far what has been struck by t has put it ahead (s; camera.ts), as much of it as each section takes */
+  ahead(t: number): number;
 }
 
-function speedAt(project: Project, t: number): number {
+function paramsAt(project: Project, t: number): { speed: number; reactivity: number } {
   const plan = project.plan;
   const i = sectionIndexAt(plan, t);
   const sp = i != null && plan ? plan.sections[i]?.sceneParams : undefined;
-  return clamp(sp?.speed ?? 0.35, 0, 1, 0.35);
+  return { speed: clamp(sp?.speed ?? 0.35, 0, 1, 0.35), reactivity: clamp(sp?.audioReactivity ?? 0.4, 0, 1, 0.4) };
 }
 
 /**
@@ -69,14 +74,23 @@ export function buildSceneClock(project: Project): SceneClock {
   const energy = new Float32Array(n + 1);
   const rate = new Float32Array(n + 1);
   const analysis = project.analysis ?? null;
+  // (what the hits have come to, all of it, and what the scene took: a section the music does nothing to takes none)
+  const struck = (t: number) => struckBy(grooveAt(analysis, project.plan, t)).ahead;
+  const all = new Float64Array(n + 1);
+  const taken = new Float64Array(n + 1);
+  const share = new Float32Array(n + 1);
   const base = trackStateAt(project, 0);
   let e = rawFeatures(analysis, base, 0).energy;
   for (let k = 0; k <= n; k++) {
     const t = k * SCENE_CLOCK_STEP;
     if (k > 0) e = follow(e, rawFeatures(analysis, base, t).energy, SCENE_CLOCK_STEP, 0.12, 0.6);
     energy[k] = e;
-    rate[k] = clockRate(speedAt(project, t), e);
+    const { speed, reactivity } = paramsAt(project, t);
+    rate[k] = clockRate(speed, e);
     if (k < n) acc[k + 1] = acc[k] + SCENE_CLOCK_STEP * rate[k];
+    share[k] = takes(rate[k], reactivity, project.output?.groove);
+    all[k] = struck(t);
+    if (k > 0) taken[k] = taken[k - 1] + share[k - 1] * (all[k] - all[k - 1]);
   }
   const raw = (t: number): number => {
     if (!Number.isFinite(t)) return 0;
@@ -90,9 +104,15 @@ export function buildSceneClock(project: Project): SceneClock {
     const k = Math.min(n, Math.max(0, Math.floor(t / SCENE_CLOCK_STEP)));
     return energy[k];
   };
+  const ahead = (t: number): number => {
+    if (!(t > 0)) return 0;
+    const k = Math.min(n, Math.floor(t / SCENE_CLOCK_STEP));
+    return taken[k] + share[k] * (struck(t) - all[k]);
+  };
   return {
     raw,
     energyAt,
+    ahead,
     at: (t) => {
       const v = raw(t) % CLOCK_WRAP;
       return v < 0 ? v + CLOCK_WRAP : v;
@@ -114,9 +134,9 @@ function targetOf(look: StageLook): SceneTarget {
 
 /**
  * The director's frame at song time t during continuous playback: the section's look, and
- * while inside the first TRANSITION_SECONDS of a section, the previous section as the outgoing
- * slot with progress (t − start) / duration. Same rules as SceneDirector: a cut never
- * transitions, an unchanged look only transitions for "flash", the first section never does.
+ * while its change (look.change, change.ts) still runs, the previous section as the outgoing
+ * slot. Same rules as SceneDirector: a cut never transitions, an unchanged look only
+ * transitions for "flash" or where the song has a picture of its own, the first section never does.
  */
 export function offlineSceneFrame(project: Project, t: number, clock: SceneClock): OfflineSceneFrame {
   const state = posterState(project, trackStateAt(project, t), t);
@@ -131,20 +151,22 @@ export function offlineSceneFrame(project: Project, t: number, clock: SceneClock
   const kind = look.transitionIn;
   if (idx != null && idx > 0 && sections[idx] && kind !== "cut") {
     const start = sections[idx].start;
-    const duration = TRANSITION_SECONDS[kind];
+    const duration = look.change.seconds;
     const elapsed = t - start;
     if (elapsed >= 0 && elapsed < duration) {
       const prevLook = resolveLook(project, { ...state, sectionIndex: idx - 1 }, t);
-      const programChanged = programModeKey(project.plan, prevLook.section, prevLook.sectionIndex) !== programModeKey(project.plan, look.section, look.sectionIndex);
-      if (prevLook.lookKey !== look.lookKey || programChanged || kind === "flash") {
+      const program = activeProgram(project.plan);
+      const own = program != null && programCode(program) != null && prevLook.scene !== "blackout" && look.scene !== "blackout";
+      if (own || prevLook.lookKey !== look.lookKey || kind === "flash") {
         const prevClock = clock.raw(start) + elapsed * clockRate(prevLook.params.speed, clock.energyAt(t));
         previous = { target: targetOf(prevLook), clock: ((prevClock % CLOCK_WRAP) + CLOCK_WRAP) % CLOCK_WRAP };
         previousLook = prevLook;
-        transition = { kind, progress: elapsed / duration };
+        transition = { kind, progress: changeProgress(elapsed / duration, look.change.arrives), arrives: look.change.arrives };
       }
     }
   }
-  return { state, look, lyricLook, current, previous, transition, previousLook };
+  // (nobody presses a scene key in a file: the change that runs is the section's own)
+  return { state, look, lyricLook, current, previous, transition, entering: transition, previousLook };
 }
 
 /** Beat index for the shaders' uBeatN: the analysis grid (live counts beats since the page opened). */

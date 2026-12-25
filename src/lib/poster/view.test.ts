@@ -257,7 +257,7 @@ describe("posterState", () => {
     // the section is found from the time where the state names none
     expect(posterState(wall, at(12.4, { sectionIndex: null }), 12.4).lineIndex).toBe(0);
     // the export asks the same
-    expect(offlineSceneFrame(wall, 12.4, { at: () => 0, raw: () => 0, energyAt: () => 0 }).state.lineIndex).toBe(0);
+    expect(offlineSceneFrame(wall, 12.4, { at: () => 0, raw: () => 0, energyAt: () => 0, ahead: () => 0 }).state.lineIndex).toBe(0);
   });
 
   it("a live stage shows the same sheets as the file, one after the other, although what it is told is up to 33 ms old", { timeout: 60_000 }, () => {

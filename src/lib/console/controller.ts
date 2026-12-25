@@ -22,7 +22,8 @@ import { LedCapFader } from "@/lib/midi/controls";
 import { songTimeAt } from "@/lib/sync/chase";
 import { SyncEngine } from "@/lib/sync/engine";
 import { DEFAULT_START_TC, normalizeTcInput } from "@/lib/sync/timecode";
-import { createMediaElementAnalyser, createMicAnalyser, listAudioInputs, resumeAudioContext, type AudioInputDevice, type LiveAnalyser } from "@/lib/audio/live";
+import { barsOf, beatOfBar } from "@/lib/audio/bars";
+import { createMediaElementAnalyser, createMicAnalyser, forgetRooms, listAudioInputs, outputDelay, resumeAudioContext, type AudioInputDevice, type LiveAnalyser } from "@/lib/audio/live";
 import {
   DEFAULT_OVERRIDES,
   channelName,
@@ -38,9 +39,11 @@ import {
   type StageTransition,
   type WritableStageStore,
 } from "@/lib/stage/protocol";
-import { beatPhaseAt, lineIndexAt, sectionIndexAt } from "@/lib/timeline";
+import { DEAF } from "@/lib/stage/groove";
+import { beatPhaseAt, envelopeAt, isAhead, lineAmong, lineIndexAt, sectionIndexAt, sectionIndexForLine, type SectionRange } from "@/lib/timeline";
 import { timingEstimated } from "@/lib/lyrics/lrc";
 import { outputPatchOf, patchOutput, type OutputPatch } from "@/lib/output";
+import { movedBy, offsetIn } from "@/lib/shift";
 import { MANUAL_KEY } from "./hotkeys";
 import { aiStills, errorText, withStillsOnStage } from "./ai-backgrounds";
 import type { SafetyPatch } from "@/lib/stage/safety";
@@ -56,14 +59,17 @@ import {
   livePrevLine,
   loopNextLine,
   loopSeekTarget,
+  LOOP_LOOKAHEAD,
   nextTimedLineAfter,
   timedRatio,
   trackNextLine,
   trackPrevLine,
+  type StillToCome,
 } from "./navigation";
 import { computeWaveformPeaks } from "./peaks";
 import { adoptShared, patchSection, samePart, sceneBank, withoutPoster, type SectionPatch } from "./plan-edit";
 import { loadSession, saveSession } from "./session";
+import { ahead, AHEAD_OF_HEARING, beatAhead, HeardLater, onScreenDelay, pictureLead, RunsFrom, screenDelay, SoundDelay } from "./lead";
 import { clampOffset, defaultSettings, hasStoredSettings, loadPreferredMode, loadSettings, PLAYBACK_RATES, savePreferredMode, saveSettings, type ConsoleSettings } from "./settings";
 import { TapClock } from "./tap";
 
@@ -145,6 +151,8 @@ export interface ConsoleSnapshot {
   /** another console tab is driving the same projection channel */
   otherConsole: boolean;
   mic: MicStatus;
+  /** how much later than the player's clock the song leaves this computer's loudspeaker, whole ms (the wall waits for it: lead.ts) */
+  soundDelayMs: number;
   tap: { bpm: number | null; count: number };
   /** keyboard "standby" line (Enter sends it) */
   selectedIndex: number | null;
@@ -197,6 +205,8 @@ export interface ConsoleControllerOptions {
 }
 
 const TICK_MS = 33;
+/** a song that is found this near to where it was has not been moved, s */
+const STILL = 0.1;
 /** TRACK chase: the audio element is sought when it drifts further than this from the timecode */
 const CHASE_DRIFT = 0.08;
 /** after a seek or a play() the element gets this long before its drift counts again (ms) */
@@ -212,6 +222,12 @@ const REDESIGN_LOG_MAX = 200;
 const DELTA_FLUSH_MS = 150;
 
 const NO_AUDIO: LiveAudioFeatures = { level: 0, bass: 0, onset: 0, beatPhase: 1 };
+
+type KeptBeat = Pick<LiveAudioFeatures, "beatPhase" | "clock" | "bar">;
+/** What is heard, on the beat that somebody else keeps (null = the analyser's own). */
+const kept = (heard: LiveAudioFeatures, beat: KeptBeat | null): LiveAudioFeatures => (beat ? { level: heard.level, bass: heard.bass, onset: heard.onset, ...beat } : heard);
+/** …and how much further on that beat is than what is heard beside it, s (手動切換: a drum that is heard has to find its beat). */
+const early = (audio: LiveAudioFeatures, by: number): LiveAudioFeatures => (by > 0 ? { ...audio, ahead: by } : audio);
 
 const STEP_LABELS: Record<PipelineStepId, string> = {
   analyze: "音訊分析",
@@ -296,6 +312,19 @@ export class ConsoleController {
   private liveLine: number | null = null;
   private lastCued: number | null = null;
   private readonly tapClock = new TapClock();
+  /** how late the song is heard, and what was measured of it until then (lead.ts) */
+  private readonly soundDelay = new SoundDelay();
+  private readonly runsFrom = new RunsFrom();
+  /** how far ahead of the player's clock the wall was drawn last, s (leadNow) */
+  private lead = 0;
+  /**
+   * How far ahead of the song the wall was when its clock ran last, and where the song was (`at`: when that was, ms;
+   * null = it has stood since). A picture that is drawn early must not step back when the song is stopped: the words
+   * that were lit would go dark, and the line that has just come would leave again. Null once somebody goes elsewhere.
+   */
+  private stood: { lead: number; song: number; at: number | null } | null = null;
+  private readonly heardLater = new HeardLater<LiveAudioFeatures>();
+  private screenUnsub: (() => void) | null = null;
   /** 保持段落 / 循環段落 (section indices; null = off) */
   private hold: number | null = null;
   private loop: number | null = null;
@@ -304,6 +333,10 @@ export class ConsoleController {
    * a pickup sung just before the boundary). Cleared by any other seek, cue or mode change.
    */
   private sectionPin: { index: number; until: number } | null = null;
+  /** TRACK: the section somebody went to, or a loop went back to, while the song is still inside it (its words are the first there are) */
+  private landed: number | null = null;
+  /** the only sections whose lines are played now (null = all; amongAt) */
+  private among: SectionRange | null = null;
   private lineSectionCache: { project: Project; duration: number; sections: Array<number | null> } | null = null;
 
   // projection link
@@ -373,6 +406,10 @@ export class ConsoleController {
       },
       onStatus: (output, otherConsole) => this.set({ output, otherConsole }),
       onPlan: (projectId, plan) => this.adoptPlan(projectId, plan),
+      // (this console was reloaded in the middle of the song: it hears on from where the wall is)
+      onEar: (ear) => {
+        if (ear.id === this.id) this.store.ear.recall(ear);
+      },
       onRemoteKey: (key) => {
         for (const l of this.remoteKeyListeners) l(key);
       },
@@ -393,6 +430,7 @@ export class ConsoleController {
       output: DISCONNECTED,
       otherConsole: false,
       mic: { status: "off", error: null, deviceId: "", devices: [] },
+      soundDelayMs: 0,
       tap: { bpm: null, count: 0 },
       selectedIndex: null,
       sectionHold: null,
@@ -454,6 +492,7 @@ export class ConsoleController {
       this.sync.attach();
     }
     this.syncUnsub = this.sync.subscribe(() => this.onSyncChange());
+    this.screenUnsub = onScreenDelay(() => this.publish());
     if (this.channelTarget) this.openLink(this.channelTarget);
     if (this.channelTarget !== channelName(this.id)) {
       this.songUnsub = listenPlans(this.id, (plan) => this.adoptPlan(this.id, { ...plan, typeSystem: this.snapshot.project?.plan?.typeSystem }));
@@ -486,6 +525,8 @@ export class ConsoleController {
     this.windowCleanup = null;
     this.syncUnsub?.();
     this.syncUnsub = null;
+    this.screenUnsub?.();
+    this.screenUnsub = null;
     this.following = false;
     if (this.ownsSync) this.sync.detach();
     this.releaseMic();
@@ -532,6 +573,8 @@ export class ConsoleController {
     this.channelTarget = channel;
     this.pendingTransition = opts.transition ?? null;
     if (!this.attached) return;
+    // (armed while the song before it was on: the operator may have gone over to 手動切換 since)
+    if (this.snapshot.project) this.openingMode(this.snapshot.project);
     this.openLink(channel);
     this.updateFollow();
     this.broadcastProject(true);
@@ -656,17 +699,22 @@ export class ConsoleController {
     this.set({ sectionHold: hold, sectionLoop: loop });
   }
 
+  /**
+   * The mode of a song nothing has been chosen for yet. Lyrics without timing are cued by hand: 手動切換, and so are
+   * estimated times (spread over the song, not tapped) until 對拍; else the mode the operator last chose by hand on
+   * any song (手動切換 once → every new song starts that way).
+   */
+  private openingMode(project: Project): void {
+    if (this.settingsFromStorage) return;
+    const untimed = !!project.lyrics && project.lyrics.lines.length > 0 && (timedRatio(project.lyrics) < 0.5 || timingEstimated(project.lyrics));
+    const mode: PlaybackMode = untimed ? "live" : (loadPreferredMode() ?? "track");
+    this.settings = { ...this.settings, mode };
+    this.set({ mode });
+  }
+
   private onProjectReady(project: Project): void {
     if (!this.attached) return;
-    if (!this.settingsFromStorage) {
-      // lyrics without timing are cued by hand: start in LIVE mode; else the mode the operator last
-      // chose by hand on any song (手動切換 once → every new song starts that way)
-      // estimated times (spread over the song, not tapped) are a guess too: cue them by hand until 對拍
-      const untimed = !!project.lyrics && project.lyrics.lines.length > 0 && (timedRatio(project.lyrics) < 0.5 || timingEstimated(project.lyrics));
-      const mode: PlaybackMode = untimed ? "live" : (loadPreferredMode() ?? "track");
-      this.settings = { ...this.settings, mode };
-      this.set({ mode });
-    }
+    this.openingMode(project);
     this.setupAudio();
     this.seedTempo();
     this.clock.setLimit(this.duration());
@@ -758,9 +806,9 @@ export class ConsoleController {
         "ended",
         () => {
           // a loop on the song's last section: back to its start and keep playing
-          const s = this.settings.mode === "track" && this.loop != null ? this.snapshot.project?.plan?.sections[this.loop] : undefined;
+          const s = this.settings.mode === "track" && this.loop != null ? this.inTime()?.plan?.sections[this.loop] : undefined;
           if (s) {
-            this.seekTo(s.start + 0.001);
+            this.seekTo(s.start + 0.001, this.loop);
             void el.play().catch(() => {});
           }
           sync();
@@ -877,8 +925,8 @@ export class ConsoleController {
     return !!el && !el.paused && !el.ended;
   }
 
-  /** 手動切換 with the track on: the audio element is playing (it never drives the lyrics then). */
-  private liveAudioPlaying(): boolean {
+  /** 手動切換 with the track on: the audio element is playing (it never drives the lyrics then, but the wall moves with it). */
+  liveAudioPlaying(): boolean {
     const el = this.audio;
     return this.settings.mode === "live" && this.settings.liveAudio && !!el && !el.paused && !el.ended;
   }
@@ -893,28 +941,40 @@ export class ConsoleController {
   // Clock + stage state
   // -------------------------------------------------------------------------
 
-  /** Current song time (offset applied in TRACK mode). */
+  /** The song's own time now. 歌詞偏移 is not in it: the words are moved instead (`inTime`), and the drums stay where they are heard. */
   songTime(now = Date.now()): number {
     if (this.following) {
       const tc = this.tcSongTime(now);
       if (tc != null) {
         const d = this.duration();
-        const t = this.settings.mode === "live" ? tc : tc + this.settings.offset;
-        return Math.max(0, d > 0 ? Math.min(t, d) : t);
+        return Math.max(0, d > 0 ? Math.min(tc, d) : tc);
       }
     }
     if (this.settings.mode === "live") return this.clock.time(now);
     const el = this.audio;
     const audioT = el && el.readyState > 0 && Number.isFinite(el.currentTime) ? el.currentTime : this.resumeAt;
-    return Math.max(0, audioT + this.settings.offset);
+    return Math.max(0, audioT);
+  }
+
+  private get wordsEarly(): number {
+    return offsetIn(this.settings.mode, this.settings.offset);
+  }
+
+  /**
+   * The song with its words where they are on `songTime` (shift.ts). Whatever asks when a line or a section comes asks
+   * this one; the project itself is what is listed, edited and saved, and what the windows are sent (they move it too).
+   */
+  private inTime(): Project | null {
+    return movedBy(this.snapshot.project, this.wordsEarly);
   }
 
   private computeIndices(t: number, now: number): void {
-    const project = this.snapshot.project;
+    const project = this.inTime();
     if (!project) return;
     let line: number | null;
+    this.among = this.amongAt(t);
     if (this.settings.mode === "live" && !this.tcDrivesLines()) line = this.liveLine;
-    else line = project.lyrics ? lineIndexAt(project.lyrics, t, this.duration()) : null;
+    else line = project.lyrics ? lineAmong(project.plan, project.lyrics, t, this.duration(), this.among) : null;
     if (this.settings.mode === "live" && this.tcDrivesLines()) {
       // the timecode cues the lines: manual takes over from the one on screen
       this.liveLine = line;
@@ -929,9 +989,33 @@ export class ConsoleController {
     else this.sectionIndex = this.timeSection(t);
   }
 
+  /**
+   * TRACK: the sections whose lines are part of what is played at `t` (null = all of them). From the one somebody went
+   * to on: a line sung over from the one before it was not sung. A section that goes round (循環段落) begins that way
+   * from its second round on (in the first, that line is still being sung when the key is pressed), and it is the last:
+   * a singer who comes in before the next one's bar line is not heard to go on.
+   */
+  private amongAt(t: number): SectionRange | null {
+    const sections = this.settings.mode === "track" && !this.following ? this.inTime()?.plan?.sections : null;
+    const inside = (i: number | null) => i != null && !!sections?.[i] && t >= sections[i].start && t < sections[i].end;
+    if (this.landed != null && !inside(this.landed)) this.landed = null;
+    if (inside(this.loop)) return [this.landed === this.loop ? this.loop! : 0, this.loop!];
+    return this.landed != null ? [this.landed, sections!.length - 1] : null;
+  }
+
+  /** TRACK: the lines that are still to come although their time has: those after the sections that are played. */
+  private toCome(): StillToCome {
+    const project = this.inTime();
+    const { among } = this;
+    if (!project?.lyrics || !among) return () => false;
+    const { lines } = project.lyrics;
+    const d = this.duration();
+    return (i) => isAhead(sectionIndexForLine(project.plan, lines, i, d), among);
+  }
+
   /** The section playback is in (ignores a hold): a LIVE section jump's pin, else the section at t. */
   private timeSection(t: number): number | null {
-    const plan = this.snapshot.project?.plan ?? null;
+    const plan = this.inTime()?.plan ?? null;
     const pin = this.sectionPin;
     if (pin && plan && pin.index < plan.sections.length && t < pin.until - 1e-6) return pin.index;
     this.sectionPin = null;
@@ -947,67 +1031,173 @@ export class ConsoleController {
     if (sel !== this.snapshot.selectedIndex) this.set({ selectedIndex: sel });
   }
 
-  /** 節拍模式: the MIDI clock's beat phase when it is the source, locked and running. */
-  private clockPhase(): number | null {
+  /** 節拍模式: the MIDI clock's beat when it is the source, locked and running (`lead` s further on). */
+  private clockBeat(lead = 0): KeptBeat | null {
     if (this.sync.source !== "clock") return null;
     const b = this.sync.beat();
-    return b.locked && b.running && b.phase != null ? b.phase : null;
+    if (!b.locked || !b.running || b.phase == null) return null;
+    return beatAhead<KeptBeat>({ beatPhase: b.phase, clock: true, ...(b.bar != null ? { bar: b.bar } : {}) }, b.bpm, lead);
   }
 
-  private sampleAudio(t: number, playing: boolean): LiveAudioFeatures {
+  /** The song's own beat at `at`, and which beat of its bar that is (its grid, audio/bars.ts). */
+  private songBeat(at: number): KeptBeat | null {
+    const project = this.inTime();
+    const analysis = project?.analysis;
+    if (!analysis || !((analysis.beats?.length ?? 0) > 1 || analysis.bpm > 0)) return null;
+    const bar = analysis.bpmConfidence >= 0.45 ? beatOfBar(barsOf(analysis, project.plan?.sections), at) : null;
+    return { beatPhase: beatPhaseAt(analysis, at), ...(bar != null ? { bar } : {}) };
+  }
+
+  /** What is heard of the song now, for a wall drawn `lead` s ahead of it (negative: it is heard later). */
+  private songHeard(lead: number): LiveAudioFeatures {
+    return this.heardLater.through(this.elementAnalyser?.getFeatures() ?? NO_AUDIO, performance.now() / 1000, -lead);
+  }
+
+  /** `t`: the moment the wall is drawn for; `lead`: how far that is ahead of the player's clock, s. */
+  private sampleAudio(t: number, playing: boolean, lead: number): LiveAudioFeatures {
     const analysis = this.snapshot.project?.analysis ?? null;
-    const nowSec = performance.now() / 1000;
+    // (a beat somebody counts is not the player's sound: only the screen's own delay is made up for)
+    const told = pictureLead(screenDelay());
+    const nowSec = performance.now() / 1000 + told;
     // a locked MIDI clock (the band's tempo) wins over the microphone and tap tempo
-    const clock = this.clockPhase();
+    const clock = this.clockBeat(told);
+    // how loud the song itself is there, how much bass, how hard it is struck: for a moment nobody can listen to yet, or here
+    const written = (): LiveAudioFeatures => ({
+      ...NO_AUDIO,
+      level: envelopeAt(analysis, "energy", t),
+      bass: envelopeAt(analysis, "bass", t),
+      onset: envelopeAt(analysis, "onset", t),
+    });
+    if (this.settings.mode === "live" && this.timedBySource()) {
+      // a timecode runs the song: its own beats, with what the microphone hears or, without one, what the file says
+      if (!playing) return kept(NO_AUDIO, clock);
+      return kept(this.micAnalyser ? this.micAnalyser.getFeatures(told) : written(), clock ?? this.songBeat(t));
+    }
     if (this.settings.mode === "live") {
       // 手動切換 over the track: the stage pulses with the track (its own clock, not the cued line's)
       if (this.liveAudioPlaying() && this.audio) {
-        const at = this.audio.currentTime;
-        const hasGrid = !!analysis && ((analysis.beats?.length ?? 0) > 1 || analysis.bpm > 0);
-        const f = this.elementAnalyser?.getFeatures() ?? NO_AUDIO;
-        if (clock != null) return { ...f, beatPhase: clock, clock: true };
-        return { ...f, beatPhase: hasGrid ? beatPhaseAt(analysis, at) : f.beatPhase };
+        const at = this.audio.currentTime + lead * this.settings.playbackRate;
+        return early(kept(this.songHeard(lead), clock ?? this.songBeat(Math.max(0, at))), clock ? told + Math.max(0, -lead) : Math.max(0, lead));
       }
-      // the mic analyser follows taps itself (and phase-locks them to detected onsets)
-      if (this.micAnalyser) {
-        const f = this.micAnalyser.getFeatures();
-        return clock != null ? { ...f, beatPhase: clock, clock: true } : f;
-      }
-      if (clock != null) return { ...NO_AUDIO, beatPhase: clock, clock: true };
+      // the mic analyser follows the taps (and phase-locks them to detected onsets)
+      if (this.micAnalyser) return early(kept(this.micAnalyser.getFeatures(told), clock), told);
+      if (clock) return kept(NO_AUDIO, clock);
+      // nothing is heard, but the operator hears the band: what they tap is the beat (round 46)
       const tapped = this.tapClock.phase(nowSec);
-      if (tapped != null) return { ...NO_AUDIO, beatPhase: tapped };
+      const bar = this.tapClock.beat(nowSec);
+      if (tapped != null) return { ...NO_AUDIO, beatPhase: tapped, clock: true, ...(bar != null ? { bar } : {}) };
       return { ...NO_AUDIO, beatPhase: playing && analysis ? beatPhaseAt(analysis, t) : 1 };
     }
     // TRACK paused: a running MIDI clock still beats (the rig plays, the song is not started yet)
-    if (!playing) return clock != null ? { ...NO_AUDIO, beatPhase: clock, clock: true } : NO_AUDIO;
-    const hasGrid = !!analysis && ((analysis.beats?.length ?? 0) > 1 || analysis.bpm > 0);
-    const f = this.elementAnalyser?.getFeatures() ?? NO_AUDIO;
-    if (clock != null) return { ...f, beatPhase: clock, clock: true };
-    return { ...f, beatPhase: hasGrid ? beatPhaseAt(analysis, t) : f.beatPhase };
+    if (!playing) return kept(NO_AUDIO, clock);
+    const beat = clock ?? this.songBeat(t);
+    // far ahead of what can be measured now, the song's own curves say what will be heard
+    if (lead > AHEAD_OF_HEARING && analysis?.energy?.length) return kept(written(), beat);
+    return kept(this.songHeard(lead), beat);
+  }
+
+  /** A wall that is told the beat and hears nothing takes the music to be as loud as its section is meant to be. */
+  private expected(audio: LiveAudioFeatures): LiveAudioFeatures {
+    const energy = audio.clock && audio.level <= DEAF ? this.snapshot.project?.plan?.sections[this.sectionIndex ?? -1]?.energy : undefined;
+    return typeof energy === "number" ? { ...audio, expect: energy } : audio;
+  }
+
+  /** How far ahead of the player's clock the wall is drawn, s (lead.ts): the screen's delay, less the loudspeaker's where the song plays here. */
+  private leadNow(): number {
+    const el = this.audio;
+    if (this.following || !el || el.paused) return pictureLead(screenDelay());
+    const late = this.soundDelay.read(outputDelay(el), performance.now() / 1000);
+    const ms = Math.round(late * 1000);
+    if (Math.abs(ms - this.snapshot.soundDelayMs) >= 3) this.set({ soundDelayMs: ms });
+    return pictureLead(screenDelay(), late);
+  }
+
+  /** The moment of the song the wall is drawn for, while the song's own time is `t`. */
+  private wallTime(t: number, lead: number): number {
+    const section = this.loop != null && !this.following ? this.inTime()?.plan?.sections[this.loop] : null;
+    const rate = this.following ? 1 : this.settings.playbackRate;
+    return ahead(t, lead * rate, this.duration(), section ? { start: section.start, end: Math.max(section.start + 0.1, section.end - LOOP_LOOKAHEAD) } : null);
+  }
+
+  /** 手動切換 under a timecode that brings the lines (or there are none to bring): nobody cues, the song runs as in 跟音檔. */
+  private timedBySource(): boolean {
+    return this.following && (linesOf(this.snapshot.project).length === 0 || this.tcDrivesLines());
+  }
+
+  /** The song brings its lines by itself (跟音檔, or a timecode does), and the wall is drawn for a moment of it. */
+  private isTimed(): boolean {
+    return this.settings.mode === "track" || this.following;
+  }
+
+  /**
+   * The moment of the song that is on the wall: what 下一句 and 這一段 mean to somebody who looks at it. With 畫面對時
+   * that is a little ahead of what is heard; the playhead, its marks and its seeking stay with the sound (songTime).
+   */
+  private shownTime(): number {
+    return this.isTimed() && this.snapshot.project ? this.onWall(Date.now(), this.lead).t : this.songTime();
+  }
+
+  /** What the wall is drawn for at `now` (ms), with a picture that is `lead` seconds ahead of the player's clock. */
+  private onWall(now: number, lead: number): { t: number; playing: boolean; heard: boolean; starting: boolean } {
+    const el = this.audio;
+    const buffering = this.settings.mode === "track" && !!el && !el.paused && el.readyState < 3;
+    // the timecode keeps time while the monitor audio buffers
+    const playing = this.following ? this.isPlaying() : this.isPlaying() && !buffering;
+    const timed = this.isTimed();
+    // a timecode on its way to the song: its first frame waits, and the wall starts as much ahead of it as it runs ahead later
+    const before = this.following && playing ? this.tcSongTime(now) : null;
+    if (before != null && before < 0) {
+      this.runsFrom.read(0, now / 1000, false, 1);
+      this.stood = null;
+      const on = before + lead > 0;
+      return { t: on ? this.wallTime(before, lead) : 0, playing: on, heard: on, starting: false };
+    }
+    const runs = playing && timed;
+    const loads = buffering && !this.following;
+    const song = this.songTime(now);
+    const rate = this.following ? 1 : this.settings.playbackRate;
+    const from = this.runsFrom.read(song, now / 1000, runs, rate);
+    if (runs || loads) this.stood = { lead: Math.max(0, lead), song, at: now };
+    else if (this.stood) {
+      // (as far as it can have run since it was looked at last: anything more is another place in the song)
+      const ran = this.stood.at != null ? (Math.max(0, now - this.stood.at) / 1000) * rate : 0;
+      const same = song >= this.stood.song - STILL && song <= this.stood.song + ran + STILL;
+      this.stood = same ? { ...this.stood, song, at: null } : null;
+    }
+    const wall = runs ? this.wallTime(song, lead) : timed ? this.wallTime(song, this.stood?.lead ?? 0) : song;
+    // (just after a start or a jump a late loudspeaker is silent yet: the wall waits on the frame that was gone to)
+    const waits = runs && lead < 0 && wall < from - 1e-6;
+    return { t: waits ? from : wall, playing: playing && !waits, heard: playing, starting: waits || loads };
   }
 
   /** Recompute and publish the stage state (store + channel). */
   private publish(now = Date.now()): void {
     const project = this.snapshot.project;
     if (!project) return;
-    const t = this.songTime(now);
+    // a running song is drawn for the moment it is seen (lead.ts); a clock that waits for cues shows what is cued
+    this.lead = this.leadNow();
+    const { t, playing, heard, starting } = this.onWall(now, this.lead);
+    // (a wall that is ahead of the sound goes round that much before it: lead.ts)
+    if (this.loop != null && this.lead > 0 && this.settings.mode === "track" && !this.following && t < this.songTime(now) - 0.05) this.landed = this.loop;
     this.computeIndices(t, now);
-    const el = this.audio;
-    const buffering = this.settings.mode === "track" && !!el && !el.paused && el.readyState < 3;
-    // the timecode keeps time while the monitor audio buffers
-    const playing = this.following ? this.isPlaying() : this.isPlaying() && !buffering;
     const state: StageState = {
       projectId: this.id,
       mode: this.settings.mode,
-      t,
+      // (on the wire it is the words' clock, as every window has read it from the start: songState takes it apart)
+      t: t + this.wordsEarly,
+      ...(this.wordsEarly !== 0 ? { offset: this.wordsEarly } : {}),
+      ...(this.settings.mode === "live" && this.timedBySource() ? { timed: true } : {}),
       playing,
+      ...(starting ? { starting: true } : {}),
       sentAt: now,
       lineIndex: this.lineIndex,
       lineStartedAt: this.lineStartedAt,
       sectionIndex: this.sectionIndex,
       ...(this.hold != null && this.sectionIndex === this.hold ? { sectionHeld: true } : {}),
+      ...(this.loop != null && !this.following ? { looping: true } : {}),
+      ...(this.among ? { among: this.among } : {}),
       overrides: this.overrides,
-      audio: this.sampleAudio(t, playing),
+      audio: this.expected(this.sampleAudio(t, heard, this.lead)),
     };
     this.store.set(state);
     this.post({ type: "state", state });
@@ -1020,8 +1210,9 @@ export class ConsoleController {
   private needsTicking(): boolean {
     if (!this.attached || !this.snapshot.project) return false;
     if (this.following) return true;
-    if (this.settings.mode === "live") return this.clock.isRunning || this.micAnalyser != null || this.tapClock.bpm != null || this.clockPhase() != null;
-    return this.isPlaying() || this.clockPhase() != null;
+    // (手動切換 over the track: the wall moves with the track also while the lyrics wait for their next cue)
+    if (this.settings.mode === "live") return this.clock.isRunning || this.liveAudioPlaying() || this.micAnalyser != null || this.tapClock.bpm != null || this.clockBeat() != null;
+    return this.isPlaying() || this.clockBeat() != null;
   }
 
   private ensureTicking(): void {
@@ -1053,9 +1244,9 @@ export class ConsoleController {
   /** TRACK 循環段落: playback that reaches the end of the looped section goes back to its start. */
   private loopTrack(): void {
     if (this.loop == null || this.following || this.settings.mode !== "track" || !this.isPlaying()) return;
-    const section = this.snapshot.project?.plan?.sections[this.loop];
+    const section = this.inTime()?.plan?.sections[this.loop];
     const target = loopSeekTarget(section, this.songTime());
-    if (target != null) this.seekTo(target + 0.001);
+    if (target != null) this.seekTo(target + 0.001, this.loop);
   }
 
   // -------------------------------------------------------------------------
@@ -1083,7 +1274,9 @@ export class ConsoleController {
       // a show take announces its transition with the first project that goes out
       const transition = this.pendingTransition;
       this.pendingTransition = null;
-      this.post(transition ? { type: "project", project, transition } : { type: "project", project });
+      // (a window that opens in the middle of a song hears the band as the ones that were there before it do: ear.ts)
+      const ear = this.store.ear.memory();
+      this.post({ type: "project", project, ...(transition ? { transition } : {}), ...(ear ? { ear } : {}) });
     };
     if (immediate) {
       if (this.projectBroadcastTimer) clearTimeout(this.projectBroadcastTimer);
@@ -1254,16 +1447,19 @@ export class ConsoleController {
   seek(t: number): void {
     if (!Number.isFinite(t) || this.heldByTimecode()) return;
     if (this.loop != null) {
-      const s = this.snapshot.project?.plan?.sections[this.loop];
+      const s = this.inTime()?.plan?.sections[this.loop];
       if ((!s || t < s.start - 1e-3 || t >= s.end) && this.applyLoop(null)) this.persistSession();
     }
     this.seekTo(t);
   }
 
-  private seekTo(t: number): void {
+  /** `section`: the one that is gone to as such, not a moment in the song. */
+  private seekTo(t: number, section: number | null = null): void {
     const project = this.snapshot.project;
     if (!project || !Number.isFinite(t)) return;
     this.sectionPin = null;
+    this.landed = section;
+    this.stood = null;
     const d = this.duration();
     const target = Math.max(0, d > 0 ? Math.min(t, d) : t);
     const now = Date.now();
@@ -1279,9 +1475,8 @@ export class ConsoleController {
     }
     const el = this.audio;
     if (!el) return;
-    const audioT = Math.max(0, target - this.settings.offset);
     try {
-      el.currentTime = d > 0 ? Math.min(audioT, d) : audioT;
+      el.currentTime = target;
     } catch {
       /* not seekable yet */
     }
@@ -1294,7 +1489,7 @@ export class ConsoleController {
 
   /** TRACK: seek to the line's start. LIVE: cue it. */
   jumpToLine(index: number): void {
-    const project = this.snapshot.project;
+    const project = this.inTime();
     const line = linesOf(project)[index];
     if (!project || !line) return;
     if (this.settings.mode === "live") {
@@ -1305,7 +1500,11 @@ export class ConsoleController {
       this.notify("這一行還沒有時間碼：請切到手動模式送出，或到歌詞編輯器對時。", "warn");
       return;
     }
-    this.seek(line.start + 0.001);
+    if (this.heldByTimecode()) return;
+    // (a loop is left by going to a line of another section, not by when it is sung: that one may come in before its
+    // bar line, inside the loop, as the loop's own first line may before it)
+    if (this.loop != null && !this.loopLines().includes(index) && this.applyLoop(null)) this.persistSession();
+    this.seekTo(line.start + 0.001);
   }
 
   /**
@@ -1338,7 +1537,10 @@ export class ConsoleController {
     let hold = liveHoldTime(lines, index, t);
     const section = this.loop != null ? project.plan?.sections[this.loop] : undefined;
     if (section) hold = Math.max(t, Math.min(hold ?? Number.POSITIVE_INFINITY, section.end - LOOP_HOLD_MARGIN));
-    this.sectionPin = pin;
+    // (a word before the bar line of the section that is on: the wall does not go back to the one before for it)
+    const on = this.sectionIndex;
+    const own = on != null && this.sectionLines(on).includes(index) ? this.inTime()?.plan?.sections[on] : undefined;
+    this.sectionPin = pin ?? (own ? { index: on!, until: own.start } : null);
     this.clock.jump(t, hold, now);
     this.clock.start(now);
     this.liveLine = index;
@@ -1379,9 +1581,9 @@ export class ConsoleController {
   }
 
   next(): void {
-    const project = this.snapshot.project;
+    const project = this.inTime();
     if (!project?.lyrics) return;
-    const t = this.songTime();
+    const t = this.shownTime();
     if (this.settings.mode === "live") {
       // 循環段落: after the looped section's last line the next cue is its first line again
       const wrap = this.loop != null ? loopNextLine(this.loopLines(), this.liveLine ?? this.lastCued) : null;
@@ -1389,35 +1591,37 @@ export class ConsoleController {
       if (i != null) this.cueLine(i);
       return;
     }
-    const i = trackNextLine(project.lyrics, t);
+    const i = trackNextLine(project.lyrics, t, this.toCome());
     if (i != null) this.jumpToLine(i);
   }
 
   prev(): void {
-    const project = this.snapshot.project;
+    const project = this.inTime();
     if (!project?.lyrics) return;
-    const t = this.songTime();
+    const t = this.shownTime();
     if (this.settings.mode === "live") {
       const i = livePrevLine(project.lyrics.lines, this.liveLine, this.lastCued);
       if (i != null) this.cueLine(i);
       return;
     }
-    const i = trackPrevLine(project.lyrics, t, this.duration());
+    // (from the line on the wall: a loop, or a section somebody went to, may keep another one off it)
+    const on = lineAmong(project.plan, project.lyrics, t + 1e-6, this.duration(), this.among);
+    const i = trackPrevLine(project.lyrics, t, on, this.toCome());
     if (i != null) this.jumpToLine(i);
     else this.seek(0);
   }
 
   /** The line "next" would show (the UI's 下一句 marker); a loop brings its section's first line back. */
   upcomingLine(): number | null {
-    const lyrics = this.snapshot.project?.lyrics;
+    const lyrics = this.inTime()?.lyrics;
     if (!lyrics) return null;
-    const t = this.songTime();
+    const t = this.shownTime();
     const loopLines = this.loop != null ? this.loopLines() : [];
     if (this.settings.mode === "live") {
       const wrap = loopLines.length ? loopNextLine(loopLines, this.liveLine ?? this.lastCued) : null;
       return wrap ?? liveNextLine(lyrics.lines, this.liveLine, this.lastCued, t);
     }
-    const next = trackNextLine(lyrics, t);
+    const next = trackNextLine(lyrics, t, this.toCome());
     // TRACK: the loop jumps back before the next section's first line is reached
     if (loopLines.length && (next == null || !loopLines.includes(next))) return loopLines.find((i) => lyrics.lines[i]?.start != null) ?? next;
     return next;
@@ -1455,7 +1659,7 @@ export class ConsoleController {
    * from its start). Jumping to another section ends a hold and a loop.
    */
   jumpToSection(index: number): void {
-    const project = this.snapshot.project;
+    const project = this.inTime();
     const section = project?.plan?.sections[index];
     if (!project || !section || this.heldByTimecode()) return;
     // (published once, with the jump)
@@ -1464,7 +1668,7 @@ export class ConsoleController {
     if (this.loop != null && this.loop !== index) changed = this.applyLoop(null) || changed;
     if (changed) this.persistSession();
     if (this.settings.mode !== "live") {
-      this.seekTo(section.start + 0.001);
+      this.seekTo(section.start + 0.001, index);
       return;
     }
     // a first line sung just before the boundary: the section still shows from the jump on
@@ -1491,7 +1695,7 @@ export class ConsoleController {
 
   /** PageDown / PageUp (and . / ,): the section after / before the one on stage. */
   stepSection(delta: 1 | -1): void {
-    const plan = this.snapshot.project?.plan;
+    const plan = this.inTime()?.plan;
     if (!plan || plan.sections.length === 0 || this.heldByTimecode()) return;
     const current = this.sectionIndex ?? sectionIndexAt(plan, this.songTime()) ?? 0;
     const target = Math.min(plan.sections.length - 1, Math.max(0, current + delta));
@@ -1505,7 +1709,7 @@ export class ConsoleController {
       this.setHold(null);
       return;
     }
-    const plan = this.snapshot.project?.plan;
+    const plan = this.inTime()?.plan;
     if (!plan || plan.sections.length === 0) return;
     this.setHold(this.sectionIndex ?? sectionIndexAt(plan, this.songTime()));
   }
@@ -1545,7 +1749,7 @@ export class ConsoleController {
       const ref = this.liveLine ?? this.lastCued;
       if (ref != null) index = lineSections(plan, linesOf(project), this.duration())[ref] ?? null;
     }
-    this.setLoop(index ?? this.timeSection(this.songTime()));
+    this.setLoop(index ?? this.timeSection(this.shownTime()));
   }
 
   /** Loop section `index` (null = off). LIVE: the clock stops at the section's end instead of running into the next. */
@@ -1582,8 +1786,11 @@ export class ConsoleController {
     }
     const lines = linesOf(project);
     const now = Date.now();
-    const t = this.songTime(now);
+    // (by hand the clock is the lines' own: what the offset moved is where it was)
+    const t = this.songTime(now) + this.wordsEarly;
     this.sectionPin = null;
+    this.landed = null;
+    this.stood = null;
     // a track already playing keeps playing into 手動切換 (the operator pressed play: they want the
     // music, only the lyrics change hands); a silent LIVE needs a paused track or the speaker off
     if (mode === "live" && !this.settings.liveAudio && this.audio && !this.audio.paused && !this.audio.ended) {
@@ -1601,7 +1808,7 @@ export class ConsoleController {
       const looped = this.loop != null ? project.plan?.sections[this.loop] : undefined;
       if (looped) this.clock.capHold(looped.end - LOOP_HOLD_MARGIN);
       this.liveLine = current;
-      this.lastCued = current ?? lastStartedLine(lines, t);
+      this.lastCued = current ?? lastStartedLine(lines, t, this.toCome());
     } else {
       this.clock.stop(now);
       this.liveLine = null;
@@ -1609,7 +1816,7 @@ export class ConsoleController {
       // back to 跟音檔 with the track already running: the lyrics follow it from where it is
       if (el && !keepTrack) {
         try {
-          el.currentTime = Math.max(0, t - this.settings.offset);
+          el.currentTime = Math.max(0, this.following ? t : t - this.settings.offset);
         } catch {
           /* not seekable yet */
         }
@@ -1684,20 +1891,26 @@ export class ConsoleController {
   tap(): void {
     const nowSec = performance.now() / 1000;
     const bpm = this.tapClock.tap(nowSec);
-    try {
-      this.micAnalyser?.tap();
-      this.elementAnalyser?.tap();
-    } catch {
-      /* analyser gone */
-    }
+    this.countAlong();
     this.set({ tap: { bpm, count: this.tapClock.count } });
     this.publish();
     this.ensureTicking();
   }
 
+  /** Both analysers keep the beat that is tapped (one that was opened after the taps as well); null = nobody taps any more. */
+  private countAlong(): void {
+    try {
+      this.micAnalyser?.follow(this.tapClock.counted);
+      this.elementAnalyser?.follow(this.tapClock.counted);
+    } catch {
+      /* analyser gone */
+    }
+  }
+
   resetTap(): void {
     this.tapClock.reset();
     this.set({ tap: { bpm: null, count: 0 } });
+    this.countAlong();
     this.seedTempo();
     this.ensureTicking();
   }
@@ -1720,7 +1933,7 @@ export class ConsoleController {
     this.releaseMic();
     this.set({ mic: { ...this.snapshot.mic, status: "starting", error: null, deviceId: id } });
     try {
-      const handle = await createMicAnalyser(id || undefined);
+      const handle: LiveAnalyser = await createMicAnalyser(id || undefined, () => this.micGone(handle));
       if (!this.attached) {
         handle.dispose();
         return;
@@ -1728,13 +1941,28 @@ export class ConsoleController {
       this.micAnalyser = handle;
       const bpm = this.tapClock.bpm ?? this.snapshot.project?.analysis?.bpm ?? 0;
       if (bpm > 0) handle.setBpm(bpm);
-      this.updateSettings({ micDeviceId: id });
+      if (this.tapClock.counted) handle.follow(this.tapClock.counted);
+      // (an input the show hands on is not a choice made for this song: the mode it opens in is still to be chosen)
+      if (this.settingsFromStorage) this.updateSettings({ micDeviceId: id });
+      else this.settings = { ...this.settings, micDeviceId: id };
       this.set({ mic: { ...this.snapshot.mic, status: "on", error: null, deviceId: id } });
       void this.refreshDevices();
     } catch (err) {
       if (!this.attached) return;
       this.set({ mic: { ...this.snapshot.mic, status: "error", error: errorMessage(err, "無法開啟音訊輸入。") } });
     }
+    this.ensureTicking();
+  }
+
+  /** The input went away while it was on (a cable that was pulled out): the wall hears nothing any more, and somebody has to know. */
+  private micGone(handle: LiveAnalyser): void {
+    if (!this.attached || this.micAnalyser !== handle) return;
+    this.releaseMic();
+    const text = "現場音訊輸入已中斷，請檢查線材，或重新選擇裝置後再開啟。";
+    this.set({ mic: { ...this.snapshot.mic, status: "error", error: text } });
+    this.notify(text, "error");
+    void this.refreshDevices();
+    this.publish();
     this.ensureTicking();
   }
 
@@ -1747,6 +1975,7 @@ export class ConsoleController {
 
   disableMic(): void {
     this.releaseMic();
+    forgetRooms();
     this.set({ mic: { ...this.snapshot.mic, status: "off", error: null } });
     this.publish();
     this.ensureTicking();
@@ -1870,8 +2099,8 @@ export class ConsoleController {
     this.following = false;
     if (project && this.settings.mode === "live") {
       const lines = linesOf(project);
-      const d = this.duration();
-      const current = drovelines ? (project.lyrics ? lineIndexAt(project.lyrics, t, d) : null) : this.liveLine;
+      // (the one on the wall, which is a little ahead of the sound where 畫面對時 is set)
+      const current = drovelines ? this.lineIndex : this.liveLine;
       this.liveLine = current;
       this.lastCued = current ?? this.lastCued ?? lastStartedLine(lines, t);
       const next = nextTimedLineAfter(lines, t);

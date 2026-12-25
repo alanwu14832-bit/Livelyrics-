@@ -202,7 +202,9 @@ const look = (text, durationHint) => ({ scene: "gradient", colorway: ["#07070b",
     st = await last();
     const first = lines[0];
     check("Space starts the song", st?.playing === true && st.t > 8, `t=${st?.t}`);
-    check("output shows the song's lyrics", shows(await outText(), first.text), squash(await outText()).slice(0, 40));
+    // (a busy machine draws the wall a few times a second: the line is waited for, not looked up once)
+    ms = await until((t) => shows(t, first.text), 8000);
+    check("output shows the song's lyrics", ms >= 0, squash(await outText()).slice(0, 40));
 
     // ---------------------------------------------------------- hold: the section stays while the lyrics advance
     const heldSection = st.sectionIndex;
@@ -298,7 +300,8 @@ const look = (text, durationHint) => ({ scene: "gradient", colorway: ["#07070b",
     check("GO takes the second song", st?.projectId === song2.id, st?.projectId);
     await page.keyboard.press("Space");
     await page.waitForTimeout(9500);
-    check("output shows the second song's lyrics", shows(await outText(), "第二首歌從這裡開始"), squash(await outText()).slice(0, 40));
+    ms = await until((t) => shows(t, "第二首歌從這裡開始"), 8000);
+    check("output shows the second song's lyrics", ms >= 0, squash(await outText()).slice(0, 40));
     await go();
     st = await last();
     check("GO takes the walk-out", st?.projectId === "look-walkout", st?.projectId);

@@ -1,9 +1,13 @@
 // 雕塑畫面: how the piece follows the song. One scene in four states — it rests (verse), it gathers (the
 // way to a chorus), it opens in one gesture (the chorus, once), it comes back down — as one continuous
 // curve over the whole song, so any moment looks the same however it was reached (playing, seeking, the
-// export). The music's own signals only stir the reflections: the big moves belong to the sections.
+// export). The big moves belong to the sections; the music's own signals stir the reflections. With the beat (律動,
+// stage/camera.ts) the piece swings a few degrees over and back, the light that runs through its metal goes on by a hand's
+// width, and with every hit its lamps burn up, its folds open a little and the air around it lights up.
 
+import type { CameraDraw } from "../camera";
 import { hashString } from "../motif";
+import { LINE_PICKUP_SECONDS } from "../../timeline";
 import type { DesignPlan, SectionDesign, SectionKind } from "../../types";
 
 export interface MonumentState {
@@ -25,6 +29,10 @@ export interface MonumentState {
   swing: number;
   /** 0..1 how much of the far piece shows */
   far: number;
+  /** 0..1: how much the last hit still burns in the lamps and in the light that runs through the metal */
+  hit: number;
+  /** how far the beat has turned the piece, degrees: to one side with one beat, to the other with the next */
+  turn: number;
 }
 
 /** What the sections decide (the rest comes from the clocks). */
@@ -37,6 +45,8 @@ export interface MonumentPose {
 
 /** One turn of the slow phase, in seconds of the scene clock. */
 export const PHASE_SECONDS = 22;
+/** What the beat and the hits do to the piece: how far it swings (degrees), how much brighter its lamps burn, how far it opens, how much of the air lights up. */
+export const STRUCK = { turn: 3, lamps: 0.45, open: 0.04, air: 0.34 } as const;
 
 const clamp01 = (x: number) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0);
 const ease = (x: number) => {
@@ -86,31 +96,35 @@ export const RELEASE_SECONDS = [1.3, 2.4] as const;
 const CLEAR_SECONDS = 3.4;
 export const DECAY_SECONDS = [2.6, 6.5] as const;
 
+export interface MonumentTrack {
+  at(t: number): MonumentPose;
+  legs: number;
+  /** a section that goes round by itself, or null where it has no place in the song's curve */
+  round(s: Sec): { at(t: number): MonumentPose } | null;
+}
+
 /**
  * The song's curve. Every leg starts where the one before it ended, so there is never a step; a chorus
  * opens once and holds, the last one opens furthest; what leads into a chorus gathers toward it.
  */
-export function monumentTrack(sections: readonly Sec[]): { at(t: number): MonumentPose; legs: number } {
+export function monumentTrack(sections: readonly Sec[]): MonumentTrack {
   const list = sections.filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start);
   const choruses = list.filter((s, i) => s.kind === "chorus" && list[i - 1]?.kind !== "chorus").length;
-  const legs: Leg[] = [];
+  // which chorus each section is, or comes after
   let n = 0;
-  let from: MonumentPose = { ...settledPose("intro"), open: 0, lit: 0.45 };
-  for (let i = 0; i < list.length; i++) {
+  const nth = list.map((s, i) => (s.kind === "chorus" && list[i - 1]?.kind !== "chorus" ? ++n : n));
+  /** How section `i` goes when it begins from `a`, after a section of the kind `before`. */
+  const goes = (i: number, a: MonumentPose, before: SectionKind | undefined): ((t: number) => MonumentPose) => {
     const s = list[i];
     const len = s.end - s.start;
     const rest = settledPose(s.kind, s.energy);
     const next = list[i + 1]?.kind;
-    const before = list[i - 1]?.kind;
-    const a = from;
-    let at: (t: number) => MonumentPose;
     if (isPeak(s.kind)) {
-      if (s.kind === "chorus" && before !== "chorus") n++;
       // each chorus opens a little further than the one before; the last is the widest
-      const top = s.kind === "chorus" ? (choruses <= 1 ? 1 : lerp(0.86, 1, (n - 1) / (choruses - 1))) : rest.open;
+      const top = s.kind === "chorus" ? (choruses <= 1 ? 1 : lerp(0.86, 1, (nth[i] - 1) / (choruses - 1))) : rest.open;
       const again = before != null && isPeak(before);
       const T = again ? Math.min(len * 0.5, 3) : Math.min(Math.max(len * 0.16, RELEASE_SECONDS[0]), RELEASE_SECONDS[1], len * 0.6);
-      at = (t) => {
+      return (t) => {
         const u = t - s.start;
         const k = ease(u / T);
         // open, it breathes: slowly, and less than the eye would call a movement of its own
@@ -127,7 +141,7 @@ export function monumentTrack(sections: readonly Sec[]): { at(t: number): Monume
       const goal = leads ? (s.kind === "pre-chorus" ? 0.46 : 0.33) : s.kind === "pre-chorus" ? rest.open : null;
       const span = goal == null ? 0 : s.kind === "pre-chorus" ? len : Math.min(9, len * 0.4);
       const out = s.kind === "outro" && i === list.length - 1;
-      at = (t) => {
+      return (t) => {
         const u = t - s.start;
         const k = ease(u / T);
         // the fall is quick at first and long at the end
@@ -143,11 +157,29 @@ export function monumentTrack(sections: readonly Sec[]): { at(t: number): Monume
         return { open: clamp01(open), lit, back: lerp(a.back, rest.back, k), surge: a.surge * Math.exp(-Math.max(0, u) / 1.2) };
       };
     }
+  };
+  const legs: Leg[] = [];
+  let from: MonumentPose = { ...settledPose("intro"), open: 0, lit: 0.45 };
+  list.forEach((s, i) => {
+    const at = goes(i, from, list[i - 1]?.kind);
     legs.push({ start: s.start, end: s.end, at });
     from = at(s.end);
-  }
+  });
+  const rounds = new Map<Sec, { at(t: number): MonumentPose }>();
   return {
     legs: legs.length,
+    round(s) {
+      const i = list.indexOf(s);
+      if (i < 0) return null;
+      let own = rounds.get(s);
+      if (!own) {
+        // (it comes after itself: it begins as it ended, whatever it had come from)
+        const at = goes(i, goes(i, settledPose(s.kind, s.energy), s.kind)(s.end), s.kind);
+        own = { at: (t) => at(Math.min(s.end, Math.max(s.start, Number.isFinite(t) ? t : s.end))) };
+        rounds.set(s, own);
+      }
+      return own;
+    },
     at(t) {
       if (!legs.length) return settledPose("verse");
       const x = Number.isFinite(t) ? t : 0;
@@ -161,42 +193,67 @@ export function monumentTrack(sections: readonly Sec[]): { at(t: number): Monume
   };
 }
 
-const tracks = new WeakMap<object, ReturnType<typeof monumentTrack>>();
+const tracks = new WeakMap<object, MonumentTrack>();
+
+/**
+ * How long before its bar line a section may be on, and how long after its end: its first line may be sung that early
+ * (`LINE_PICKUP_SECONDS`), and one that is cued by hand brings its section with it. The song is there all the same: the
+ * piece gathers through the pickup and opens with the bar.
+ */
+const EARLY = LINE_PICKUP_SECONDS + 0.1;
+const LATE = 0.75;
 
 /**
  * The pose for this moment. `index` is the section on stage: when song time is not in it (a cue, live
  * mode without the track) the piece takes that section's settled pose and the stage's own section
- * transition carries it there.
+ * transition carries it there. `kept`: the operator has it go round (循環段落) or holds it there (保持段落). It
+ * comes after itself then, so that it does not fall shut at every seam of a loop, and wherever else the
+ * song's clock runs in the meantime, the piece stays as the section left it.
  */
-export function monumentPose(plan: Pick<DesignPlan, "sections">, index: number | null, t: number): MonumentPose {
+export function monumentPose(plan: Pick<DesignPlan, "sections">, index: number | null, t: number, kept = false): MonumentPose {
   const sections = plan.sections ?? [];
   const s = index != null ? sections[index] : undefined;
-  if (s && (t < s.start - 0.75 || t > s.end + 0.75)) return settledPose(s.kind, s.energy);
   let track = tracks.get(sections);
   if (!track) {
     track = monumentTrack(sections);
     tracks.set(sections, track);
   }
+  if (s && kept) return (track.round(s) ?? { at: () => settledPose(s.kind, s.energy) }).at(t);
+  if (s && (t < s.start - EARLY || t > s.end + LATE)) return settledPose(s.kind, s.energy);
   return track.at(t);
 }
 
-/** The whole state of a frame: the pose, the scene clock, the beats, and what the music stirs. */
-export function monumentState(pose: MonumentPose, c: { clock: number; beats: number; energy: number; bass: number; seed: number }): MonumentState {
+/** The beats as something struck goes through them: most of the way in the first third of each, then it waits for the next. */
+export function stepped(beats: number): number {
+  const whole = Math.floor(beats);
+  const left = 1 - (beats - whole);
+  return whole + 1 - left * left * left;
+}
+
+/** The whole state of a frame: the pose, the scene clock, the beats, and what the music stirs. `hits`: how hard the last ones still press, how far they have turned the light and which way the beat has sent the piece. */
+export function monumentState(pose: MonumentPose, c: { clock: number; beats: number; energy: number; bass: number; seed: number; hits?: Pick<CameraDraw, "low" | "high" | "share" | "turn" | "sway"> | null }): MonumentState {
+  const low = clamp01(c.hits?.low ?? 0);
+  const high = clamp01(c.hits?.high ?? 0);
+  const hit = Math.max(low, 0.7 * high);
+  const share = clamp01(c.hits?.share ?? 0);
   const phase = (c.clock / PHASE_SECONDS) % 1;
   const now = clamp01(pose.open);
   // the far piece is there now and then: it comes and goes over about a minute
   const drift = 0.5 + 0.5 * Math.sin(((c.clock / (PHASE_SECONDS * 2.6)) % 1) * Math.PI * 2 + (c.seed % 628) / 100);
   return {
     phase: phase < 0 ? phase + 1 : phase,
-    open: now,
-    // one run of light every two bars, arriving with the beat
-    wave: (((c.beats / 8) % 1) + 1) % 1,
+    // (between the hits it stands a little less open than its section has it, so that there is somewhere to go)
+    open: now * (1 - share * STRUCK.open * (1 - hit)),
+    // one run of light every two bars, arriving with the beat, and where the music is answered going on with every one of them
+    wave: ((((c.beats + share * (stepped(c.beats) - c.beats)) / 8) % 1) + 1) % 1,
     lit: pose.lit,
     back: pose.back,
-    surge: pose.surge,
-    kick: clamp01(0.55 * c.energy + 0.45 * c.bass) * 0.8,
-    swing: lerp(-0.13, 0.13, now),
+    surge: clamp01(pose.surge + STRUCK.air * hit),
+    kick: clamp01(clamp01(0.55 * c.energy + 0.45 * c.bass) * 0.8 + 0.3 * low),
+    swing: lerp(-0.13, 0.13, now) + 0.012 * (c.hits?.turn[0] ?? 0),
     far: (0.18 + 0.62 * now) * (0.35 + 0.65 * drift),
+    hit,
+    turn: STRUCK.turn * Math.min(1.2, Math.max(-1.2, c.hits?.sway ?? 0)),
   };
 }
 
@@ -227,6 +284,8 @@ export function loopState(kind: LoopKind, u: number, waves: number): MonumentSta
     kick: 0.15,
     swing: lerp(-0.13, 0.13, pose.open),
     far: (0.18 + 0.62 * pose.open) * (0.68 + 0.32 * Math.sin(x * Math.PI * 2)),
+    hit: 0,
+    turn: 0,
   };
 }
 

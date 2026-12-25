@@ -18,9 +18,10 @@ import { scissorOf, toneKey } from "./gl";
 import { LIBRARY_IDS, MODELS, libraryModel } from "./library";
 import { invert, mul, placed, point } from "./math";
 import { sculptureMesh, triangulate, VERTEX_FLOATS } from "./mesh";
-import { openOf, poseSculpture, stageRoom, type PoseInput } from "./pose";
+import { LIT, LIT_ROOM, openOf, poseSculpture, stageRoom, SWING_MOST, swingOf, type PoseInput, type SculpturePose } from "./pose";
 import { rasterSculpture } from "./raster";
 import { SETS, setSource } from "./sets";
+import { FLOOR_UNIFORMS, floorShader, SCULPTURE_UNIFORMS, sculptureShader } from "./shader";
 import { LIMITS, parseSculpture, type Sculpture } from "./spec";
 import { normalizeStored, sculptureKey, storedSculpture } from "./stored";
 
@@ -212,6 +213,119 @@ describe("the pose", () => {
     }
   });
 
+  it("律動: an accent turns it to another angle, and it is framed as it leans, never into the words", () => {
+    const rest = pose();
+    const room = stageRoom(rest.zone, rest.aspect);
+    for (const id of LIBRARY_IDS) {
+      const s = libraryModel(id)!.sculpture;
+      const still = poseSculpture(s, rest);
+      expect(poseSculpture(s, { ...rest, strike: null })).toEqual(still);
+      for (const strike of [[9, 3, 2.4], [-9, -3, -2.4]] as [number, number, number][]) {
+        const struck = poseSculpture(s, { ...rest, strike });
+        expect(struck.eye).not.toEqual(still.eye);
+        expect(struck.box[0]).toBeGreaterThan(room.x0 - 1e-6);
+        expect(Math.hypot(...struck.eye.map((x, k) => x - struck.centre[k]))).toBeCloseTo(Math.hypot(...still.eye.map((x, k) => x - still.centre[k])), 6);
+      }
+    }
+    // the outline it is framed by is the one that is drawn (one tall box, nothing that spins)
+    const s = parse([{ shape: "box", size: [1, 3, 0.4] }]);
+    const p = poseSculpture(s, { ...rest, strike: [9, 3, 2.4] });
+    const drawn = sculptureMesh(s).nodes.flatMap((n, i) => n.hull.map((h) => point(p.nodes[i], h[0], h[1], h[2]))).map(([x, y, z]) => {
+      const at = (row: number) => p.viewProj[row] * x + p.viewProj[4 + row] * y + p.viewProj[8 + row] * z + p.viewProj[12 + row];
+      return [0.5 + (0.5 * at(0)) / at(3), 0.5 + (0.5 * at(1)) / at(3)];
+    });
+    expect(Math.min(...drawn.map((q) => q[0]))).toBeCloseTo(p.box[0], 5);
+    expect(Math.max(...drawn.map((q) => q[1]))).toBeCloseTo(p.box[3], 5);
+  });
+
+  it("律動: the beat swings what can sway to one side and to the other, and nothing else; it is framed as it hangs", () => {
+    const s = parse([{ shape: "box", group: "lantern" }, { shape: "box", at: [2, 0, 0] }], { groups: [{ id: "lantern", at: [0, 2, 0], move: { kind: "sway", axis: [0, 0, 1], amount: 2, period: 9 } }] });
+    const rest = pose();
+    const still = poseSculpture(s, { ...rest, dance: null });
+    expect(poseSculpture(s, rest)).toEqual(still);
+    const lean = (sway: number) => { const m = poseSculpture(s, { ...rest, dance: { sway, low: 0, high: 0 } }).nodes[0]; return (Math.atan2(m[1], m[0]) * 180) / Math.PI; };
+    // (as far as it sways by itself and up to three times that: a slight one would not be seen)
+    expect(swingOf(2)).toBe(6);
+    expect(swingOf(0.5)).toBe(1.5);
+    expect(swingOf(12)).toBe(12);
+    expect(lean(1) - lean(0)).toBeCloseTo(6, 6);
+    expect(lean(-0.5) - lean(0)).toBeCloseTo(-3, 6);
+    const over = poseSculpture(s, { ...rest, dance: { sway: 1, low: 0, high: 0 } });
+    expect(over.nodes[1]).toEqual(still.nodes[1]);
+    // the camera that frames it does not take the swing back
+    expect(over.viewProj).toEqual(still.viewProj);
+    expect(over.eye).toEqual(still.eye);
+    for (const id of LIBRARY_IDS) {
+      const m = libraryModel(id)!.sculpture;
+      for (const sway of [1, -1]) expect(poseSculpture(m, { ...rest, dance: { sway, low: 1, high: 1 } }).viewProj, id).toEqual(poseSculpture(m, rest).viewProj);
+    }
+  });
+
+  it("律動: however long a thing hangs, the beat carries no point of it farther than SWING_MOST across the wall; what stays within that swings as it did", () => {
+    // where a point of the model is on the wall, in heights of the wall
+    const at = (p: SculpturePose, aspect: number, node: number, h: readonly number[]) => {
+      const [x, y, z] = point(p.nodes[node], h[0], h[1], h[2]);
+      const c = (row: number) => p.viewProj[row] * x + p.viewProj[4 + row] * y + p.viewProj[8 + row] * z + p.viewProj[12 + row];
+      return [((0.5 * c(0)) / c(3)) * aspect, (0.5 * c(1)) / c(3)];
+    };
+    const across = (s: Sculpture, more: Partial<PoseInput> = {}) => {
+      const q = pose(more);
+      const [a, b] = [-1, 1].map((sway) => poseSculpture(s, { ...q, dance: { sway, low: 0, high: 0 } }));
+      let most = 0;
+      sculptureMesh(s).nodes.forEach((n, i) => {
+        if (n.aside) return;
+        for (const h of n.hull) {
+          const [u, v] = [at(a, q.aspect, i, h), at(b, q.aspect, i, h)];
+          most = Math.max(most, Math.hypot(u[0] - v[0], u[1] - v[1]));
+        }
+      });
+      return most;
+    };
+    const held: string[] = [];
+    for (const id of LIBRARY_IDS) {
+      const s = libraryModel(id)!.sculpture;
+      for (const more of [{}, { open: 0.3 }, { time: 40, zone: RIGHT, songProgress: 0.8 }, { zone: [0.07, 0.54, 0.93, 0.9], aspect: 9 / 16 }, { aspect: 32 / 9 }]) {
+        const most = across(s, more);
+        // (it is measured from the middle to one side; what turns towards the eye goes a little farther to the other)
+        expect(most, id).toBeLessThan(SWING_MOST * 1.1);
+        if (most > SWING_MOST * 0.95) held.push(id);
+      }
+    }
+    // (the large ones reach it, the others are left alone)
+    for (const id of ["lantern", "letter", "crane", "balloon"]) expect(held).toContain(id);
+    for (const id of ["neon", "candles"]) expect(held).not.toContain(id);
+    // a tall lamp on a long cord leans less than its own six degrees, and still as far to one side as to the other
+    const tall = parse([{ shape: "box", size: [1, 5, 1], at: [0, -3, 0], group: "lamp" }], { groups: [{ id: "lamp", at: [0, 6, 0], move: { kind: "sway", axis: [0, 0, 1], amount: 2, period: 9 } }] });
+    const lean = (sway: number) => { const m = poseSculpture(tall, pose({ dance: { sway, low: 0, high: 0 } })).nodes[0]; return (Math.atan2(m[1], m[0]) * 180) / Math.PI; };
+    expect(lean(1) - lean(0)).toBeGreaterThan(1);
+    expect(lean(1) - lean(0)).toBeLessThan(5);
+    expect(lean(0.5) - lean(0)).toBeCloseTo((lean(1) - lean(0)) / 2, 6);
+    expect(lean(-1) - lean(0)).toBeCloseTo(lean(0) - lean(1), 6);
+  });
+
+  it("律動: a low hit opens the lamps on it, a high one runs along its edge, and what shines by itself burns with both", () => {
+    const s = libraryModel(LIBRARY_IDS[0])!.sculpture;
+    const by = (low: number, high: number) => poseSculpture(s, pose({ dance: { sway: 0, low, high } }));
+    const [none, kick, snare] = [by(0, 0), by(1, 0), by(0, 1)];
+    expect(none).toEqual(poseSculpture(s, pose()));
+    expect(kick.struck).toEqual([LIT.key, LIT.rimLow, LIT.own]);
+    expect(snare.struck).toEqual([0, LIT.rimHigh, 0.6 * LIT.own]);
+    expect(by(1, 1).struck[2]).toBe(LIT.own);
+    // the lamps themselves stand as they stood: the shader adds the hits, and holds what falls on a broad surface to what a wall may do
+    for (const p of [kick, snare]) expect([p.keyPower, p.rimPower, p.glow, p.fill]).toEqual([none.keyPower, none.rimPower, none.glow, none.fill]);
+    const { fs } = sculptureShader(true);
+    const bound = `float room = ${LIT_ROOM.most.toFixed(3)} * (1.0 - ${LIT_ROOM.less.toFixed(2)} * smoothstep(${LIT_ROOM.from.toFixed(2)}, ${LIT_ROOM.to.toFixed(2)}, dot(lit, w)));
+  return hit * min(1.0, room / max(dot(hit, w), 0.00001));`;
+    expect(fs).toContain(bound);
+    expect(fs).toContain("col += held(hit, col);");
+    // and so does the floor it stands on: the pool of light under it is as broad as the model
+    const ground = floorShader(true).fs;
+    expect(ground).toContain(bound);
+    expect(ground).toContain("lit += held(hit, lit);");
+    expect(FLOOR_UNIFORMS).toContain("uStruck");
+    for (const u of SCULPTURE_UNIFORMS) expect(`${fs}${sculptureShader(true).vs}`, u).toMatch(new RegExp(`uniform \\w+ ${u.replace(/\[0\]$/, "\\[")}`));
+  });
+
   it("the model stands on the other side of the words, or over / under a wide or tall layout's band", () => {
     expect(stageRoom(LEFT, 16 / 9).side).toBe(1);
     expect(stageRoom(RIGHT, 16 / 9).side).toBe(-1);
@@ -332,6 +446,25 @@ describe("the program that carries a model", () => {
     expect(sameProgram({ program: draw(LEFT) }, { program: draw(LEFT, 0, libraryModel("tram")!.sculpture) })).toBe(false);
     expect(blendProgramDraw(draw(LEFT, 0), draw(LEFT, 1), 0.5).turn).toBeCloseTo(0.5, 9);
   });
+
+  it("…and what counts as a side is where the model finds room: over or under a band of words too", () => {
+    const sculpture = libraryModel("door")!.sculpture;
+    const draw = (zone: number[], aspect?: number) => ({ key: "k", zone, aspect, sculpture }) as unknown as ProgramDraw;
+    const [HIGH, LOW] = [[0.07, 0.5, 0.93, 0.86], [0.07, 0.1, 0.93, 0.46]];
+    const place = (zone: number[], aspect: number) => {
+      const r = stageRoom(zone, aspect);
+      return r.side || (r.y0 > 0.4 ? "over" : "under");
+    };
+    const seen = new Set<unknown>();
+    for (const aspect of [undefined, 32 / 9, 9 / 16])
+      for (const a of aspect === 9 / 16 ? [HIGH, LOW] : [LEFT, RIGHT, HIGH, LOW])
+        for (const b of aspect === 9 / 16 ? [HIGH, LOW] : [LEFT, RIGHT, HIGH, LOW]) {
+          const [from, to] = [place(a, aspect ?? 16 / 9), place(b, aspect ?? 16 / 9)];
+          seen.add(from);
+          expect(sameProgram({ program: draw(a, aspect) }, { program: draw(b, aspect) }), `${aspect}: ${from} → ${to}`).toBe(from === to);
+        }
+    expect(seen.size).toBe(4);
+  });
 });
 
 describe("the tone picture of a poster", () => {
@@ -342,6 +475,10 @@ describe("the tone picture of a poster", () => {
     expect(key({ fill: [1.12, 1.26] })).not.toBe(key({ fill: [0.94, 0.94] }));
     expect(key({ fill: null })).not.toBe(key({ fill: [0.94, 0.94] }));
     expect(key({ fill: [0.94, 0.94] })).toBe(key({ fill: [0.94, 0.94] }));
+    // 律動: …and when an accent has turned it
+    expect(key({ strike: [6, 1, -1] })).not.toBe(key({}));
+    expect(key({ strike: [6, 1, -1] })).not.toBe(key({ strike: [-6, 1, -1] }));
+    expect(key({ strike: null })).toBe(key({}));
   });
   it("…and when its rails end somewhere else", () => {
     const s = storedSculpture({ library: LIBRARY_IDS[0] })!;

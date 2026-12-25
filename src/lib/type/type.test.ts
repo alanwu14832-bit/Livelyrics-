@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TYPE_RECIPE_IDS, TYPE_VOICE_IDS, type TypeRecipeId } from "../schema";
 import { createDemoProject } from "../stage/demo";
 import type { DesignPlan, LyricLine, TypeSystem } from "../types";
+import { compositionUniforms, stutterOn, type TypeClock } from "./animate";
 import { composeLine } from "./compose";
 import { makeFrame } from "./frame";
 import { glyphBox, pieceBox, type Box, type CanvasSpec, type Composition, type ResolvedHint } from "./model";
@@ -41,6 +42,28 @@ function compose(text: string, recipe: TypeRecipeId, canvas: CanvasSpec, over: P
 }
 
 const TEXTS = ["夜色慢慢落在城市的邊緣", "我們把名字寫進風裡面", "Hey 跟著我唱", "直到天亮", "就算世界再大再遠，我們的歌會找到方向", "Tonight we sing until the morning light"];
+
+describe("the torn letters (故障)", () => {
+  it("round 46: are torn on some of the beats, by as much as 跟著節奏動 says, and at 關 by none", () => {
+    const comp = compose(TEXTS[1], "giant-word", CANVASES["16:9"], {}, "glitch");
+    const torn = (index: number, groove: number | undefined, phase = 0.01) => {
+      const clock: TypeClock = { since: 5, exit: null, t: 15, beat: { phase, index, known: true }, safe: true, intensity: 0.6, speed: 0.5, ...(groove == null ? {} : { groove }) };
+      return compositionUniforms(comp, clock, 0.5, false).glitch;
+    };
+    // (with LED 安全模式 every fourth beat may tear them, and every other one of those does)
+    const beats = Array.from({ length: 96 }, (_, i) => i);
+    const rest = torn(0, 1, 0.5);
+    const on = beats.filter((i) => stutterOn(comp, i, true));
+    expect(on.length).toBeGreaterThan(3);
+    for (const i of on) {
+      expect(torn(i, undefined)).toBeGreaterThan(rest + 0.1);
+      expect(torn(i, 1)).toBeCloseTo(torn(i, undefined), 9);
+      expect(torn(i, 0.5) - rest).toBeCloseTo((torn(i, 1) - rest) / 2, 6);
+      expect(torn(i, 0)).toBeCloseTo(rest, 9);
+    }
+    for (const i of beats.filter((b) => !on.includes(b))) expect(torn(i, 1)).toBeCloseTo(rest, 9);
+  });
+});
 
 describe("type engine: layout", () => {
   it("round 40: 疊影 keeps the word in the lyric colour when the line's own plate is the accent (its echoes are)", () => {

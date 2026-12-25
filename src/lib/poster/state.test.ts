@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AUDIT_SONGS, auditLyrics, EMO_LRC } from "../server/designer/testing/audit-songs";
 import { createDemoPlan, DEMO_DURATION } from "../stage/demo";
-import { lineIndexAt, lineSpan, sectionIndexAt } from "../timeline";
+import { lineAmong, lineIndexAt, lineSpan, sectionIndexAt } from "../timeline";
 import { hasDarkWord } from "../type/sensitive";
 import type { DesignPlan, LyricLine, SectionKind, TypeRecipeId } from "../types";
 import { INK_SET_IDS, inksFor, printsOn } from "./inks";
@@ -291,6 +291,19 @@ describe("posterLookAt", () => {
     expect(wallAt(tab, notes, 13).line).toBe(0);
     for (let t = 8; t < 24; t += 0.05) if (wallAt(tab, notes, t).line == null) expect(wallAt(tab, notes, t).look, t.toFixed(2)).toBe(tab.sections[1]);
   });
+  it("a bar of its own before a chorus opens on the sheet of the word that is sung ahead of the chorus", () => {
+    // (the pick-up begins inside the short section, and belongs to the one it leads into)
+    const [intro, verse, chorus, rest] = PLAN.sections;
+    const plan = { ...PLAN, sections: [intro, verse, { ...rest, id: "a", kind: "interlude" as const, start: 24, end: 30 }, { ...rest, id: "fill", kind: "breakdown" as const, start: 30, end: 32 }, { ...chorus, id: "b", start: 32, end: T }] };
+    for (const word of [30.6, 31]) {
+      const lines = [line(0, "把燈調暗", 10, 12), line(1, "跟著我一起唱", word, word + 4)];
+      const tab = posterTable(plan, lines, T, poster("print"));
+      expect(tab.sectionOf[1]).toBe(4);
+      for (const t of [30.01, word - 0.02]) expect(wallAt(tab, lines, t, { plan }), `${word} ${t}`).toEqual({ look: tab.lines[1], line: null });
+      // (before it the break has its picture)
+      expect(wallAt(tab, lines, 29.9, { plan }).alone).toBeDefined();
+    }
+  });
   it("a section that opens with a line this near opens on its sheet, but only while the song runs", () => {
     const near = [line(0, "拆掉這面牆", 24.8, 27)];
     const tab = posterTable(PLAN, near, T, poster("billboard"));
@@ -367,6 +380,13 @@ describe("posterLookAt", () => {
     for (const [t, i] of [[23.7, 0], [24.1, 0], [24.39, 0], [24.41, null]] as const) expect(held(t), String(t)).toBe(i);
     // (…and the chorus's own picture has the wall from then on, not from the section's start)
     expect(wallAt(tab, short, 24.5)).toMatchObject({ look: tab.sections[2], line: null, alone: { from: expect.closeTo(24.4, 6) } });
+    // where another line is about to come, though, that picture would be there for less than a breath: the sheet stays (round 46)
+    const before = (at: number) => {
+      const two: LyricLine[] = [...short, { id: "l1", text: "再一次", start: at, end: at + 2 }];
+      return sheetEnd(posterTable(PLAN, two, T, poster("print")), two, T, 0);
+    };
+    for (const at of [23.9, 24.2, 24.5, 25.2, 25.55]) expect(before(at), String(at)).toBe(at);
+    for (const at of [25.65, 26, 30]) expect(before(at), String(at)).toBeCloseTo(24.4, 9);
     // sung into the chorus, but only just begun: the same
     const over: LyricLine[] = [{ id: "l0", text: "嘿", start: 23.8, end: 24.1 }];
     expect(sheetEnd(posterTable(PLAN, over, T, poster("print")), over, T, 0)).toBeCloseTo(25, 9);
@@ -376,6 +396,99 @@ describe("posterLookAt", () => {
     // the next line's sheet is the one thing that takes it off sooner
     const next: LyricLine[] = [...rest, { id: "l1", text: "再一次", start: 10.6, end: 13 }];
     expect(sheetEnd(posterTable(PLAN, next, T, poster("print")), next, T, 0)).toBe(10.6);
+  });
+
+  it("sung on into a break, it does not leave the break's own picture a moment before the next section's comes", () => {
+    // (a break from 24 to 32 s, then a chorus that is sung a second after it began; the verse's last line has no end of its own)
+    const [intro, verse, chorus, rest] = PLAN.sections;
+    const plan = { ...PLAN, sections: [intro, verse, { ...rest, id: "a", kind: "interlude" as const, start: 24, end: 32 }, { ...chorus, id: "b", start: 32, end: 48 }, { ...chorus, id: "c", start: 48, end: T }] };
+    const offAt = (last: number) => {
+      const lines = [line(0, "把燈調暗", 10, 12), line(1, "等待有人把它點燃", last), line(2, "跟著我唱", 33.2, 36)];
+      return sheetEnd(posterTable(plan, lines, T, poster("print")), lines, T, 1);
+    };
+    // it is over ten seconds after it began: well inside the break the picture comes then…
+    expect(offAt(20)).toBeCloseTo(30, 9);
+    expect(offAt(20.7)).toBeCloseTo(30.7, 9);
+    // …but not for less than a breath
+    for (const last of [20.9, 21.2, 21.5, 21.8, 21.95]) expect(offAt(last), String(last)).toBe(32);
+    // (and past the break it is the chorus's to say)
+    expect(offAt(22.3)).toBe(33.2);
+  });
+
+  it("a word so close before a section that its sheet stays past the start leaves the wall to the next line, not to a picture for a moment (round 46)", () => {
+    // (it is over in the section it begins in; its sheet stands for a breath, into the next one)
+    const two = (next: number): LyricLine[] => [line(0, "嘿", 23.3, 23.9), line(1, "再一次", next, next + 2)];
+    const off = (next: number) => sheetEnd(posterTable(PLAN, two(next), T, poster("print")), two(next), T, 0);
+    for (const next of [24.6, 25, 25.6]) expect(off(next), String(next)).toBe(next);
+    for (const next of [25.8, 28]) expect(off(next), String(next)).toBeCloseTo(24.5, 9);
+  });
+
+  it("where one section goes round, only its own lines have sheets (round 46)", () => {
+    // the chorus is 24 to 40 s: a line of the verse is sung into it, one of its own ends early, and the next section's comes ahead of the bar
+    const song = [line(0, "把燈調暗", 20, 24.5), line(1, "等待有人把它點燃", 26, 29), line(2, "跟著我唱", 34, 37), line(3, "再靠近一點", 39.2, 44)];
+    const tab = posterTable(PLAN, song, T, poster("print"));
+    expect(tab.sectionOf).toEqual([1, 2, 2, 3]);
+    const at = (t: number, among: [number, number] | null) => {
+      const stage = { section: 2, among };
+      const sung = lineAmong(PLAN, { source: "user", synced: true, lines: song }, t, T, among);
+      const up = sheetLine(tab, song, T, stage, sung, t);
+      return { up, ...posterLookAt(tab, song, T, 2, up, t, { among }) };
+    };
+    // …as the song has it: the line before is on at the first beat, the next section's word takes the last sheet away
+    expect([24.2, 24.4, 24.8, 39.3].map((t) => at(t, null).up)).toEqual([0, 0, null, 3]);
+    // …going round: the chorus opens on its picture, which has the wall from the first beat on
+    expect(at(24.2, [2, 2])).toMatchObject({ up: null, line: null, look: tab.sections[2], alone: { opens: 24, from: 24, to: 26 } });
+    // (its last sheet stays its time; no picture comes up for the moment that is left, and nobody else's words)
+    expect(sheetEnd(tab, song, T, 2)).toBe(39.2);
+    expect(sheetEnd(tab, song, T, 2, false, [2, 2])).toBe(40);
+    for (const t of [37.5, 39.1, 39.3, 39.99]) expect(at(t, [2, 2]), String(t)).toMatchObject({ up: 2, line: 2 });
+    // from there on the song goes on: the next section's word is part of it
+    expect(at(39.3, [2, 5]).up).toBe(3);
+    expect(at(24.2, [2, 5]).up).toBeNull();
+  });
+
+  it("pressing 循環段落 changes nothing on the wall: what is up was planned with the next section's early word, and stays when that does not come (round 46)", () => {
+    // the chorus is 24 to 40 s; the section after it is sung a second before its bar line
+    const early = line(1, "再靠近一點", 39, 44);
+    const wall = (song: LyricLine[]) => {
+      const tab = posterTable(PLAN, song, T, poster("print"));
+      return (t: number, among: [number, number] | null) => {
+        const sung = lineAmong(PLAN, { source: "user", synced: true, lines: song }, t, T, among);
+        return posterLookAt(tab, song, T, 2, sheetLine(tab, song, T, { section: 2, among }, sung, t), t, { among });
+      };
+    };
+    // nobody sings in it: one picture, whose plates are counted until that word
+    const bare = wall([line(0, "把燈調暗", 12, 15), early]);
+    expect(bare(30, null).alone).toMatchObject({ opens: 24, from: 24, to: 39 });
+    for (const among of [[0, 2], [2, 2]] as Array<[number, number]>) {
+      for (let t = 24; t < 39; t += 0.25) expect(bare(t, among), String(t)).toEqual(bare(t, null));
+      for (const t of [39, 39.3, 39.99]) expect(bare(t, among), String(t)).toEqual(bare(38.9, null));
+    }
+    // a line whose sheet has made way for the picture before that word would have come: so it does
+    const sung = wall([line(0, "把燈調暗", 25, 27), early]);
+    expect(sung(38, null)).toMatchObject({ line: null, alone: { to: 39 } });
+    for (let t = 24; t < 39; t += 0.25) expect(sung(t, [0, 2]), String(t)).toEqual(sung(t, null));
+    for (const t of [39, 39.3, 39.99]) expect(sung(t, [0, 2]), String(t)).toEqual(sung(38.9, null));
+  });
+
+  it("…nor under a line that was sung over from the section before: its sheet is there until the loop goes round, not only until that word (round 46)", () => {
+    // (a break of four seconds with nobody's lines but the end of the verse's last one, and the chorus's word 0.7 s ahead of its bar line)
+    const [intro, verse, chorus, rest] = PLAN.sections;
+    const plan = { ...PLAN, sections: [intro, verse, { ...rest, id: "a", kind: "interlude" as const, start: 24, end: 28 }, { ...chorus, id: "b", start: 28, end: 48 }, { ...chorus, id: "c", start: 48, end: T }] } as DesignPlan;
+    const song = [line(0, "把燈調暗", 12, 15), line(1, "等待有人把它點燃", 21, 26.4), line(2, "跟著我唱", 27.3, 31)];
+    const tab = posterTable(plan, song, T, poster("print"));
+    expect(tab.sectionOf).toEqual([1, 1, 3]);
+    expect(sheetEnd(tab, song, T, 1)).toBe(27.3);
+    // (in the first round of the loop the sections before it are played too)
+    expect(sheetEnd(tab, song, T, 1, false, [0, 2])).toBe(28);
+    const at = (t: number, among: [number, number] | null) => {
+      const sung = lineAmong(plan, { source: "user", synced: true, lines: song }, t, T, among);
+      return posterLookAt(tab, song, T, 2, sheetLine(tab, song, T, { section: 2, among }, sung, t), t, { among });
+    };
+    for (let t = 24; t < 27.3; t += 0.1) expect(at(t, [0, 2]), String(t)).toEqual(at(t, null));
+    for (const t of [27.3, 27.6, 27.99]) expect(at(t, [0, 2]), String(t)).toEqual(at(27.2, null));
+    // from the second round on that line is nobody's here: the break is its own picture, whole
+    expect(sheetLine(tab, song, T, { section: 2, among: [2, 2] }, null, 25)).toBeNull();
   });
 
   it("whoever looks at any moment of a song sees words or a picture, never a sheet its words have left", { timeout: 60_000 }, () => {

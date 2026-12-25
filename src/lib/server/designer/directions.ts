@@ -50,7 +50,7 @@ import type {
 import { DIRECTION_LETTERS, MAX_DIRECTIONS, MIN_DIRECTIONS } from "@/lib/directions";
 import { INK_SET_IDS, type InkSetId } from "@/lib/poster/inks";
 import { isPosterStyle } from "@/lib/poster/spec";
-import { formatTimeShort } from "@/lib/timeline";
+import { formatTimeShort, linesOfSection } from "@/lib/timeline";
 import { activeBible, applyLyricPolicy, biblePalette } from "./bible-style";
 import { FONT_CATALOG, LYRIC_STYLES, SCENES, SECTION_KIND_LABELS } from "./catalog";
 import { colorName, contrastRatio, ensureContrast, hexToHsl, hsl, hueDistance, luminance, normalizeHex } from "./color";
@@ -62,7 +62,7 @@ import { offlineDesign } from "./offline";
 import { buildPalette, type PaletteEntry } from "./palette";
 import { draftId, withPoster, type PosterInput } from "./poster-choice";
 import { analysisSummary, bibleBlock, catalogBlock, lyricExcerpt, posterGuide, SENSITIVE_LYRICS_RULE, songBlock, trimBrief } from "./prompts";
-import { analyzeStructure, clamp } from "./structure";
+import { analyzeStructure, clamp, resolveDuration } from "./structure";
 import { EMBLEM_STYLES, generateMotifSvg, hashString, type EmblemStyle } from "./svg";
 import { chooseVoice, designTypeSystem, topRecipes } from "./type-design";
 import { directionSceneProgram } from "./scene-program";
@@ -565,8 +565,9 @@ function rolesFirst(entries: readonly PaletteEntry[], lead: "shadow" | "accent" 
 // expansion into a full plan
 // ---------------------------------------------------------------------------
 
-function sectionHasLines(req: DesignRequest, start: number, end: number): boolean {
-  return (req.lyrics?.lines ?? []).some((l) => typeof l.start === "number" && l.start >= start - 0.01 && l.start < end && l.text.trim());
+/** Whether anything is sung in section `i`: it has lines of its own, as the wall counts them (one may begin before its bar line). */
+function sectionHasLines(req: DesignRequest, plan: DesignPlan, i: number): boolean {
+  return linesOfSection(plan, req.lyrics?.lines ?? [], i, resolveDuration(req)).some((l) => l.text.trim());
 }
 
 function softTransition(t: SectionDesign["transitionIn"], motion: Motion, kind: SectionKind): SectionDesign["transitionIn"] {
@@ -648,7 +649,7 @@ export function expandDirection(spec: DirectionSpec, req: DesignRequest, letter 
   let prev: SceneId | null = null;
   let loudest = -1;
   base.sections.forEach((s, i) => {
-    if (sectionHasLines(req, s.start, s.end) && (loudest < 0 || s.energy > base.sections[loudest].energy)) loudest = i;
+    if (sectionHasLines(req, base, i) && (loudest < 0 || s.energy > base.sections[loudest].energy)) loudest = i;
   });
   const chorusCount = counts.get("chorus") ?? 0;
   const gain = 0.7 + 0.6 * clamp(spec.energy, 0, 1);
@@ -662,7 +663,7 @@ export function expandDirection(spec: DirectionSpec, req: DesignRequest, letter 
     let scene = s.scene === "blackout" && !avoid.has("blackout") ? "blackout" : pickScene(family.length ? family : ["gradient"], s.kind, ordinal, total, prev);
     if (avoid.has(scene)) scene = "gradient";
     prev = scene;
-    const hasLines = sectionHasLines(req, s.start, s.end);
+    const hasLines = sectionHasLines(req, base, i);
     let lyric = hasLines ? (spec.lyrics[s.kind] ?? { style: s.lyricStyle, placement: s.lyricPlacement }) : { style: "hidden" as LyricStyleId, placement: s.lyricPlacement };
     // every sung line appears (字體藝術), never as karaoke / subtitle; Latin text is never vertical
     if (hasLines && lyric.style === "hidden") lyric = { style: "line-fade", placement: "upper-third" };

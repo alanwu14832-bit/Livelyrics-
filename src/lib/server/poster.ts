@@ -8,7 +8,7 @@ import { activePoster } from "@/lib/poster/view";
 import { stillWears } from "@/lib/poster/worn";
 import { withPoster } from "@/lib/server/designer/poster-choice";
 import { lookOfPlan, looksBeside } from "@/lib/server/designer/recent";
-import type { DesignPlan, Project } from "@/lib/types";
+import type { DesignPlan, Project, RecentLook } from "@/lib/types";
 import { planHash } from "@/lib/plan-hash";
 import { designRequestFor } from "./directions";
 import { HttpError } from "./http";
@@ -81,9 +81,31 @@ export async function choosePosterForProject(id: string, opts: { salt: number })
 }
 
 /**
+ * What the songs beside one wear in the library once 「全部換成看板」 is through with them: the ones right above and
+ * below may have a poster that is switched off for now, and that comes back as it was.
+ */
+async function looksAround(id: string): Promise<RecentLook[]> {
+  const library = await listProjects();
+  const at = library.findIndex((s) => s.id === id);
+  const back = new Map(
+    await Promise.all(
+      [library[at - 1], library[at + 1]]
+        .filter((s) => s && !s.look?.poster)
+        .map(async (s) => {
+          // (one whose file cannot be read says nothing about its own look, and must not keep this song from changing)
+          const plan = (await getProject(s.id).catch(() => null))?.plan;
+          const poster = normalizePoster(plan?.poster);
+          return [s.id, plan && poster ? lookOfPlan({ ...plan, poster: { ...poster, on: true } }) : undefined] as const;
+        }),
+    ),
+  );
+  return looksBeside(library.map((s) => ({ id: s.id, look: back.get(s.id) ?? s.look })), id);
+}
+
+/**
  * One song of 「全部換成看板」, or of the way back. 看板 brings back the poster the song had, every pick of it; its
- * first one is chosen away from what the songs beside it in the library wear by then. 電影感 takes it off the
- * wall, it stays stored. Nobody worked on the song: it keeps its date, and so its place in the library.
+ * first one is chosen away from what the songs beside it in the library wear when all of them are through. 電影感
+ * takes it off the wall, it stays stored. Nobody worked on the song: it keeps its date, and so its place in the library.
  * `changed` false: it had the look already (another window was first), so 復原 has nothing to take back; or it does
  * not wear what it was `given` any more: somebody has picked another poster since, and that one stays.
  */
@@ -94,7 +116,7 @@ export async function switchLook(id: string, look: Look, opts: { still?: CardSti
     (activePoster(plan) ? "poster" : "cinema") !== look && (opts.given === undefined || stillWears({ look: lookOfPlan(plan), updatedAt: p.updatedAt }, opts.given));
   if (!changes(project, settledPlan(project))) return { project, changed: false };
   const first = look === "poster" && !normalizePoster(project.plan?.poster);
-  const req = first ? await designRequestFor(project, { vision: false, looks: looksBeside(await listProjects(), id) }) : null;
+  const req = first ? await designRequestFor(project, { vision: false, looks: await looksAround(id) }) : null;
   let changed = false;
   const saved = await updateProject(
     id,

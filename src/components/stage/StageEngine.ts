@@ -8,13 +8,17 @@ import { stageAssets } from "@/lib/asset-scope";
 import { transitionLook } from "@/lib/stage/transition-look";
 import { SCENE_IDS } from "@/lib/schema";
 import { parseHex, rgba, type RGB } from "@/lib/stage/color";
-import { SceneDirector, TRANSITION_SECONDS, type SceneSlot, type SceneTarget } from "@/lib/stage/director";
+import { clockRate, SceneDirector, type SceneSlot, type SceneTarget } from "@/lib/stage/director";
 import { TRANSITION_CODE } from "@/lib/stage/scenes/composite";
 import { AudioFeatureMixer, type StageAudioFrame } from "@/lib/stage/features";
+import { cameraOf, Carried, driven, OneShot, pictureOf, punchOf, struckBy, surged, takes, UNSTRUCK, type Struck } from "@/lib/stage/camera";
+import { grooveAt, shareOf, type Groove, type LiveCount } from "@/lib/stage/groove";
 import { StageRenderer, type BackgroundDraw, type GridReadback, type MediaDraw, type MediaLayerDraw, type SceneDraw, type TypeDraw } from "@/lib/stage/gl/renderer";
 import { FlashLimiter, LYRIC_INK, SAFETY_OFF, gridSize, projectSafety, transformRgb, type ActiveSafety, type LyricEstimate } from "@/lib/stage/safety";
 import { placementBox, writingModeFor } from "@/lib/stage/lyrics/layout";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo, type MediaLayerState } from "@/lib/stage/media/model";
+import { movedBy } from "@/lib/shift";
+import type { SectionRange } from "@/lib/timeline";
 import { titleMaterialOf } from "@/lib/title-material";
 import { backgroundDraw, backgroundsCanShow, heldBackgrounds, initialLiveBackground, motionDuration, motionSeam, motionTime, shouldMeasure, stageBackgrounds, stepLiveBackground, stepPlate, type Box, type LiveBackground } from "@/lib/stage/media/background";
 import { stageMotionOf } from "@/lib/ai-background";
@@ -24,15 +28,16 @@ import { MotionBlend } from "./MotionBlend";
 import { isVideoAsset, mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
 import { backdropIsPlate, DEFAULT_OUTPUT, outputAspect, renderSize } from "@/lib/output";
 import { titleCardShowing } from "@/lib/type/title-card";
+import { handOver, NO_PLACE, NO_WORDS, stepAmount, stepPlace, stepWords, uvBox, type WordsHeld, type WordsPlace } from "@/lib/stage/words-place";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
-import { stageTime, type StageState, type StageStore } from "@/lib/stage/protocol";
+import { goesByEar, isTimed, songState, stageTime, type StageState, type StageStore } from "@/lib/stage/protocol";
 import { clamp, lyricLookAt, resolveLineDesign, resolveLook, type StageLook } from "@/lib/stage/resolve";
 import { resolveTypography, type StageTypography } from "@/lib/stage/typography";
 import { hasTypeSystem, typeModeActive } from "@/lib/type/resolve";
 import { activeProgram, programCode } from "@/lib/stage/program/model";
 import { monumentKey, storedMonument } from "@/lib/stage/monument/spec";
 import { sculptureKey, storedSculpture } from "@/lib/stage/sculpture/stored";
-import { programFrame, programLookKey } from "@/lib/stage/program/runtime";
+import { programFrame, programLookKey, wordsOf } from "@/lib/stage/program/runtime";
 import { stepRun, type SectionRun } from "@/lib/poster/run";
 import { posterLookAt } from "@/lib/poster/state";
 import { posterProject, posterState, posterViewOf } from "@/lib/poster/view";
@@ -114,6 +119,12 @@ export interface StageEngineOptions {
 const MAX_PIXELS = 2560 * 1440;
 const MAX_OUTPUT_PIXELS = 3840 * 2160;
 const BLACKOUT_SECONDS = 0.4;
+/** A song that jumps stands still for a moment while its audio is found. What stands on the wall takes that for no pause (ms). */
+const PLAYS_ON_MS = 250;
+/** The song's clock and the wall's go together; where they part by more than this in one frame, somebody has moved the song (s). */
+const CLOCK_CUT = 0.12;
+/** 手動切換: nothing has been on the wall yet */
+const NO_SHEET: { key: string; at: number; now: number; count: LiveCount | null } = { key: "", at: 0, now: 0, count: null };
 
 export class StageEngine {
   private canvas: HTMLCanvasElement;
@@ -171,12 +182,34 @@ export class StageEngine {
   private frames = 0;
   private dprRaw = 0;
   private audio: StageAudioFrame | null = null;
+  /** 律動 (round 46): what the music does to the wall in this frame (a band on stage is heard by the store's own ear, ear.ts) */
+  private groove: Groove | null = null;
+  /** …and everything struck since the page opened: a scene's movement goes on with it (camera.ts) */
+  private struck: Struck = UNSTRUCK;
+  /** 跟著節奏動: how much of it the operator leaves, on its way from one setting to another (null = nothing on stage yet) */
+  private share: number | null = null;
+  private heardStruck: Struck | null = null;
+  /** where the music was heard in the last frame: the picture goes on from there where its clock is cut (camera.ts) */
+  private heardIn: { t: number; byEar: boolean; looping: boolean; offset: number; section: number | null; held: boolean; kept: boolean } | null = null;
+  private shot = new OneShot();
+  /** …and so do the numbers a picture reads off that clock: how far the song has come, and how far its section has (with a 雕塑 in it) */
+  private far = new Carried();
+  private within = new Carried();
+  /** the moment of the song the picture stands at, and the section: a frozen one stays where it was frozen while the song goes on; into another section it goes as that one is when nothing has led up to it */
+  private stands: { t: number; section: number | null; kept: boolean; begins: boolean } | null = null;
+  /** the reactivity the camera goes by: a held picture keeps the one it was held with */
+  private react: number | null = null;
+  /** …and, for a band, since when what is on the wall has been there, on the ear's clock (s): a pose waits until a sheet has been up a while */
+  private sheetUp = NO_SHEET;
   private beatN = 0;
-  /** the project as the page gave it, and whether an operator's override takes its poster off the wall */
+  /** the project as the page gave it, whether an operator's override takes its poster off the wall, and how far 歌詞偏移 moves its words (s) */
   private given: Project | null = null;
   private forced = false;
+  private offset = 0;
   /** 音樂祭看板: where the song was in the last frame, whether it played into the section it is in, and the beat of its own grid */
   private posterRun: SectionRun & { at: number | null } = { section: null, t: 0, crossed: false, at: null };
+  /** …and when it last ran, on the page's clock (ms) */
+  private playedAt = -Infinity;
   private lastBeat = 0;
   private media = new MediaSources();
   private assetMap = new Map<string, Asset>();
@@ -208,6 +241,10 @@ export class StageEngine {
   private bgFlag = "";
   private mediaKey = "";
   private lyricAmt = 0;
+  /** where the light makes way for the words (words-place.ts) */
+  private place: WordsPlace = NO_PLACE;
+  /** …and where a photograph does: it dissolves over a whole section change, and has the last words' place until it has gone */
+  private inPhoto: WordsHeld = NO_WORDS;
   private frozenAt: number | null = null;
   /** 音樂祭看板: the clock of the printed picture (s) */
   private printClock = 0;
@@ -301,9 +338,13 @@ export class StageEngine {
     this.lay();
   }
 
-  /** 音樂祭看板: the stage draws the poster over the design (the stored plan never changes); a scene or a lyric style that the operator forces stands over the design itself. */
+  /**
+   * 音樂祭看板: the stage draws the poster over the design (the stored plan never changes); a scene or a lyric style that
+   * the operator forces stands over the design itself. Either has its words where 歌詞偏移 puts them (shift.ts).
+   */
   private lay() {
-    const project = this.forced ? this.given : posterProject(this.given);
+    const given = movedBy(this.given, this.offset);
+    const project = this.forced ? given : posterProject(given);
     const previousId = this.project?.id ?? null;
     this.project = project;
     if (!project) return;
@@ -343,8 +384,21 @@ export class StageEngine {
     this.fadeOk = false;
     this.frozenAt = null;
     this.lyricAmt = 0;
+    this.place = NO_PLACE;
+    this.inPhoto = NO_WORDS;
     this.textBox = null;
     this.audio = null;
+    this.groove = null;
+    this.struck = UNSTRUCK;
+    this.heardStruck = null;
+    this.heardIn = null;
+    this.shot = new OneShot();
+    this.far = new Carried();
+    this.within = new Carried();
+    this.stands = null;
+    this.react = null;
+    this.share = null;
+    this.sheetUp = NO_SHEET;
     this.bg = initialLiveBackground();
     this.bgLegacyBox = null;
     this.bgLegacyAt = null;
@@ -444,6 +498,7 @@ export class StageEngine {
       textBox: this.typeMode ? this.type.clearBounds(this.output) : this.bgLegacyBox,
       showing: this.presence.showing,
       dt,
+      arrives: this.typeMode && this.type.arrives,
     });
     const shown = this.bg.shown;
     // the still on screen changed: one that only stayed loaded for its fade-out is unloaded now
@@ -668,11 +723,11 @@ export class StageEngine {
     const isVideo = isVideoAsset(layer);
     const wanted = mediaVideoTime(layer, t, beat, printed);
     const src = this.media.frame(layer.asset, now, isVideo ? { wanted, playing } : undefined);
-    return mediaLayerDraw(layer, t, beat, src, outputAspect(this.output), (hex) => this.color(hex));
+    return mediaLayerDraw(layer, t, beat, src, outputAspect(this.output), (hex) => this.color(hex), punchOf(this.share ?? 1));
   }
 
   /** 後製 (round 35): the finish for this frame, from the looks on screen and where the words are. */
-  private finishDraw(df: { current: SceneSlot; previous: SceneSlot | null; transition: { progress: number } | null }, look: StageLook, lyricLook: StageLook, dt: number): FinishDraw {
+  private finishDraw(df: { current: SceneSlot; previous: SceneSlot | null; transition: { progress: number } | null }, look: StageLook, dt: number): FinishDraw {
     // the section's energy is eased, so a cut between sections does not step the light
     const energy = look.section?.energy ?? 0.5;
     this.finishEnergy = this.finishEnergy == null ? energy : this.finishEnergy + (energy - this.finishEnergy) * (dt > 0 ? 1 - Math.exp(-dt / 0.6) : 1);
@@ -681,11 +736,7 @@ export class StageEngine {
       colorway: [this.color(target.colorway[0]), this.color(target.colorway[1]), this.color(target.colorway[2])] as const,
       energy: eased,
     });
-    const { showing, style } = this.presence;
-    // the type layer knows its words' bounds; the DOM lyrics are given their placement box
-    const textBox = this.typeMode ? this.type.textBounds(this.output) : null;
-    const box = mediaLyricBox(textBox, showing, style, lyricLook, this.output.lyricSafe, outputAspect(this.output));
-    return finishBetween(part(df.current.target), df.transition && df.previous ? part(df.previous.target) : null, df.transition ? df.transition.progress : null, { box, amount: this.lyricAmt, typeLayer: this.typeMode });
+    return finishBetween(part(df.current.target), df.transition && df.previous ? part(df.previous.target) : null, df.transition ? df.transition.progress : null, { place: this.place, amount: this.lyricAmt, typeLayer: this.typeMode });
   }
 
   private finishEnergy: number | null = null;
@@ -708,7 +759,7 @@ export class StageEngine {
     // 歌名字卡 (round 38): the title on screen is words on screen (the still and the finish clear it like a line)
     const card = this.typeMode && state.overrides?.lyricsVisible !== false && titleCardShowing(project, t, state.lineIndex);
     const showing = (!!line && !!line.text?.trim() && style !== "hidden" && state.overrides?.lyricsVisible !== false) || card;
-    this.lyricAmt += ((showing ? 1 : 0) - this.lyricAmt) * (dt > 0 ? 1 - Math.exp(-dt / 0.25) : 1);
+    this.lyricAmt = stepAmount(this.lyricAmt, showing, dt);
     this.presence = { showing, style };
   }
 
@@ -755,16 +806,21 @@ export class StageEngine {
       if (b) this.textBox = b;
     }
     const lyricBox = mediaLyricBox(this.textBox, showing, style, lyricLook, this.output.lyricSafe, outputAspect(this.output));
-    return { layers, time: mt, lyricBox, lyricAmount: this.lyricAmt };
+    // (the type layer's words: the photograph makes way for them as the rest of the light does, from one line to the next)
+    if (!this.typeMode) return { layers, time: mt, lyricBox, lyricAmount: this.lyricAmt };
+    const { place, amount } = this.inPhoto;
+    return { layers, time: mt, ...(place.box ? { lyricBox: place.box, lyricOver: handOver(place) } : { lyricBox }), lyricAmount: amount };
   }
 
   private slotDraw(slot: SceneSlot, audio: StageAudioFrame): SceneDraw {
     const t = slot.target;
+    const share = this.share ?? 1;
+    const punch = punchOf(share);
     return {
       scene: t.scene,
       lookKey: t.lookKey,
       uniforms: {
-        time: slot.clock,
+        time: surged(slot.clock, this.struck.ahead),
         clock: this.clock,
         bg: this.color(t.colorway[0]),
         primary: this.color(t.colorway[1]),
@@ -772,14 +828,14 @@ export class StageEngine {
         speed: t.params.speed,
         density: t.params.density,
         intensity: t.params.intensity * this.masterIntensity,
-        reactivity: t.params.reactivity,
+        reactivity: t.params.reactivity * share,
         level: audio.level,
-        bass: audio.bass,
-        onset: audio.onset,
+        bass: audio.bass * punch,
+        onset: audio.onset * punch,
         beat: audio.beat,
         beatIndex: this.beatN,
         energy: audio.energy,
-        pulse: audio.pulse,
+        pulse: audio.pulse * punch,
         seed: this.seed,
       },
       program: (t.program as ProgramDraw | null | undefined) ?? null,
@@ -787,7 +843,7 @@ export class StageEngine {
   }
 
   /** 專屬畫面: this frame's program values (null = the built-in scene). */
-  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, words: { line: number | null; title: boolean; held: boolean; muted?: boolean; crossed?: boolean; read?: number; running?: boolean; songAt?: number | null } = { line: null, title: false, held: false }): ProgramDraw | null {
+  private programDraw(project: Project, look: StageLook, t: number, audio: StageAudioFrame, words: { line: number | null; title: boolean; held: boolean; muted?: boolean; among?: SectionRange; crossed?: boolean; read?: number; running?: boolean; songAt?: number | null; up?: { at: number; now: number } | null; at?: number; kept?: boolean; begins?: boolean; leaving?: boolean } = { line: null, title: false, held: false }): ProgramDraw | null {
     if (!activeProgram(project.plan)) return null;
     const draw = programFrame({
       project,
@@ -796,7 +852,7 @@ export class StageEngine {
       beat: audio.beat,
       beatIndex: this.beatN,
       master: this.masterIntensity,
-      typeBox: this.typeMode ? this.type.textBounds(this.output) : null,
+      place: this.typeMode ? this.place : NO_PLACE,
       typeAmt: this.typeMode ? this.lyricAmt : 0,
       disabled: this.programOffKeys,
       color: (hex) => this.color(hex),
@@ -804,11 +860,19 @@ export class StageEngine {
       title: words.title,
       held: words.held,
       muted: words.muted,
+      among: words.among,
       crossed: words.crossed,
       read: words.read,
       running: words.running,
       songAt: words.songAt,
+      at: words.at,
+      kept: words.kept,
+      begins: words.begins,
+      leaving: words.leaving,
       clock: this.printClock,
+      groove: this.groove,
+      share: this.share,
+      up: words.up,
     });
     if (draw?.poster) {
       if (this.opts.hideModel) draw.poster = { ...draw.poster, subject: null, glyph: "" };
@@ -817,8 +881,34 @@ export class StageEngine {
     return draw && this.opts.hideModel ? { ...draw, sculpture: null, monument: null } : draw;
   }
 
+  /** The lab and the layout editor ask for one moment of the song and get that moment: nothing is on its way there. */
+  private get asked(): boolean {
+    return this.inspect || this.settled;
+  }
+
+  /**
+   * Where the song's clock is cut (another place is gone to, a looped section begins again, a line is cued by hand) what
+   * the picture reads off it would be somewhere else in one frame: a model turned away, a piece fallen shut. It goes there
+   * instead, as the camera does: how far the song has come at every cut (`goes`), how far the section has as long as it is
+   * the same one (`same`; into another one its change brings it), also where the piece turns out to come after itself.
+   */
+  private carry(pd: ProgramDraw | null, how: { goes: boolean; same: boolean; turns: boolean; dt: number }): ProgramDraw | null {
+    if (!pd) {
+      this.far.at(null);
+      this.within.at(null);
+      return null;
+    }
+    const asked = this.asked;
+    const pose = pd.monument?.pose;
+    const far = [pd.songProgress];
+    const within = pose ? [pd.sectionProgress, pose.open, pose.lit, pose.back, pose.surge] : [pd.sectionProgress];
+    const [songProgress] = asked ? this.far.at(far) : this.far.go(far, how.goes, how.dt);
+    const [sectionProgress, open, lit, back, surge] = asked || !how.same ? this.within.at(within) : this.within.go(within, how.goes || how.turns, how.dt);
+    return { ...pd, songProgress, sectionProgress, ...(pd.monument ? { monument: { ...pd.monument, pose: { open, lit, back, surge } } } : {}) };
+  }
+
   /** After a render: a program that failed to compile, or runs over budget, is switched off here. */
-  private checkProgram(project: Project, look: StageLook, pd: ProgramDraw | null, dt: number) {
+  private checkProgram(project: Project, look: StageLook, pd: ProgramDraw | null, dt: number, leaves = false) {
     const r = this.renderer;
     const program = activeProgram(project.plan);
     if (!program || !r) {
@@ -853,7 +943,8 @@ export class StageEngine {
     // a probe runs: the built-in scene for a moment, to see whether the program is what is slow
     const probe = this.probe;
     if (probe && probe.key === code.key) {
-      if (dt > 0 && dt < 0.25) {
+      // (not while it still fades out: that is both of them)
+      if (dt > 0 && dt < 0.25 && !leaves) {
         probe.sum += dt;
         probe.n++;
       }
@@ -924,10 +1015,12 @@ export class StageEngine {
 
   private frame(now: number) {
     const store = this.store;
-    const overrides = store?.get().overrides;
-    const forced = overrides?.scene != null || overrides?.lyricStyle != null;
-    if (forced !== this.forced) {
+    const sent = store?.get();
+    const forced = sent?.overrides?.scene != null || sent?.overrides?.lyricStyle != null;
+    const offset = sent?.offset ?? 0;
+    if (forced !== this.forced || offset !== this.offset) {
       this.forced = forced;
+      this.offset = offset;
       this.lay();
     }
     const project = this.project;
@@ -944,7 +1037,8 @@ export class StageEngine {
     if (this.sizeDirty) this.resize();
     this.prewarm(project);
 
-    const told: StageState = store.get();
+    // (the song's own time: its words are where the project above has them)
+    const told: StageState = songState(store.get());
     const nowEpoch = Date.now();
     let t = stageTime(told, nowEpoch);
     if (!Number.isFinite(t)) t = 0;
@@ -977,6 +1071,45 @@ export class StageEngine {
     // a freeze is a true still frame: audio-reactive uniforms hold as well
     if (!frozen || !this.audio) this.audio = { ...this.mixer.update(project.analysis, state, t, dt, { safe: safety.on, hold: !!limiter?.damping }) };
     const audio = this.audio;
+    // 律動: the song's own hits while the track plays; on a live stage what the microphone hears (from the moment the band
+    // plays, whether or not a line has been cued) or the beat somebody counts. It holds with the picture, and while the
+    // flash limiter has to step in
+    const share = shareOf(project.output?.groove);
+    const way = share - (this.share ?? share);
+    this.share = share - Math.sign(way) * Math.max(0, Math.abs(way) - dt / 0.3);
+    const live = !isTimed(state);
+    // (the ear hears by the clock the states are sent by: every window that gets them answers the same drums, ear.ts)
+    const byEar = goesByEar(state);
+    const listened = nowEpoch / 1000;
+    const heard = byEar ? store.ear.read(listened) : grooveAt(project.analysis, project.plan, t, state.playing || state.starting === true, state.looping === true);
+    const holds = frozen || !!limiter?.damping;
+    const before = this.heardIn;
+    const looping = state.looping === true;
+    // (a cue by hand moves the song's clock as well, and what the picture reads off it, though the wall goes by ear)
+    const jumped = before != null && !holds && Math.abs(t - before.t - (state.playing ? elapsed : 0)) > CLOCK_CUT;
+    const cut = before != null && !holds && (before.held || before.byEar !== byEar || before.looping !== looping || before.offset !== this.offset || (!byEar && jumped));
+    // (…and into a section that dissolves in slowly it goes as slowly, where one that arrives brings its own)
+    const dissolves = before != null && !holds && before.section !== look.sectionIndex && !look.change.arrives;
+    // (what goes round comes after itself, from its second round on until the song leaves it; what is held does so once the
+    // song's clock has run out of it. The key alone moves nothing that is on the wall)
+    const sung = look.section;
+    const round =
+      before == null
+        ? looping && state.among?.[0] === look.sectionIndex
+        : before.section === look.sectionIndex && (before.kept || (looping && t < before.t - CLOCK_CUT));
+    const past = state.sectionHeld === true && !(sung && t >= sung.start && t < sung.end);
+    if (!frozen || !this.stands) this.stands = { t, section: look.sectionIndex, kept: round || past, begins: false };
+    // (another section on a frozen stage stands as it begins, one that was over by the held moment too: it would stand at
+    // its end. The song itself stays at that moment, or a model would turn with the clock in one frame)
+    else if (this.stands.section !== look.sectionIndex) this.stands = { ...this.stands, section: look.sectionIndex, kept: true, begins: this.stands.t >= (sung?.end ?? Infinity) };
+    const { t: at, kept, begins } = this.stands;
+    this.heardIn = { t, byEar, looping, offset: this.offset, section: look.sectionIndex, held: holds, kept };
+    if (!holds || this.react == null) this.react = look.params.reactivity;
+    if (!holds) {
+      this.groove = heard;
+      this.struck = driven(this.struck, cut ? null : this.heardStruck, heard && struckBy(heard), takes(clockRate(look.params.speed, audio.energy), look.params.reactivity, this.share));
+    }
+    this.heardStruck = heard && struckBy(heard);
     if (audio.beat < this.lastBeat - 0.5) this.beatN++;
     this.lastBeat = audio.beat;
     const targetIntensity = clamp(ov?.intensity ?? 1, 0, 1.5, 1);
@@ -988,38 +1121,58 @@ export class StageEngine {
     // 音樂祭看板: the picture is printed on the song's clock, or on the stage's own while a song waits for its
     // cue; a frozen stage stops both. Whether a line is seen is asked before the picture is made, not taken
     // from the last frame: the first frame of a line would show the picture without its words
-    if (!frozen) this.printClock = state.mode === "track" || this.inspect ? t : this.printClock + dt;
+    if (!frozen) this.printClock = !live || this.inspect ? t : this.printClock + dt;
     const line = this.seenLine(project, state, lyricLook, typeModeActive(project.plan, ov));
     const run = this.posterRun;
-    stepRun(run, look.sectionIndex ?? null, t, state.playing);
+    // (a song that loads the part it was sent to is about to run on: what the wall shows is not a pause)
+    if (state.playing || state.starting) this.playedAt = now;
+    // (where lines are cued by hand the clock waits at the next line's start, which may lie within a section's strips:
+    // they would tremble there until the cue)
+    stepRun(run, look.sectionIndex ?? null, t, state.playing && !live);
     // (…and its plates are cut on the song's bars wherever the song's clock is what runs, playing or paused)
-    if (!frozen) run.at = state.mode === "track" ? t : null;
+    if (!frozen) run.at = live ? null : t;
+    if (byEar && !frozen) {
+      const key = `${look.sectionIndex ?? -1}|${line ?? -1}|${ov?.lyricsVisible !== false}`;
+      // (a sheet comes with the state that brings it; one that is up when the window opens has been since its line was cued)
+      const came = Math.min(listened, (this.sheetUp === NO_SHEET ? Math.min(told.lineStartedAt, told.sentAt) : told.sentAt) / 1000);
+      this.sheetUp = { key, at: key === this.sheetUp.key ? this.sheetUp.at : came, now: listened, count: store.ear.counts };
+    }
     const words = {
       line,
+      up: byEar ? this.sheetUp : null,
       title: line == null && ov?.lyricsVisible !== false && titleCardShowing(project, read, state.lineIndex),
       held: state.sectionHeld === true,
       muted: ov?.lyricsVisible === false,
+      among: state.among,
       crossed: run.crossed,
       read,
-      running: state.playing && state.mode === "track",
+      running: now - this.playedAt < PLAYS_ON_MS && !live,
       songAt: run.at,
+      at,
+      kept,
+      begins,
     };
 
     // 專屬畫面: the song's program for this frame (null = the section's built-in scene)
-    const pd = this.renderer && !this.renderer.lost ? this.programDraw(project, look, t, audio, words) : null;
+    const pd = this.carry(this.renderer && !this.renderer.lost ? this.programDraw(project, look, t, audio, words) : null, {
+      goes: cut || jumped,
+      same: before?.section === look.sectionIndex,
+      turns: before != null && before.kept !== kept,
+      dt: holds ? 0 : dt,
+    });
     // round 12: in track playback the section transition follows the song clock (a seek into the
     // first second of a section, a frame capture and the export show the same moment of it); a
     // stage that opens inside the window gets the previous section as its outgoing slot
     let anchor: number | null = null;
     let previousTarget: SceneTarget | null = null;
     const sec = look.section;
-    if (state.mode === "track" && sec && look.sectionIndex != null && look.sectionIndex > 0 && look.transitionIn !== "cut") {
+    if (!live && sec && look.sectionIndex != null && look.sectionIndex > 0 && look.change.seconds > 0) {
       const elapsed = t - sec.start;
-      if (elapsed >= 0 && elapsed < TRANSITION_SECONDS[look.transitionIn] * this.transitionScale + 0.05) {
+      if (elapsed >= 0 && elapsed < look.change.seconds * this.transitionScale + 0.05) {
         anchor = elapsed;
         if (!this.director.started) {
           const prevLook = resolveLook(project, { ...state, sectionIndex: look.sectionIndex - 1 }, t);
-          const ppd = this.renderer && !this.renderer.lost ? this.programDraw(project, prevLook, t, audio) : null;
+          const ppd = this.renderer && !this.renderer.lost ? this.programDraw(project, prevLook, t, audio, { line: null, title: false, held: false, leaving: true }) : null;
           previousTarget = { scene: prevLook.scene, params: prevLook.params, colorway: prevLook.colorway, lookKey: programLookKey(prevLook.lookKey, ppd), program: ppd };
         }
       }
@@ -1028,6 +1181,7 @@ export class StageEngine {
       target: { scene: look.scene, params: look.params, colorway: look.colorway, lookKey: programLookKey(look.lookKey, pd), program: pd },
       sectionKey: look.sectionIndex == null ? null : String(look.sectionIndex),
       transitionIn: look.transitionIn,
+      change: look.change,
       now,
       dt,
       frozen,
@@ -1044,7 +1198,7 @@ export class StageEngine {
     // at a few fps reaches full black 0.4 s after B is pressed
     const bTarget = ov?.blackout ? 1 : 0;
     const bStep = elapsed / BLACKOUT_SECONDS;
-    this.blackAmt = bTarget > this.blackAmt ? Math.min(1, this.blackAmt + bStep) : Math.max(0, this.blackAmt - bStep);
+    this.blackAmt = bTarget > this.blackAmt ? Math.min(1, this.blackAmt + bStep) : Math.max(bTarget, this.blackAmt - bStep);
     if (elapsed === 0) this.blackAmt = bTarget;
     const b = this.blackAmt;
     this.overlay.style.opacity = String(Math.round(b * b * (3 - 2 * b) * 1000) / 1000);
@@ -1078,11 +1232,26 @@ export class StageEngine {
         width: bw,
         height: bh,
         output: this.output,
+        groove: this.groove,
+        share: this.share,
+        heardAt: byEar ? listened : undefined,
         whole: this.settled && !state.playing,
-        // the section transition reaches the words that enter with it
-        transition: df.transition && sec ? { kind: TRANSITION_CODE[df.transition.kind], progress: df.transition.progress, sectionStart: sec.start, seconds: TRANSITION_SECONDS[df.transition.kind] * this.transitionScale } : null,
+        // the section's own change reaches the words that enter with it (an operator's fade does not)
+        transition: df.entering && sec ? { kind: TRANSITION_CODE[df.entering.kind], progress: df.entering.progress, sectionStart: sec.start, seconds: look.change.seconds * this.transitionScale, arrives: look.change.arrives } : null,
       });
     }
+    // the light makes way where these words are (the type layer knows their bounds; the DOM lyrics have their placement box)
+    const { showing, style } = this.presence;
+    const up = typeMode ? uvBox(this.type.textBounds(this.output)) : showing ? mediaLyricBox(null, false, style, lyricLook, this.output.lyricSafe, outputAspect(this.output)) : null;
+    const arrives = typeMode && this.type.arrives;
+    // (none are up: the last ones went with the old picture and do not fade)
+    if (arrives && !this.type.composition) this.lyricAmt = 0;
+    this.place = stepPlace(this.place, up, this.lyricAmt, dt, arrives);
+    // (a photograph dissolves over the whole change: the last words' place is in it until it has gone)
+    if (typeMode) this.inPhoto = stepWords(this.inPhoto, up, showing, dt, arrives && !df.entering);
+    // (the picture's values were made before the words': it clears the place they have in this frame, as in an exported file)
+    if (typeMode && pd) df.current.target.program = { ...pd, ...wordsOf(this.place, this.lyricAmt) };
+
     // 字卡質感: while the title card is the type on screen and the song's material was made for this
     // layout, the material colours the letters (a changed layout shows the plain card)
     this.materialDrew = "";
@@ -1122,6 +1291,15 @@ export class StageEngine {
           if (this.errors <= 3) console.error("[Livelyrics] 素材圖層錯誤：", e);
         }
         const alpha = limiter ? limiter.alphaFor(dt) : 1;
+        const finish = this.finishDraw(df, look, dt);
+        const camera = cameraOf({
+          groove: this.groove,
+          reactivity: this.react,
+          level: this.share,
+          picture: pictureOf(df.current.target.scene, df.transition ? df.previous?.target.scene : null, df.transition?.progress, this.masterIntensity),
+          drive: this.struck.drive,
+          words: finish,
+        });
         const ok = r.render({
           current: this.slotDraw(df.current, audio),
           previous: df.previous ? this.slotDraw(df.previous, audio) : null,
@@ -1133,9 +1311,10 @@ export class StageEngine {
           background: limiter ? background : null,
           safety: safety.on ? { soften: safety.soften, gain: safety.gain, alpha, measure: limiter ? { ...grid, sync: false } : null } : null,
           type: typeDraw ? { ...typeDraw, relation: pd ? pd.relation : 0 } : null,
-          finish: finishEnabled(project.output) ? this.finishDraw(df, look, lyricLook, dt) : null,
+          finish: finishEnabled(project.output) ? finish : null,
+          camera: this.asked ? this.shot.at(camera) : this.shot.go(camera, cut || dissolves, holds ? 0 : dt),
         });
-        this.checkProgram(project, look, pd, dt);
+        this.checkProgram(project, look, pd, dt, df.previous?.target.program != null);
         if (!ok) backend = "lost";
         else if (limiter) {
           this.pendingAlpha.set(r.frameSerial, { t: now / 1000, alpha, lyric: this.lyricEstimate(lyricLook, now) });
@@ -1158,7 +1337,7 @@ export class StageEngine {
         now,
         look: lyricLook,
         typography: this.typography,
-        pulse: audio.pulse * look.params.reactivity,
+        pulse: audio.pulse * look.params.reactivity * (this.share ?? 1),
         visible: ov?.lyricsVisible !== false,
         aspect: outputAspect(this.output),
         safe: this.output.lyricSafe,
@@ -1169,6 +1348,7 @@ export class StageEngine {
     // overlays
     const test = !!ov?.testPattern;
     this.testPattern.root.style.display = test ? "block" : "none";
+    if (test) this.testPattern.setBeat(audio.beat);
     const guides = this.showGuides || test;
     this.guides.root.style.display = guides ? "block" : "none";
     if (guides) {

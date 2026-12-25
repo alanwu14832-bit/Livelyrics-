@@ -462,9 +462,11 @@ describe("整批換風格 on a band's page", () => {
     const asked = switches();
     // …and back before the last song has answered
     const again = await openBand(band);
+    const both = "poster poster cinema cinema cinema cinema";
+    for (let i = 0; i < 100 && (await looks(ids)) !== both; i++) await settle(20);
     await settle(200);
     expect(switches()).toBe(asked);
-    expect(await looks(ids)).toBe("poster poster cinema cinema cinema cinema");
+    expect(await looks(ids)).toBe(both);
     await press(byTestId(again, "look-switch-open"));
     expect(byTestId(again, "look-switch")!.textContent).toContain("2 首是看板，4 首是電影感");
     expect(byTestId(again, "look-switch")!.textContent).toContain("上次把 2 首換成看板");

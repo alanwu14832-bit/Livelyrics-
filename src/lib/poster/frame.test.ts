@@ -3,17 +3,19 @@
 import { describe, expect, it } from "vitest";
 import { AUDIT_SONGS, auditLyrics } from "../server/designer/testing/audit-songs";
 import { createDemoAnalysis, createDemoPlan, createDemoProject, DEMO_DURATION } from "../stage/demo";
-import type { RGB } from "../stage/color";
+import { parseHex, type RGB } from "../stage/color";
+import { grooveAt, STILL, type Groove, type LiveCount, type Posed } from "../stage/groove";
 import { HALF_AT, TORN, type PaperEdge } from "../stage/poster/edge";
 import { LIBRARY_IDS } from "../stage/sculpture/library";
 import { barsOf } from "../audio/bars";
-import { beatPhaseAt, lineIndexAt, sectionIndexAt } from "../timeline";
+import { beatPhaseAt, lineAmong, lineIndexAt, sectionIndexAt, type SectionRange } from "../timeline";
 import { mixUnit } from "../type/rng";
 import { DEFAULT_OUTPUT } from "../output";
 import { poseSculpture, stageRoom } from "../stage/sculpture/pose";
 import type { LyricLine, LyricSafeArea, Project } from "../types";
 import { DOT_PITCH, fieldColor, markColor, photoFit, posterFrame, PRINT_FPS, printedModel, slender, WIPE_SECONDS, type PosterDraw, posterRoom, splitOf } from "./frame";
 import { apart, INK_SET_IDS, INK_SETS, INK_STATES } from "./inks";
+import { AT_REST, REACH } from "./moves";
 import { giantDress, NEAR, plateAt, WHOLE, WIDE } from "./plates";
 import { POSTER_STYLES, type Poster } from "./spec";
 import { posterProject, posterViewOf } from "./view";
@@ -28,13 +30,13 @@ function shown(lines: LyricLine[], poster: Partial<Poster>, lyricSafe?: LyricSaf
   return posterProject({ ...p, meta, ...(lyricSafe ? { output: { ...DEFAULT_OUTPUT, lyricSafe } } : {}), lyrics: { source: "user", synced: true, lines }, plan: { ...PLAN, poster: { on: true, style: "print", inks: "ember", subject: LIBRARY_IDS[0], glyph: "", vary: 0, ...poster } } });
 }
 /** One frame as the stage asks for it (the words are there while their line is). */
-function frameAt(p: Project, t: number, over: { off?: boolean; master?: number; title?: boolean; clock?: number; held?: boolean; section?: number; crossed?: boolean; muted?: boolean; bars?: boolean; still?: boolean; running?: boolean; card?: boolean } = {}): PosterDraw | null {
+function frameAt(p: Project, t: number, over: { up?: { at: number; now: number; count?: LiveCount | null }; off?: boolean; master?: number; title?: boolean; clock?: number; held?: boolean; section?: number; crossed?: boolean; muted?: boolean; bars?: boolean; still?: boolean; running?: boolean; card?: boolean; groove?: Groove; among?: SectionRange | null } = {}): PosterDraw | null {
   const plan = p.plan!;
-  const line = over.off ? null : lineIndexAt(p.lyrics, t, T);
+  const line = over.off ? null : lineAmong(plan, p.lyrics, t, T, over.among ?? null);
   const beatIndex = Math.max(0, BEATS.beats.findLastIndex((b) => b <= t));
   // (`bars`: on the song's own clock, as a stage that plays the track is)
   const bars = over.bars ? barsOf(BEATS, plan.sections) : null;
-  return posterFrame({ bars, still: over.still, running: over.running, view: posterViewOf(plan)!, plan, sectionIndex: over.section ?? sectionIndexAt(plan, t), lineIndex: line, t, clock: over.clock, held: over.held, crossed: over.crossed, muted: over.muted, title: over.title, beat: beatPhaseAt(BEATS, t), beatIndex, master: over.master ?? 1 });
+  return posterFrame({ groove: over.groove, up: over.up, bars, still: over.still, running: over.running, view: posterViewOf(plan)!, plan, sectionIndex: over.section ?? sectionIndexAt(plan, t), lineIndex: line, t, clock: over.clock, held: over.held, among: over.among, crossed: over.crossed, muted: over.muted, title: over.title, beat: beatPhaseAt(BEATS, t), beatIndex, master: over.master ?? 1 });
 }
 const lum = (c: RGB) => {
   const [r, g, b] = c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -742,5 +744,142 @@ describe("posterFrame: the plates of a wall nobody sings on", () => {
     expect(turned.near).toBeLessThanOrEqual(13);
     expect(turned.whole).toBeGreaterThan(13);
     expect(turned.whole).toBeLessThanOrEqual(32);
+  });
+});
+
+describe("律動: what the music's hits do to the sheet (round 46)", () => {
+  // (low hits half a second apart, the last of them a moment ago; one of them has struck a pose)
+  const struck = (t: number): Posed => ({ t, weight: 1, low: 1, high: 0, side: 1, loud: 0.5, attack: 0, swing: 1, next: t + 2 });
+  const hitAt = (t: number, poses = [struck(t - 0.05)]): Groove => {
+    const last = poses[poses.length - 1].t;
+    const accents = [-3, -2, -1, 0, 1, 2, 3].map((k, n) => ({ ...struck(last + k / 2), n, beat: (k + 4) % 4, over: 0 as const, pose: 3, drive: n + 1, rest: n / 2, posed: poses[0] }));
+    return { ...STILL, press: 0.7, loud: 0.5, pose: 3, swing: 1, poses, accents, recent: accents.filter((a) => a.t <= t) };
+  };
+  const words = () => shown(auditLyrics(AUDIT_SONGS[0]).lines, { style: "print" });
+  /** A line that stays long enough to be turned, and a moment well inside it. */
+  const held = (p: ReturnType<typeof words>) => {
+    const line = p.lyrics!.lines.find((l) => l.text.trim() && l.start != null && l.end != null && l.end - l.start! > 3)!;
+    return { line, t: line.start! + 1.5 };
+  };
+
+  it("a frame carries them, further where the picture is alone; a wall that hears nothing rests, and so does a picture that stands for its section", () => {
+    const p = words();
+    const { t } = held(p);
+    const hit = hitAt(t);
+    const beside = frameAt(p, t, { groove: hit })!;
+    const alone = frameAt(p, t, { groove: hit, off: true })!;
+    expect(beside.words).toBe(true);
+    expect(alone.alone).toBe(true);
+    expect(beside.moves.zoom).toBeGreaterThan(1.02);
+    expect(beside.moves.out).toBeGreaterThan(0.35);
+    expect(beside.moves.pose[0]).not.toBe(0);
+    expect(Math.hypot(...alone.moves.trail)).toBeGreaterThan(Math.hypot(...beside.moves.trail));
+    expect(frameAt(p, t)!.moves).toBe(AT_REST);
+    expect(frameAt(p, t, { groove: hit, still: true })!.moves).toBe(AT_REST);
+    // everything else of the frame is the same with and without them (but the ink of what is thrown out, and, in a song
+    // without bars, how the picture is cropped: that goes with its poses)
+    expect({ ...beside, moves: null, trail: null, crop: null }).toEqual({ ...frameAt(p, t)!, moves: null, trail: null, crop: null });
+  });
+
+  it("a section's first words come onto the sheet that is up already: what the hits have set out there stays out", () => {
+    // (the verse begins at 8 s, the chorus at 24; the words a little later than the section's first beat)
+    for (const [open, late] of [[8, 0.6], [8, 1.1], [24, 0.6], [24, 1.1]] as const)
+      for (const style of ["print", "collage"] as const) {
+        const line = (id: string, text: string, start: number, end: number): LyricLine => ({ id, text, start, end });
+        const p = shown([...(open === 24 ? [line("a", "把燈調暗", 10, 12)] : []), line("b", "我們把名字寫進風裡面", open + late, open + late + 4)], { style });
+        const at = (t: number) => frameAt(p, t, { bars: true, groove: grooveAt(BEATS, p.plan!, t, true) ?? undefined })!;
+        const empty = at(open + late - 0.02);
+        const sung = at(open + late + 0.01);
+        expect([empty.words, empty.alone, sung.words]).toEqual([false, false, true]);
+        const name = `${style} ${open} ${late}`;
+        expect(empty.moves.out, name).toBeGreaterThan(0.3);
+        expect(sung.moves.out, name).toBeCloseTo(empty.moves.out, 1);
+        expect(Math.abs(sung.moves.zoom - empty.moves.zoom), name).toBeLessThan(0.012);
+        // …and it only ever grows until the sheet is turned
+        const run = Array.from({ length: 20 }, (_, k) => at(open + late + 0.01 + k / 20));
+        run.slice(1).forEach((f, i) => run[i].moves.print === f.moves.print && expect(f.moves.out, `${name} ${i}`).toBeGreaterThanOrEqual(run[i].moves.out - 0.05));
+      }
+  });
+
+  it("pressing 循環段落 is not seen: until the next section's early word would have come, every frame is the one it was (round 46)", () => {
+    const line = (id: string, text: string, start: number, end: number): LyricLine => ({ id, text, start, end });
+    // the chorus is 24 to 40 s; the section after it is sung a second before its bar line
+    const next = line("z", "再靠近一點", 39, 44);
+    const songs = { bare: [line("a", "把燈調暗", 12, 15), next], sung: [line("a", "把燈調暗", 25, 27), line("b", "等待有人把它點燃", 34.5, 37.6), next] };
+    for (const style of POSTER_STYLES)
+      for (const [name, lines] of Object.entries(songs)) {
+        const p = shown(lines, { style });
+        const at = (t: number, among: SectionRange | null) => frameAt(p, t, { bars: true, groove: grooveAt(BEATS, p.plan!, t, true) ?? undefined, among });
+        for (let t = 24; t < 39; t += 0.4) expect(at(t, [0, 2]), `${style} ${name} ${t.toFixed(1)}`).toEqual(at(t, null));
+      }
+  });
+
+  it("a sheet that has just come is not turned at once; the hit it comes on, and every one after it, sets out a print", () => {
+    const p = words();
+    const { line } = held(p);
+    const t = line.start! + 0.2;
+    // (the bar begins 0.15 s after the line did: too near its coming)
+    const near = frameAt(p, t, { groove: hitAt(t, [struck(line.start! + 0.15)]) })!;
+    expect(near.moves.pose).toEqual([0, 0, 0]);
+    expect(near.moves.zoom).toBeLessThan(1.02);
+    expect(near.moves.out).toBeGreaterThan(0.35);
+    const outs = [0, 0.5, 1, 1.5].map((k) => frameAt(p, t + k, { groove: hitAt(t + k, [struck(line.start! + 0.02)]) })!.moves.out);
+    outs.slice(1).forEach((o, i) => expect(o).toBeGreaterThan(outs[i] + 0.3));
+    // …and on a live stage it is as old as the wall says, whatever the song's clock is
+    const live = frameAt(p, t, { groove: hitAt(503, [struck(502)]), up: { at: 500, now: 503 } })!;
+    expect(live.moves.pose[0]).not.toBe(0);
+    expect(frameAt(p, t, { groove: hitAt(503, [struck(502)]), up: { at: 501.5, now: 503 } })!.moves.pose).toEqual([0, 0, 0]);
+  });
+
+  it("a band on stage: the wall goes through its plates on the bars that are counted there, and keeps the one it has when nobody counts", () => {
+    const p = shown([], { style: "print" });
+    const chorus = p.plan!.sections.findIndex((s) => s.kind === "chorus");
+    const t = p.plan!.sections[chorus].start;
+    // (the sheet has been up since 500; the bars have fallen every two seconds from 501 on)
+    const starts = Array.from({ length: 40 }, (_, i) => 501 + 2 * i);
+    const at = (now: number, until = now) => {
+      const known = starts.filter((s) => s <= until);
+      const count = known.length ? { bars: { starts: known, length: 2 }, at: Math.min(now, until) } : null;
+      return frameAt(p, t, { section: chorus, running: false, up: { at: 500, now, count } })!;
+    };
+    expect(at(500.5).plate).toBe(0);
+    const plates = Array.from({ length: 320 }, (_, i) => ({ now: 501 + i / 5, n: at(501 + i / 5).plate }));
+    const cuts = plates.filter((x, i) => i > 0 && x.n !== plates[i - 1].n);
+    // (a phrase of a loud section: two twos and four ones, and every plate begins with a bar)
+    expect(cuts.slice(0, 6).map((c) => c.now - 501)).toEqual([4, 8, 10, 12, 14, 16].map((x) => expect.closeTo(x, 6)));
+    cuts.forEach((c, i) => expect(c.n).toBe(i + 1));
+    // …each of them another print, as they are where the song is played
+    expect(new Set(plates.map((x) => x.n)).size).toBeGreaterThan(20);
+    expect(at(505.1).subject).not.toBe(at(503).subject);
+    // the count stops at the sixth bar: a minute later the wall still has that bar's plate
+    expect(at(572, 511.4).plate).toBe(at(511.4).plate);
+    // nobody has counted yet, or words are up: nothing of all this
+    expect(frameAt(p, t, { section: chorus, running: false, up: { at: 500, now: 560 } })!.plate).toBe(0);
+    // (a picture that has been up for a bar is turned by a hit as it is on a song's own plates, not in the first moment of one)
+    const pose = (now: number, hit: number) => frameAt(p, t, { section: chorus, running: false, groove: hitAt(now, [struck(hit)]), up: { at: 500, now, count: { bars: { starts: starts.filter((s) => s <= now), length: 2 }, at: now } } })!.moves.pose[0];
+    expect(pose(507.4, 507)).not.toBe(0);
+    expect(pose(505.9, 505.5)).toBe(0);
+  });
+
+  it("what is thrown out is printed in an ink the sheet has, seen on its ground", () => {
+    const p = words();
+    const { t } = held(p);
+    const f = frameAt(p, t, { groove: hitAt(t) })!;
+    expect(f.moves.trailInk).not.toBeNull();
+    expect(f.trail).toEqual(parseHex(f.moves.trailInk!));
+    expect(f.trail).not.toEqual(f.ground);
+  });
+
+  it("one large character takes the smallest step", () => {
+    const p = shown([], { style: "print", subject: undefined, glyph: "海" });
+    const f = frameAt(p, 20, { groove: hitAt(20, [struck(19.98)]) })!;
+    expect(f.moves.zoom).toBeGreaterThan(1);
+    expect(f.moves.zoom).toBeLessThanOrEqual(1 + REACH.near.letter + 0.01);
+  });
+
+  it("the designer's own number says how much (audioReactivity 0: nothing)", () => {
+    const p = words();
+    const quiet = { ...p, plan: { ...p.plan!, sections: p.plan!.sections.map((s) => ({ ...s, sceneParams: { ...s.sceneParams, audioReactivity: 0 } })) } };
+    expect(frameAt(quiet, 20, { groove: hitAt(20) })!.moves).toBe(AT_REST);
   });
 });

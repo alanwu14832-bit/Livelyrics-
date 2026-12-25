@@ -1,6 +1,6 @@
 // Pure lyric / section / cue navigation used by the console controller and UI.
 
-import { lineIndexAt, sectionIndexForLine } from "@/lib/timeline";
+import { sectionIndexForLine } from "@/lib/timeline";
 import type { CueNote, DesignPlan, LyricLine, Lyrics } from "@/lib/types";
 
 /** Tolerance so a jump that lands exactly on a line start does not re-target that same line. */
@@ -10,40 +10,43 @@ function isTimed(line: LyricLine | undefined): line is LyricLine & { start: numb
   return !!line && typeof line.start === "number" && Number.isFinite(line.start);
 }
 
+/** Whether a line is still to come although its time has: only some of the song's sections are played, and it is after them (timeline.ts isAhead). */
+export type StillToCome = (index: number) => boolean;
+const allCome: StillToCome = () => false;
+
 /** Index of the last timed line whose start <= t (ignores whether its span is over), or null. */
-export function lastStartedLine(lines: readonly LyricLine[], t: number): number | null {
+export function lastStartedLine(lines: readonly LyricLine[], t: number, toCome: StillToCome = allCome): number | null {
   let found: number | null = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!isTimed(line)) continue;
-    if (line.start <= t + 1e-6) found = i;
-    else break;
+    if (line.start > t + 1e-6) break;
+    if (!toCome(i)) found = i;
   }
   return found;
 }
 
 /** Next timed line strictly after time t (with a small tolerance), or null. */
-export function nextTimedLineAfter(lines: readonly LyricLine[], t: number): number | null {
+export function nextTimedLineAfter(lines: readonly LyricLine[], t: number, toCome: StillToCome = allCome): number | null {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (isTimed(line) && line.start > t + EPS) return i;
+    if (isTimed(line) && (line.start > t + EPS || toCome(i))) return i;
   }
   return null;
 }
 
-/** Track mode "next line": the first timed line starting after t. */
-export function trackNextLine(lyrics: Lyrics, t: number): number | null {
-  return nextTimedLineAfter(lyrics.lines, t);
+/** Track mode "next line": the first timed line starting after t, or the one that is kept off the wall there. */
+export function trackNextLine(lyrics: Lyrics, t: number, toCome?: StillToCome): number | null {
+  return nextTimedLineAfter(lyrics.lines, t, toCome);
 }
 
 /**
- * Track mode "previous line": the timed line before the active one; during a gap
- * (no active line) the most recently started line, so it can be replayed.
+ * Track mode "previous line": the timed line before the one on the wall (`active`); during a gap
+ * (null) the most recently started line, so it can be replayed.
  */
-export function trackPrevLine(lyrics: Lyrics, t: number, songDuration: number): number | null {
+export function trackPrevLine(lyrics: Lyrics, t: number, active: number | null, toCome?: StillToCome): number | null {
   const lines = lyrics.lines;
-  const active = lineIndexAt(lyrics, t + 1e-6, songDuration);
-  if (active == null) return lastStartedLine(lines, t);
+  if (active == null) return lastStartedLine(lines, t, toCome);
   for (let i = active - 1; i >= 0; i--) if (isTimed(lines[i])) return i;
   return null;
 }

@@ -152,8 +152,13 @@ describe("same-program section transitions (round 18)", () => {
     expect(sameProgram({ program: prev }, { program: { ...cur, key: "other" } })).toBe(false);
     expect(sameProgram(null, { program: cur })).toBe(false);
     const mid = blendProgramDraw(prev, cur, 0.5);
-    expect(mid.zone[0]).toBeCloseTo(0.31, 2);
-    expect(mid.mode).toBeCloseTo(1, 5);
+    // round 46: the words are on the other side with the first beat, and so is what stands opposite them; a box that
+    // stays on its side moves there (between.test.ts)
+    expect(mid.zone).toEqual(cur.zone);
+    expect(blendProgramDraw(prev, { ...cur, zone: [0.1, 0.3, 0.5, 0.9] }, 0.5).zone[2]).toBeCloseTo(0.48, 2);
+    // round 46: a verse opens into its chorus without passing through a build (between.test.ts)
+    expect(mid.mode).toBeGreaterThan(1.5);
+    expect(mid.mode).toBeLessThan(2);
     expect(blendProgramDraw(prev, { ...cur, mode: 3 }, 0.4).mode).toBe(0);
     expect(blendProgramDraw(prev, { ...cur, mode: 3 }, 0.6).mode).toBe(3);
     expect(blendProgramDraw(prev, cur, 1)).toEqual(cur);
@@ -172,7 +177,9 @@ describe("same-program section transitions (round 18)", () => {
       expect(blobs(mix(a, b, 0.5))).toBeGreaterThan(most);
       for (const p of [0.25, 0.5, 0.75]) {
         const one = blobs(render(code, blendProgramDraw(prev, next, p)));
-        expect(one).toBeLessThanOrEqual(most);
+        // (its small moons come and go with the section: as many as where the words stay on one side)
+        const stays = [prev.zone, next.zone].map((zone) => blobs(render(code, blendProgramDraw({ ...prev, zone }, { ...next, zone }, p))));
+        expect(one).toBeLessThanOrEqual(Math.max(most, ...stays));
       }
     });
   }

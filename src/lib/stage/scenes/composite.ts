@@ -2,6 +2,9 @@
 // renders. uKind: 1 fade, 2 flash, 3 wipe, 4 bloom. uP: 0..1 progress.
 // Round 22: uChar > 0 draws the song's own character instead (transition-look.ts: 1 dissolve,
 // 2 swell, 3 cut, 4 scan, 5 tide, 6 sweep) with uAngle / uWidth / uTint / uRise.
+// Round 46: an edge has no light of its own any more. A band of the tint used to travel with it: it crossed the
+// picture after the beat, looked like a scanner, and brightened and darkened so much of the wall on its way that the
+// flash limiter took hold. What lands is the new picture, a little brighter right behind its edge.
 
 export const COMPOSITE_UNIFORMS = ["uRes", "uA", "uB", "uP", "uKind", "uAcc", "uClock", "uChar", "uAngle", "uWidth", "uTint", "uRise"] as const;
 
@@ -54,7 +57,7 @@ vec3 blurB(vec2 uv, float radius) {
 }
 
 // round 22: the song's character (see transition-look.ts). Light is added only when the energy rises
-// (lift), never a full-field flash; a falling change dims.
+// (lift), never a full-field flash and never on the edge itself; a falling change dims.
 vec3 character(vec2 uv, float aspect, float p, vec3 a, vec3 b) {
   float lift = smoothstep(0.05, 0.3, uRise);
   vec2 q = (uv - 0.5) * vec2(aspect, 1.0);
@@ -80,34 +83,29 @@ vec3 character(vec2 uv, float aspect, float p, vec3 a, vec3 b) {
     float k = step(0.015, p);
     return mix(b, a, k) * (1.0 - k * (0.22 + 0.1 * lift) * exp(-p * 10.0));
   } else if (uChar < 4.5) {
-    // round 27 (m9): a scan beam — one soft band of the tint travels down the frame (up on the mirrored
-    // sections) and the new picture comes in behind it through a fading raster, like a monitor
-    // refreshing. One continuous front: no row-by-row steps (the old row stagger drew a diagonal
-    // staircase of grey blocks across the frame).
+    // round 27 (m9): a scan — one soft front travels down the frame (up on the mirrored sections) and the
+    // new picture comes in behind it through a fading raster, like a monitor refreshing. One continuous
+    // front: no row-by-row steps (the old row stagger drew a diagonal staircase of grey blocks).
     float yy = dir.x >= 0.0 ? 1.0 - uv.y : uv.y;
     float beam = 0.012 + 0.03 * uWidth;
     float front = mix(-beam * 3.0, 1.0 + beam * 3.0, smoothstep(0.0, 1.0, p));
     float m = smoothstep(front + beam, front - beam, yy);
     float behind = max(front - yy, 0.0);
     float raster = 1.0 - 0.1 * bell * exp(-behind * 6.0) * step(0.5, fract(gl_FragCoord.y * 0.5));
-    vec3 col = mix(b * (1.0 - 0.12 * bell), a * raster, m);
-    float line = exp(-abs(yy - front) / beam * 1.6) * bell;
-    return col + uTint * line * (0.08 + 0.3 * lift);
+    return mix(b * (1.0 - 0.12 * bell), a * raster, m);
   } else if (uChar < 5.5) {
-    // slow tide: a rolling front comes in from one side, a little foam of the tint on its crest
+    // tide: a rolling front comes in from one side
     float wave = 0.035 * sin(side * 9.0 + p * 5.0) + 0.02 * sin(side * 23.0 - p * 7.0);
     float front = mix(-0.2, 1.2, smoothstep(0.0, 1.0, p));
     float soft = 0.05 + 0.1 * uWidth;
     float m = smoothstep(front + soft, front - soft, e + wave);
-    float foam = exp(-abs(e + wave - front) * 30.0) * bell;
-    return mix(b, a, m) + uTint * foam * (0.05 + 0.22 * lift);
+    return mix(b, a, m);
   }
-  // sweep: an edge at the palette's angle, its light only as bright as the rise
+  // sweep: an edge at the palette's angle, the new picture a little brighter right behind it as the energy rises
   float soft = 0.03 + 0.08 * uWidth;
   float front = mix(-soft * 2.0, 1.0 + soft * 2.0, smoothstep(0.0, 1.0, p));
   float m = smoothstep(front + soft, front - soft, e);
   vec3 col = mix(b, a * (1.0 + 0.2 * lift * bell * exp(-max(front - e, 0.0) * 7.0)), m);
-  col += uTint * exp(-abs(e - front) * (18.0 / (0.3 + uWidth))) * bell * (0.06 + 0.4 * lift);
   return col / (1.0 + max(col - 0.9, 0.0));
 }
 

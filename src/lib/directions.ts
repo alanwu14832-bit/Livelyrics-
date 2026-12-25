@@ -3,6 +3,7 @@
 // draft, the style-frame moments of a plan and the data of the band sign-off sheet (一頁提案).
 
 import { DesignPlanSchema } from "./schema";
+import { linesOfSection } from "./timeline";
 import type {
   DesignDirection,
   DesignPlan,
@@ -224,16 +225,18 @@ export interface StyleFrameMoment {
   sectionIndex: number;
 }
 
-/** A time inside [start, end) where a lyric line of the section is on screen (60 % into the first line), else the middle. */
-function momentIn(start: number, end: number, lyrics: Lyrics | null | undefined, withLyrics: boolean): number {
+/** A time inside section `i` at which one of its lines is on screen (60 % into it), else its middle. */
+function momentIn(plan: DesignPlan, i: number, lyrics: Lyrics | null | undefined, withLyrics: boolean): number {
+  const { start, end } = plan.sections[i];
   const mid = start + (end - start) * 0.5;
   if (!withLyrics) return mid;
-  const lines = (lyrics?.lines ?? []).filter((l) => typeof l.start === "number" && l.start >= start - 0.01 && l.start < end && l.text.trim());
+  const lines = linesOfSection(plan, lyrics?.lines ?? [], i, plan.sections[plan.sections.length - 1].end).filter((l) => l.text.trim());
   const line = lines[Math.min(1, lines.length - 1)] ?? lines[0];
   if (!line || line.start == null) return mid;
   const next = (lyrics?.lines ?? []).find((l) => typeof l.start === "number" && l.start > line.start!);
   const lineEnd = Math.min(end, line.end ?? next?.start ?? line.start + 4, line.start + 6);
-  return Math.min(end - 0.05, line.start + Math.max(0.3, (lineEnd - line.start) * 0.6));
+  // (a line may begin before its section's bar line: the moment is one of the section all the same)
+  return Math.min(end - 0.05, Math.max(start, line.start + Math.max(0.3, (lineEnd - line.start) * 0.6)));
 }
 
 /**
@@ -277,10 +280,7 @@ export function styleFrameMoments(plan: DesignPlan, lyrics: Lyrics | null | unde
   return picks
     .slice(0, max)
     .sort((a, b) => a.i - b.i)
-    .map((p) => {
-      const s = secs[p.i];
-      return { label: p.label, t: Math.round(momentIn(s.start, s.end, lyrics, p.lyrics && shows(p.i)) * 1000) / 1000, sectionIndex: p.i };
-    });
+    .map((p) => ({ label: p.label, t: Math.round(momentIn(plan, p.i, lyrics, p.lyrics && shows(p.i)) * 1000) / 1000, sectionIndex: p.i }));
 }
 
 // ---------------------------------------------------------------------------

@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SegmentedControl, cx } from "@/components/ui";
 import type { ConsoleController, ConsoleSnapshot } from "@/lib/console/controller";
-import { useStageValue } from "@/lib/console/hooks";
+import { projectInTime, useStageValue } from "@/lib/console/hooks";
 import type { StageState } from "@/lib/stage/protocol";
 import type { CollectedVisual, DesignPlan, Project } from "@/lib/types";
 import { ControlTab } from "./ControlTab";
@@ -167,7 +167,7 @@ export function SidePanel({
           enter === "back" && "starting:-translate-x-3",
         )}
       >
-        {tab === "design" && <DesignTab controller={controller} project={project} redesigning={snap.redesign.running} onRedesign={onRedesign} />}
+        {tab === "design" && <DesignTab controller={controller} project={project} shown={projectInTime(snap, project)} redesigning={snap.redesign.running} onRedesign={onRedesign} />}
         {tab === "research" && <ResearchTab project={project} onCollected={onCollected} />}
         {tab === "control" && <ControlTab controller={controller} project={project} output={snap.output} />}
         {tab === "sync" && <SyncTab controller={controller} snap={snap} project={project} onOpenControllers={onOpenControllers} />}

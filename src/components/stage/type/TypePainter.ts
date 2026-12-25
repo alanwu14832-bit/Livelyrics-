@@ -11,6 +11,7 @@
 import { glyphFrame, pieceFrame, type GlyphFrame, type TypeClock } from "@/lib/type/animate";
 import type { Composition, FontRole, GlyphBox, Measure, Piece, PlateId } from "@/lib/type/model";
 import { hashUnit } from "@/lib/type/rng";
+import { lightAt, type Lights } from "@/lib/type/sung";
 import { drawnWeight, type TypeFamilies } from "./fonts";
 
 export type PaintMode = "plates" | "color";
@@ -30,6 +31,8 @@ export interface PaintItem {
   parts?: number;
   /** …and of a sheet in rows, where those lie that have not begun (`coveredRows`): the type pass covers them, but a tall letter reaches over its row's edge, so theirs are not drawn */
   covered?: readonly [from: number, to: number] | null;
+  /** 電影感: when each of the line's units lights up, where the voice is now (s from the line's start) and how strongly a unit is printed before its turn; undefined = all of them are up */
+  lights?: { at: Lights; t: number; ahead: number };
 }
 
 interface Sprite {
@@ -287,7 +290,12 @@ export class TypePainter {
         ctx.setTransform(scale, 0, 0, scale, (r.x + r.w / 2) * scale, (r.y + r.h / 2) * scale);
         if (p.tilt) ctx.rotate(p.tilt);
         ctx.fillStyle = p.knockout ? ground : colorOf(p.plate);
-        ctx.fillRect(-r.w / 2, -r.h / 2, r.w, r.h);
+        if (p.chevron) {
+          const [x, y, broad] = [(p.chevron.way * r.w) / 2, r.h / 2, p.chevron.way * p.chevron.broad * r.w];
+          ctx.beginPath();
+          for (const [px, py] of [[-x, -y], [broad - x, -y], [x, 0], [broad - x, y], [-x, y], [x - broad, 0]]) ctx.lineTo(px, py);
+          ctx.fill();
+        } else ctx.fillRect(-r.w / 2, -r.h / 2, r.w, r.h);
       }
       if (!p.glyphs.length) continue;
       for (const g of p.glyphs) {
@@ -408,10 +416,13 @@ export class TypePainter {
     const ex = p.echo ? p.echo.dx * pf.spread : 0;
     const ey = p.echo ? p.echo.dy * pf.spread : 0;
     const gf = this.gf;
+    // (the ground a word stands on is there from the start: only the letters come up. A letter that is still entering is
+    // as strong as the weaker of the two says, and not their product: that one could hardly be read for a second)
+    const lights = kind === "plate" ? it.lights : undefined;
     for (let i = 0; i < p.glyphs.length; i++) {
       const g = p.glyphs[i];
       glyphFrame(comp, p, g, i, it.clock, gf);
-      const alpha = pa * gf.alpha;
+      const alpha = pa * (lights && g.unit >= 0 ? Math.min(gf.alpha, lightAt(lights.at[g.unit] ?? 0, lights.t, lights.ahead)) : gf.alpha);
       if (alpha <= 0.002 || gf.reveal <= 0.001) continue;
       const px = g.size * scale;
       // round 22 (m7): an echo is a trail — each step back a softer sprite (cached, no per-frame filter)

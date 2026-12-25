@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { AudioAnalysis } from "../types";
-import { barAt, barsOf } from "./bars";
+import { barAt, barsOf, beatOfBar } from "./bars";
 
 const RATE = 20;
 /** what is played on a beat: k = a kick, s = a snare, K = a kick with a crash, f = a kick alone, b = the same kick under a snare (a harder stroke), . = nothing */
@@ -122,5 +122,10 @@ describe("barAt", () => {
     expect(barAt(bars, 2)).toBe(zero + 1);
     expect(barAt(bars, -1e6)).toBe(0);
     expect(barAt(bars, 1e6)).toBe(bars.starts.length - 1);
+  });
+  it("and the beat of it that is running", () => {
+    const bars = barsOf(song(grid(40), "k.s.", 0))!;
+    expect([0, 0.49, 0.5, 1, 1.99, 2, 3.7].map((t) => beatOfBar(bars, t))).toEqual([0, 0, 1, 2, 3, 0, 3]);
+    expect(beatOfBar(null, 3)).toBeNull();
   });
 });

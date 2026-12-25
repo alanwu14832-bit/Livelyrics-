@@ -24,6 +24,10 @@ export interface PoseInput {
   aspect: number;
   /** 音樂祭看板, nobody singing: the whole frame is the model's, its outline in the middle and as large as either of these lets it be (of the frame's width and height; over 1 = the frame crops it) */
   fill?: readonly [number, number] | null;
+  /** 律動 (round 46): turned this far from where its camera has it — to the side, up, and leaning (degrees) */
+  strike?: readonly [number, number, number] | null;
+  /** 律動: which way the beat has sent what can swing on it (-1…1), and how far the last low hit and the last high one still burn (0–1) */
+  dance?: { sway: number; low: number; high: number } | null;
 }
 
 export interface SculpturePose {
@@ -39,6 +43,8 @@ export interface SculpturePose {
   /** ambient light and how strongly the model's own lamps burn */
   fill: number;
   glow: number;
+  /** 律動: how much more light the last hits get out of the key lamp, the rim lamp and the model's own (a share of each; the shader holds what of it falls on a broad surface to `LIT_ROOM`) */
+  struck: V3;
   /** each node's matrix from the rest pose */
   nodes: M4[];
   /** the model's own lamps in the world */
@@ -58,6 +64,33 @@ export const ease = (x: number) => {
   return t * t * (3 - 2 * t);
 };
 const RAD = Math.PI / 180;
+const REST = [0, 0, 0] as const;
+
+/**
+ * How far the beat swings a part that sways by `amount` degrees of its own: as far again, a slight one up to three times
+ * as far (a guitar that leans by a degree and a half in ten seconds would not be seen to answer).
+ */
+export const swingOf = (amount: number): number => amount * clamp(SWING / Math.max(0.01, Math.abs(amount)), 1, 3);
+const SWING = 6;
+/**
+ * …but no point of the model goes farther than this from one side to the other, in heights of the wall. What moves with
+ * every beat relights the fields its edges cross: a letter or a balloon that swung a tenth of the wall and more changed a
+ * quarter of a part of it twice a second, and with a new line of words in the same second the flash limiter dimmed the
+ * chorus. A small thing may swing far; what fills half the wall leans.
+ */
+export const SWING_MOST = 0.06;
+
+/** What the hits do to the stage's lamps on it and to its own: a low one opens the key, a high one runs along its edge. */
+export const LIT = { key: 0.45, rimLow: 0.3, rimHigh: 1.5, own: 0.45 } as const;
+/**
+ * The most light (linear) they add to a pixel, but for the thin edge: `most` on a dim surface, less by `less` of it on
+ * one that is as bright as `to` without them. A model may be a paper lantern a third of the wall wide: burning up by
+ * half with every beat it moved a field of the wall by more than a tenth of its light four times a second, and the flash
+ * limiter stepped in. With this, the finish's hit on an even field (0.017) and the camera's side light (0.032) it stays
+ * under that tenth; and in a chorus, where it burns brightly anyway and swings with the beat, what it does at its edges
+ * by swinging has room beside it.
+ */
+export const LIT_ROOM = { most: 0.04, less: 0.65, from: 0.12, to: 0.35 } as const;
 
 /** uParams.x 0.3 (a verse) – 0.85 (a chorus) → 0–1. */
 export const openOf = (x: number): number => ease((x - 0.3) / 0.5);
@@ -67,12 +100,12 @@ function moved(moves: readonly SculptureMove[], copy: number, p: PoseInput, open
   for (const v of moves) {
     let a: M4;
     if (v.kind === "spin") a = axisTurn(v.axis, (p.time / 60) * 360 * v.amount + copy * v.stagger * 360);
-    else if (v.kind === "sway") a = axisTurn(v.axis, v.amount * Math.sin((p.time / v.period + copy * v.stagger) * Math.PI * 2));
+    else if (v.kind === "sway") a = axisTurn(v.axis, v.amount * Math.sin((p.time / v.period + copy * v.stagger) * Math.PI * 2) + (p.dance ? swingOf(v.amount) * p.dance.sway * Math.cos(copy * v.stagger * Math.PI * 2) : 0));
     else if (v.kind === "bob") {
       const k = v.amount * Math.sin((p.time / v.period + copy * v.stagger) * Math.PI * 2);
       a = translate(v.at.map((x) => x * k));
     } else if (v.kind === "beat") {
-      const k = 1 + v.amount * p.pulse * (0.3 + 0.7 * open);
+      const k = 1 + v.amount * Math.max(p.pulse, p.dance?.low ?? 0) * (0.3 + 0.7 * open);
       a = scaling([k, k, k]);
     } else {
       // open: each move in its own stretch of the opening, later copies after the first ones; song: once through, evenly
@@ -111,20 +144,26 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   const turn = clamp(p.turn, 0, 1);
 
   // the scene graph: each group's motion about its own frame, then each node's about its part's
-  const groups: M4[] = [];
-  s.groups.forEach((g, i) => {
-    const a = moved(g.move, 0, p, open);
-    const f = mesh.groups[i];
-    const own = a ? mul(mul(f.rest, a), f.inverse) : identity();
-    const parent = g.parent ? groups[s.groups.findIndex((x) => x.id === g.parent)] : null;
-    groups.push(parent ? mul(parent, own) : own);
-  });
-  const nodes = mesh.nodes.map((n) => {
-    const a = n.moves.length ? moved(n.moves, n.copy, p, open) : null;
-    const own = a ? mul(mul(n.rest, a), n.inverse) : null;
-    const up = n.group >= 0 ? groups[n.group] : null;
-    return own && up ? mul(up, own) : (own ?? up ?? identity());
-  });
+  const placed = (q: PoseInput): { groups: M4[]; nodes: M4[] } => {
+    const groups: M4[] = [];
+    s.groups.forEach((g, i) => {
+      const a = moved(g.move, 0, q, open);
+      const f = mesh.groups[i];
+      const own = a ? mul(mul(f.rest, a), f.inverse) : identity();
+      const parent = g.parent ? groups[s.groups.findIndex((x) => x.id === g.parent)] : null;
+      groups.push(parent ? mul(parent, own) : own);
+    });
+    const nodes = mesh.nodes.map((n) => {
+      const a = n.moves.length ? moved(n.moves, n.copy, q, open) : null;
+      const own = a ? mul(mul(n.rest, a), n.inverse) : null;
+      const up = n.group >= 0 ? groups[n.group] : null;
+      return own && up ? mul(up, own) : (own ?? up ?? identity());
+    });
+    return { groups, nodes };
+  };
+  // (it is framed as it stands without the beat: a camera that followed every swing would take it back)
+  const rest = placed(p.dance ? { ...p, dance: null } : p);
+  const framed = rest.nodes;
 
   const centre: V3 = [(mesh.min[0] + mesh.max[0]) / 2, (mesh.min[1] + mesh.max[1]) / 2, (mesh.min[2] + mesh.max[2]) / 2];
   const radius = Math.max(0.05, Math.hypot(mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]) / 2);
@@ -132,22 +171,27 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   // the camera: a slow orbit that never jumps (nothing here reads the section's own clock), over the
   // whole song a little way round the model, lower in a chorus (it looms)
   const room = stageRoom(p.zone, p.aspect);
-  const yaw = (s.camera.yaw * (room.side < 0 && !s.camera.keep ? -1 : 1) + 7 * Math.sin(p.time * 0.13) + 36 * (p.songProgress - 0.5) + 26 * turn) * RAD;
-  const pitch = clamp(s.camera.pitch - 3 * open + 1.6 * Math.sin(p.time * 0.09 + 1), -20, 75) * RAD;
+  const strike = p.strike ?? REST;
+  const yaw = (s.camera.yaw * (room.side < 0 && !s.camera.keep ? -1 : 1) + 7 * Math.sin(p.time * 0.13) + 36 * (p.songProgress - 0.5) + 26 * turn + strike[0]) * RAD;
+  const pitch = clamp(s.camera.pitch - 3 * open + 1.6 * Math.sin(p.time * 0.09 + 1) + strike[1], -20, 75) * RAD;
   const focal = s.camera.focal;
   const dist = radius * focal * 1.15 + radius;
   const back: V3 = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
   const eye: V3 = [centre[0] + back[0] * dist, centre[1] + back[1] * dist, centre[2] + back[2] * dist];
   const right: V3 = [Math.cos(yaw), 0, -Math.sin(yaw)];
   const up: V3 = [-Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), -Math.cos(yaw) * Math.sin(pitch)];
+  // (a camera held at a slant: what it sees leans, and is framed as it leans)
+  const lean = strike[2] * RAD;
+  const across = right.map((x, k) => Math.cos(lean) * x + Math.sin(lean) * up[k]) as V3;
+  const above = up.map((x, k) => Math.cos(lean) * x - Math.sin(lean) * right[k]) as V3;
   const view = identity();
   for (let k = 0; k < 3; k++) {
-    view[k * 4] = right[k];
-    view[k * 4 + 1] = up[k];
+    view[k * 4] = across[k];
+    view[k * 4 + 1] = above[k];
     view[k * 4 + 2] = back[k];
   }
-  view[12] = -(right[0] * eye[0] + right[1] * eye[1] + right[2] * eye[2]);
-  view[13] = -(up[0] * eye[0] + up[1] * eye[1] + up[2] * eye[2]);
+  view[12] = -(across[0] * eye[0] + across[1] * eye[1] + across[2] * eye[2]);
+  view[13] = -(above[0] * eye[0] + above[1] * eye[1] + above[2] * eye[2]);
   view[14] = -(back[0] * eye[0] + back[1] * eye[1] + back[2] * eye[2]);
 
   // where the model reaches on screen (in units of the frame's height), spinning parts at rest
@@ -157,7 +201,7 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
     if (n.aside && !alone) return;
     const still = n.moves.some((m) => m.kind === "spin" || m.kind === "beat") || (n.group >= 0 && s.groups[n.group].move.some((m) => m.kind === "spin"));
     for (const h of n.hull) {
-      const w = still ? h : point(nodes[i], h[0], h[1], h[2]);
+      const w = still ? h : point(framed[i], h[0], h[1], h[2]);
       const c = point(view, w[0], w[1], w[2]);
       const k = focal / Math.max(0.05, -c[2]);
       x0 = Math.min(x0, c[0] * k);
@@ -181,6 +225,26 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   const cx = p.fill ? p.aspect / 2 : ((room.x0 + room.x1) / 2) * p.aspect + (room.side * over) / 2;
   // stands on its floor: a little below the room's middle in a verse
   const cy = p.fill ? 0.5 : (room.y0 + room.y1) / 2 - 0.02 * (1 - open);
+  // how far the beat's swing would carry it on this wall, and as much of it as `SWING_MOST` leaves
+  const onWall = (m: M4, h: V3): [number, number] => {
+    const q = point(m, h[0], h[1], h[2]);
+    const c = point(view, q[0], q[1], q[2]);
+    const k = (focal * size) / Math.max(0.05, -c[2]);
+    return [c[0] * k, c[1] * k];
+  };
+  let reach = 0;
+  if (p.dance?.sway) {
+    const over = placed({ ...p, dance: { sway: 1, low: 0, high: 0 } }).nodes;
+    mesh.nodes.forEach((n, i) => {
+      if (n.aside && !alone) return;
+      for (const h of n.hull) {
+        const a = onWall(framed[i], h);
+        const b = onWall(over[i], h);
+        reach = Math.max(reach, 2 * Math.hypot(b[0] - a[0], b[1] - a[1]));
+      }
+    });
+  }
+  const { groups, nodes } = p.dance ? placed({ ...p, dance: { ...p.dance, sway: p.dance.sway * Math.min(1, SWING_MOST / Math.max(1e-6, reach)) } }) : rest;
   // uv(height units) → clip
   const sx = (2 * size) / p.aspect;
   const sy = 2 * size;
@@ -207,6 +271,8 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   const key = lampDir(from * lerp(1.15, 0.8, open), lerp(0.95, 1.05, open), lerp(0.25, 0.85, open) - 0.9 * turn);
   const rim = lampDir(-from * 0.95, 0.55, -0.9);
   const l = p.light;
+  const low = p.dance?.low ?? 0;
+  const high = p.dance?.high ?? 0;
   return {
     viewProj: mul(proj, view),
     eye,
@@ -216,6 +282,7 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
     rimPower: lerp(0.9, 1.5, open) * (0.6 + 0.6 * l) * (1 + 0.7 * turn) * s.light.rim,
     fill: lerp(0.09, 0.2, open) * (0.7 + 0.5 * l) * (1 - 0.3 * turn) * s.light.fill,
     glow: lerp(0.5, 1, open) * (0.7 + 0.4 * l) * (1 + 0.06 * p.pulse),
+    struck: [LIT.key * low, LIT.rimLow * low + LIT.rimHigh * high, LIT.own * Math.min(1, low + 0.6 * high)],
     nodes,
     lamps: s.lights.map((q) => {
       const g = q.group ? s.groups.findIndex((x) => x.id === q.group) : -1;

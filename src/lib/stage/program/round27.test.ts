@@ -148,8 +148,11 @@ describe("round 27: nothing fights the words", () => {
     expect(failures).toEqual([]);
   });
 
-  it("m9: the scan transition is one continuous beam, not a staircase of row blocks", () => {
+  it("m9: the scan transition is one continuous front, not a staircase of row blocks", () => {
     expect(COMPOSITE_FRAGMENT).not.toMatch(/floor\(uv\.y \* rows\)/);
-    expect(COMPOSITE_FRAGMENT).toMatch(/scan beam/);
+    const scan = COMPOSITE_FRAGMENT.slice(COMPOSITE_FRAGMENT.indexOf("uChar < 4.5"), COMPOSITE_FRAGMENT.indexOf("uChar < 5.5"));
+    expect(scan).toContain("smoothstep(front + beam, front - beam, yy)");
+    // round 46: and no band of light travels with it
+    expect(scan).not.toContain("uTint");
   });
 });

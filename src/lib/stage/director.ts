@@ -3,7 +3,10 @@
 // so it is unit-testable and deterministic.
 
 import type { SceneId } from "../types";
+import { changeProgress, TRANSITION_SECONDS, type SectionChange } from "./change";
 import type { SceneParams, TransitionKind } from "./resolve";
+
+export { TRANSITION_SECONDS };
 
 export interface SceneTarget {
   scene: SceneId;
@@ -25,11 +28,24 @@ export interface SceneSlot {
 
 export type ActiveTransitionKind = Exclude<TransitionKind, "cut">;
 
+/** A change on its way: how far it has got, and whether the new picture came with the first beat (change.ts): what cannot be half way switches at once then. */
+export interface ActiveTransition {
+  kind: ActiveTransitionKind;
+  progress: number;
+  arrives: boolean;
+}
+
 export interface DirectorFrame {
   current: SceneSlot;
   /** outgoing slot while a transition runs */
   previous: SceneSlot | null;
-  transition: { kind: ActiveTransitionKind; progress: number } | null;
+  transition: ActiveTransition | null;
+  /**
+   * The section's own change, as far as it has got: what the words that came with the section go by (round 46). The
+   * operator's short fade (a scene key, another colour) takes the picture over and is none of the words' business:
+   * it used to take the line that was being sung off the wall and bring it back.
+   */
+  entering: ActiveTransition | null;
 }
 
 export interface DirectorInput {
@@ -37,6 +53,8 @@ export interface DirectorInput {
   /** identifies the plan section (changes trigger `transitionIn`) */
   sectionKey: string | null;
   transitionIn: TransitionKind;
+  /** round 46: how long the change into this section takes and whether it arrives with the first beat (change.ts); absent = the kind's full time, evenly */
+  change?: SectionChange | null;
   /** wall clock, ms (performance.now()) */
   now: number;
   /** seconds since the previous update (already clamped by the caller) */
@@ -67,14 +85,6 @@ export interface DirectorInput {
   hold?: boolean;
 }
 
-export const TRANSITION_SECONDS: Record<TransitionKind, number> = {
-  cut: 0,
-  fade: 1.0,
-  flash: 0.8,
-  wipe: 0.95,
-  bloom: 1.35,
-};
-
 /** Operator-driven look changes (scene override, colour edits) use a short fade. */
 export const OVERRIDE_FADE_SECONDS = 0.6;
 
@@ -88,14 +98,24 @@ export function clockRate(speed: number, energy: number): number {
   return (0.18 + 1.5 * Math.pow(s, 1.25)) * (0.85 + 0.35 * e);
 }
 
+/** The same scene in the same colours. (A song's own picture and the built-in scene behind the same key are two.) */
 function sameLookIgnoringParams(a: SceneTarget, b: SceneTarget): boolean {
-  return a.scene === b.scene && a.colorway.join() === b.colorway.join();
+  return a.scene === b.scene && !a.program === !b.program && a.colorway.join() === b.colorway.join();
+}
+
+interface Running {
+  kind: ActiveTransitionKind;
+  start: number;
+  duration: number;
+  anchored: boolean;
+  arrives: boolean;
 }
 
 export class SceneDirector {
   private current: SceneSlot | null = null;
   private previous: SceneSlot | null = null;
-  private transition: { kind: ActiveTransitionKind; start: number; duration: number; anchored: boolean } | null = null;
+  private transition: Running | null = null;
+  private entering: Running | null = null;
   private sectionKey: string | null = null;
 
   constructor(private readonly initialClock = 0) {}
@@ -104,6 +124,7 @@ export class SceneDirector {
     this.current = null;
     this.previous = null;
     this.transition = null;
+    this.entering = null;
     this.sectionKey = null;
   }
 
@@ -116,9 +137,11 @@ export class SceneDirector {
     const { target, now } = input;
     const scale = input.durationScale && input.durationScale > 0 ? input.durationScale : 1;
     const anchorMs = input.anchor != null && Number.isFinite(input.anchor) && input.anchor >= 0 ? input.anchor * 1000 : 0;
+    const change = input.change ?? { seconds: TRANSITION_SECONDS[input.transitionIn], arrives: false };
+    const atOnce = input.transitionIn === "cut" || change.seconds <= 0;
     if (!this.current) {
       // opened inside a transition window: the previous section stands in as the outgoing slot
-      const synth = !!input.previousTarget && input.anchor != null && input.transitionIn !== "cut" && input.sectionKey != null;
+      const synth = !!input.previousTarget && input.anchor != null && !atOnce && input.sectionKey != null;
       this.current = { target: synth ? input.previousTarget! : target, clock: this.initialClock };
       this.sectionKey = synth ? `${input.sectionKey}:previous` : input.sectionKey;
     }
@@ -127,15 +150,18 @@ export class SceneDirector {
       const lookChanged = target.lookKey !== this.current.target.lookKey;
       this.sectionKey = input.sectionKey;
       if (sectionChanged) {
+        this.entering = null;
         const kind = input.transitionIn;
-        if (kind === "cut") {
+        if (kind === "cut" || atOnce) {
           this.previous = null;
           this.transition = null;
           this.current = { target, clock: this.current.clock };
-        } else if (!lookChanged && kind !== "flash") {
+        } else if (!lookChanged && kind !== "flash" && !(target.program && this.current.target.program)) {
+          // (a song's own picture reads the section it is in: how far it has come, how loud it is, where its words are.
+          // Those would be somewhere else in one frame, so its change runs also between two sections that look the same)
           this.current.target = target;
         } else {
-          this.begin(kind, TRANSITION_SECONDS[kind] * scale, target, now - anchorMs, input.anchor != null);
+          this.entering = this.begin(kind, change.seconds * scale, target, now - anchorMs, input.anchor != null, change.arrives);
         }
       } else if (lookChanged) {
         if (sameLookIgnoringParams(target, this.current.target)) this.current.target = target;
@@ -150,32 +176,31 @@ export class SceneDirector {
       if (this.previous) this.previous.clock = wrap(this.previous.clock + dt * clockRate(this.previous.target.params.speed, input.energy));
     }
 
-    let transition: DirectorFrame["transition"] = null;
-    if (this.transition && this.previous) {
+    const progress = (run: Running | null): ActiveTransition | null => {
+      if (!run) return null;
       // an anchored transition follows the song clock (paused, it holds its moment like the export);
       // once the anchor is gone (a cue, live mode) the wall clock finishes it
-      const wall = (now - this.transition.start) / (this.transition.duration * 1000);
-      const anchored = this.transition.anchored && input.anchor != null && Number.isFinite(input.anchor) ? input.anchor / this.transition.duration : null;
+      const wall = (now - run.start) / (run.duration * 1000);
+      const anchored = run.anchored && input.anchor != null && Number.isFinite(input.anchor) ? input.anchor / run.duration : null;
       const p = anchored == null ? wall : input.hold ? anchored : Math.max(anchored, wall);
-      if (p >= 1 || !Number.isFinite(p)) {
-        this.transition = null;
-        this.previous = null;
-      } else {
-        transition = { kind: this.transition.kind, progress: Math.max(0, p) };
-      }
-    } else {
+      return p >= 1 || !Number.isFinite(p) ? null : { kind: run.kind, progress: changeProgress(Math.max(0, p), run.arrives), arrives: run.arrives };
+    };
+    const transition = this.previous ? progress(this.transition) : null;
+    if (!transition) {
       this.transition = null;
       this.previous = null;
     }
+    const entering = progress(this.entering);
+    if (!entering) this.entering = null;
 
-    return { current: this.current, previous: this.previous, transition };
+    return { current: this.current, previous: this.previous, transition, entering };
   }
 
-  private begin(kind: ActiveTransitionKind, duration: number, target: SceneTarget, now: number, anchored = false) {
+  private begin(kind: ActiveTransitionKind, duration: number, target: SceneTarget, now: number, anchored = false, arrives = false): Running {
     const outgoing = this.current!;
     this.previous = { target: outgoing.target, clock: outgoing.clock };
     this.current = { target, clock: outgoing.clock };
-    this.transition = { kind, start: now, duration: Math.max(0.05, duration), anchored };
+    return (this.transition = { kind, start: now, duration: Math.max(0.05, duration), anchored, arrives });
   }
 }
 

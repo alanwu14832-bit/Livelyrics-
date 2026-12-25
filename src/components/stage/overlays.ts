@@ -118,6 +118,8 @@ export function buildGuides(): GuidesHandle {
 export interface TestPatternHandle {
   root: HTMLDivElement;
   setSize(width: number, height: number): void;
+  /** 對拍: where the song is in its beat (0..1, 0 = on it); the dot crosses the mark there */
+  setBeat(phase: number): void;
 }
 
 const BARS = ["#ffffff", "#ffff00", "#00ffff", "#00ff00", "#ff00ff", "#ff0000", "#0000ff", "#000000"];
@@ -178,10 +180,26 @@ export function buildTestPattern(): TestPatternHandle {
     { left: "0", bottom: "0", borderLeft: "0.6cqh solid #fff", borderBottom: "0.6cqh solid #fff" },
     { right: "0", bottom: "0", borderRight: "0.6cqh solid #fff", borderBottom: "0.6cqh solid #fff" },
   ].map((s) => div({ position: "absolute", width: "6cqh", height: "6cqh", ...s }));
-  root.append(circle, bars, ramp, text, ...corners);
+  // 對拍 (round 46): a dot runs along a rail and crosses the mark on every beat. Next to the sound of the song it shows
+  // how late this screen is; it moves, it never flashes, so it may stand on an LED wall for as long as it takes
+  const rail = div({ position: "absolute", left: "20%", right: "20%", top: "76%", height: "7%" });
+  const dot = div({ position: "absolute", left: "50%", top: "50%", height: "56%", aspectRatio: "1 / 1", borderRadius: "50%", background: "#ffb02e", transform: "translate(-50%, -50%)" });
+  dot.dataset.beatDot = "";
+  rail.append(
+    div({ position: "absolute", left: "0", right: "0", top: "50%", height: "0.3cqh", transform: "translateY(-50%)", background: "rgba(255,255,255,0.5)" }),
+    div({ position: "absolute", left: "50%", top: "0", bottom: "0", width: "0.5cqh", transform: "translateX(-50%)", background: "#fff" }),
+    dot,
+  );
+  // (at the rail's left end: in the middle the circle's line would run through the words)
+  const railLabel = div({ position: "absolute", left: "20%", top: "84%", fontSize: "max(10px, 2.2cqh)", textShadow: "0 0 0.6cqh #000" }, "對拍：圓點過中線＝拍點");
+  root.append(circle, bars, ramp, text, rail, railLabel, ...corners);
 
   return {
     root,
+    setBeat(phase) {
+      const x = Number.isFinite(phase) ? (((phase + 0.5) % 1) + 1) % 1 : 0.5;
+      dot.style.left = `${Math.round(x * 10000) / 100}%`;
+    },
     setSize(width, height) {
       size.textContent = `${width} × ${height} px（${aspectLabel(width, height)}）`;
     },

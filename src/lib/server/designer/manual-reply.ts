@@ -820,8 +820,8 @@ export type ManualOutcome =
       brief: { brief: string; sources: ResearchSource[] } | null;
     };
 
-function safetyLines(plan: DesignPlan, safety: ActiveSafety, bpm: number | null): string[] {
-  const r = safetyReport(plan, safety, { bpm });
+function safetyLines(plan: DesignPlan, safety: ActiveSafety): string[] {
+  const r = safetyReport(plan, safety);
   return [...r.sections.map((s) => `${formatTimeShort(s.start)} ${s.label}：${s.changes.map((c) => c.text).join("；")}`), ...r.notes];
 }
 
@@ -852,13 +852,12 @@ export function readManualReply(
     };
   }
   const fixNotes = parsed.fixes.length ? [`JSON 有小問題，已自動修正：${parsed.fixes.join("、")}`] : [];
-  const bpm = req.analysis && Number.isFinite(req.analysis.bpm) && req.analysis.bpm > 0 ? req.analysis.bpm : null;
   // the ```visuals list (phase 8), anywhere in the reply; the brief never carried it (fences are stripped)
   const visualCandidates = splitVisuals(cleanReply(reply)).candidates;
   if (target === "plan") {
     const c = checkPlan(parsed.value, req);
     if (!c.ok) return { ok: false, error: "設計方案不能使用", issues: c.issues, fixPrompt: fixPrompt(target, c.issues), brief };
-    return { ok: true, target, plan: c.plan, poster: c.poster, notes: [...fixNotes, ...c.notes], safety: safetyLines(c.plan, opts.safety, bpm), brief, visualCandidates };
+    return { ok: true, target, plan: c.plan, poster: c.poster, notes: [...fixNotes, ...c.notes], safety: safetyLines(c.plan, opts.safety), brief, visualCandidates };
   }
   const c = checkDirections(parsed.value, req, opts.now);
   if (!c.ok) return { ok: false, error: "設計方向不能使用", issues: c.issues, fixPrompt: fixPrompt(target, c.issues), brief };

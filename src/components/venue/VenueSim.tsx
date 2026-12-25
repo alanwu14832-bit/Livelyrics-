@@ -14,6 +14,7 @@ import { StageView } from "@/components/stage/StageView";
 import { Button, SegmentedControl, Slider, Spinner, Switch, cx } from "@/components/ui";
 import { ArrowLeftIcon, PauseIcon, PlayIcon } from "@/components/ui/Icon";
 import { api } from "@/lib/api-client";
+import { ahead, DRAW_DELAY } from "@/lib/console/lead";
 import { outputAspect } from "@/lib/output";
 import { sectionColors } from "@/lib/poster/colors";
 import { DEFAULT_OVERRIDES, createStageStore, initialStageState, type StageState } from "@/lib/stage/protocol";
@@ -147,17 +148,19 @@ function Simulator({ project, venue }: { project: Project; venue: VenueSpec }) {
       const audio = audioRef.current;
       if (audio && c.playing) audio.currentTime = 0;
     }
-    const lineIndex = lineIndexAt(project.lyrics, t, duration);
+    // (while it plays, the picture is drawn for the moment the frame is seen)
+    const shown = c.playing ? ahead(t, DRAW_DELAY, duration) : t;
+    const lineIndex = lineIndexAt(project.lyrics, shown, duration);
     const prev = store.get();
     const next: StageState = {
       ...prev,
       projectId: project.id,
-      t,
+      t: shown,
       playing: c.playing,
       sentAt: now,
       lineIndex,
       lineStartedAt: lineIndex !== prev.lineIndex ? now : prev.lineStartedAt,
-      sectionIndex: sectionIndexAt(project.plan, t),
+      sectionIndex: sectionIndexAt(project.plan, shown),
       overrides: DEFAULT_OVERRIDES,
     };
     store.set(next);
@@ -176,9 +179,13 @@ function Simulator({ project, venue }: { project: Project; venue: VenueSpec }) {
       if (audio && c.playing && !audio.paused && audio.readyState >= 2) {
         const moving = audio.currentTime !== audioSeen.current;
         audioSeen.current = audio.currentTime;
-        if (moving && Math.abs(audio.currentTime - t) > 0.25) {
+        const off = audio.currentTime - t;
+        if (moving && Math.abs(off) > 0.25) {
           c.t = audio.currentTime;
           c.at = Date.now();
+        } else if (moving) {
+          // a little apart: drawn together over a few looks, so that a drum and the picture it moves meet
+          c.t += off * 0.2;
         }
       }
       if (++ticks % 6 === 0) setTime(t);

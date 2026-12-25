@@ -215,10 +215,13 @@ export function TopBar({
   // the wall as the console opened with it: a cue or a lyric edited here does not swap the picture
   const [still] = useState(() => (project ? { palette, thumb: currentThumb(project) } : null));
   // on air (a projection window answers): the preparation tools step back to icons so the top bar
-  // is about the show — mode, transport, clock, safety, output and 黑場. On a laptop's 1280 px they always
-  // do: with their labels the song's title and the override capsules lay under the transport
-  const narrow = useMediaQuery("(max-width: 1399px)");
+  // is about the show — mode, transport, clock, safety, output and 黑場. On a laptop (to 1536 px) they always
+  // do: with their labels one state beside it (偏移 +0.30 秒) left the song's title no room at all
+  const narrow = useMediaQuery("(max-width: 1599px)");
   const prep = compact || snap.output.connected || narrow;
+  // …nor is there room for three states, or, on a small laptop, for the words of the way back
+  const wide = useMediaQuery("(min-width: 1800px)");
+  const tight = useMediaQuery("(max-width: 1439px)");
 
   const status = snap.timecode.following
     ? live
@@ -251,13 +254,14 @@ export function TopBar({
       <div className="flex min-w-0 items-center gap-3">
         {back && (
           <BackLink
+            iconOnly={tight}
             onNavigate={(e) => {
               if (!controller.confirmLeave()) e.preventDefault();
             }}
           />
         )}
         <TitleBlock id={controller.id} title={project?.meta?.title || "未命名歌曲"} palette={palette} still={still} subtitle={<Subtitle controller={controller} snap={snap} />} />
-        <StatusCapsules items={capsules} className="ml-auto shrink-0" aria-label="目前狀態" />
+        <StatusCapsules items={capsules} max={wide ? 3 : 2} className="ml-auto shrink-0" aria-label="目前狀態" />
       </div>
 
       {/* centre: mode, transport, clock */}

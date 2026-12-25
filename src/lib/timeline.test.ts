@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { beatPhaseAt, formatTime, formatTimeShort, lineAnchor, lineIndexAt, lineSpan, sectionIndexAt, sectionIndexForLine } from "./timeline";
+import { beatPhaseAt, formatTime, formatTimeShort, isAmong, lineAmong, lineAnchor, lineIndexAt, lineSpan, linesOfSection, sectionIndexAt, sectionIndexForLine } from "./timeline";
 import type { DesignPlan, LyricLine, Lyrics } from "./types";
 
 const line = (id: string, start: number | null, end: number | null = null): LyricLine => ({ id, text: id, start, end });
@@ -105,5 +105,36 @@ describe("sectionIndexForLine", () => {
   it("is null for untimed lines and without a plan", () => {
     expect(sectionIndexForLine(plan, lines, 6, 73)).toBeNull();
     expect(sectionIndexForLine(null, lines, 0, 73)).toBeNull();
+  });
+
+  it("the lines of a section are those it is sung with, the word before its first beat too (round 46)", () => {
+    const of = (i: number) => linesOfSection(plan, lines, i, 73).map((l) => l.id);
+    expect([0, 1, 2, 3].map(of)).toEqual([[], ["a", "b", "c"], ["d", "e", "f"], []]);
+    // (a chorus whose one line begins ahead of it is not without words)
+    const one = [line("x", 23.2, 27)];
+    expect(linesOfSection(plan, one, 2, 73)).toEqual(one);
+    expect(linesOfSection(plan, one, 1, 73)).toEqual([]);
+    expect(linesOfSection(null, lines, 0, 73)).toEqual([]);
+  });
+});
+
+describe("lineAmong (round 46)", () => {
+  const plan = { sections: [{ start: 0 }, { start: 8 }, { start: 24 }, { start: 40 }] } as unknown as DesignPlan;
+  // d is still sung when the chorus begins; g is the word ahead of the section after it
+  const lyrics: Lyrics = { source: "user", synced: true, lines: [line("b", 12, 15), line("d", 20, 24.6), line("e", 25, 28), line("f", 34, 39.8), line("g", 39.4, 44)] };
+  const at = (t: number, among: [number, number] | null) => {
+    const i = lineAmong(plan, lyrics, t, 73, among);
+    return i == null ? null : lyrics.lines[i].id;
+  };
+
+  it("in a section that goes round nobody else's line is on: not the one still sung as it begins, nor the word ahead of the next", () => {
+    expect([24.2, 26, 36, 39.5, 39.79, 39.9].map((t) => at(t, null))).toEqual(["d", "e", "f", "g", "g", "g"]);
+    expect([24.2, 26, 36, 39.5, 39.79, 39.9].map((t) => at(t, [2, 2]))).toEqual([null, "e", "f", "f", "f", null]);
+  });
+
+  it("from a section somebody went to, all that follows it is sung as ever", () => {
+    expect([24.2, 26, 39.5, 41].map((t) => at(t, [2, 3]))).toEqual([null, "e", "g", "g"]);
+    expect(isAmong(1, [2, 3])).toBe(false);
+    expect([isAmong(2, [2, 3]), isAmong(null, [2, 3]), isAmong(1, null)]).toEqual([true, true, true]);
   });
 });

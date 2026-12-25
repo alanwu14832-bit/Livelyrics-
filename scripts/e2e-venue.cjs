@@ -208,8 +208,9 @@ async function pictureLuma(page) {
     const timeText = () => page.locator("[data-venue-viewport]").getByText(/^\d+:\d\d \/ \d+:\d\d$/).innerText();
     const t0 = await timeText();
     await page.locator("[data-venue-play]").click();
-    await page.waitForTimeout(3500);
-    const t1 = await timeText();
+    // (the clock shows whole seconds, and a busy machine starts the song late: wait for it, not for a time)
+    let t1 = t0;
+    for (const end = Date.now() + 20_000; t1 === t0 && Date.now() < end; t1 = await timeText()) await page.waitForTimeout(250);
     const playing = await page.locator("[data-venue-stage] [data-stage-backend]").count();
     check("the play button runs the song on the screen", t0 !== t1 && (await page.locator("[data-venue-play]").getAttribute("aria-label")) === "暫停" && playing === 1, `${t0} → ${t1}`);
     await page.locator("[data-venue-play]").click();

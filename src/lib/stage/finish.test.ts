@@ -4,8 +4,10 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_OUTPUT, normalizeOutput, outputPatchOf, patchOutput } from "@/lib/output";
 import { applyOutputPatch } from "@/lib/server/validate";
-import { brightShare, clearanceAt, finishBetween, finishEnabled, finishFor, finishPixel, leanOf, type FinishDraw } from "./finish";
-import { FINISH_CENTER_FRAGMENT, FINISH_SHAFT_FRAGMENT, FINISH_SHAFT_SPREAD, FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DENSITY, FINISH_DOWN_FRAGMENT, FINISH_FEATHER, FINISH_FLOOR, FINISH_KNEE } from "./scenes/finish";
+import { brightShare, clearanceAt, finishBetween, finishEnabled, finishFor, finishPixel, leanOf, litBy, type FinishDraw, type FinishWords } from "./finish";
+import { FINISH_BLUR_FRAGMENT, FINISH_CENTER_FRAGMENT, FINISH_SHAFT_FRAGMENT, FINISH_SHAFT_SPREAD, FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DENSITY, FINISH_DOWN_FRAGMENT, FINISH_FLOOR, FINISH_HIT, FINISH_KNEE } from "./scenes/finish";
+import { CLEAR_OF_WORDS } from "./scenes/words-mask";
+import { NO_PLACE } from "./words-place";
 
 type RGB = readonly [number, number, number];
 const luma = (c: RGB) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -13,16 +15,17 @@ const GROUND: RGB = [0.04, 0.05, 0.12];
 const PRIMARY: RGB = [0.9, 0.55, 0.2];
 const ACCENT: RGB = [0.95, 0.85, 0.3];
 const BOX: [number, number, number, number] = [0.2, 0.3, 0.7, 0.6];
-const finish = (over: Partial<Parameters<typeof finishFor>[0]> = {}): FinishDraw => finishFor({ colorway: [GROUND, PRIMARY, ACCENT], energy: 0.5, lyricBox: BOX, lyricAmount: 1, typeLayer: false, ...over });
+const LINE: FinishWords = { place: { ...NO_PLACE, box: BOX }, amount: 1, typeLayer: false };
+const finish = (energy = 0.5, words: Partial<FinishWords> = {}): FinishDraw => finishFor({ colorway: [GROUND, PRIMARY, ACCENT], energy, words: { ...LINE, ...words } });
 const NONE: RGB = [0, 0, 0];
 
 describe("the finish's parameters", () => {
   it("a chorus spills more light than a verse, within bounds", () => {
-    const verse = finish({ energy: 0.1 });
-    const chorus = finish({ energy: 0.95 });
+    const verse = finish(0.1);
+    const chorus = finish(0.95);
     expect(chorus.glow).toBeGreaterThan(verse.glow);
     expect(chorus.mist).toBeGreaterThan(verse.mist);
-    for (const f of [verse, chorus, finish({ energy: 9 }), finish({ energy: Number.NaN }), finish({ energy: -3 })]) {
+    for (const f of [verse, chorus, finish(9), finish(Number.NaN), finish(-3)]) {
       expect(f.glow).toBeGreaterThan(0.5);
       expect(f.glow).toBeLessThanOrEqual(1.15);
       expect(f.mist).toBeLessThanOrEqual(0.55);
@@ -31,10 +34,11 @@ describe("the finish's parameters", () => {
   });
 
   it("the words drawn by the type pass take out less of the light than DOM lyrics, and no words take out none", () => {
-    expect(finish({ typeLayer: false }).lyricAmount).toBe(1);
-    expect(finish({ typeLayer: true }).lyricAmount).toBeCloseTo(0.7, 9);
-    expect(finish({ lyricAmount: 0 }).lyricAmount).toBe(0);
-    expect(finish({ lyricAmount: 5 }).lyricAmount).toBe(1);
+    expect(finish().lyricAmount).toBe(1);
+    expect(finish(0.5, { typeLayer: true }).lyricAmount).toBeCloseTo(0.7, 9);
+    expect(finish(0.5, { amount: 0 }).lyricAmount).toBe(0);
+    expect(finish(0.5, { amount: 5 }).lyricAmount).toBe(1);
+    expect(finish(0.5, { place: NO_PLACE })).toMatchObject({ lyricBox: [0, 0, 0, 0], lyricAmount: 0 });
   });
 
   it("a lean keeps the luma, stays neutral for grey or black, and never turns a saturated colour neon", () => {
@@ -57,7 +61,7 @@ describe("the finish's parameters", () => {
   it("a section change meets in the middle instead of stepping", () => {
     const a = { colorway: [GROUND, PRIMARY, ACCENT] as const, energy: 0.2 };
     const b = { colorway: [[0.1, 0.02, 0.02], [0.2, 0.8, 0.9], [0.3, 0.9, 1]] as unknown as readonly [RGB, RGB, RGB], energy: 0.9 };
-    const lyric = { box: BOX, amount: 1, typeLayer: false };
+    const lyric = LINE;
     const start = finishBetween(b, a, 0, lyric);
     const mid = finishBetween(b, a, 0.5, lyric);
     const end = finishBetween(b, a, 1, lyric);
@@ -153,7 +157,7 @@ describe("the compose pass", () => {
       expect(finishPixel([v, v, v], share, share, f)).toEqual(finishPixel([v, v, v], NONE, NONE, f));
     }
     // the shader subtracts the pixel's own light too
-    expect(FINISH_COMPOSE_FRAGMENT).toContain("max(a * a - lin, 0.0) * uGlow + max(b * b - lin, 0.0) * uMist");
+    expect(FINISH_COMPOSE_FRAGMENT).toContain("max(a * a - lin, 0.0) * (uGlow + uMore.x * alone) + max(b * b - lin, 0.0) * (uMist + uMore.y * alone)");
   });
 
   it("busy light backs off: with a lot of light around, the same glow lifts the dark less", () => {
@@ -166,7 +170,8 @@ describe("the compose pass", () => {
     // and the lift never runs away with the light around it: ten times the wide light, far less than ten times the lift
     const base = luma(finishPixel(dark, NONE, NONE, f));
     expect(luma(finishPixel(dark, NONE, [0.5, 0.5, 0.5], f)) - base).toBeLessThan(5 * (luma(finishPixel(dark, NONE, [0.05, 0.05, 0.05], f)) - base));
-    expect(FINISH_COMPOSE_FRAGMENT).toContain(`spread /= 1.0 + ${FINISH_DENSITY.toFixed(1)} * dot(b * b, W);`);
+    expect(FINISH_COMPOSE_FRAGMENT).toContain(`spread /= 1.0 + ${FINISH_DENSITY.toFixed(1)} * around;`);
+    expect(FINISH_COMPOSE_FRAGMENT).toContain("float around = dot(b * b, W);");
   });
 
   it("a faint tail of the wide blur does not lift black: the spread fades out under its floor", () => {
@@ -189,13 +194,15 @@ describe("the compose pass", () => {
     expect(out[1]).toBeGreaterThan(out[2]);
   });
 
-  it("inside the words' box no light is added; the feather brings it back outside", () => {
+  it("inside the words' box no light is added; it comes back outside, as softly as the picture's own light does", () => {
     expect(clearanceAt(f, 0.45, 0.45)).toBe(0);
     expect(clearanceAt(f, 0.2, 0.3)).toBe(0);
-    expect(clearanceAt(f, 0.7 + FINISH_FEATHER / 2, 0.45)).toBeGreaterThan(0.2);
-    expect(clearanceAt(f, 0.7 + FINISH_FEATHER / 2, 0.45)).toBeLessThan(0.8);
-    expect(clearanceAt(f, 0.7 + FINISH_FEATHER, 0.45)).toBe(1);
-    expect(clearanceAt(f, 0.05, 0.9)).toBe(1);
+    // beside the box (0.1 of the height out) most of it is still gone, a third of the height out nearly all of it is back
+    expect(clearanceAt(f, 0.7 + (0.1 * 9) / 16, 0.45)).toBeCloseTo(1 - Math.exp(-0.25), 6);
+    expect(clearanceAt(f, 0.7 + (0.33 * 9) / 16, 0.45)).toBeGreaterThan(0.9);
+    expect(clearanceAt(f, 0.45, 0.6 + 0.33)).toBeGreaterThan(0.9);
+    // on a very wide wall it is as far in heights of the frame, not in widths
+    expect(clearanceAt(f, 0.7 + 0.1 / 4, 0.45, 4)).toBeCloseTo(1 - Math.exp(-0.25), 6);
     // with the clearance at 0 the pixel is exactly the picture with the grade alone
     const light: RGB = [0.5, 0.4, 0.2];
     const base: RGB = [0.12, 0.1, 0.2];
@@ -203,7 +210,79 @@ describe("the compose pass", () => {
     // no line on screen: nothing is cleared anywhere
     expect(clearanceAt({ lyricBox: BOX, lyricAmount: 0 }, 0.45, 0.45)).toBe(1);
     // the type pass keeps its own contrast: its words take out most, not all
-    expect(clearanceAt(finish({ typeLayer: true }), 0.45, 0.45)).toBeCloseTo(0.3, 9);
+    expect(clearanceAt(finish(0.5, { typeLayer: true }), 0.45, 0.45)).toBeCloseTo(0.3, 9);
+  });
+});
+
+describe("律動: the light takes the hits", () => {
+  const f = finish();
+  const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const light = (c: RGB) => luma(c.map(linear) as unknown as RGB);
+
+  it("a kick swells wide and soft, a snare flares close and down the shafts, and without a hit the light is as it was", () => {
+    expect(litBy(f, null)).toEqual({ glow: f.glow, mist: f.mist, shaft: f.shaft, more: [0, 0, 0], hit: 0 });
+    expect(litBy(f, { low: 0, high: 0 })).toEqual(litBy(f, null));
+    const kick = litBy(f, { low: 1, high: 0 });
+    const snare = litBy(f, { low: 0, high: 1 });
+    expect(kick.more[1]).toBeGreaterThan(f.mist);
+    expect(kick.more[1]).toBeGreaterThan(snare.more[1]);
+    expect(snare.more[2]).toBeGreaterThan(kick.more[2]);
+    expect(snare.more[0]).toBeGreaterThan(0.7 * f.glow);
+    for (const l of [kick, snare]) expect([l.glow, l.mist, l.shaft]).toEqual([f.glow, f.mist, f.shaft]);
+    expect([kick.hit, snare.hit]).toEqual([1, 1]);
+    expect(litBy(f, { low: 9, high: 9 })).toEqual(litBy(f, { low: 1, high: 1 }));
+    expect(litBy(f, { low: Number.NaN, high: -1 }).hit).toBe(0);
+  });
+
+  it("a line in the dark burns clearly brighter, and no field of the wall by a tenth, however bright it is: nothing it does counts as a flash", () => {
+    const thin = (v: number, hit: number) => light(finishPixel([v, v, v], NONE, NONE, { ...f, grade: 0, hit }));
+    for (const v of [0.35, 0.5, 0.7]) expect(thin(v, 1) / thin(v, 0)).toBeGreaterThan(1.3);
+    expect(thin(0.5, 0.5)).toBeGreaterThan(thin(0.5, 0));
+    let most = 0;
+    for (let v = 0; v <= 1.0001; v += 1 / 128) {
+      const own = v * v;
+      const around = own * brightShare(own);
+      const field = (hit: number) => light(finishPixel([v, v, v], NONE, [around, around, around], { ...f, hit }, 1, NONE, own));
+      const by = field(1) - field(0);
+      expect(by).toBeGreaterThanOrEqual(-1e-9);
+      most = Math.max(most, by);
+    }
+    // (the camera's side light, the model's hits and the hush come on top of it: camera.test.ts adds them up)
+    expect(most).toBeLessThan(FINISH_HIT.most * FINISH_HIT.room * 1.25);
+  });
+
+  it("a broad body too dim for the glow is still a broad body: its own light counts as light around it", () => {
+    // a lantern at 0.15 (linear) across a third of the wall: nearly nothing of it is above the knee's end
+    const v = Math.sqrt(0.15);
+    const dim = 0.15 * brightShare(0.15);
+    const by = (all: number) => light(finishPixel([v, v, v], NONE, [dim, dim, dim], { ...f, hit: 1 }, 1, NONE, all)) - light(finishPixel([v, v, v], NONE, [dim, dim, dim], f, 1, NONE, all));
+    expect(by(0.15)).toBeLessThan(0.02);
+    // the same light as a thin line in the dark takes the whole of the hit
+    expect(by(0.01)).toBeGreaterThan(2.5 * by(0.15));
+    // the light around it comes down the passes in their alpha channel, the dim part with the rest
+    expect(FINISH_DOWN_FRAGMENT).toContain("all += mix(c.a * c.a, l, uBright);");
+    expect(FINISH_BLUR_FRAGMENT).toContain("FRAG = sqrt(acc);");
+  });
+
+  it("throws its light into the dark round a lone lamp, and hardly any more into the gaps of a broad bright thing", () => {
+    // a dark gap with lit paper on both sides, and the dark beside a thin tube: the same glow reaches both
+    const glow: RGB = [0.2, 0.16, 0.1];
+    const wide: RGB = [0.05, 0.04, 0.025];
+    const by = (all: number) => light(finishPixel([0.1, 0.1, 0.1], glow, wide, { ...f, ...litBy(f, { low: 1, high: 0 }) }, 1, NONE, all)) - light(finishPixel([0.1, 0.1, 0.1], glow, wide, f, 1, NONE, all));
+    expect(by(0.03)).toBeGreaterThan(0.06);
+    expect(by(0.25)).toBeLessThan(0.025);
+  });
+
+  it("leaves black black, and the words alone", () => {
+    expect(finishPixel([0, 0, 0], NONE, NONE, { ...f, hit: 1 })).toEqual([0, 0, 0]);
+    expect(finishPixel([0.5, 0.4, 0.2], NONE, NONE, { ...f, hit: 1 }, 0)).toEqual(finishPixel([0.5, 0.4, 0.2], NONE, NONE, f, 0));
+    for (const c of finishPixel([1, 0.9, 0.2], [1, 1, 1], [1, 1, 1], { ...f, hit: 1 })) expect(c).toBeLessThanOrEqual(1);
+  });
+
+  it("is the same in the shader", () => {
+    expect(FINISH_COMPOSE_FRAGMENT).toContain(`float alone = min(1.0, ${FINISH_HIT.room.toFixed(4)} / (mist.a * mist.a + 0.0005));`);
+    expect(FINISH_COMPOSE_FRAGMENT).toContain(`uHit * clear * ${FINISH_HIT.most.toFixed(3)} * alone * smoothstep(0.003, 0.05, dot(lin, W))`);
+    for (const u of ["uHit", "uMore"]) expect(FINISH_COMPOSE_UNIFORMS).toContain(u);
   });
 });
 
@@ -223,7 +302,7 @@ describe("the shaders and the mirror stay in step", () => {
   });
 
   it("round 40: carried light reaches the dark, backs off inside the words' box, and adds nothing where there is none", () => {
-    const f = finish({ energy: 0.9 });
+    const f = finish(0.9);
     const dark: RGB = [0.05, 0.05, 0.08];
     const beam: RGB = [0.12, 0.09, 0.03];
     const bare = finishPixel(dark, NONE, NONE, f, 1);
@@ -231,7 +310,7 @@ describe("the shaders and the mirror stay in step", () => {
     const words = finishPixel(dark, NONE, NONE, f, clearanceAt({ lyricBox: BOX, lyricAmount: 1 }, 0.45, 0.45), beam);
     expect(luma(lit)).toBeGreaterThan(luma(bare) + 0.05);
     expect(luma(words)).toBeCloseTo(luma(bare), 6);
-    expect(finish({ energy: 0.1 }).shaft).toBeLessThan(f.shaft);
+    expect(finish(0.1).shaft).toBeLessThan(f.shaft);
     expect(f.shaft).toBeLessThanOrEqual(0.7);
   });
 
@@ -251,7 +330,7 @@ describe("the shaders and the mirror stay in step", () => {
 
   it("the shader carries the same constants as the mirror", () => {
     expect(FINISH_DOWN_FRAGMENT).toContain(`smoothstep(${FINISH_KNEE[0].toFixed(4)}, ${FINISH_KNEE[1].toFixed(4)}, l)`);
-    expect(FINISH_COMPOSE_FRAGMENT).toContain(`smoothstep(0.0, ${FINISH_FEATHER.toFixed(3)}, max(d.x, d.y))`);
+    expect(FINISH_COMPOSE_FRAGMENT).toContain(CLEAR_OF_WORDS);
     for (const piece of ["smoothstep(0.25, 0.55, l)", "0.26 * uGrade * low", "smoothstep(0.015, 0.10, l)", "smoothstep(0.22, 0.50, l)", "0.16 * uGrade * lean", "1.0 + 0.10 * uGrade", "lin += spread * (1.0 - lin)"]) {
       expect(FINISH_COMPOSE_FRAGMENT).toContain(piece);
     }

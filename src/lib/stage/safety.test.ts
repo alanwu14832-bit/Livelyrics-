@@ -374,10 +374,11 @@ describe("source-level safety", () => {
       sections: [section(0, {}), section(1, { transitionIn: "flash" }), section(2, { sceneParams: { speed: 0.5, density: 0.5, intensity: 0.8, audioReactivity: 0.9 } }), section(3, { colorway: ["#ff0000", "#ff2200", "#ffffff"] }), section(4, { lyricStyle: "impact" })],
       lines: [],
     } as unknown as DesignPlan;
-    const r = safetyReport(plan, on, { bpm: 200 });
+    const r = safetyReport(plan, on);
     expect(r.sections.map((s) => s.index)).toEqual([1, 2, 3, 4]);
     expect(r.sections[0].changes[0].text).toContain("閃白");
-    expect(r.notes.join()).toContain("200 BPM");
+    // (what is said of the drums is what holds of every one of them, at any tempo)
+    expect(r.sections[1].changes[0].text).toBe("音樂反應 90% 降到 50%；鼓點帶出的亮光每一下都壓在一成以下");
     expect(safetyReport(plan, off).sections).toEqual([]);
   });
 

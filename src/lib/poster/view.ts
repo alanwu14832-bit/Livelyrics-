@@ -8,7 +8,7 @@ import { normalizeOutput } from "../output";
 import { beatStarts } from "../stage/media/model";
 import { storedSculpture } from "../stage/sculpture/stored";
 import type { Sculpture } from "../stage/sculpture/spec";
-import type { StageState } from "../stage/protocol";
+import { isTimed, type StageState } from "../stage/protocol";
 import { sectionIndexAt } from "../timeline";
 import { boardPitch, posterFaces } from "../type/poster";
 import { titleCardWindow } from "../type/title-card";
@@ -145,10 +145,10 @@ const projects = new WeakMap<Project, Project>();
  * `t` is the time the state was read at. (A live stage draws a little later than that: asked at the time it draws, the
  * next line would have begun while the state still says that nobody sings, and the wall would flash the picture.)
  */
-export function posterState<S extends Pick<StageState, "mode" | "lineIndex" | "sectionIndex" | "sectionHeld">>(project: Project | null, state: S, t: number): S {
+export function posterState<S extends Pick<StageState, "mode" | "timed" | "lineIndex" | "sectionIndex" | "sectionHeld" | "among">>(project: Project | null, state: S, t: number): S {
   const view = posterViewOf(project?.plan);
-  if (!view || state.mode !== "track") return state;
-  const stage = { section: state.sectionIndex ?? sectionIndexAt(project!.plan, t), held: state.sectionHeld === true };
+  if (!view || !isTimed(state)) return state;
+  const stage = { section: state.sectionIndex ?? sectionIndexAt(project!.plan, t), held: state.sectionHeld === true, among: state.among };
   const i = sheetLine(view.table, view.lines, view.duration, stage, state.lineIndex, t);
   return i == null || i === state.lineIndex ? state : { ...state, lineIndex: i };
 }

@@ -3,7 +3,9 @@
 
 import { parseHex, type RGB } from "../color";
 import type { ProgramDraw } from "../gl/renderer";
+import type { Groove, LiveCount } from "../groove";
 import type { StageLook } from "../resolve";
+import type { SectionRange } from "../../timeline";
 import type { Project } from "../../types";
 import { barsOf } from "../../audio/bars";
 import { RELATION_CODE, SECTION_KIND_CODE } from "./contract";
@@ -12,6 +14,8 @@ import { monumentPose, monumentSeed, type MonumentPose } from "../monument/state
 import { storedSculpture } from "../sculpture/stored";
 import { posterFrame } from "../../poster/frame";
 import { posterViewOf } from "../../poster/view";
+import { handOver, NO_PLACE, type WordsPlace } from "../words-place";
+import { eased, goesOverAt, stateBetween } from "./between";
 import { activeProgram, canvasZone, planSection, programCode } from "./model";
 
 export interface ProgramFrameInput {
@@ -24,8 +28,8 @@ export interface ProgramFrameInput {
   beatIndex: number;
   /** the operator's master intensity (0..1.5) */
   master: number;
-  /** the lyric's bounds (fractions of the canvas, x0, y0, x1, y1; y down) or null */
-  typeBox: [number, number, number, number] | null;
+  /** where the words are and how much of them is on the wall (words-place.ts) */
+  place: WordsPlace;
   typeAmt: number;
   /** 音樂祭看板: the line that is seen (null between lines, and while the words are off), and the title card in its place */
   lineIndex?: number | null;
@@ -33,6 +37,16 @@ export interface ProgramFrameInput {
   /** …the operator holds the section on stage, or switched the words off */
   held?: boolean;
   muted?: boolean;
+  /** …the section is held or goes round (保持段落, 循環段落): a 雕塑 comes after itself in it, whatever comes before it in the song */
+  kept?: boolean;
+  /** …the moment of the song the picture itself stands at, where that is not `t` (a frozen stage) */
+  at?: number;
+  /** …which is past this section: a frozen stage was sent back to it, and it stands there as it begins */
+  begins?: boolean;
+  /** …it is the picture that leaves in a change: the song's clock has run out of its section already, and it goes as it was */
+  leaving?: boolean;
+  /** …only these sections' lines are part of what is played (循環段落, a section somebody went to) */
+  among?: SectionRange | null;
   /** …the song played into this section (false after a jump, on a loop's pass and while it stands still) */
   crossed?: boolean;
   /** …when the line and the section were read (a live stage draws a little later), and whether the song brings its lines by itself now */
@@ -44,6 +58,11 @@ export interface ProgramFrameInput {
   still?: boolean;
   /** …the picture's own clock (s) where it is not the song's */
   clock?: number;
+  /** …what the music does to it now (groove.ts; null = it hears nothing), and, on a live stage, since when this sheet has been up on that clock and the bars that were counted there */
+  groove?: Groove | null;
+  /** …as much of that (0–1) as the operator leaves (default: the song's setting; the live stage slides from one to the other) */
+  share?: number | null;
+  up?: { at: number; now: number; count?: LiveCount | null } | null;
   /** program keys this stage switched off (compile failure, over budget) */
   disabled?: ReadonlySet<string>;
   color?: (hex: string) => RGB;
@@ -71,19 +90,21 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
   const s = planSection(plan, program, f.look.section, f.look.sectionIndex);
   const duration = f.project.meta?.duration || f.project.analysis?.duration || plan.sections[plan.sections.length - 1]?.end || 1;
   const sec = f.look.section;
-  const progress = sec ? clamp01((f.t - sec.start) / Math.max(0.001, sec.end - sec.start)) : clamp01(f.t / duration);
+  const at = f.at ?? f.t;
+  const progress = sec ? (f.begins ? 0 : clamp01((at - sec.start) / Math.max(0.001, sec.end - sec.start))) : clamp01(at / duration);
   const hexes = (plan.keyVisual?.palette ?? []).map((p) => p?.hex).filter((h): h is string => typeof h === "string" && /^#[0-9a-f]{6}$/i.test(h));
   const pal = hexes.length ? hexes : [...f.look.colorway];
   const palette = [0, 1, 2, 3, 4, 5].map((i) => color(pal[Math.min(i, pal.length - 1)])) as ProgramDraw["palette"];
   const bpm = f.project.analysis?.bpm;
   const out = f.project.output;
-  const z = canvasZone(s.zone, out && out.width > 0 && out.height > 0 ? out.width / out.height : 16 / 9);
-  const tb = f.typeBox;
+  const aspect = out && out.width > 0 && out.height > 0 ? out.width / out.height : 16 / 9;
+  const z = canvasZone(s.zone, aspect);
   return {
     key: code.key,
     code: code.code,
-    songTime: f.t,
-    songProgress: clamp01(f.t / Math.max(1, duration)),
+    composed: code.composed,
+    songTime: at,
+    songProgress: clamp01(at / Math.max(1, duration)),
     bar: ((((f.beatIndex % 4) + 4) % 4) + clamp01(f.beat)) / 4,
     tempo: typeof bpm === "number" && bpm > 0 ? bpm / 60 : 2,
     master: f.master,
@@ -96,9 +117,9 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
     ink: color(f.look.lyricColor),
     palette,
     zone: [z.x, 1 - (z.y + z.h), z.x + z.w, 1 - z.y],
+    aspect,
     relation: RELATION_CODE[s.relation] ?? 0,
-    typeBox: tb ? [tb[0], 1 - tb[3], tb[2], 1 - tb[1]] : [0, 0, 0, 0],
-    typeAmt: clamp01(f.typeAmt),
+    ...wordsOf(f.place, f.typeAmt),
     turn: s.mode === 3 ? 1 : 0,
     sculpture: storedSculpture(program.sculpture),
     monument: monumentOf(f, program, plan),
@@ -106,11 +127,23 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
   };
 }
 
+/**
+ * What the words take of the picture: their box, how much of them is up, and the place of the line before them. On the
+ * live stage the picture is made before the words are, and gets this once they are up (StageEngine.ts): with the frame
+ * before's, a chorus had the last line's dark over its subject for one more frame.
+ */
+export function wordsOf(place: WordsPlace, amount: number): Pick<ProgramDraw, "typeBox" | "typeAmt" | "typeOver"> {
+  const typeAmt = clamp01(amount);
+  // (nothing on the wall, no box: a program may ask for either)
+  const p = typeAmt >= 0.002 && place.box ? place : NO_PLACE;
+  return { typeBox: p.box ?? [0, 0, 0, 0], typeAmt, typeOver: handOver(p) };
+}
+
 /** 音樂祭看板 (round 43): the sheet under the words (null = the song has no poster). */
 function posterOf(f: ProgramFrameInput, plan: NonNullable<Project["plan"]>): ProgramDraw["poster"] {
   const view = posterViewOf(plan);
   if (!view) return null;
-  return posterFrame({ bars: f.songAt != null ? barsOf(f.project.analysis, plan.sections) : null, picked: f.songAt ?? undefined, still: f.still, view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, muted: f.muted, crossed: f.crossed, t: f.t, read: f.read, running: f.running, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.beatIndex, master: f.master, title: f.title, color: f.color });
+  return posterFrame({ groove: f.groove, level: f.share ?? f.project.output?.groove, up: f.up, bars: f.songAt != null ? barsOf(f.project.analysis, plan.sections) : null, picked: f.songAt ?? undefined, still: f.still, view, plan, sectionIndex: f.look.sectionIndex ?? null, lineIndex: f.lineIndex ?? null, held: f.held, muted: f.muted, among: f.among, crossed: f.crossed, t: f.t, read: f.read, running: f.running, clock: f.clock, beat: clamp01(f.beat), beatIndex: f.beatIndex, master: f.master, title: f.title, color: f.color });
 }
 
 /** 雕塑畫面 (round 42): the piece and where the song has it now (null = the program's own picture). */
@@ -119,8 +152,10 @@ function monumentOf(f: ProgramFrameInput, program: NonNullable<ReturnType<typeof
   if (!piece) return null;
   const bpm = f.project.analysis?.bpm;
   // the beats of the song's grid; without one, its tempo (or 100 a minute) on the song clock
-  const beats = f.project.analysis?.beats?.length ? f.beatIndex + clamp01(f.beat) : (f.t * (typeof bpm === "number" && bpm > 0 ? bpm : 100)) / 60;
-  return { piece, pose: monumentPose(plan, f.look.sectionIndex ?? null, f.t), beats, seed: monumentSeed(f.project.id ?? "") };
+  const at = f.at ?? f.t;
+  const beats = f.project.analysis?.beats?.length ? f.beatIndex + clamp01(f.beat) : (at * (typeof bpm === "number" && bpm > 0 ? bpm : 100)) / 60;
+  const t = f.leaving && f.look.section ? Math.min(at, f.look.section.end) : at;
+  return { piece, pose: monumentPose(plan, f.look.sectionIndex ?? null, t, f.kept === true), beats, seed: monumentSeed(f.project.id ?? "") };
 }
 
 const blendPose = (a: MonumentPose, b: MonumentPose, t: number): MonumentPose => ({ open: lerp(a.open, b.open, t), lit: lerp(a.lit, b.lit, t), back: lerp(a.back, b.back, t), surge: lerp(a.surge, b.surge, t) });
@@ -134,45 +169,84 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const lerpRgb = (a: RGB, b: RGB, t: number): RGB => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 const lerp4 = (a: readonly number[], b: readonly number[], t: number): [number, number, number, number] => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t), lerp(a[3], b[3], t)];
 
-/** Where in a transition a mode that cannot be tweened switches: behind the flash's peak, else mid-sweep. */
+/** Where in a transition that lets go a mode that cannot be tweened switches: behind the flash's peak, else mid-sweep. (Where the music arrives it switches with the first beat: 0.) */
 export const MODE_CUT: Record<number, number> = { 1: 0.5, 2: 0.12, 3: 0.5, 4: 0.5 };
 
 /**
  * Round 18 (M1): a section change between two states of the *same* program is one render, not a
  * cross-fade of two (which showed the planet / sun / slab twice where the composition has one).
- * The zone, the parameters, the section energy and the colours tween (eased) from the outgoing state
- * to the incoming one; the mode tweens between the open-ended modes 0–2 and otherwise switches at
- * `cut` (behind the transition's flash / sweep); the clocks and the words are the incoming state's.
+ * The parameters, the section energy and the colours tween (eased) from the outgoing state to the
+ * incoming one; the mode and how far the section has come go the way between.ts says (what cannot be
+ * halfway switches at `cut`: with the first beat, or behind the transition's flash / sweep), and the
+ * words' zone with them where it is in another part of the wall (else it tweens too), and in the dark
+ * (`movesDark`); the clocks and the words are the incoming state's. Where the music arrives with the
+ * words on another side it is no change at all but a cut (`cutsOver`): the new state, whole, from the
+ * first beat on.
  */
 export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: number, cut = 0.5): ProgramDraw {
   const p = clamp01(progress);
-  const e = p * p * (3 - 2 * p);
-  const tweenMode = prev.mode <= 2 && cur.mode <= 2;
+  if (p >= 1 || cutsOver(prev, cur, cut)) return cur;
+  const e = eased(p);
+  const composed = cur.composed === true;
+  const at = roomOf(prev) === roomOf(cur) ? null : goesOverAt(prev.mode, cur.mode, cut, composed);
   return {
     ...cur,
+    // (a 雕塑 has its place for the whole song, and a sheet of 看板 is another picture)
+    master: at == null || cur.monument || cur.poster ? cur.master : cur.master * movesDark(e, at),
+    ...stateBetween(prev, cur, p, cut, composed),
     sectionEnergy: lerp(prev.sectionEnergy, cur.sectionEnergy, e),
-    mode: tweenMode ? lerp(prev.mode, cur.mode, e) : p < cut ? prev.mode : cur.mode,
     params: lerp4(prev.params, cur.params, e),
     ink: lerpRgb(prev.ink, cur.ink, e),
     palette: cur.palette.map((c, i) => lerpRgb(prev.palette[i] ?? c, c, e)) as ProgramDraw["palette"],
-    zone: lerp4(prev.zone, cur.zone, e),
+    zone: at == null ? lerp4(prev.zone, cur.zone, e) : e >= at ? cur.zone : prev.zone,
     turn: prev.turn === cur.turn ? cur.turn : lerp(prev.turn ?? 0, cur.turn ?? 0, e),
     // the piece's curve is one over the whole song; only a cue out of song order has something to blend
     ...(prev.monument && cur.monument ? { monument: { ...cur.monument, pose: blendPose(prev.monument.pose, cur.monument.pose, e) } } : {}),
   };
 }
 
+type InRoom = Pick<ProgramDraw, "zone" | "aspect" | "composed" | "sculpture">;
+
 /**
- * Round 41: the words change sides between these two states, so a model standing beside them would have
- * to jump across the wall: such a change is two pictures under the compositor's transition.
+ * Where the words' zone leaves room for a subject: in the other half of the wall, or over / under a band of words (on a
+ * tall wall every zone is one, `canvasZone`). A model finds it by this rule (sculpture/pose.ts, `stageRoom`), and a
+ * picture that Claude wrote may ask for it any way it likes, for it is told that the zone is in one of the four and never
+ * on its way (contract.ts). A composed picture asks for the half alone on a wide wall, however wide the band is
+ * (composer.ts, `focalUv`).
  */
-function changesRoom(a: readonly number[], b: readonly number[]): boolean {
-  return Math.abs(a[0] + a[2] - b[0] - b[2]) > 0.5 || Math.abs(a[1] + a[3] - b[1] - b[3]) > 0.5;
+function roomOf({ zone: [x0, y0, x1, y1], aspect = 16 / 9, composed, sculpture }: InRoom): "left" | "right" | "over" | "under" {
+  if (aspect < 0.8 || (x1 - x0 >= 0.6 && !(composed && !sculpture))) return y0 + y1 > 1 ? "under" : "over";
+  // (a band over the whole wall has its middle at 0.5: that is the right half, on the graphics card too)
+  return x0 + x1 < 1 - 1e-6 ? "right" : "left";
 }
 
-/** Both slots of a transition draw the same program (the case `blendProgramDraw` merges). */
+/**
+ * Where the music lets go, a subject that has to be on the other side of the words goes there as a moving lamp does, in
+ * the dark: its light goes out while the old state closes, and comes up where it lands. It used to go at full light in
+ * the middle of the change: a ring of a chorus drew in, still lit, jumped across and lit that side up, which is light and
+ * dark four or five times over the same half second.
+ */
+const movesDark = (e: number, at: number): number => {
+  if (!(at > 0)) return 1;
+  const x = e < at ? 1 - e / at : at < 1 ? (e - at) / (1 - at) : 1;
+  return x * x * (3 - 2 * x);
+};
+
+/**
+ * The subject goes to another part of the wall, and it goes with the first beat (`cut` 0). Then it lands there as it is
+ * going to be, in its size, its light and its colours: a cut. Brought over as it had stood and opened there, it went
+ * dark on the one side, lit up on the other and swept its edges outward in the tenth of a second after: light, dark and
+ * light again over half the wall where the beat is one change. (A 雕塑 has its place for the whole song and goes nowhere:
+ * it opens as it always does.)
+ */
+export const cutsOver = (prev: InRoom, cur: InRoom & Pick<ProgramDraw, "monument">, cut: number): boolean => !(cut > 0) && !cur.monument && roomOf(prev) !== roomOf(cur);
+
+/**
+ * Both slots of a transition draw the same program (the case `blendProgramDraw` merges). Round 41: a model that would
+ * have to be in another part of the wall is not one picture: such a change is two under the compositor's transition.
+ */
 export function sameProgram(prev: { program?: ProgramDraw | null } | null | undefined, cur: { program?: ProgramDraw | null }): boolean {
-  if (prev?.program?.sculpture && cur.program?.sculpture && changesRoom(prev.program.zone, cur.program.zone)) return false;
+  if (prev?.program?.sculpture && cur.program?.sculpture && roomOf(prev.program) !== roomOf(cur.program)) return false;
   return !!prev?.program && !!cur.program && prev.program.key === cur.program.key && (prev.program.sculpture ?? null) === (cur.program.sculpture ?? null) && (prev.program.monument?.piece ?? null) === (cur.program.monument?.piece ?? null);
 }
 

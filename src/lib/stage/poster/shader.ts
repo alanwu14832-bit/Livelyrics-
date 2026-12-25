@@ -5,12 +5,21 @@
 // FRAG come from the header).
 
 import { FIELD_TOP, FIELD_TOP_TALL } from "../../poster/frame";
+import { REACH } from "../../poster/moves";
+import { CHEVRON, RIM } from "../../poster/signs";
 import type { PosterStyle } from "../../poster/spec";
+import { MOST_STRIPS, WAVE_CREST } from "../../poster/strips";
 import { EDGE_GLSL, HALF_AT, NOISE_GLSL, TORN } from "./edge";
+import { SIGNS_GLSL } from "./signs";
+
+/** The most prints there can be behind a picture. */
+const PRINTS = REACH.prints.full + REACH.prints.lift;
 
 export const POSTER_UNIFORMS = [
   "uRes", "uT", "uBeat", "uBeatN", "uGround", "uFrom", "uWipe", "uInk", "uLight", "uDark", "uAcc", "uShapeC", "uShape", "uLean", "uField", "uFieldOn", "uRim", "uSide", "uSplit", "uWords", "uAlone",
   "uCopies", "uSign", "uFlip", "uVary", "uPitch", "uPic", "uPicOn", "uPhoto", "uPhotoOn", "uPhotoFit", "uPhotoBox", "uMark", "uGlyph", "uGlyphOn", "uCrop", "uBoard", "uMaster",
+  "uZoom", "uCut", "uDisc", "uSlip", "uTrail", "uThrown", "uTrailC", "uPart", "uHop", "uTilt", "uPrint", "uDrive", "uSwell", "uBroad", "uMarch", "uBeats", "uDots",
+  "uBar[0]", "uBarT[0]", "uBarN", "uBarC", "uBarW", "uBarX",
 ] as const;
 
 /**
@@ -106,7 +115,33 @@ uniform float uGlyphOn;
 uniform vec3 uCrop;
 uniform float uBoard;    // the lamps' pitch (px)
 uniform float uMaster;
-${NOISE_GLSL}${EDGE_GLSL}
+// 律動 (round 46, poster/moves.ts): what the music's hits do to the sheet
+uniform vec3 uZoom;      // the picture is this many times larger, and grows from here (uv)
+uniform vec3 uCut;       // …a photograph is cut anew: this much nearer, and how far aside of what that leaves free (-1…1)
+uniform float uDisc;     // …and the disc behind it
+uniform vec2 uSlip;      // how far its paper lies beside its ink (px)
+uniform vec2 uTrail;     // the prints thrown out behind it: from each to the next (px)…
+uniform float uThrown;   // …how many there are (the last may lie nearer)…
+uniform vec3 uTrailC;    // …their ink
+uniform vec3 uPart;      // …and the paper between them: the wall's own ground, or the board's they are printed on
+uniform vec2 uHop;       // …on a board of lamps, whole lamps
+uniform float uTilt;     // the large character leans (radians)
+uniform float uPrint;    // which print of the sheet it is
+uniform float uDrive;    // how far waves have gone on by with the hits (cycles)…
+uniform float uSwell;    // …and how much higher they stand (height units)
+uniform float uBroad;    // …and how much broader their stripes are (of one)
+uniform vec4 uMarch;     // the line inside a street sign: how thick, from dash to dash (0: it stands, thin), how much of that is dash, how far they have come (of that)…
+uniform vec4 uBeats;     // …and how heavy the four beats are on the one without words (0-1)
+uniform float uDots;     // how much heavier the dots of the print are (of the screen's threshold)
+// …and under its words (poster/strips.ts): flat bands of one more colour, each by its middle and half its size
+uniform vec4 uBar[${MOST_STRIPS}];
+uniform vec4 uBarT[${MOST_STRIPS}];  // …how it is turned (cosine, sine), and which of the rows' waving edges it ends in, above and below (-1 none)
+uniform float uBarN;     // how many there are
+uniform vec3 uBarC;
+uniform vec3 uBarW;      // the rows' wave: its height (height units), waves across the block, phase…
+uniform vec2 uBarX;      // …and the block's sides (uv): scenes/type.ts moves the rows by the same line
+
+${NOISE_GLSL}${EDGE_GLSL}${SIGNS_GLSL}
 float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
 // y -0.5 to 0.5, x by the frame's shape
 vec2 at(vec2 fc) { return (fc - 0.5 * uRes) / uRes.y; }
@@ -124,8 +159,16 @@ vec3 lighter(vec3 a, vec3 b) { return lum(a) > lum(b) ? a : b; }
 // ---- the picture
 // three side by side: each third of the wall shows the middle third of the picture
 float third(vec2 uv) { return uCopies > 1.5 ? min(floor(uv.x * 3.0), 2.0) : -1.0; }
-vec2 framed(vec2 uv) { return uCopies > 1.5 ? vec2(0.5 + (fract(clamp(uv.x, 0.0, 0.99999) * 3.0) - 0.5) / 3.0, uv.y) : uv; }
-vec2 photoUv(vec2 uv) { return ((uv - uPhotoBox.xy) / max(uPhotoBox.zw - uPhotoBox.xy, vec2(0.001)) - 0.5) * uPhotoFit + 0.5; }
+vec2 framed(vec2 uv) {
+  if (uCopies > 1.5) return vec2(0.5 + (fract(clamp(uv.x, 0.0, 0.99999) * 3.0) - 0.5) / (3.0 * uZoom.x), 0.5 + (uv.y - 0.5) / uZoom.x);
+  return uZoom.yz + (uv - uZoom.yz) / uZoom.x;
+}
+// (a photograph comes nearer inside its own part of the wall, and is never cut past its own edges: in quiet music,
+// where a drawing stands a little smaller, it stays as large as its part of the wall)
+vec2 photoUv(vec2 uv) {
+  vec2 fit = uPhotoFit / max(uZoom.x * uCut.x, 1.0);
+  return ((uv - uPhotoBox.xy) / max(uPhotoBox.zw - uPhotoBox.xy, vec2(0.001)) - 0.5) * fit + 0.5 + uCut.yz * 0.9 * max(0.5 - 0.5 * fit, 0.0);
+}
 vec4 photoAt(vec2 uv) { return TEX(uPhoto, clamp(photoUv(uv), 0.0, 1.0)); }
 float grey(vec4 c) { return dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)); }
 // where there is any of it: inside its part of the wall and inside its own edges (times how clear it is there)
@@ -158,10 +201,10 @@ float toneOf(vec4 p) { return 1.0 - smoothstep(0.13, 0.6, p.x * mix(1.0, p.y, 0.
 
 // the tint: one size of round dot on a turned grid
 float dotsAt(vec2 fc) {
-  vec2 q = vec2(fc.x + fc.y, fc.y - fc.x) * 0.70710678 * 6.28318531 / uPitch;
+  vec2 q = vec2(fc.x + fc.y, fc.y - fc.x) * 0.70710678 * 6.28318531 / uPitch + uPrint * vec2(2.4, 1.1);
   float s = 0.5 + 0.25 * (cos(q.x) + cos(q.y));
   float w = clamp(1.7 / uPitch, 0.015, 0.45);
-  return smoothstep(0.6 - w, 0.6 + w, s);
+  return smoothstep(0.6 - uDots - w, 0.6 - uDots + w, s);
 }
 // a thin line of ink where one part of the model stands before another: in flat colours two light parts
 // that overlap would be one shape. (Along a sloping part the depth changes evenly, which is no edge.)
@@ -233,11 +276,49 @@ vec3 logo(vec2 fc, vec3 col, vec3 ink, vec3 second) {
   vec2 k = logoAt(fc / uRes);
   return mix(col, mix(ink, second, k.y), k.x);
 }
+// where there is any of the picture (what picture() has as its y, alone)
+float plateAt(vec2 fc) {
+  float k = 0.0;
+  for (int i = 0; i < 4; i++) k += smoothstep(0.35, 0.65, coverAt((fc + around(float(i))) / uRes));
+  return 0.25 * k;
+}
+// the two plates of the picture. In register they are one; knocked apart, the paper lies beside the ink, whose
+// shadows then stand on the bare ground (of a whole photograph, whose paper fills its box, the ink moves)
+vec3 plates(vec2 fc, vec3 col, vec3 paper) {
+  if (abs(uSlip.x) + abs(uSlip.y) < 0.5) {
+    vec2 k = picture(fc);
+    return mix(col, mix(paper, uDark, k.x), k.y);
+  }
+  bool whole = uPhotoOn > 0.5 && vPhoto.z < 0.02;
+  col = mix(col, paper, plateAt(whole ? fc : fc - uSlip));
+  vec2 k = picture(whole ? fc - uSlip : fc);
+  return mix(col, uDark, k.x * k.y);
+}
+// ---- the prints thrown out behind it: the same outline over and over, flat, the furthest first, and between two of
+// them a thin line of the ground (one ink on itself would be one shape). A whole photograph has no outline
+bool thrown() { return uThrown > 0.35 && dot(uTrail, uTrail) > 1.0; }
+float parting() { return min(0.0065 * uRes.y, 0.36 * length(uTrail)); }
+// where the print j lies, in steps (0: there is none): each in its place, and the last as far as the hits have thrown it
+float printOf(float j) { return uThrown > j + 0.35 ? j : uThrown > j - 0.65 ? uThrown : 0.0; }
+float outline(vec2 fc) { return smoothstep(0.35, 0.65, coverAt(fc / uRes)); }
+vec3 trailed(vec2 fc, vec3 col) {
+  if (!thrown() || (uPhotoOn > 0.5 && vPhoto.z < 0.02)) return col;
+  vec2 part = normalize(uTrail) * parting();
+  for (int i = 0; i < ${PRINTS}; i++) {
+    float j = ${PRINTS.toFixed(1)} - float(i);
+    float o = printOf(j);
+    if (o > 0.0) {
+      col = mix(col, uTrailC, outline(fc - o * uTrail));
+      col = mix(col, uPart, outline(fc - (j - 1.0) * uTrail - part));
+    }
+  }
+  return col;
+}
 vec3 printed(vec2 fc, vec3 col, vec3 paper) {
   if (uPicOn < 0.5) return col;
-  if (uRim > 0.0) col = mix(col, paper, nearPicture(fc, uRim));
-  vec2 k = picture(fc);
-  return mix(col, mix(paper, uDark, k.x), k.y);
+  col = trailed(fc, col);
+  if (uRim > 0.0) col = mix(col, paper, nearPicture(fc - uSlip, uRim));
+  return plates(fc, col, paper);
 }
 
 // ---- one character, taller than the wall: where its middle lies and how high its square is (poster/plates.ts)
@@ -246,9 +327,28 @@ float glyphAt(vec2 q, float s) {
   float w = clamp(0.45 * one() * 1024.0 / s, 0.06, 0.5);
   return smoothstep(0.5 - w, 0.5 + w, TEX(uGlyph, q).a);
 }
-float bigGlyph(vec2 p) { return glyphAt((p - uCrop.xy) / uCrop.z + 0.5, uCrop.z); }
+vec2 leaned(vec2 q) { vec2 a = vec2(cos(uTilt), sin(uTilt)); return vec2(a.x * q.x + a.y * q.y, a.x * q.y - a.y * q.x); }
+float bigGlyph(vec2 p) { return glyphAt(leaned(p - uCrop.xy) / uCrop.z + 0.5, uCrop.z); }
+// …with what it has thrown out behind it
+vec3 lettered(vec2 p, vec3 col, vec3 ink) {
+  if (thrown()) {
+    vec2 far = uTrail / uRes.y;
+    vec2 part = normalize(far) * parting() / uRes.y;
+    for (int i = 0; i < ${PRINTS}; i++) {
+      float j = ${PRINTS.toFixed(1)} - float(i);
+      float o = printOf(j);
+      if (o > 0.0) {
+        col = mix(col, uTrailC, bigGlyph(p - o * far));
+        col = mix(col, uPart, bigGlyph(p - (j - 1.0) * far - part));
+      }
+    }
+  }
+  return mix(col, ink, bigGlyph(p));
+}
 
 // ---- the plain shapes behind the picture
+// (a straight edge goes as far as the disc's does)
+float stepped() { return 0.45 * (uDisc - 1.0); }
 float shapeOf(vec2 p) {
   vec2 q = halves(p);
   float w = across();
@@ -256,7 +356,7 @@ float shapeOf(vec2 p) {
   if (uSide == 0.0) q = vec2((tallWall() ? -p.y : p.x) + w * 0.22, tallWall() ? p.x : p.y);
   if (uShape < 1.5) {
     // (beside words the disc keeps to its own half, however far the other edge of the wall cuts it)
-    float r = 0.52 * min(h * 1.1, 1.0);
+    float r = 0.52 * min(h * 1.1, 1.0) * uDisc;
     return length(vec2(q.x - (uSide == 0.0 ? w * 0.26 : max(w * 0.26, r + 0.025)), q.y)) - r;
   }
   if (uShape < 2.5) return ${HALF_AT.toFixed(3)} - q.x;
@@ -264,8 +364,32 @@ float shapeOf(vec2 p) {
 }
 // the sheet: flat, a quiet one with its lower third in the second colour
 float fieldTop() { return tallWall() ? ${(0.5 - FIELD_TOP_TALL).toFixed(4)} : ${(0.5 - FIELD_TOP).toFixed(4)}; }
+// ---- what the hits throw in under the words
+float waved(float edge, vec2 p) {
+  if (edge < 0.0) return 0.0;
+  float x = (p.x * uRes.y / uRes.x + 0.5 - uBarX.x) / max(uBarX.y - uBarX.x, 0.001);
+  return uBarW.x * sin(6.28318531 * (uBarW.y * x + uBarW.z + edge * 0.37));
+}
+float bandAt(vec4 b, vec4 t, vec2 p) {
+  vec2 q = p - b.xy;
+  q = vec2(t.x * q.x + t.y * q.y, t.x * q.y - t.y * q.x);
+  return max(abs(q.x) - b.z, max(q.y - b.w - waved(t.z, p), -q.y - b.w + waved(t.w, p)));
+}
+// how near the nearest of them is (d < 0: on one)
+float bands(vec2 p) {
+  float d = 9.0;
+  for (int i = 0; i < ${MOST_STRIPS}; i++) {
+    if (float(i) > uBarN - 0.5) break;
+    d = min(d, bandAt(uBar[i], uBarT[i], p));
+  }
+  return d;
+}
+// (torn paper and a wave have one edge from wall to wall, and it is that which the hits lift; four blocks like the others on a very wide wall)
+bool whole() { return uBarN > 0.5 && uBar[0].z > 0.4 * uRes.x / uRes.y; }
+float lifted() { return whole() ? uBar[0].y + uBar[0].w : fieldTop(); }
 vec3 groundAt(vec2 p) {
-  return uFieldOn > 0.5 ? mix(uGround, uField, inside(p.y - fieldTop())) : uGround;
+  vec3 col = uFieldOn > 0.5 ? mix(uGround, uField, inside(p.y - fieldTop())) : uGround;
+  return mix(col, uBarC, inside(bands(p)));
 }
 // …and what stands on it
 vec3 poster(vec2 fc) {
@@ -282,7 +406,7 @@ vec3 poster(vec2 fc) {
     // (a whole photograph has its half of the wall to itself: a disc or a slant would only peep out from under it)
   } else if (uShape > 0.5 && (uPhotoOn < 0.5 || vPhoto.z > 0.02)) col = mix(col, uShapeC, inside(shapeOf(p)));
   if (uPicOn > 0.5) return printed(fc, col, paper);
-  return mix(col, uInk, bigGlyph(p));
+  return lettered(p, col, uInk);
 }
 `;
 
@@ -316,26 +440,30 @@ vec3 sheet(vec2 fc) {
   if (photo && uSide == 0.0) col = printed(fc, col, uLight);
   if (uSide != 0.0) {
     // (its edge wanders by a twentieth of the height: never as far as the words)
-    col = over(col, tear(q, normalize(vec2(-1.0, ${TORN.lean.toFixed(3)} * (uVary.y - 0.5))), -${TORN.at.toFixed(3)}, s), photo ? printed(fc, uShapeC, uLight) : uShapeC, s, p);
-    col = over(col, tear(q, normalize(vec2(-0.42, uVary.z > 0.5 ? 1.0 : -1.0)), (-0.5 - 0.06 * uVary.w) * mix(along(), 1.0, 0.2), s + 3.0), uAcc, s + 3.0, p);
+    col = over(col, tear(q, normalize(vec2(-1.0, ${TORN.lean.toFixed(3)} * (uVary.y - 0.5))), -${TORN.at.toFixed(3)}, s, uPrint), photo ? printed(fc, uShapeC, uLight) : uShapeC, s, p);
+    col = over(col, tear(q, normalize(vec2(-0.42, uVary.z > 0.5 ? 1.0 : -1.0)), (-0.5 - 0.06 * uVary.w) * mix(along(), 1.0, 0.2), s + 3.0, uPrint), uAcc, s + 3.0, p);
   } else if (photo && uAlone > 0.5) {
-    col = over(col, tear(p, normalize(vec2(0.8, 0.5)), -0.6, s + 3.0), uAcc, s + 3.0, p);
-    col = over(col, tear(p, normalize(vec2(-0.34, 1.0)), -0.4, s), uGround, s, p);
+    col = over(col, tear(p, normalize(vec2(0.8, 0.5)), -0.6 + stepped(), s + 3.0, uPrint), uAcc, s + 3.0, p);
+    col = over(col, tear(p, normalize(vec2(-0.34, 1.0)), -0.4 + stepped(), s, uPrint), uGround, s, p);
   } else if (uAlone > 0.5) {
-    col = over(col, tear(p, normalize(vec2(-0.5, 1.0)), -0.12, s), uShapeC, s, p);
-    col = over(col, tear(p, normalize(vec2(0.8, 0.5)), -0.52, s + 3.0), uAcc, s + 3.0, p);
-  } else if (uFieldOn > 0.5) {
-    col = over(col, tear(p, vec2(0.03, 0.99955), fieldTop() - 0.045, s), uField, s, p);
+    col = over(col, tear(p, normalize(vec2(-0.5, 1.0)), -0.12 + stepped(), s, uPrint), uShapeC, s, p);
+    col = over(col, tear(p, normalize(vec2(0.8, 0.5)), -0.52 + stepped(), s + 3.0, uPrint), uAcc, s + 3.0, p);
+  } else {
+    if (uFieldOn > 0.5) col = over(col, tear(p, vec2(0.03, 0.99955), lifted() - 0.045, s, uPrint), uField, s, p);
+    if (uBarN > 0.5 && !whole()) {
+      // (strips of it, torn along both sides; without the white of its edge, which would be a change of the wall of its own)
+      float rough = (vnoise(vec2(p.x * 9.0, s)) - 0.5) * 0.02 + (vnoise(vec2((p.x + p.y) * 53.0, s + 5.0)) - 0.5) * 0.01;
+      col = mix(col, uBarC, inside(bands(p) + 0.008 + rough));
+    }
   }
   // the paper's fibres
   col *= 0.985 + 0.03 * vnoise(fc / uRes.y * vec2(420.0, 190.0));
   if (photo) return col;
   if (uPicOn > 0.5) {
-    col = mix(col, vec3(0.975, 0.965, 0.94), nearPicture(fc, 0.0125));
-    vec2 k = picture(fc);
-    return mix(col, mix(uLight, uDark, k.x), k.y);
+    col = mix(trailed(fc, col), vec3(0.975, 0.965, 0.94), nearPicture(fc - uSlip, 0.0125));
+    return plates(fc, col, uLight);
   }
-  return mix(col, uInk, bigGlyph(p));
+  return lettered(p, col, uInk);
 }`,
   // a board of lamps, black wherever none is lit: a picture is three brightnesses of lamp
   matrix: /* glsl */ `
@@ -346,6 +474,8 @@ vec3 sheet(vec2 fc) {
   vec2 mid = (floor(fc / b) + 0.5) * b;
   float w = clamp(0.8 / b, 0.02, 0.4);
   float lamp = 1.0 - smoothstep(0.35 - w, 0.35 + w, length(fc - mid) / b);
+  bool under = uWords > 0.5 && bands(at(mid)) < 0.0;
+  mid -= uHop * b;
   float k = 0.0;
   if (uPhotoOn > 1.5) {
     vec2 m = logoAt(mid / uRes);
@@ -355,32 +485,44 @@ vec3 sheet(vec2 fc) {
     float d = toneOf(q);
     k = q.a < 0.5 ? 0.0 : d > 0.68 ? 0.24 : d > 0.3 ? 0.55 : 1.0;
   } else k = bigGlyph(at(mid)) > 0.45 ? 1.0 : 0.0;
+  // (what is thrown out behind it goes by whole lamps, and is lit the less the further it is)
+  if (k == 0.0 && uPhotoOn < 1.5 && thrown() && !(uPhotoOn > 0.5 && vPhoto.z < 0.02)) {
+    for (int i = 0; i < ${PRINTS}; i++) {
+      float j = ${PRINTS.toFixed(1)} - float(i);
+      float o = printOf(j);
+      vec2 q = mid - floor(o * uTrail / b + 0.5) * b;
+      if (o > 0.0 && (uPicOn > 0.5 ? coverAt(q / uRes) : bigGlyph(at(q))) > 0.5) k = 0.5 - 0.08 * j;
+    }
+  }
   // (the lamps that are off are only just seen)
-  return mix(uGround, mix(mix(uGround, uLight, 0.075), uLight, k), lamp);
+  return mix(uGround, k == 0.0 && under ? uBarC : mix(mix(uGround, uLight, 0.075), uLight, k), lamp);
 }`,
   // street signs: flat boards that touch, one thin line inside each. With words the type layer sets them;
   // alone, the picture has the largest, the song's character the next
   showtime: /* glsl */ `
-vec3 board(vec2 p, vec4 b, vec3 col, vec3 paper, vec3 line, inout float in_) {
+vec3 board(vec2 p, vec4 b, vec3 col, vec3 paper, vec3 line, float way, inout float in_) {
   vec2 c = 0.5 * (b.xy + b.zw) * vec2(uFlip > 0.5 ? -1.0 : 1.0, 1.0);
   vec2 h = 0.5 * (b.zw - b.xy);
   vec2 q = abs(p - c) - h;
   float d = max(q.x, q.y);
   in_ = inside(d);
   col = mix(col, paper, in_);
-  return mix(col, line, inside(abs(d + 0.0175) - 0.003) * in_);
+  // (the line stands where nothing is heard, and runs with the music)
+  vec2 r = uMarch.y > 0.0 ? rimAt(p - c, h - ${RIM.at.toFixed(3)}, uMarch, way, one()) : vec2(inside(abs(d + ${(RIM.at + RIM.thin / 2).toFixed(4)}) - ${(RIM.thin / 2).toFixed(4)}), 1.0);
+  return mix(col, line, r.x * r.y * in_);
 }
-// an arrow as long as its board is wide, at the picture's: what a sign without words says (type/poster-layouts.ts sets the same)
-float arrow(vec2 p, vec4 b, float way) {
-  vec2 h = 0.5 * (b.zw - b.xy);
+// four chevrons along a board, towards the picture's: what a sign without words says (poster/signs.ts; type/poster-layouts.ts sets the same)
+float chevrons(vec2 p, vec4 b, float way) {
+  vec2 h = b.zw - b.xy;
+  // (as high as the board, but never so large that the four of them run into one another on a narrow one)
+  float size = min(h.y, (h.x - 0.13) / 1.6);
+  float half_ = ${CHEVRON.half.toFixed(3)} * size;
+  float broad = ${CHEVRON.broad.toFixed(3)} * size;
+  float room = h.x - 0.13 - half_ - broad;
+  float step_ = room / 3.0;
+  float heavy = max(min(${CHEVRON.heavy.toFixed(3)} * broad, ${CHEVRON.room.toFixed(3)} * step_) - broad, 0.0);
   vec2 q = p - 0.5 * (b.xy + b.zw) * vec2(way, 1.0);
-  q = vec2(-way * q.x, abs(q.y));
-  float tip = h.x - 0.055;
-  float t = 0.13 * h.y;
-  vec2 s = vec2(tip - q.x - q.y, tip - q.x + q.y) * 0.70710678;
-  float head = max(abs(s.x - t) - t, s.y - 0.76 * h.y - t);
-  float shaft = max(abs(q.x + 0.7 * t) - tip + 0.7 * t, q.y - t);
-  return inside(min(head, shaft));
+  return rowAt(vec2(-way * q.x + 0.5 * room, q.y), vec3(half_, step_, 4.0), broad + heavy * uBeats, one());
 }
 vec3 sheet(vec2 fc) {
   if (uAlone < 0.5 || uSide != 0.0 || tallWall()) return poster(fc);
@@ -392,35 +534,53 @@ vec3 sheet(vec2 fc) {
   float on;
   vec3 dark = lum(uInk) < lum(uGround) ? uInk : uDark;
   vec3 light = lighter(uInk, uGround);
-  vec3 col = board(p, vec4(-half_, -0.5, cut, 0.5), uGround, uShapeC, dark, on);
+  vec3 col = board(p, vec4(-half_, -0.5, cut, 0.5), uGround, uShapeC, dark, 1.0, on);
   light = distance(light, uShapeC) > 0.15 ? light : uGround;
   if (uPhotoOn > 1.5) col = mix(col, logo(fc, col, dark, light), on);
   else if (uPicOn > 0.5) col = mix(col, printed(fc, col, light), on);
-  else col = mix(col, dark, bigGlyph(p - vec2(way * 0.5 * (cut - half_), 0.0)) * on);
-  col = board(p, vec4(cut, low, half_, 0.5), col, uAcc, dark, on);
+  else col = mix(col, lettered(p - vec2(way * 0.5 * (cut - half_), 0.0), col, dark), on);
+  col = board(p, vec4(cut, low, half_, 0.5), col, uAcc, dark, -1.0, on);
   // the character fills its board
-  float s = min(half_ - cut, 0.5 - low) * 0.86;
-  col = mix(col, dark, glyphAt((p - vec2(way * 0.5 * (cut + half_), 0.5 * (low + 0.5))) / s + 0.5, s) * on);
+  float s = min(half_ - cut, 0.5 - low) * 0.86 * uZoom.x;
+  col = mix(col, dark, glyphAt(leaned(p - vec2(way * 0.5 * (cut + half_), 0.5 * (low + 0.5))) / s + 0.5, s) * on);
   vec4 spare = vec4(cut, -0.5, half_, low);
-  col = board(p, spare, col, uGround, uInk, on);
-  return mix(col, uInk, arrow(p, spare, way) * on);
+  col = board(p, spare, col, uGround, uInk, 1.0, on);
+  return mix(col, uInk, chevrons(p, spare, way) * on);
 }`,
-  // a flat ground; alone, the wave itself
+  // a flat ground, whose lower third is water where the sheet is quiet: a hit lifts its crests, its troughs stay
+  // (all of it one way); alone, the wave itself
   wave: /* glsl */ `
+// (on a very wide wall the hits lift four humps of it, one for each beat of the bar)
+float humps(float x) {
+  float high = 0.0;
+  for (int i = 0; i < ${MOST_STRIPS}; i++) {
+    if (float(i) > uBarN - 0.5) break;
+    high = max(high, (uBar[i].y + uBar[i].w - fieldTop()) * (1.0 - smoothstep(0.0, 1.0, abs(x - uBar[i].x) / max(uBar[i].z, 0.001))));
+  }
+  return high;
+}
 vec3 sheet(vec2 fc) {
   vec2 p = at(fc);
-  if (uAlone < 0.5 || uPhotoOn > 1.5) return poster(fc);
   float asp = uRes.x / uRes.y;
-  float y = p.y + 0.085 * sin(6.2831853 * (p.x / asp * 1.15 + uT * 0.12 + uVary.x)) + 0.03 * sin(6.2831853 * (p.x / asp * 2.3 - uT * 0.09));
+  if (uFieldOn > 0.5) {
+    float high = ${WAVE_CREST.toFixed(3)} + 0.5 * (lifted() - fieldTop());
+    float top = fieldTop() - ${WAVE_CREST.toFixed(3)} + high * (1.0 + sin(6.2831853 * (p.x / max(asp, 1.0) * 1.6 + uT * 0.07 + uDrive + uVary.x)));
+    if (!whole()) top += humps(p.x);
+    return mix(uGround, uField, inside(p.y - top));
+  }
+  if (uAlone < 0.5 || uPhotoOn > 1.5) return poster(fc);
+  float y = p.y + (0.085 + uSwell) * sin(6.2831853 * (p.x / asp * 1.15 + uT * 0.12 + uDrive + uVary.x)) + 0.03 * sin(6.2831853 * (p.x / asp * 2.3 - uT * 0.09));
   float n = 4.5;
   float e = n * one() * 1.4;
-  float k = smoothstep(0.25 - e, 0.25 + e, abs(fract(y * n) - 0.5));
+  float half_ = 0.25 - 0.5 * uBroad;
+  float k = smoothstep(half_ - e, half_ + e, abs(fract(y * n) - 0.5));
   vec3 col = mix(uGround, uShapeC, k);
   if (uPicOn > 0.5) {
+    // (its own light edge, over whatever is thrown out behind it)
     vec3 paper = lighter(uInk, uGround);
-    return printed(fc, mix(col, paper, nearPicture(fc, 0.012)), paper);
+    return plates(fc, mix(trailed(fc, col), paper, nearPicture(fc - uSlip, 0.012)), paper);
   }
-  return mix(col, uInk, bigGlyph(p));
+  return lettered(p, col, uInk);
 }`,
   // a cast wall: flat, one joint where the words' panel ends
   concrete: /* glsl */ `

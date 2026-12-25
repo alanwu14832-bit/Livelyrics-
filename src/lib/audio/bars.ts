@@ -116,6 +116,14 @@ function read(a: AudioAnalysis, sections: readonly { start: number }[]): Bars | 
   return { starts, length };
 }
 
+/** Which beat of its bar is running at `t` (0–3; null = there are no bars). */
+export function beatOfBar(bars: Bars | null, t: number): number | null {
+  if (!bars) return null;
+  const b = barAt(bars, t);
+  const long = (bars.starts[b + 1] ?? bars.starts[b] + bars.length) - bars.starts[b];
+  return Math.min(3, Math.max(0, Math.floor((4 * (t - bars.starts[b])) / Math.max(0.1, long) + 1e-3)));
+}
+
 /** The bar that is running at `t`: the last one that has begun (0 = the first in the list). */
 export function barAt(bars: Bars, t: number): number {
   let lo = 0;

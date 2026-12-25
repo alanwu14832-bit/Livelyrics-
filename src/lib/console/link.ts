@@ -7,6 +7,7 @@
 // the same window never count as another console: a take can briefly overlap two controllers of
 // the show console, a second show console tab (another id) is still reported.
 
+import type { EarMemory } from "@/lib/stage/ear";
 import { channelName, parseStageMessage, type LimiterReport, type RemoteKey, type StageMessage } from "@/lib/stage/protocol";
 import type { DesignPlan } from "@/lib/types";
 
@@ -35,6 +36,8 @@ export interface LinkHandlers {
   onStatus: (output: OutputStatus, otherConsole: boolean) => void;
   /** another window changed this song's plan and saves it: the 排版 editor, or a poster picked on the design overview */
   onPlan?: (projectId: string, plan: DesignPlan) => void;
+  /** a projection window has listened to the band for longer than this console */
+  onEar?: (ear: EarMemory) => void;
   /** a key pressed in a projection window (a presentation clicker), once per press per console window */
   onRemoteKey?: (key: RemoteKey) => void;
 }
@@ -198,6 +201,9 @@ export class ProjectionLink {
         } catch (err) {
           console.error("[Livelyrics] 套用排版的修改失敗：", err);
         }
+        break;
+      case "ear":
+        this.handlers.onEar?.(msg.ear);
         break;
       case "key":
         if (!this.handlers.onRemoteKey || !firstSight(`${msg.outputId}:${msg.id}`)) return;

@@ -161,3 +161,21 @@ describe("AI 背景圖 as the main picture (round 36): output.backdrop", () => {
     expect(patchOutput(DEFAULT_OUTPUT, outputPatchOf(stored)).backdrop).toBe("plate");
   });
 });
+
+describe("跟著節奏動 (round 46): output.groove", () => {
+  it("is all of it unless the song has less, and only less is stored", () => {
+    for (const raw of [{}, { groove: "full" }, { groove: "loud" }, { groove: true }]) expect("groove" in normalizeOutput(raw), JSON.stringify(raw)).toBe(false);
+    for (const groove of ["soft", "off"] as const) expect(normalizeOutput({ groove, preset: "4k" }).groove).toBe(groove);
+  });
+
+  it("a patch turns it down and up again, and leaves it alone otherwise", () => {
+    const soft = patchOutput(DEFAULT_OUTPUT, { groove: "soft" });
+    expect(patchOutput(soft, { titleCard: true }).groove).toBe("soft");
+    expect(patchOutput(soft, { groove: "off" }).groove).toBe("off");
+    expect("groove" in patchOutput(soft, { groove: "full" })).toBe(false);
+    // the console saves the whole output: all of it is said out loud, or the server would keep what it has
+    const local = patchOutput(soft, { groove: "full" });
+    expect("groove" in patchOutput(soft, outputPatchOf(local))).toBe(false);
+    expect(patchOutput(DEFAULT_OUTPUT, outputPatchOf(soft)).groove).toBe("soft");
+  });
+});

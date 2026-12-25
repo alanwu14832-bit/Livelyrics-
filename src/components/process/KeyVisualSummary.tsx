@@ -16,7 +16,7 @@ import { Markdown } from "@/components/ui/Markdown";
 import { FONTS, fontStack } from "@/lib/fonts";
 import { STAGGER_MAX, staggerDelay } from "@/lib/motion";
 import { prepareMotifSvg, svgToDataUrl } from "@/lib/stage/motif";
-import { formatTimeShort } from "@/lib/timeline";
+import { formatTimeShort, linesOfSection } from "@/lib/timeline";
 import { shownEmphasis } from "@/lib/type/resolve";
 import { sectionColors, sectionInks } from "@/lib/poster/colors";
 import { sectionWall, type SectionWall } from "@/lib/stage/program/wall";
@@ -50,12 +50,13 @@ function featuredSection(plan: DesignPlan): number {
   return best;
 }
 
+const durationOf = ({ meta, analysis, plan }: Project): number => meta.duration || analysis?.duration || plan?.sections[plan.sections.length - 1]?.end || 0;
+
+/** A section's lines as the wall counts them: one may begin before the section's own bar line. */
+const linesIn = (project: Project, s: SectionDesign) => linesOfSection(project.plan, project.lyrics.lines, project.plan?.sections.indexOf(s) ?? -1, durationOf(project));
+
 function sampleLine(project: Project, section: SectionDesign | undefined): string {
-  if (section) {
-    const line = project.lyrics.lines.find((l) => l.start != null && l.start >= section.start && l.start < section.end);
-    if (line) return line.text;
-  }
-  return project.lyrics.lines[0]?.text || project.meta.title;
+  return (section && linesIn(project, section)[0]?.text) || project.lyrics.lines[0]?.text || project.meta.title;
 }
 
 /** A row's swatch: the sheet's ground and its ink on a 音樂祭看板, else the section's colourway. */
@@ -411,8 +412,8 @@ function Stat({ label, value }: { label: string; value: number }) {
 function SectionDetail({ project, section: s, poster }: { project: Project; section: SectionDesign; /** a 音樂祭看板 is on the wall: it sets the words itself, and the scene's own numbers do nothing */ poster: boolean }) {
   const plan = project.plan;
   const all = project.lyrics.lines;
-  const duration = project.meta.duration || project.analysis?.duration || plan?.sections[plan.sections.length - 1]?.end || 0;
-  const lines = all.filter((l) => l.start != null && l.start >= s.start && l.start < s.end);
+  const duration = durationOf(project);
+  const lines = linesIn(project, s);
   // 強調 from the composition the type system actually uses (edits included), the rest from the plan's line design
   const notes = new Map(
     (plan?.lines ?? []).map((l) => {

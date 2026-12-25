@@ -212,7 +212,7 @@ export const GENRE_RULES: readonly GenreRule[] = [
     typography: { cjkFont: "noto-sans-tc", latinFont: "space-grotesk", weight: 800, letterSpacing: 0.08, note: "乾淨的幾何字" },
     type: { voice: "glitch", params: { texture: 0.6 }, note: "數位故障：RGB 分離與切片，drop 時字碎開" },
     motifs: ["光譜音波", "網格地平線", "脈衝光點"],
-    live: "drop 是高潮：前面堆疊、drop 一拍切進隧道或網格（LED 安全模式會把閃白改成淡入）。",
+    live: "drop 是高潮：前面堆疊、drop 一拍切進隧道或網格（LED 安全模式下不閃白）。",
     why: "電子樂的畫面就是節拍：霓虹、網格、隧道，跟著 drop 爆開。",
   },
   {

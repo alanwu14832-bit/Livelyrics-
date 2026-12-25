@@ -6,6 +6,7 @@
 // deterministic.
 
 import { contrast, luminance, type Pair } from "../poster/inks";
+import type { Signs } from "../poster/signs";
 import type { Poster } from "../poster/spec";
 import type { PosterLook } from "../poster/state";
 import { tokenizeLyric } from "../stage/lyrics/tokenize";
@@ -26,7 +27,7 @@ const clamp = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi 
 /** What the painter and the type pass need to know about a poster line. */
 export interface PosterMark {
   look: PosterLook;
-  colors: { ground: string; ink: string; accent: string; spot: string };
+  colors: { ground: string; ink: string; accent: string; spot: string; under: string; lit: string };
   /** rows the type pass uncovers and moves; null = the words stand as they are painted */
   rows: PosterRows | null;
   /**
@@ -43,6 +44,8 @@ export interface PosterMark {
   dots: number;
   /** the small second row, which is too small for the lamps: printed over the board (null = none) */
   small: Box | null;
+  /** 街頭招牌: what runs on them with the music, the lines inside the boards and the chevrons on the one without words (null = nothing) */
+  signs: Signs | null;
   /** the line in two sheets: the second one, and when it takes the wall (s from the line's start) */
   then: { at: number; comp: Composition } | null;
 }
@@ -139,7 +142,7 @@ function secondPiece(inp: PosterInput, sec: Second, x: number, y: number, x0: nu
 // ---------------------------------------------------------------- the line
 
 /** The colours the type pass prints a sheet's plates in. */
-const colorsOf = (p: Pair): PosterMark["colors"] => ({ ground: p.ground, ink: p.ink, accent: p.accent, spot: p.light });
+const colorsOf = (p: Pair): PosterMark["colors"] => ({ ground: p.ground, ink: p.ink, accent: p.accent, spot: p.light, under: p.under, lit: p.lit ?? p.under });
 
 const boxOf = (pieces: readonly Piece[], pick: (p: Piece) => boolean): Box => {
   let b: Box = { ...EMPTY_BOX };
@@ -323,6 +326,29 @@ function inkOf(pieces: readonly Piece[], rows: PosterRows | null, n: number): nu
   return out;
 }
 
+/** What runs on the boards of a sheet (poster/signs.ts), where it is painted; null = nothing does, or the operator has turned them. */
+function signsOn(pieces: readonly Piece[]): Signs | null {
+  const boards: Signs["boards"] = [];
+  const row: Piece[] = [];
+  let line = 0;
+  for (const p of pieces) {
+    if (!p.rect || (!p.rim && !p.chevron)) continue;
+    if (p.tilt) return null;
+    if (p.chevron) row.push(p);
+    if (!p.rim) continue;
+    const had = boards[p.rim.board];
+    boards[p.rim.board] = { box: had ? unionBox(had.box, p.rect) : { ...p.rect }, paper: p.rim.paper, cut: !!p.knockout };
+    line = Math.max(line, Math.min(p.rect.w, p.rect.h));
+  }
+  if (!boards.length) return null;
+  const [a, b] = [row[0]?.rect, row[1]?.rect];
+  return {
+    boards: boards.filter(Boolean),
+    line,
+    row: a && b ? { first: { ...a }, step: Math.abs(b.x - a.x), n: row.length, way: row[0].chevron!.way, broad: row[0].chevron!.broad * a.w, cut: !!row[0].knockout } : null,
+  };
+}
+
 function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string, from = 0): Composition {
   const { look, hint, system } = inp;
   const style = look.style;
@@ -391,6 +417,7 @@ function composeSheet(inp: PosterInput, f: Frame, items: Item[], part: string, f
     move: !rows ? "still" : style === "wave" ? "wave" : look.beat > 0.02 && turnsOf(rows).length ? "beat" : "still",
     dots: style === "matrix" && !laid.printed ? boardPitch(f.W, f.H) : 0,
     small: pieces.some((q) => q.role === "translation") ? boxOf(pieces, (q) => q.role === "translation") : null,
+    signs: signsOn(pieces),
     then: null,
   };
   return {
@@ -498,6 +525,8 @@ export interface PosterWarp {
   x1: number;
   /** the inner edges' wave: height (px), waves across the block, phase (turns) */
   wave: [number, number, number];
+  /** since when the rows have the shares they have now (s since the sheet came up; 0 = they came up like this) */
+  moved: number;
 }
 
 /** A row is uncovered in this long (s), and the next one starts this much later. */
@@ -533,6 +562,8 @@ export interface SheetClock {
   whole?: boolean;
   /** this many of its parts are up for good, whatever the clock says now (a live stage: the operator moved the sheet's end) */
   up?: number;
+  /** 跟著節奏動 is off: no row takes a new size with a bar (its parts still come with the voice) */
+  calm?: boolean;
 }
 
 /**
@@ -664,7 +695,8 @@ export function posterEdges(comp: Composition, c: SheetClock): PosterWarp | null
   const times = sheetTimes(m, c);
   const rowTimes = times && times.length === n ? times : null;
   const settled = rowTimes ? rowTimes[n - 1] : 0;
-  if (m.move === "beat" && n >= 2) {
+  let moved = 0;
+  if (m.move === "beat" && n >= 2 && !c.calm) {
     // the first beat of a bar gives the rows new shares, at once: letters that grew over a few frames passed
     // over every spot several times, which is a flicker to the flash rules. Never within a second of the
     // sheet's own coming or going, for the same reason
@@ -681,6 +713,7 @@ export function posterEdges(comp: Composition, c: SheetClock): PosterWarp | null
         // (…nor within one of the last row's coming)
         if (ago > c.since - settled - 1.05) return height;
         if ((c.left ?? Infinity) + ago < 1.05) continue;
+        moved = c.since - ago;
         // one row after the other is the loud one; letters keep within the shape they may have (where only one can
         // grow it is loud in every other bar)
         const turns = turnsOf(m.rows!);
@@ -708,7 +741,7 @@ export function posterEdges(comp: Composition, c: SheetClock): PosterWarp | null
   // (at its full height from the first frame: letters that swell into place change the wall over and over)
   const waveK = m.move === "wave" ? 1 : 0;
   const least = Math.min(...height);
-  return { base: [...base], shown: out, open, x0: m.rows.x0, x1: m.rows.x1, wave: [waveK * least * WAVE, 1.05 + 0.25 * mixUnit(`wl|${m.look.seed}`), (c.t * 0.11 + mixUnit(`wp|${m.look.seed}`)) % 1] };
+  return { base: [...base], shown: out, open, x0: m.rows.x0, x1: m.rows.x1, wave: [waveK * least * WAVE, 1.05 + 0.25 * mixUnit(`wl|${m.look.seed}`), (c.t * 0.11 + mixUnit(`wp|${m.look.seed}`)) % 1], moved };
 }
 
 /** Where the rows lie that have not begun, from the first of them to the last edge (the composition's px); null = all have. */

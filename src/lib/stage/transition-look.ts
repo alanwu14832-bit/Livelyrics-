@@ -11,7 +11,10 @@
 // Photosensitive safety is unchanged: no character adds a full-field flash, and the LED limiter runs after.
 
 import type { DesignPlan, TransitionCharacter } from "../schema";
+import { FALL, riseInto } from "./change";
 import { parseHex, type RGB } from "./color";
+
+export { FALL };
 
 /** The characters as the compositor sees them (0 = the legacy look of the transition kind). */
 export const CHARACTER_CODE = { dissolve: 1, swell: 2, cut: 3, scan: 4, tide: 5, sweep: 6 } as const;
@@ -28,9 +31,6 @@ export interface TransitionLook {
   /** incoming minus outgoing section energy, −1..1 */
   rise: number;
 }
-
-/** A change whose energy falls at least this much is a dissolve (or a dim). */
-export const FALL = 0.12;
 
 /** The song's transition character: the plan's own, else read from its type system (older plans). */
 export function songCharacter(plan: Pick<DesignPlan, "transitionCharacter" | "typeSystem"> | null | undefined): TransitionCharacter {
@@ -62,9 +62,8 @@ const lum = ([r, g, b]: RGB) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 export function transitionLook(plan: DesignPlan | null | undefined, to: number | null | undefined, colorway: readonly string[], from?: number | null): TransitionLook | null {
   const sections = plan?.sections ?? [];
   if (to == null || !sections[to]) return null;
-  const prev = sections[from ?? to - 1] ?? null;
   const cur = sections[to];
-  const rise = Math.max(-1, Math.min(1, prev ? cur.energy - prev.energy : 0));
+  const rise = riseInto(plan, to, from);
   const name: CharacterName = rise <= -FALL ? "dissolve" : songCharacter(plan);
   const primary = parseHex(colorway[1], [0.5, 0.5, 0.5]);
   const accent = parseHex(colorway[2], primary);

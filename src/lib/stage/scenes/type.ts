@@ -22,6 +22,8 @@
 // drifted off the real glyphs) the plain ink shows.
 // Common GLSL ES 1.00 / 3.00 subset.
 
+import { MOST_BOARDS } from "../../poster/signs";
+import { SIGNS_GLSL } from "../poster/signs";
 import { WIPE_GLSL } from "./composite";
 import { DISPLAY_TARGET, LEGIBILITY_GLSL, LEGIBLE_TARGET, MATERIAL_FLOOR } from "./legibility";
 
@@ -42,6 +44,7 @@ export const TYPE_UNIFORMS = [
   "uSeed",
   "uGlitch",
   "uBleed",
+  "uAhead",
   "uDry",
   "uWobble",
   "uRgb",
@@ -74,6 +77,13 @@ export const TYPE_UNIFORMS = [
   "uWarpOpen[0]",
   "uWarpBox",
   "uWarpWave",
+  "uSignN",
+  "uSign[0]",
+  "uSignP[0]",
+  "uMarch",
+  "uChevAt",
+  "uChevN",
+  "uChevB",
 ] as const;
 
 export const TYPE_FRAGMENT = /* glsl */ `
@@ -90,6 +100,7 @@ uniform float uTime;
 uniform float uSeed;
 uniform float uGlitch;
 uniform float uBleed;
+uniform float uAhead;     // 電影感 (round 46): how strongly the words to come are printed (1 = the whole line is up)
 uniform float uDry;
 uniform float uWobble;
 uniform float uRgb;
@@ -122,6 +133,14 @@ uniform float uWarpShown[6];  // …and where they are shown
 uniform float uWarpOpen[6];   // …and how far row i (1 = the first) is uncovered from the left (uv x)
 uniform vec2 uWarpBox;        // the block's sides (uv x)
 uniform vec3 uWarpWave;       // the inner edges' wave: height (uv), waves across the block, phase (mirror: type/poster.ts waveAt)
+// 街頭招牌 (round 46, poster/signs.ts; heights from the middle of the wall, y up): the lines inside the boards run with the music
+uniform float uSignN;         // how many boards (0 = the lines stand as they are painted)
+uniform vec4 uSign[${MOST_BOARDS}];        // …the outer edge of each line: its middle and half its size
+uniform float uSignP[${MOST_BOARDS}];      // …and what is under it: 0 the ground, 1 ink, 2 accent, 3 spot; 4 more: it is cut out
+uniform vec4 uMarch;          // how thick it is, from dash to dash, how much of that is dash, how far they have come (of that)
+uniform vec4 uChevAt;         // the chevrons on a board without words: the first one's middle, half its height, from one to the next
+uniform vec3 uChevN;          // …how many there are (0 = none), which way they point, whether they are cut out
+uniform vec4 uChevB;          // …and how broad the four beats' are
 
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float vnoise(vec2 p) {
@@ -235,9 +254,33 @@ vec4 flatPlates(vec2 fc) {
   float lamp = (1.0 - smoothstep(0.35 - w, 0.35 + w, length(fc - mid) / uDots)) * step(0.45, k);
   return vec4(c / max(k, 0.001) * lamp, lamp);
 }
+${SIGNS_GLSL}
+// what runs on street signs, over the plates as they are painted
+vec4 running(vec2 fc, vec4 T) {
+  if (uSignN < 0.5) return T;
+  vec2 p = (fc - 0.5 * uRes) / uRes.y;
+  float e = 1.0 / uRes.y;
+  for (int i = 0; i < ${MOST_BOARDS}; i++) {
+    if (float(i) > uSignN - 0.5) break;
+    vec4 b = uSign[i];
+    vec2 q = p - b.xy;
+    if (abs(q.x) > b.z + e || abs(q.y) > b.w + e) continue;
+    float paper = uSignP[i];
+    float cut_ = step(3.5, paper);
+    paper -= 4.0 * cut_;
+    vec2 r = rimAt(q, b.zw, uMarch, mod(float(i), 2.0) < 0.5 ? 1.0 : -1.0, e);
+    vec4 under = vec4(step(abs(paper - 1.0), 0.5), step(abs(paper - 2.0), 0.5), step(abs(paper - 3.0), 0.5), step(0.5, paper));
+    T = mix(T, mix(under, vec4(1.0, cut_, cut_, 1.0), r.y), r.x);
+  }
+  if (uChevN.x > 0.5) {
+    vec2 q = p - uChevAt.xy;
+    T = mix(T, vec4(1.0, uChevN.z, uChevN.z, 1.0), rowAt(vec2(q.x * uChevN.y, q.y), vec3(uChevAt.zw, uChevN.x), uChevB, e));
+  }
+  return T;
+}
 void flatType(vec2 fc) {
   vec2 uv = fc / uRes;
-  vec4 T = flatPlates(fc) * clamp(uAlpha, 0.0, 1.0);
+  vec4 T = running(fc, flatPlates(fc)) * clamp(uAlpha, 0.0, 1.0);
   // all three plates at once: the sheet's own ground (letters cut out of a block)
   float g = min(T.r, min(T.g, T.b));
   T.rgb -= g;
@@ -308,13 +351,15 @@ void main() {
   // ink bleed: blur, then a noisy threshold (the edge feathers like wet ink on paper)
   if (uBleed > 0.001) {
     vec2 r1 = 1.6 * s * px;
-    float b = ink * 0.36;
-    b += plates(tuv + vec2(r1.x, 0.0)).r * 0.16;
-    b += plates(tuv - vec2(r1.x, 0.0)).r * 0.16;
-    b += plates(tuv + vec2(0.0, r1.y)).r * 0.16;
-    b += plates(tuv - vec2(0.0, r1.y)).r * 0.16;
+    float n0 = plates(tuv + vec2(r1.x, 0.0)).r;
+    float n1 = plates(tuv - vec2(r1.x, 0.0)).r;
+    float n2 = plates(tuv + vec2(0.0, r1.y)).r;
+    float n3 = plates(tuv - vec2(0.0, r1.y)).r;
+    float b = ink * 0.36 + n0 * 0.16 + n1 * 0.16 + n2 * 0.16 + n3 * 0.16;
+    // (a word still to come is the same wet ink, only thinner: its edge is found at its own strength, or it falls into patches)
+    float full = uAhead < 1.0 ? clamp(max(ink, max(max(n0, n1), max(n2, n3))), uAhead, 1.0) : 1.0;
     float th = 0.5 + (vnoise(fc / (5.0 * s)) - 0.5) * 0.5;
-    float bled = smoothstep(th - 0.22, th + 0.16, b * 1.25);
+    float bled = smoothstep(th - 0.22, th + 0.16, b * 1.25 / full) * full;
     ink = mix(ink, max(ink * 0.85, bled), uBleed);
     inkR = mix(inkR, ink, uBleed);
     inkB = mix(inkB, ink, uBleed);

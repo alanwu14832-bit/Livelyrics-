@@ -40,16 +40,7 @@ float skyline(float x, float hz, float sx) {
 
 // a colour at full value (same pigment, never toward white); the line on screen gets the picture's quiet
 vec3 inkOf(vec3 c) { return c / max(max(c.r, max(c.g, c.b)), 0.02) * 0.92; }
-float koMask(vec2 uv) {
-  if (uTypeAmt < 0.002 || uTypeBox.z <= uTypeBox.x || uTypeBox.w <= uTypeBox.y) return 0.0;
-  vec2 pad = vec2(0.022, 0.035);
-  vec2 fe = vec2(0.1 / max(aspect(), 1.0), 0.1);
-  vec2 lo = uTypeBox.xy - pad;
-  vec2 hi = uTypeBox.zw + pad;
-  vec2 a = smoothstep(lo - fe, lo, uv);
-  vec2 b = 1.0 - smoothstep(hi, hi + fe, uv);
-  return a.x * a.y * b.x * b.y * uTypeAmt;
-}
+float koMask(vec2 uv) { return wordsMask(uv, 0.015); }
 
 vec3 scene(vec2 fc) {
   vec2 uv = fc / uRes;

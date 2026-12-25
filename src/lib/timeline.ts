@@ -3,7 +3,7 @@
 import type { AudioAnalysis, DesignPlan, LyricLine, Lyrics, SectionDesign } from "./types";
 
 /** Effective [start, end) of a line in seconds, or null when untimed. */
-export function lineSpan(lines: LyricLine[], index: number, songDuration: number): [number, number] | null {
+export function lineSpan(lines: readonly LyricLine[], index: number, songDuration: number): [number, number] | null {
   const line = lines[index];
   if (!line || line.start == null) return null;
   let end = line.end;
@@ -53,8 +53,11 @@ export function lineProgress(lines: LyricLine[], index: number, t: number, songD
   return Math.min(1, Math.max(0, (t - s) / (e - s)));
 }
 
+/** What a moment is looked up in: only where the sections begin. */
+type Sectioned = { sections: readonly Pick<SectionDesign, "start">[] } | null;
+
 /** Index of the plan section active at time t. Never null when the plan has sections. */
-export function sectionIndexAt(plan: DesignPlan | null, t: number): number | null {
+export function sectionIndexAt(plan: Sectioned, t: number): number | null {
   if (!plan || plan.sections.length === 0) return null;
   const secs = plan.sections;
   for (let i = secs.length - 1; i >= 0; i--) {
@@ -76,7 +79,7 @@ export function lineAnchorTime(start: number, end: number): number {
 }
 
 /** Anchor time of line `index` (see lineAnchorTime), or null when untimed. */
-export function lineAnchor(lines: LyricLine[], index: number, songDuration: number): number | null {
+export function lineAnchor(lines: readonly LyricLine[], index: number, songDuration: number): number | null {
   const span = lineSpan(lines, index, songDuration);
   return span ? lineAnchorTime(span[0], span[1]) : null;
 }
@@ -86,9 +89,45 @@ export function lineAnchor(lines: LyricLine[], index: number, songDuration: numb
  * from here, so a pickup line does not switch style half-way when the boundary passes).
  * Null for untimed lines or without a plan.
  */
-export function sectionIndexForLine(plan: DesignPlan | null, lines: LyricLine[], index: number, songDuration: number): number | null {
+export function sectionIndexForLine(plan: Sectioned, lines: readonly LyricLine[], index: number, songDuration: number): number | null {
   const anchor = lineAnchor(lines, index, songDuration);
   return anchor == null ? null : sectionIndexAt(plan, anchor);
+}
+
+/**
+ * The lines of section `index`, in the order they are sung: those the wall shows as its own (sectionIndexForLine), not
+ * those that start inside it. A section stands on its bar line and a singer comes in before it (round 46): asked by
+ * its start, a section with that one line has no words, and what is then planned for it keeps them off the wall.
+ */
+export function linesOfSection<L extends LyricLine>(plan: Sectioned, lines: readonly L[], index: number, songDuration: number): L[] {
+  return lines.filter((_, i) => sectionIndexForLine(plan, lines, i, songDuration) === index);
+}
+
+/** Some of the song's sections, first to last. */
+export type SectionRange = readonly [first: number, last: number];
+
+/** Whether a line of section `of` is among those (null = it has no time, and is nobody's). */
+export const isAmong = (of: number | null | undefined, among: SectionRange | null | undefined): boolean => !among || of == null || (of >= among[0] && of <= among[1]);
+/** Whether a line of section `of` is after those. Its time may have come (a word before the bar line), the line has not: a loop goes round before it. */
+export const isAhead = (of: number | null | undefined, among: SectionRange | null | undefined): boolean => !!among && of != null && of > among[1];
+
+/**
+ * The line on screen at `t` where only the sections `among` are played: the one that goes round (循環段落), or the one
+ * somebody went to and what follows it. A line of another section was never part of that: the last one before is still
+ * being sung when the section begins, and the next one's first word comes before the bar line. There the line before
+ * that word stays, as it would if the word did not come.
+ */
+export function lineAmong(plan: Sectioned, lyrics: Lyrics, t: number, songDuration: number, among: SectionRange | null): number | null {
+  let line = lineIndexAt(lyrics, t, songDuration);
+  while (line != null) {
+    const of = sectionIndexForLine(plan, lyrics.lines, line, songDuration);
+    // (the line before a word that does not come has an end of its own, too)
+    const { start, end } = lyrics.lines[line] as LyricLine & { start: number };
+    if (isAmong(of, among)) return end != null && end > start && t >= Math.max(end, start + 0.2) ? null : line;
+    if ((of as number) < among![0]) return null;
+    line = lineIndexAt(lyrics, (lyrics.lines[line].start as number) - 1e-3, songDuration);
+  }
+  return null;
 }
 
 export function sectionAt(plan: DesignPlan | null, t: number): SectionDesign | null {

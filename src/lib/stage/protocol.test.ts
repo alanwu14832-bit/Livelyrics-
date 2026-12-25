@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
+import { StageEar } from "./ear";
 import {
+  BEAT_AHEAD_MAX,
   DEFAULT_OVERRIDES,
   MAX_TRANSITION_MS,
   TAKE_FADE_MS,
   channelName,
+  isTimed,
   parseStageMessage,
   sanitizeStageState,
   sanitizeTransition,
   showChannelName,
+  songState,
 } from "./protocol";
 
 const project = { id: "p1", meta: { title: "歌" }, plan: null, lyrics: { source: "none", synced: false, lines: [] } };
@@ -53,11 +57,62 @@ describe("sanitizeStageState", () => {
   it("keeps the MIDI clock flag of the beat only when it is exactly true (phase 5a)", () => {
     expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, clock: true } })!.audio).toEqual({ level: 0, bass: 0, onset: 0, beatPhase: 0.4, clock: true });
     expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, clock: "yes" } })!.audio.clock).toBeUndefined();
+    expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, bar: 2 } })!.audio).toEqual({ level: 0, bass: 0, onset: 0, beatPhase: 0.4, bar: 2 });
+    // how much further on the beat is than what is heard beside it (手動切換)
+    expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, ahead: 0.2 } })!.audio.ahead).toBe(0.2);
+    expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, ahead: 9 } })!.audio.ahead).toBe(BEAT_AHEAD_MAX);
+    for (const ahead of [0, -0.1, "0.2", null, NaN]) expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, ahead } })!.audio).not.toHaveProperty("ahead");
+    for (const bar of [4, -1, 1.5, "2", null, NaN]) expect(sanitizeStageState({ projectId: "p1", audio: { beatPhase: 0.4, bar } })!.audio).not.toHaveProperty("bar");
   });
 
   it("only marks a hold when it is exactly true (older consoles never send it)", () => {
     expect(sanitizeStageState({ projectId: "p1" })!.sectionHeld).toBeUndefined();
     expect(sanitizeStageState({ projectId: "p1", sectionHeld: "true" })!.sectionHeld).toBeUndefined();
+    // a song that is about to run on stands still: the two at once are nonsense
+    expect(sanitizeStageState({ projectId: "p1", starting: true })!.starting).toBe(true);
+    expect(sanitizeStageState({ projectId: "p1", starting: true, playing: true })).not.toHaveProperty("starting");
+    expect(sanitizeStageState({ projectId: "p1", starting: 1 })).not.toHaveProperty("starting");
+    // (a loop's window waits for the song to go round: it has to be told)
+    expect(sanitizeStageState({ projectId: "p1", looping: true })!.looping).toBe(true);
+    for (const looping of [false, 1, "true", null]) expect(sanitizeStageState({ projectId: "p1", looping })).not.toHaveProperty("looping");
+  });
+
+  it("which sections' lines are played: two section numbers in order, and only where the song brings the lines", () => {
+    const of = (among: unknown, mode = "track") => sanitizeStageState({ projectId: "p1", mode, among })!;
+    expect(of([1, 1]).among).toEqual([1, 1]);
+    expect(of([2, 5]).among).toEqual([2, 5]);
+    expect(of([1, 1], "live")).not.toHaveProperty("among");
+    for (const among of [undefined, null, 1, "1,1", {}, [], [1], [1, 2, 3], [2, 1], [-1, 1], [0.5, 1], ["0", 1], [null, 1], [0, NaN], [0, Infinity]]) expect(of(among)).not.toHaveProperty("among");
+  });
+
+  it("the operator's offset says how much of the time is the words' (older consoles never send it)", () => {
+    const of = (raw: object) => sanitizeStageState({ projectId: "p1", mode: "track", ...raw })!;
+    expect(of({ t: 13, offset: 0.5 })).toMatchObject({ t: 13, offset: 0.5 });
+    expect(songState(of({ t: 13, offset: 0.5 })).t).toBe(12.5);
+    // no offset: the very same state, on every frame
+    const plain = of({ t: 13 });
+    expect(plain).not.toHaveProperty("offset");
+    expect(songState(plain)).toBe(plain);
+    for (const offset of [0, "0.5", null, NaN]) expect(of({ t: 13, offset })).not.toHaveProperty("offset");
+    // words that come later: before the song's first second their clock has not reached nought
+    expect(of({ t: -0.8, offset: -1 }).t).toBe(-0.8);
+    expect(songState(of({ t: -3, offset: -1 })).t).toBe(0);
+    expect(of({ t: -0.8 }).t).toBe(0);
+    expect(of({ t: -0.8, offset: 1 }).t).toBe(0);
+    // no more than a console can ask for, and none where the lines are cued by hand
+    expect(of({ t: 40, offset: 99 }).offset).toBe(10);
+    expect(of({ t: 40, offset: -99 }).offset).toBe(-10);
+    expect(of({ t: 40, offset: 2, mode: "live" })).not.toHaveProperty("offset");
+  });
+
+  it("a timecode that brings the lines in 手動切換 is told apart from somebody who cues them", () => {
+    const of = (raw: object) => sanitizeStageState({ projectId: "p1", ...raw })!;
+    expect(isTimed(of({ mode: "track" }))).toBe(true);
+    expect(isTimed(of({ mode: "live" }))).toBe(false);
+    expect(of({ mode: "live", timed: true })).toMatchObject({ mode: "live", timed: true });
+    expect(isTimed(of({ mode: "live", timed: true }))).toBe(true);
+    expect(of({ mode: "live", timed: "yes" })).not.toHaveProperty("timed");
+    expect(of({ mode: "track", timed: true })).not.toHaveProperty("timed");
   });
 
   it("needs a project id, or takes the fixed one", () => {
@@ -152,5 +207,28 @@ describe("a key pressed in the projection window", () => {
     expect(parseStageMessage({ type: "key", id: "k", key })).toBeNull();
     expect(parseStageMessage({ type: "key", outputId: "o", id: "k", key: { key: 1, code: "KeyB" } })).toBeNull();
     expect(parseStageMessage({ type: "key", outputId: "o", id: "k", key: { key: "x".repeat(40), code: "KeyB" } })).toBeNull();
+  });
+});
+
+describe("what a wall has heard of the band, told to a console that was reloaded (round 46)", () => {
+  const memory = () => {
+    const ear = new StageEar();
+    for (let i = 0; i < 40; i++) ear.hear("p1", { level: 0.5, bass: i % 10 ? 0.1 : 0.8, onset: i % 10 ? 0.05 : 0.9 }, 1000 + i / 30);
+    return ear.memory()!;
+  };
+  it("comes through the channel as it is, and an ear goes on from it", () => {
+    const ear = memory();
+    const msg = parseStageMessage(structuredClone({ type: "ear", outputId: "o1", ear, extra: 1 }));
+    expect(msg).toEqual({ type: "ear", outputId: "o1", ear });
+    const told = new StageEar();
+    if (msg?.type === "ear") told.recall(msg.ear);
+    expect(told.memory()).toEqual(ear);
+  });
+  it("drops what is not one, or says not whose", () => {
+    const ear = memory();
+    expect(parseStageMessage({ type: "ear", ear })).toBeNull();
+    expect(parseStageMessage({ type: "ear", outputId: 3, ear })).toBeNull();
+    expect(parseStageMessage({ type: "ear", outputId: "o1" })).toBeNull();
+    for (const bad of [null, "ear", [], {}, { ...ear, id: "" }, { ...ear, since: "1" }, { ...ear, heard: null }]) expect(parseStageMessage({ type: "ear", outputId: "o1", ear: bad })).toBeNull();
   });
 });

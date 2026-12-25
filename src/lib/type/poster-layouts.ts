@@ -6,6 +6,7 @@
 
 import { mayTower, PICTURE_CHARS } from "../poster/glyph";
 import { apart, contrast } from "../poster/inks";
+import { RIM, rowOf } from "../poster/signs";
 import type { PosterLook } from "../poster/state";
 import type { Frame } from "./frame";
 import { EMPTY_BOX, glyphBox, unionBox, type Box, type CanvasSpec, type Composition, type GlyphBox, type LineContext, type Measure, type Piece, type PlateId, type ResolvedHint, type ResolvedTypeSystem } from "./model";
@@ -561,29 +562,22 @@ export function layLabels(inp: PosterInput, f: Frame, items: Item[], field: Box)
   return { pieces, rows: null, recipe: "poster", sung: set.map((q) => firstSung(q.row)) };
 }
 
-/** A single thin line inside a board, in the colour of its letters. */
-function inset(b: Box, by: number, thick: number, paper: Paper | null): Piece[] {
+/** A single thin line inside a board, in the colour of its letters: with the music it runs (poster/signs.ts). */
+function inset(b: Box, by: number, thick: number, paper: Paper | null, board: number): Piece[] {
   const [x, y, w, h] = [b.x + by, b.y + by, b.w - by * 2, b.h - by * 2];
   const plate = "ink" as PlateId;
-  const extra: Partial<Piece> = paper?.cut ? { knockout: true } : {};
+  const extra: Partial<Piece> = { ...(paper?.cut ? { knockout: true } : {}), rim: { board, paper: paper?.plate ?? null } };
   return [rect({ x, y, w, h: thick }, plate, extra), rect({ x, y: y + h - thick, w, h: thick }, plate, extra), rect({ x, y, w: thick, h }, plate, extra), rect({ x: x + w - thick, y, w: thick, h }, plate, extra)];
 }
 
-/** An arrow along a board, as long as the board is wide: what a sign without words says. */
-function arrow(b: Box, seen: { x0: number; x1: number; low: number }, dir: 1 | -1, paper: Paper | null): Piece[] {
+/** Chevrons along a board, from one end of it to the other: what a sign without words says. The first is the one the others follow. */
+function chevrons(b: Box, seen: { x0: number; x1: number; low: number }, way: 1 | -1, paper: Paper | null): Piece[] {
   const [x0, x1] = [Math.max(b.x, seen.x0), Math.min(b.x + b.w, seen.x1)];
   const h = Math.min(b.y + b.h, seen.low) - b.y;
-  const head = h * 0.27;
-  const t = h * 0.13;
-  const y = b.y + h / 2;
-  if (!(x1 - x0 > head * 3) || !(t > 1)) return [];
-  const extra: Partial<Piece> = paper?.cut ? { knockout: true } : {};
-  const tip = dir > 0 ? x1 : x0;
-  // (two strokes that meet in the tip, each half a stroke longer there: a sharp corner; and the shaft between them)
-  const L = head * Math.SQRT2 + t / 2;
-  const on = t / 4 / Math.SQRT2;
-  const stroke = (side: 1 | -1) => rect({ x: tip - dir * (head / 2 - on) - L / 2, y: y + side * (head / 2 - on) - t / 2, w: L, h: t }, "ink", { ...extra, tilt: -dir * side * (Math.PI / 4) });
-  return [rect({ x: dir > 0 ? x0 : x0 + t * 0.7, y: y - t / 2, w: x1 - x0 - t * 0.7, h: t }, "ink", { ...extra, tilt: 0 }), stroke(1), stroke(-1)];
+  const row = rowOf(x1 - x0, h);
+  if (!row || !(row.broad > 1)) return [];
+  const extra: Partial<Piece> = { ...(paper?.cut ? { knockout: true } : {}), chevron: { way, broad: row.broad / row.wide } };
+  return Array.from({ length: row.n }, (_, i) => rect({ x: way > 0 ? x0 + i * row.step : x1 - row.wide - i * row.step, y: b.y + h / 2 - row.half, w: row.wide, h: 2 * row.half }, "ink", extra));
 }
 
 /** Street signs: flat boards that touch each other and fill the wall, a phrase on each, one of them upright. */
@@ -595,16 +589,16 @@ export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box)
   const start = hash32(`board|${look.seed}`);
   const u = rowW(items);
   const portrait = f.aspect < 1;
-  const line = Math.max(2, H * 0.006);
+  const line = Math.max(2, H * RIM.thin);
   const pad = H * 0.05;
   const second = !!inp.lt.translation?.trim();
   // (its rows stand in the middle of a board that reaches the wall's edge, or of what is seen of one)
   const rows2 = second ? fieldOf(f, look).h - field.h : 0;
   // (…and never in the line that runs round a board, on a wall whose words may go to its edge)
-  const low = Math.min(f.safe.y + f.safe.h, H * 0.975);
+  const low = Math.min(f.safe.y + f.safe.h, H * 0.97);
   // (a wall whose edge is hidden behind the set: the boards reach it, their words do not)
   const right = f.safe.x + f.safe.w;
-  const inner = [Math.max(f.safe.x, H * 0.025), Math.min(right, W - H * 0.025)];
+  const inner = [Math.max(f.safe.x, H * 0.03), Math.min(right, W - H * 0.03)];
   const [lo, hi] = shapeOf(items);
   /** The boards these phrases would hang on: the last one upright beside the others when it is short and all characters. */
   const enough = Math.max(f.minRead * 1.2, H * 0.075);
@@ -667,10 +661,10 @@ export function layBoards(inp: PosterInput, f: Frame, items: Item[], field: Box)
     // all the boards hang there from the cut; each gets its words as they are sung (they are in the order they are
     // sung: the upright one is the line's end)
     if (paper) pieces.push(rect(b.box, paper.plate));
-    pieces.push(...inset(b.box, H * 0.015, line, paper));
+    pieces.push(...inset(b.box, H * RIM.at, line, paper, i));
     if (!b.row) {
       // (a board that never gets any points along the street)
-      if (!plain) pieces.push(...arrow(b.box, { x0: inner[0] + pad * 0.6, x1: inner[1] - pad * 0.6, low: Math.min(H, f.safe.y + f.safe.h + pad) }, start % 2 ? 1 : -1, paper));
+      if (!plain) pieces.push(...chevrons(b.box, { x0: inner[0] + pad * 0.6, x1: inner[1] - pad * 0.6, low: Math.min(H, f.safe.y + f.safe.h + pad) }, start % 2 ? 1 : -1, paper));
       return;
     }
     const extra: Partial<Piece> = { ...(paper?.cut ? { knockout: true } : {}), group: sung.length };
