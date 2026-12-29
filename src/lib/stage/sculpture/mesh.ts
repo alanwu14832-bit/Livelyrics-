@@ -53,6 +53,9 @@ export interface SculptureMesh {
   baked?: BakedData;
 }
 
+/** Work that can be put down at every `yield`: a wall that is running builds a mesh between its frames, a little at a time. */
+type Steps<T> = Generator<void, T>;
+
 interface Geo {
   p: number[];
   n: number[];
@@ -498,7 +501,7 @@ const VOX = 36;
  * the floor under it. Glass keeps no light away, and the subject's company (petals in the air, birds)
  * leaves no stain on the subject: its place at rest is not where it will be.
  */
-function occlusion(v: Float32Array, idx: Uint32Array, nodes: readonly SculptureNode[], min: V3, max: V3, floor: boolean): void {
+function* occlusion(v: Float32Array, idx: Uint32Array, nodes: readonly SculptureNode[], min: V3, max: V3, floor: boolean): Steps<void> {
   const size = Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2], 0.01) * 1.02;
   const cell = size / VOX;
   const o = [(min[0] + max[0] - size) / 2, (min[1] + max[1] - size) / 2, (min[2] + max[2] - size) / 2];
@@ -513,6 +516,7 @@ function occlusion(v: Float32Array, idx: Uint32Array, nodes: readonly SculptureN
   // what each vertex is shaded by: 1 = the subject, 2 = its company
   const by = new Uint8Array(v.length / F).fill(1);
   for (const node of nodes) for (let t = node.first; t < node.first + node.count; t += 3) {
+    if (t % 1536 === 0) yield;
     if (node.aside) by[idx[t]] = by[idx[t + 1]] = by[idx[t + 2]] = 3;
     if (node.glass) continue;
     const [a, b, c] = [idx[t] * F, idx[t + 1] * F, idx[t + 2] * F];
@@ -536,6 +540,7 @@ function occlusion(v: Float32Array, idx: Uint32Array, nodes: readonly SculptureN
   }
   const STEPS = [1.9, 3, 4.4, 6.4, 9];
   for (let i = 0; i < v.length; i += F) {
+    if (i % (F * 128) === 0) yield;
     let open = 0;
     let all = 0;
     for (const d of dirs) {
@@ -566,7 +571,7 @@ function occlusion(v: Float32Array, idx: Uint32Array, nodes: readonly SculptureN
   }
 }
 
-function build(s: Sculpture): SculptureMesh {
+function* build(s: Sculpture): Steps<SculptureMesh> {
   const materials = Object.keys(s.materials);
   const groups: { rest: M4; inverse: M4 }[] = [];
   for (const g of s.groups) {
@@ -579,7 +584,7 @@ function build(s: Sculpture): SculptureMesh {
   /** triangles per bucket: static parts of a group share one node */
   const buckets = new Map<string, { node: Omit<SculptureNode, "first" | "count" | "hull">; idx: number[] }>();
   let triangles = 0;
-  s.parts.forEach((p, pi) => {
+  for (const [pi, p] of s.parts.entries()) {
     const g = geometry(p, p.repeat.reduce((k, x) => k * (x.kind === "mirror" ? 2 : x.n), 1));
     const group = p.group ? s.groups.findIndex((x) => x.id === p.group) : -1;
     const base = group >= 0 ? groups[group].rest : identity();
@@ -592,8 +597,8 @@ function build(s: Sculpture): SculptureMesh {
     const own = placed(p.at, p.rot);
     const mat = Math.max(0, materials.indexOf(p.mat));
     const glass = s.materials[materials[mat]].kind === "glass";
-    frames.forEach((f, fi) => {
-      if (triangles + g.i.length / 3 > LIMITS.triangles) return;
+    for (const [fi, f] of frames.entries()) {
+      if (triangles + g.i.length / 3 > LIMITS.triangles) continue;
       triangles += g.i.length / 3;
       const rest = mul(mul(base, f), own);
       const m = mul(rest, scaling(p.scale));
@@ -617,9 +622,11 @@ function build(s: Sculpture): SculptureMesh {
         if (flip) b.idx.push(a, d, c);
         else b.idx.push(a, c, d);
       }
-    });
-  });
+      yield;
+    }
+  }
   const vertices = new Float32Array(verts);
+  yield;
   const total = [...buckets.values()].reduce((k, b) => k + b.idx.length, 0);
   const indices = new Uint32Array(total);
   const nodes: SculptureNode[] = [];
@@ -627,12 +634,14 @@ function build(s: Sculpture): SculptureMesh {
   const max: V3 = [-Infinity, -Infinity, -Infinity];
   // the subject's bounds (its company is not framed; a model that is all company frames everything)
   const all = [...buckets.values()];
-  for (const b of all.some((x) => !x.node.aside) ? all.filter((x) => !x.node.aside) : all)
+  for (const b of all.some((x) => !x.node.aside) ? all.filter((x) => !x.node.aside) : all) {
     for (const v of b.idx)
       for (let k = 0; k < 3; k++) {
         min[k] = Math.min(min[k], vertices[v * VERTEX_FLOATS + k]);
         max[k] = Math.max(max[k], vertices[v * VERTEX_FLOATS + k]);
       }
+    yield;
+  }
   if (!vertices.length) {
     min.fill(0);
     max.fill(0);
@@ -642,9 +651,10 @@ function build(s: Sculpture): SculptureMesh {
     indices.set(b.idx, first);
     nodes.push({ ...b.node, first, count: b.idx.length, hull: hullOf(vertices, b.idx, b.node.moves.length ? 1 : 3) });
     first += b.idx.length;
+    yield;
   }
   nodes.sort((a, b) => Number(a.glass) - Number(b.glass));
-  occlusion(vertices, indices, nodes, min, max, s.floor !== "none");
+  yield* occlusion(vertices, indices, nodes, min, max, s.floor !== "none");
   return { vertices, indices, nodes, groups, materials, min, max, triangles };
 }
 
@@ -675,13 +685,28 @@ function hullOf(v: Float32Array, idx: readonly number[], detail: number): V3[] {
 
 // by the model's parts: the same model at another size is the same mesh
 const built = new WeakMap<Sculpture["parts"], SculptureMesh>();
+const begun = new WeakMap<Sculpture["parts"], Steps<SculptureMesh>>();
+
+/** Work on the model's mesh for about so long (ms); true once it is there. */
+export function buildMesh(s: Sculpture, ms: number): boolean {
+  if (built.has(s.parts)) return true;
+  const steps = begun.get(s.parts) ?? build(s);
+  // (one that fails is not gone on with)
+  begun.delete(s.parts);
+  for (const from = performance.now(); ; ) {
+    const step = steps.next();
+    if (step.done) {
+      built.set(s.parts, step.value);
+      return true;
+    }
+    if (performance.now() - from < ms) continue;
+    begun.set(s.parts, steps);
+    return false;
+  }
+}
 
 /** The model's mesh (built once). */
 export function sculptureMesh(s: Sculpture): SculptureMesh {
-  let m = built.get(s.parts);
-  if (!m) {
-    m = build(s);
-    built.set(s.parts, m);
-  }
-  return m;
+  buildMesh(s, Infinity);
+  return built.get(s.parts)!;
 }

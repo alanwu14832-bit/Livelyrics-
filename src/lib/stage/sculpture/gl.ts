@@ -9,9 +9,9 @@ import type { RGB } from "../color";
 import type { PaperEdge } from "../poster/edge";
 import { BAKED_ATTRIBUTES, BAKED_DEPTH_UNIFORMS, BAKED_UNIFORMS, ONE_POSE_OFFSET, bakedDepthShader, bakedShader, lightsOn } from "./baked/shader";
 import { exposure, printKey } from "./baked/print";
-import { askBaked, bakedNow, loadBaked, slopeOf, type BakedModel } from "./baked/store";
+import { askBaked, askedSince, bakedNow, loadBaked, slopeOf, type BakedModel } from "./baked/store";
 import { lampColors, roleColor, type SculptureColors } from "./colors";
-import { sculptureMesh, VERTEX_FLOATS, type SculptureMesh } from "./mesh";
+import { buildMesh, sculptureMesh, VERTEX_FLOATS, type SculptureMesh } from "./mesh";
 import { morphOf, poseSculpture, stageRoom, type PoseInput, type SculpturePose } from "./pose";
 import { draw } from "./math";
 import { DEPTH_UNIFORMS, FLOOR_UNIFORMS, MAX_MATERIALS, MOTES, MOTE_UNIFORMS, SCULPTURE_UNIFORMS, depthShader, floorShader, moteShader, sculptureShader } from "./shader";
@@ -26,6 +26,10 @@ export interface SculptureDraw {
 }
 
 const SHADOW = 1024;
+/** A file that has been on its way for so long may not be in time: the parts that would stand in for it are made ready, … */
+const OVERDUE_MS = 2_500;
+/** …for so long in each frame. */
+const SLICE_MS = 4;
 /** Kinds with no polish to speak of: what they mirror is only a sheen. */
 const SOFT_KINDS: ReadonlySet<string> = new Set(["matte", "paper", "cloth", "stone"]);
 /** The print's colours: a material's own lightness is all that shows. */
@@ -106,6 +110,8 @@ export class SculpturePass {
   private blender: boolean;
   /** models that stand on the wall as their parts because the file was late: they stay so until `takeOver` */
   private readonly standing = new WeakSet<object>();
+  /** meshes whose exposure for print has been measured ahead */
+  private readonly measured = new WeakSet<SculptureMesh>();
 
   /** `steady`: a file or a still is being made. A model that was begun from its parts stays so to the end. */
   constructor(
@@ -148,9 +154,36 @@ export class SculpturePass {
     const there = this.ready(s);
     // (nobody has seen it yet: should its file still come before it is first drawn, it is drawn from that)
     if (!stood && !this.steady) this.standing.delete(s.parts);
-    // (the first exposure a window measures takes many times as long as the ones after it: not on the beat a poster's first plate lands on)
-    if (there?.l.mesh.baked) exposure(s, there.l.mesh, 0);
+    if (there?.l.mesh.baked) this.measure(s, there.l.mesh);
     return !!there;
+  }
+
+  /** The first exposure a window measures takes many times as long as the ones after it: not on the beat a poster's first plate lands on. */
+  private measure(s: Sculpture, mesh: SculptureMesh): void {
+    exposure(s, mesh, 0);
+    this.measured.add(mesh);
+  }
+
+  /**
+   * A model whose file is late: one piece of what the wall will need of it, made between two frames, so that nothing is
+   * left to be made in the frame that shows it. What draws the file first; then, should it take longer, the parts that
+   * stand in for it; and once it is here, the file itself. False = there was nothing to do.
+   */
+  brace(s: Sculpture): boolean {
+    if (this.steady || !this.blender || !s.baked || !this.programs()) return false;
+    const file = bakedNow(s);
+    if (file !== "none" && !this.pairs[1]) return !!this.pair(1);
+    if (typeof file === "object") {
+      if (this.loaded.has(file.mesh)) return false;
+      if (this.measured.has(file.mesh)) return !!this.upload(file.mesh, file);
+      this.measure(s, file.mesh);
+      return true;
+    }
+    if (file !== "none" && askedSince(s) <= OVERDUE_MS) return false;
+    if (!buildMesh(s, SLICE_MS)) return true;
+    const mesh = sculptureMesh(s);
+    if (!this.loaded.has(mesh)) return !!this.upload(mesh, null);
+    return !this.pairs[0] && !!this.pair(0);
   }
 
   /** Start fetching the model's file, if it has one; resolves when there is something to prepare. */
@@ -163,9 +196,10 @@ export class SculpturePass {
     return !this.blender || bakedNow(s) !== "loading";
   }
 
-  /** The file of a model that stands on the wall as its parts has come by now. */
+  /** The file of a model that stands on the wall as its parts has come by now, and is ready to be drawn (`brace`). */
   better(s: Sculpture): boolean {
-    return this.blender && !this.steady && this.standing.has(s.parts) && typeof bakedNow(s) === "object";
+    const file = bakedNow(s);
+    return this.blender && !this.steady && this.standing.has(s.parts) && typeof file === "object" && this.loaded.has(file.mesh) && !!this.pairs[1];
   }
   /** …and it is drawn from that from now on (the caller picks a moment when nobody sees the change). */
   takeOver(s: Sculpture): void {
@@ -176,8 +210,8 @@ export class SculpturePass {
   private source(s: Sculpture): BakedModel | "loading" | null {
     if (!this.blender || !s.baked) return null;
     const now = bakedNow(s);
-    if (typeof now === "object") return this.standing.has(s.parts) ? null : now;
     askBaked(s);
+    if (typeof now === "object") return this.standing.has(s.parts) ? null : now;
     if (now === "none") this.standing.add(s.parts);
     return now === "none" ? null : now;
   }
@@ -188,19 +222,18 @@ export class SculpturePass {
     // (twice: where the shaders for models made in Blender do not compile, it is drawn from its parts)
     for (let i = 0; i < 2; i++) {
       const l = this.load(s);
-      const pair = l && this.pairFor(l);
+      const pair = l && this.pair(l.mesh.baked ? 1 : 0);
       if (l && pair) return { l, pair };
       if (!l || this.failed) return null;
     }
     return null;
   }
 
-  private pairFor(l: Loaded): Pair | null {
-    const i = l.mesh.baked ? 1 : 0;
+  private pair(i: 0 | 1): Pair | null {
     if (this.pairs[i]) return this.pairs[i];
     const names = BAKED_ATTRIBUTES.map((a) => a[0]);
     try {
-      return (this.pairs[i] = l.mesh.baked
+      return (this.pairs[i] = i
         ? { depth: this.program(bakedDepthShader, BAKED_DEPTH_UNIFORMS, names), body: this.program(bakedShader, BAKED_UNIFORMS, names) }
         : { depth: this.program(depthShader(this.gl2), DEPTH_UNIFORMS, ["aP"]), body: this.program(sculptureShader(this.gl2), SCULPTURE_UNIFORMS, ["aP", "aN", "aX"]) });
     } catch (e) {
@@ -237,16 +270,21 @@ export class SculpturePass {
     this.from = made ? "blender" : "parts";
     const mesh = made ? made.mesh : sculptureMesh(s);
     const hit = this.loaded.get(mesh);
-    const gl = this.gl;
-    if (hit) {
-      if (made && made.skins !== hit.of && !this.steady) {
-        if (hit.skins) gl.deleteTexture(hit.skins);
-        Object.assign(hit, this.skins(made));
-      }
-      return hit;
+    if (!hit) return this.upload(mesh, made);
+    // (the youngest again: it is the last to go)
+    this.loaded.delete(mesh);
+    this.loaded.set(mesh, hit);
+    if (made && made.skins !== hit.of && !this.steady) {
+      if (hit.skins) this.gl.deleteTexture(hit.skins);
+      Object.assign(hit, this.skins(made));
     }
-    // two songs' models at most (a song change shows both); older ones go
-    while (this.loaded.size > 2) {
+    return hit;
+  }
+
+  private upload(mesh: SculptureMesh, made: BakedModel | null): Loaded | null {
+    const gl = this.gl;
+    // two songs' models at most (a song change shows both), each as its parts and from its file; older ones go
+    while (this.loaded.size > 3) {
       const [k, old] = this.loaded.entries().next().value!;
       gl.deleteBuffer(old.vbo);
       gl.deleteBuffer(old.ibo);

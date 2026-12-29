@@ -34,13 +34,16 @@ export interface KeyStill {
   model?: string;
   /** that model, where it is made of its parts only because its file had not come yet: the picture is made again once it is here */
   early?: Sculpture;
+  /** this computer could not draw all of it: it is shown here, where the wall looks the same, and never kept as the song's picture */
+  partial?: true;
 }
 
 const cache = new Map<string, KeyStill>();
-/** a file that is late is waited for so long, counted from when it was first asked for */
+/** a still that had to do without its model's file waits for that so long, and asks for it again so often where it could not be had */
 const LATE_MS = 600_000;
+const AGAIN_MS = 15_000;
 
-/** this computer draws 立體主角 from its parts, also where the file made in Blender is there (no WebGL2, or its shaders do not compile) */
+/** this computer draws 立體主角 from its parts or not at all, also where the file made in Blender is there (no WebGL2, or shaders that do not compile) */
 let partsOnly = typeof WebGL2RenderingContext === "undefined";
 
 function fnv(text: string): string {
@@ -90,11 +93,11 @@ async function render(project: Project): Promise<KeyStill> {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
     if (!blob) throw new Error("無法輸出畫面");
     const from = stage.modelFrom;
-    if (file && from === "parts") partsOnly = true;
+    if (file && (from === "parts" || from === "missing")) partsOnly = true;
     // (a moment without the model looks the same whatever its version is)
     const shown = from === "blender" || from === "none" ? bakedLine(model?.baked)?.v : undefined;
     const early = model?.baked && from === "parts" && !partsOnly ? model : undefined;
-    return { url: URL.createObjectURL(blob), width, height, t, program, model: shown, early };
+    return { url: URL.createObjectURL(blob), width, height, t, program, model: shown, early, ...(stage.partial ? { partial: true } : {}) };
   } finally {
     stage.destroy();
   }
@@ -119,6 +122,8 @@ export function keyStill(project: Project, wanted: () => boolean = () => true): 
     // (the early one may still be on the page: it leaves with the others)
     const early = cache.get(key);
     if (early) cache.set(`${key}|early`, early);
+    // (the youngest again: at its old place it could be the one to leave now)
+    cache.delete(key);
     cache.set(key, still);
     while (cache.size > 8) {
       const [k, old] = cache.entries().next().value as [string, KeyStill];
@@ -127,6 +132,16 @@ export function keyStill(project: Project, wanted: () => boolean = () => true): 
     }
     return still;
   });
+}
+
+/** The file of a model whose still was made without it: true once it is here, false when it is not worth waiting for any longer. */
+async function comes(model: Sculpture, wanted: () => boolean): Promise<boolean> {
+  for (const since = performance.now(); wanted() && performance.now() - since < LATE_MS; ) {
+    if (await loadBaked(model, LATE_MS)) return true;
+    // (the attempts have ended without it, or it was first asked for long ago: they start again after a rest)
+    await new Promise((r) => setTimeout(r, AGAIN_MS));
+  }
+  return false;
 }
 
 export type KeyStillState = { status: "loading" } | { status: "ready"; still: KeyStill } | { status: "error"; error: string };
@@ -144,7 +159,7 @@ export function useKeyStill(project: Project | null): KeyStillState {
         async (still) => {
           if (!live) return;
           setState({ key, value: { status: "ready", still } });
-          if (still.early && (await loadBaked(still.early, LATE_MS)) && live) await make();
+          if (still.early && (await comes(still.early, () => live)) && live) await make();
         },
         (err: unknown) => {
           if (live) setState({ key, value: { status: "error", error: err instanceof Error ? err.message : String(err) } });
@@ -204,7 +219,7 @@ export async function saveThumb(project: Project, still: KeyStill): Promise<Card
 export async function sendThumb(project: Project, still: KeyStill): Promise<CardPicture | null> {
   const plan = planHash(project.plan);
   const { model } = still;
-  if (!plan || shows(project.thumb, plan, model)) return null;
+  if (!plan || still.partial || shows(project.thumb, plan, model)) return null;
   const sent = sentFor(project, still);
   savedThumbs.set(project.id, sent);
   try {

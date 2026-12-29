@@ -99,8 +99,10 @@ export function createSqlDocumentStore(sql: SqlClient, options: SqlStoreOptions 
   /**
    * Summaries that were made from the documents while listing: kept, so that the next list need not read those again.
    * Nothing else of a document changes, its date neither; one that was written meanwhile has its own by then.
+   * Only the published site keeps them: a preview of the next version, on the same database, would take them away from it.
    */
   const keepSummaries = async (kind: DocKind, made: readonly { id: string; version: number; summary: object }[]): Promise<void> => {
+    if ((process.env.VERCEL_ENV || "production") !== "production") return;
     try {
       await sql.query(
         `UPDATE ${DOCS_TABLE} AS d SET summary = m.summary FROM json_to_recordset($2::json) AS m(id text, version integer, summary json) WHERE d.kind = $1 AND d.id = m.id AND d.version = m.version`,

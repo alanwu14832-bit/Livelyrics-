@@ -525,6 +525,103 @@ describe("立體主角 opens behind a section's first beat (round 47)", () => {
     expect(s.errors).toEqual([]);
   }, 60000);
 
+  it("跟音檔: a chorus that is chosen while the song is paused opens as well, by the wall's own time", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    let verse = 0;
+    for (let t = start - 2; t < start - 1; t += F) verse = petals(s.frame({ t, ...placeAt(p, t) }, F));
+    const way = Array.from({ length: 75 }, () => petals(s.frame({ t: start + 0.001, ...placeAt(p, start + 0.001), playing: false }, F)));
+    expect(way[0]).toBeCloseTo(verse, 1);
+    way.forEach((x, k) => k && expect(x - way[k - 1], `frame ${k}`).toBeGreaterThanOrEqual(-1e-6));
+    expect(way[30]).toBeLessThan(0.95);
+    expect(way.at(-1)!).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("跟音檔: gone back to a verse, or to the chorus's own start, it goes on from how it stands", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    const play = (from: number, seconds: number) => Array.from({ length: Math.round(seconds / F) }, (_, k) => petals(s.frame({ t: from + k * F, ...placeAt(p, from + k * F) }, F)));
+    const wide = play(start, 4).at(-1)!;
+    expect(wide).toBeGreaterThan(0.99);
+    expect(Math.min(...play(start, 3))).toBeGreaterThan(0.99);
+    const verse = p.plan!.sections.findIndex((x) => x.kind === "verse");
+    const back = play(p.plan!.sections[verse].start, 1);
+    expect(back[0]).toBeGreaterThan(0.95);
+    back.forEach((x, k) => k && expect(back[k - 1] - x, `frame ${k}`).toBeLessThan(0.35));
+    expect(back.at(-1)!).toBeLessThan(0.2);
+    // …and from there straight to the chorus: from shut
+    const on = play(start, 2.2);
+    expect(on[0]).toBeLessThan(back.at(-1)! + 0.05);
+    on.forEach((x, k) => k && expect(x - on[k - 1], `frame ${k}`).toBeLessThan(0.1));
+    expect(on.at(-1)!).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("跟音檔: 凍結畫面 let go of while the song has run on: it goes on from where it was held", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    const play = (from: number, n: number, freeze: boolean) => Array.from({ length: n }, (_, k) => petals(s.frame({ t: from + k * F, ...placeAt(p, from + k * F), overrides: { ...DEFAULT_OVERRIDES, freeze } }, F)));
+    play(start - 1, 30, false);
+    const held = play(start, 24, false).at(-1)!;
+    expect(held).toBeGreaterThan(0.1);
+    expect(held).toBeLessThan(0.95);
+    play(start + 24 * F, 90, true);
+    const on = play(start + 114 * F, 45, false);
+    on.forEach((x, k) => expect(x - (k ? on[k - 1] : held), `frame ${k}`).toBeLessThan(0.1));
+    expect(on.at(-1)!).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("手動切換: a chorus that was cued too early and is taken back closes from where it stands, and one that is cued again goes on from there", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    const show = (n: number, sectionIndex: number) => Array.from({ length: n }, () => petals(s.frame({ t: 60, lineIndex: null, sectionIndex, mode: "live", playing: false }, F)));
+    show(60, before);
+    const early = show(22, i).at(-1)!;
+    expect(early).toBeGreaterThan(0.1);
+    expect(early).toBeLessThan(0.95);
+    const back = show(8, before);
+    back.forEach((x, k) => expect(x - (k ? back[k - 1] : early), `frame ${k}`).toBeLessThan(0.05));
+    const again = show(75, i);
+    expect(Math.abs(again[0] - back.at(-1)!)).toBeLessThan(0.1);
+    again.forEach((x, k) => k && expect(x - again[k - 1], `frame ${k}`).toBeGreaterThanOrEqual(-1e-6));
+    expect(again.at(-1)!).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("a window that is opened while the song stands at the chorus's start sees it open, and one that is opened in 手動切換 finds it open", async () => {
+    modelSong("peony");
+    const paused = await open(p);
+    const way = Array.from({ length: 75 }, () => petals(paused.frame({ t: start + 0.001, ...placeAt(p, start + 0.001), playing: false }, F)));
+    expect(way[0]).toBeLessThan(0.2);
+    way.forEach((x, k) => k && expect(x - way[k - 1], `frame ${k}`).toBeGreaterThanOrEqual(-1e-6));
+    expect(way.at(-1)!).toBeGreaterThan(0.99);
+    expect(paused.errors).toEqual([]);
+    await paused.close();
+    const cued = await open(p);
+    expect(petals(cued.frame({ t: 60, lineIndex: null, sectionIndex: i, mode: "live", playing: false }, F))).toBeGreaterThan(0.99);
+    expect(cued.errors).toEqual([]);
+  }, 60000);
+
+  it("凍結畫面: a chorus that comes to a frozen stage stands open there, as nothing on it would open one, and stays open when it is let go of", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    const held = (more: Partial<StageState> & { t: number }, n: number, freeze = true) => Array.from({ length: n }, () => petals(s.frame({ playing: false, ...more, overrides: { ...DEFAULT_OVERRIDES, freeze } }, F)));
+    // 手動切換: cued by hand
+    const [verse, chorus] = [before, i].map((sectionIndex) => ({ t: 60, lineIndex: null, sectionIndex, mode: "live" }) as const);
+    expect(held(verse, 30, false).at(-1)!).toBeLessThan(0.2);
+    held(verse, 5);
+    expect(held(chorus, 60).at(-1)!).toBeGreaterThan(0.99);
+    expect(Math.min(...held(chorus, 45, false))).toBeGreaterThan(0.99);
+    // 跟音檔: the song runs into it, and goes on once the wall does
+    const play = (from: number, n: number, freeze: boolean) => Array.from({ length: n }, (_, k) => petals(s.frame({ t: from + k * F, ...placeAt(p, from + k * F), overrides: { ...DEFAULT_OVERRIDES, freeze } }, F)));
+    expect(play(start - 3, 45, false).at(-1)!).toBeLessThan(0.2);
+    expect(play(start - 3 + 45 * F, 75, true).at(-1)!).toBeGreaterThan(0.99);
+    expect(Math.min(...play(start - 3 + 120 * F, 45, false))).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
   it("保持段落 and 循環段落: what is open stays open", async () => {
     modelSong("peony");
     const s = await open(p);
@@ -557,6 +654,29 @@ describe("看板 whose subject is still on its way (round 47)", () => {
     expect(there.some((u) => (u.uShape as number) > 0 || (u.uCopies as number) > 1)).toBe(true);
     expect(s.errors).toEqual([]);
   }, 60000);
+});
+
+describe("a computer that cannot draw all of a picture (round 47)", () => {
+  const cinema = modelSong("lantern");
+  const wall = posterSong("print");
+  const sheet = { ...cinema, plan: { ...cinema.plan!, poster: { ...wall.plan!.poster!, subject: "model" } } } as Project;
+  for (const [name, p, pass, from] of [
+    ["電影感, the pass that lays the 立體主角 over the picture", cinema, "lay", "missing"],
+    ["看板, the sheet with the subject on it", sheet, "poster", "missing"],
+    ["看板, a sheet without one", wall, "poster", "none"],
+  ] as const) {
+    it(`${name}: the picture is known to lack it`, async () => {
+      for (const refused of [[], [pass]]) {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const e = await openExport(p, refused);
+        close = e.close;
+        await e.frame(24.5);
+        expect([e.stage.partial, e.stage.modelFrom]).toEqual(refused.length ? [true, from] : [false, p === wall ? "none" : "blender"]);
+        await e.close();
+        close = null;
+      }
+    });
+  }
 });
 
 describe("where the words change sides (round 46)", () => {

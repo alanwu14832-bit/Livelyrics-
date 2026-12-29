@@ -42,7 +42,7 @@ import { monumentState, type MonumentPose, type MonumentState } from "../monumen
 import { SculpturePass } from "../sculpture/gl";
 import { LAY_FRAGMENT, LAY_UNIFORMS } from "../sculpture/shader";
 import type { Sculpture } from "../sculpture/spec";
-import { photoFit, posterRoom, SIGN_SPLIT, type PosterDraw } from "../../poster/frame";
+import { photoFit, posterRoom, printedModel, SIGN_SPLIT, type PosterDraw } from "../../poster/frame";
 import { MOST_BOARDS, RIM, runOf, type SignsDraw } from "../../poster/signs";
 import { MOST_STRIPS, type StripsDraw } from "../../poster/strips";
 import { lampColour, sharesOf, underLens, type CameraDraw, type Picture } from "../camera";
@@ -78,6 +78,8 @@ const PIECE_IN_MS = 900;
 const MODEL_IN_MS = 700;
 /** …and how fast its parts, which stood in for it, go down before it does (ms). */
 const PARTS_OUT_MS = 400;
+/** One that has not been on the wall for so long (another song, 黑場) comes on anew: nobody sees what it is drawn from change. */
+const AWAY_MS = 1_000;
 /** 音樂祭看板: a print clock that has not moved for so long stands still (it steps several times a second) */
 const STILL_MS = 1_000;
 
@@ -419,6 +421,10 @@ export class StageRenderer {
   private readonly late = new WeakMap<object, number>();
   /** models whose file has come while their parts stand on the wall: since when those are going down */
   private readonly leaving = new WeakMap<object, number>();
+  /** when each model was last on the wall, or would have been (performance.now) */
+  private readonly shown = new WeakMap<object, number>();
+  /** the model on the wall, while its file is late: nothing is drawn of it yet, or its parts */
+  private lacking: Sculpture | null = null;
   /**
    * 音樂祭看板, the sheet that is up: the view its model is printed from (a new one = a new sheet), the print's clock and
    * since when that has stood still, and whether the song's character has this sheet, the model's file being on its way
@@ -825,7 +831,9 @@ export class StageRenderer {
     const key = `poster:${programStyle(poster.style)}`;
     this.warm.add(key);
     if (!this.queue.includes(key) && !this.programs.has(key)) this.queue.unshift(key);
-    if (poster.subject && !this.waiting.includes(poster.subject)) this.awaitSculpture(poster.subject);
+    // (as it is printed: without the people in a tram, whose mesh is another one)
+    const subject = poster.subject && printedModel(poster.subject, 0, 1);
+    if (subject && !this.waiting.includes(subject)) this.awaitSculpture(subject);
   }
 
   /** 立體主角: queue a model for upload; the file of one made in Blender starts on its way now. */
@@ -987,6 +995,7 @@ export class StageRenderer {
         for (const [key, entry] of this.programs) if (entry.state === "pending") this.finalize(key, entry);
         this.stepMonument();
         if (this.waiting.length) this.prepareSculpture();
+        this.braceSculpture();
       } else if (this.queue.length) {
         const key = this.queue.shift()!;
         if (!this.programs.has(key)) this.compileKey(key);
@@ -995,8 +1004,10 @@ export class StageRenderer {
           const k = this.queue.shift()!;
           if (!this.programs.has(k)) this.compileKey(k);
         }
-      } else if (!this.stepMonument()) return;
-      else if (this.waiting.length) this.prepareSculpture();
+      } else if (this.stepMonument()) {
+        if (this.waiting.length) this.prepareSculpture();
+        this.braceSculpture();
+      }
     } catch (e) {
       this.report("idle", `著色器預先編譯失敗：${e instanceof Error ? e.message : String(e)}`);
     }
@@ -1354,13 +1365,49 @@ export class StageRenderer {
     const i = this.waiting.findIndex((q) => this.sculpturePass().here(q));
     if (i < 0) return;
     const [s] = this.waiting.splice(i, 1);
+    this.make(s, (pass) => {
+      // (its file has come since it was last seen: that is what it comes back from)
+      if (this.away(s)) pass.takeOver(s);
+      return pass.prepare(s);
+    });
+  }
+
+  /** …and one whose file is late: a piece of what comes next, with each frame. What the wall lacks now comes first. */
+  private braceSculpture() {
+    if (!this.lacking && !this.waiting.length) return;
+    for (const s of [this.lacking, ...[...this.waiting].reverse()]) {
+      if (s && !this.broken.has(s.parts) && this.make(s, (pass) => pass.brace(s))) return;
+    }
+  }
+
+  private make(s: Sculpture, work: (pass: SculpturePass) => boolean): boolean {
+    let done = false;
     try {
-      this.sculpturePass().prepare(s);
+      done = work(this.sculpturePass());
     } catch (e) {
       this.broken.add(s.parts);
       this.report("sculpture", `立體主角無法建立：${e instanceof Error ? e.message : String(e)}`);
     }
     this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.quad);
+    return done;
+  }
+
+  /** Nobody has seen this model for a while. (A file and a still are drawn from the same thing to the end.) */
+  private away(s: Sculpture): boolean {
+    const at = this.shown.get(s.parts);
+    return !this.opts.steady && (at === undefined || performance.now() - at > AWAY_MS);
+  }
+
+  /** A model is about to be drawn. One that comes on anew stands there at once, from its file if that has come meanwhile. */
+  private comesOn(s: Sculpture, pass: SculpturePass): boolean {
+    const anew = this.away(s);
+    if (anew) {
+      pass.takeOver(s);
+      this.late.delete(s.parts);
+      this.leaving.delete(s.parts);
+    }
+    this.shown.set(s.parts, performance.now());
+    return anew;
   }
 
   /** 立體主角: the slot's model, lit, over the picture already in `target` (null = the screen). */
@@ -1372,10 +1419,14 @@ export class StageRenderer {
       return;
     }
     const lay = this.layProgram();
-    if (!lay?.program) return;
+    if (!lay?.program) {
+      this.sculptureState = this.programs.get("lay")?.state === "failed" ? "failed" : "pending";
+      return;
+    }
     const gl = this.gl;
     const u = draw.uniforms;
     const pass = this.sculpturePass();
+    this.comesOn(pd.sculpture, pass);
     let tex: WebGLTexture | null = null;
     try {
       tex = pass.draw(
@@ -1413,6 +1464,7 @@ export class StageRenderer {
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     }
+    this.lacking = pass.waiting || pass.from === "parts" ? pd.sculpture : null;
     if (!tex) {
       if (pass.failed) {
         this.sculptureState = "failed";
@@ -1453,7 +1505,8 @@ export class StageRenderer {
     const { parts } = s;
     const now = performance.now();
     const eased = (t: number) => t * t * (3 - 2 * t);
-    if (pass.better(s)) {
+    // (parts that are still coming up do so first)
+    if (pass.better(s) && !this.late.has(parts)) {
       const since = this.leaving.get(parts) ?? now;
       this.leaving.set(parts, since);
       const t = (now - since) / PARTS_OUT_MS;
@@ -1519,7 +1572,11 @@ export class StageRenderer {
   /** 音樂祭看板: the model in print (its tone picture), or null when it cannot be drawn. */
   private posterPicture(p: NonNullable<ProgramDraw["poster"]>): WebGLTexture | null {
     const s = p.subject;
-    if (!s || this.broken.has(s.parts)) return null;
+    if (!s) return null;
+    if (this.broken.has(s.parts)) {
+      this.sculptureState = "failed";
+      return null;
+    }
     const gl = this.gl;
     const pass = this.sculpturePass();
     let tex: WebGLTexture | null = null;
@@ -1530,7 +1587,7 @@ export class StageRenderer {
     const view = `${s.camera.yaw}|${s.camera.pitch}|${s.size}`;
     const now = performance.now();
     if (p.time !== sheet.time) Object.assign(sheet, { time: p.time, since: now });
-    if (view !== sheet.view || now - sheet.since > STILL_MS) {
+    if (this.comesOn(s, pass) || view !== sheet.view || now - sheet.since > STILL_MS) {
       if (pass.better(s)) pass.takeOver(s);
       Object.assign(sheet, { view, lettered: false });
     }
@@ -1550,6 +1607,7 @@ export class StageRenderer {
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     }
+    this.lacking = pass.waiting || pass.from === "parts" ? s : null;
     this.sculptureState = tex ? "drawn" : pass.waiting ? "pending" : "failed";
     sheet.lettered = this.sculptureState === "pending" && p.alone && !!p.glyphImage;
     return tex;
@@ -1560,7 +1618,9 @@ export class StageRenderer {
     const gl = this.gl;
     const entry = this.posterProgram(p.style);
     if (!entry?.program) {
-      if (this.programs.get(`poster:${programStyle(p.style)}`)?.state === "failed") return false;
+      const failed = this.posterState(p.style) === "failed";
+      if (p.subject) this.sculptureState = failed ? "failed" : "pending";
+      if (failed) return false;
       gl.clearColor(p.ground[0], p.ground[1], p.ground[2], 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
       return true;

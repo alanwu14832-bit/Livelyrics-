@@ -173,6 +173,21 @@ describe("createSqlDocumentStore", () => {
     warn.mockRestore();
   });
 
+  it("a preview of the site leaves the summaries of the published one on the same database alone", async () => {
+    const store = createSqlDocumentStore(tdb.client, { retryDelayMs: 0 });
+    const doc = await store.create("project", async (id) => ({ data: { id, title: "A" }, summary: { version: 1, value: { title: "A" } } }));
+    const map = vi.fn(() => ({ title: "made anew" }));
+    for (const [where, reads] of [["preview", 2], ["development", 2], ["production", 1]] as const) {
+      vi.stubEnv("VERCEL_ENV", where);
+      map.mockClear();
+      // the next version's list, twice, then what the published version finds
+      for (let i = 0; i < 2; i++) expect(await store.list("project", { summary: 2, map })).toEqual([{ id: doc.id, value: { title: "made anew" } }]);
+      expect(map).toHaveBeenCalledTimes(reads);
+      expect(await store.list("project", { summary: 1, map: () => ({ title: "read again" }) })).toEqual([{ id: doc.id, value: { title: where === "production" ? "read again" : "A" } }]);
+    }
+    vi.unstubAllEnvs();
+  });
+
   it("tolerates two instances creating the table at the same time", async () => {
     const racing: SqlClient = {
       async query(text, params) {

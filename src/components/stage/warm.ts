@@ -9,7 +9,8 @@
 import { stageAssets } from "@/lib/asset-scope";
 import { backgroundsCanShow, stageBackgrounds } from "@/lib/stage/media/background";
 import { projectSafety } from "@/lib/stage/safety";
-import { askBaked } from "@/lib/stage/sculpture/baked/store";
+import { allOf, askBaked, bakedNow } from "@/lib/stage/sculpture/baked/store";
+import type { Sculpture } from "@/lib/stage/sculpture/spec";
 import { resolveTypography } from "@/lib/stage/typography";
 import { posterProject, posterViewOf, wallModel } from "@/lib/poster/view";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
@@ -73,16 +74,18 @@ export async function warmFonts(project: Project, timeoutMs = 1500): Promise<voi
   }
 }
 
+/** 立體主角's file: how often it is asked for again while its song is the next one (ms). */
+const ASK_AGAIN_MS = 5_000;
+
 /** Keeps the next item's media warm (one project at a time; a new one replaces it). */
 export class ProjectWarmer {
   private media = new MediaSources();
   private key = "";
+  private asking: ReturnType<typeof setInterval> | undefined;
 
   warm(project: Project): void {
     void warmFonts(project, 20000);
-    // (held by this window from then on: the stage finds it there)
-    const model = wallModel(project.plan);
-    if (model) askBaked(model);
+    this.fetchModel(wallModel(project.plan));
     // AI 背景圖: every still the stage will draw (only while the LED safety gate lets them show)
     const stills = backgroundsCanShow(projectSafety(project)) ? stageBackgrounds(project) : [];
     const assets = [...stageAssets(project), ...stills];
@@ -95,7 +98,24 @@ export class ProjectWarmer {
     this.media.setAssets(project, assets, used);
   }
 
+  /**
+   * 立體主角's file, held by this window from then on: the stage finds it there. A song may be the next one for minutes
+   * while the hall's network is out, and nothing else asks for its model before its first frame: it goes on being asked
+   * for (the loader keeps to its own pauses) until it is here.
+   */
+  private fetchModel(model: Sculpture | null): void {
+    clearInterval(this.asking);
+    if (!model?.baked) return;
+    askBaked(model);
+    this.asking = setInterval(() => {
+      const now = bakedNow(model);
+      if (typeof now === "object" && allOf(now)) clearInterval(this.asking);
+      else askBaked(model);
+    }, ASK_AGAIN_MS);
+  }
+
   destroy(): void {
+    clearInterval(this.asking);
     this.media.destroy();
     this.key = "";
   }

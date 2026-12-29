@@ -17,7 +17,7 @@ import { SCULPTURE_DOC } from "./doc";
 import { scissorOf, toneKey } from "./gl";
 import { LIBRARY_IDS, MODELS, libraryModel } from "./library";
 import { invert, mul, placed, point } from "./math";
-import { sculptureMesh, triangulate, VERTEX_FLOATS } from "./mesh";
+import { buildMesh, sculptureMesh, triangulate, VERTEX_FLOATS } from "./mesh";
 import { LIT, LIT_ROOM, openOf, poseSculpture, stageRoom, SWING_MOST, swingOf, type PoseInput, type SculpturePose } from "./pose";
 import { rasterSculpture } from "./raster";
 import { SETS, setSource } from "./sets";
@@ -149,6 +149,24 @@ describe("the meshes", () => {
     const m = placed([1, 2, 3], [20, -40, 60], [2, 0.5, 1.5]);
     const back = point(mul(invert(m), m), 0.3, -0.7, 1.9);
     [0.3, -0.7, 1.9].forEach((x, i) => expect(back[i]).toBeCloseTo(x, 9));
+  });
+
+  it("one that is built a little at a time, between a wall's frames, is the one that is built at once (round 47)", () => {
+    const { sculpture } = libraryModel("door")!;
+    const again = (): Sculpture => ({ ...sculpture, parts: [...sculpture.parts] });
+    const [slowly, begun] = [again(), again()];
+    let times = 1;
+    while (!buildMesh(slowly, 0)) times++;
+    expect(times).toBeGreaterThan(50);
+    // (one that is needed now is finished now)
+    for (let i = 0; i < 40; i++) expect(buildMesh(begun, 0)).toBe(false);
+    const once = sculptureMesh(sculpture);
+    for (const mesh of [sculptureMesh(slowly), sculptureMesh(begun)]) {
+      expect(mesh).not.toBe(once);
+      expect(Buffer.from(mesh.vertices.buffer).equals(Buffer.from(once.vertices.buffer))).toBe(true);
+      expect(Buffer.from(mesh.indices.buffer).equals(Buffer.from(once.indices.buffer))).toBe(true);
+      expect({ ...mesh, vertices: 0, indices: 0 }).toEqual({ ...once, vertices: 0, indices: 0 });
+    }
   });
 });
 

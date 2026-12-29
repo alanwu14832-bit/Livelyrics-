@@ -48,7 +48,7 @@ import { hasTypeSystem } from "@/lib/type/resolve";
 import { activeProgram, programCode } from "@/lib/stage/program/model";
 import { storedMonument } from "@/lib/stage/monument/spec";
 import { loopState, type LoopKind } from "@/lib/stage/monument/state";
-import { loadBaked } from "@/lib/stage/sculpture/baked/store";
+import { allOf, loadBaked } from "@/lib/stage/sculpture/baked/store";
 import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import { programFrame } from "@/lib/stage/program/runtime";
 import { posterProject, posterViewOf } from "@/lib/poster/view";
@@ -336,6 +336,12 @@ export class OfflineStage {
     return !r || r.sculptureState === "none" ? "none" : r.sculptureFrom || "missing";
   }
 
+  /** The last frame lacks something that this computer could not draw, or not in time: the sheet of 音樂祭看板, or 立體主角. */
+  get partial(): boolean {
+    const sheet = posterViewOf(this.project.plan);
+    return this.modelFrom === "missing" || (!!sheet && !!this.renderer && this.renderer.posterState(sheet.poster.style) !== "ready");
+  }
+
   /**
    * 專屬畫面: the song's program on this renderer after prepare(): "none" (the plan has none or it is
    * switched off), "ready", or "failed" with the compiler's log (the built-in scenes are drawn).
@@ -386,8 +392,11 @@ export class OfflineStage {
     return draw;
   }
 
-  /** Fonts, motif texture, every shader the plan uses and the band media. */
-  async prepare(): Promise<PrepareReport> {
+  /**
+   * Fonts, motif texture, every shader the plan uses and the band media. `single`: one frame is wanted, and somebody is
+   * waiting for it. `signal`: nobody wants it any more; it ends early then, and what it reports means nothing.
+   */
+  async prepare({ signal, single = this.whole }: { signal?: AbortSignal; single?: boolean } = {}): Promise<PrepareReport> {
     const warnings: string[] = [];
     const project = this.project;
     if (!this.renderer) warnings.push("這台電腦無法使用 WebGL，無法算出場景畫面。");
@@ -414,6 +423,7 @@ export class OfflineStage {
     const missing = families.filter((f) => ![...weights].every((w) => document.fonts.check(`${w} 64px "${f}"`, text)));
     if (missing.length) warnings.push(`字型「${missing.join("、")}」沒有載入完成，匯出的字形可能和投影不同。請先連上網路開一次投影視窗。`);
     this.lyrics.invalidateFit();
+    if (signal?.aborted) return { warnings };
     if (this.typeMode && !(await this.type.prepare(project))) warnings.push("排版用的字型沒有全部載入完成，匯出的字形可能和投影不同。請先連上網路開一次投影視窗。");
 
     // motif texture
@@ -443,6 +453,7 @@ export class OfflineStage {
     if (this.material) used.add(this.material.id);
     const failed = await this.media.load(project, [...this.assetMap.values(), ...backgrounds, ...this.motions.values(), ...(this.material ? [this.material] : [])], used);
     if (failed.length) warnings.push(`素材無法解碼，將不會出現在影片中：${failed.join("、")}`);
+    if (signal?.aborted) return { warnings };
 
     // shaders: compile everything the plan needs now (the live stage compiles lazily)
     if (this.renderer) {
@@ -454,8 +465,12 @@ export class OfflineStage {
       const figure = storedSculpture(program?.sculpture);
       // 立體主角 made in Blender: a video is made once, so it waits for the file longer than a wall or a card does
       const model = sheets ? sheets.subject : figure;
-      if (model?.baked && this.renderer.kind === "webgl2" && !(await loadBaked(model, this.whole ? STILL_WAIT_MS : VIDEO_WAIT_MS, !this.whole))) {
-        warnings.push("立體主角的檔案沒有下載完成，影片裡會是用基本形狀組成的簡單版本。請確認網路，再匯出一次。");
+      if (model?.baked && this.renderer.kind === "webgl2") {
+        const made = await loadBaked(model, single ? STILL_WAIT_MS : VIDEO_WAIT_MS, !single, signal);
+        if (signal?.aborted) return { warnings };
+        const lacks = (what: string, so: string) => warnings.push(`立體主角的${what}沒有下載完成，${single ? "這一格" : "影片"}裡${so}。請確認網路，再${single ? "試" : "匯出"}一次。`);
+        if (!made) lacks("檔案", "會是用基本形狀組成的簡單版本");
+        else if (!allOf(made)) lacks("表面紋路", "的表面會比較平滑");
       }
       // 雕塑畫面: a file is drawn whole, whatever its size
       this.renderer.setMonumentQuality(1, "exact");

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildProgramFragment, PROGRAM_CONTRACT_DOC, PROGRAM_PRELUDE, PROGRAM_UNIFORMS, RELATION_CODE, SECTION_KIND_CODE } from "./contract";
 import { EXAMPLE_PROGRAMS, instantiateExample } from "./examples";
 import { activeProgram, canvasZone, keyMomentOf, normalizeSceneProgram, normalizeZone, programSection, sectionComposition } from "./model";
-import { blendProgramDraw, cutsOver, programFrame, type ProgramFrameInput } from "./runtime";
+import { blendProgramDraw, cutsOver, openness, programFrame, type ProgramFrameInput } from "./runtime";
 import { MAX_LOOP_ITERATIONS, stripComments, validateProgram } from "./validate";
 import { FALL } from "../change";
 import { createDemoProject } from "../demo";
@@ -333,6 +333,34 @@ describe("立體主角 where a section comes (round 47)", () => {
     expect(at(start + 12, chorus, { songAt: null }).unfolding).toBeUndefined();
     expect(at(start + 1, chorus, { kept: true, came }).unfolding!.parts).toBeCloseTo(0.6, 5);
     expect(at(start + 1, chorus, { kept: true, came: { ago: 14, from: 0 } }).unfolding).toBeUndefined();
+  });
+
+  it("a stage that saw the section come goes by that where the song plays too: by its own time and by what stood on its wall", () => {
+    // (the song is paused at the chorus's start; it was gone back to from a chorus that stood open)
+    expect(at(start, chorus, { came: { ago: 1, from: 0 } }).unfolding!.parts).toBeCloseTo(openOf(open(chorus)) / 2, 5);
+    expect(at(start, chorus, { came: { ago: 2, from: 0 } }).unfolding).toBeUndefined();
+    expect(at(start, chorus, { came: { ago: 0, from: openOf(open(chorus)) } }).unfolding).toBeUndefined();
+  });
+
+  it("what closes goes with the change, also into a section that is hardly quieter", () => {
+    const level = { ...project, plan: { ...project.plan, sections: sections.map((s, i) => (i === chorus ? { ...s, energy: 0.8 } : i === chorus + 1 ? { ...s, energy: 0.72 } : s)) } };
+    const next = sections[chorus + 1];
+    expect(resolveLook(level, { ...initialStageState(level.id), t: next.start, sectionIndex: chorus + 1 }, next.start).change.arrives).toBe(true);
+    expect(openOf(open(chorus + 1))).toBeLessThan(openOf(open(chorus)));
+    expect(at(next.start + 0.1, chorus + 1, {}, level).unfolding).toBeUndefined();
+    expect(at(next.start + 0.1, chorus + 1, { came: { ago: 0.1, from: 1 } }, level).unfolding).toBeUndefined();
+  });
+
+  it("a chorus that is taken back while its subject opens closes from where it stands", () => {
+    const [was, is] = [at(start + 0.8, chorus), at(sections[chorus - 1].start + 5, chorus - 1)];
+    const parts = was.unfolding!.parts;
+    expect(parts).toBeLessThan(0.9 * openOf(open(chorus)));
+    const way = [0, 0.02, 0.25, 0.5, 0.75, 0.98].map((p) => openness(blendProgramDraw(was, is, p, 0.5)));
+    expect(way[0]).toBeCloseTo(parts, 5);
+    way.forEach((x, k) => k && expect(x, `${k}`).toBeLessThanOrEqual(way[k - 1]));
+    expect(way.at(-1)!).toBeCloseTo(openness(is), 1);
+    // (the same section in another look is not closed: it goes on opening)
+    expect(blendProgramDraw(was, { ...at(start + 0.9, chorus), params: [0.9, 0.5, 0.5, 0.5] }, 0.5, 0.5).unfolding!.parts).toBeGreaterThan(parts);
   });
 });
 

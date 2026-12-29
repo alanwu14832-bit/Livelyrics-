@@ -36,9 +36,8 @@ import { resolveTypography, type StageTypography } from "@/lib/stage/typography"
 import { hasTypeSystem, typeModeActive } from "@/lib/type/resolve";
 import { activeProgram, programCode } from "@/lib/stage/program/model";
 import { monumentKey, storedMonument } from "@/lib/stage/monument/spec";
-import { openOf } from "@/lib/stage/sculpture/pose";
 import { sculptureKey, storedSculpture } from "@/lib/stage/sculpture/stored";
-import { programFrame, programLookKey, wordsOf } from "@/lib/stage/program/runtime";
+import { MODE_CUT, blendProgramDraw, openness, programFrame, programLookKey, sameProgram, wordsOf } from "@/lib/stage/program/runtime";
 import { stepRun, type SectionRun } from "@/lib/poster/run";
 import { posterLookAt } from "@/lib/poster/state";
 import { posterProject, posterState, posterViewOf } from "@/lib/poster/view";
@@ -198,9 +197,9 @@ export class StageEngine {
   private within = new Carried();
   /** the moment of the song the picture stands at, and the section: a frozen one stays where it was frozen while the song goes on; into another section it goes as that one is when nothing has led up to it */
   private stands: { t: number; section: number | null; kept: boolean; begins: boolean } | null = null;
-  /** 立體主角: how open it is, and since when (s) its section has been on the stage and how open it was then (null: that section was there when the stage opened) */
+  /** 立體主角: how open it is, and since when (s) its section has been on the stage and how open it was then (null: that section was there when the stage opened, and it stood as the one before it in the song leaves it) */
   private openness = 0;
-  private came: { ago: number; from: number } | null = null;
+  private came: { ago: number; from: number | null } | null = null;
   /** the reactivity the camera goes by: a held picture keeps the one it was held with */
   private react: number | null = null;
   /** …and, for a band, since when what is on the wall has been there, on the ear's clock (s): a pose waits until a sheet has been up a while */
@@ -876,7 +875,7 @@ export class StageEngine {
       kept: words.kept,
       begins: words.begins,
       leaving: words.leaving,
-      came: this.came,
+      came: this.asked ? null : this.came,
       clock: this.printClock,
       groove: this.groove,
       share: this.share,
@@ -1111,7 +1110,10 @@ export class StageEngine {
     // its end. The song itself stays at that moment, or a model would turn with the clock in one frame)
     else if (this.stands.section !== look.sectionIndex) this.stands = { ...this.stands, section: look.sectionIndex, kept: true, begins: this.stands.t >= (sung?.end ?? Infinity) };
     const { t: at, kept, begins } = this.stands;
-    if (before != null && before.section !== look.sectionIndex) this.came = { ago: 0, from: this.openness };
+    // (a section the song has gone into has been here for as long as the song has been in it; one that goes round, is held,
+    // was cued by hand before this stage opened or comes to a stage that is frozen, for long enough: nothing would open it)
+    const since = !live && sung ? Math.max(0, t - sung.start) : 0;
+    if (before?.section !== look.sectionIndex) this.came = before && !frozen ? { ago: since, from: this.openness } : { ago: frozen || live || kept ? Infinity : since, from: null };
     else if (this.came && !frozen) this.came = { ...this.came, ago: this.came.ago + dt };
     this.heardIn = { t, byEar, looping, offset: this.offset, section: look.sectionIndex, held: holds, kept };
     if (!holds || this.react == null) this.react = look.params.reactivity;
@@ -1203,7 +1205,12 @@ export class StageEngine {
     });
     // the current slot always carries this frame's program values (an outgoing slot keeps its last)
     df.current.target.program = pd;
-    if (pd) this.openness = pd.unfolding?.parts ?? openOf(pd.params[0]);
+    if (pd) {
+      // (…and where it is on its way from another section's, as the renderer merges the two)
+      const { previous, transition: tr } = df;
+      const merges = tr && previous && sameProgram({ program: previous.target.program as ProgramDraw | null }, { program: pd });
+      this.openness = openness(merges ? blendProgramDraw(previous.target.program as ProgramDraw, pd, tr.progress, tr.arrives ? 0 : MODE_CUT[TRANSITION_CODE[tr.kind]]) : pd);
+    }
 
     // blackout ramp (smooth ~0.4 s, eased), timed by the wall clock: even a struggling GPU
     // at a few fps reaches full black 0.4 s after B is pressed

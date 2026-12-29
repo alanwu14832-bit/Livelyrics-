@@ -289,20 +289,63 @@ describe("fetching it", () => {
     back();
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toHaveLength(4);
+    // (from there on it counts anew: eight tries)
     await vi.advanceTimersByTimeAsync(130_000);
-    expect(asked).toHaveLength(8);
+    expect(asked).toHaveLength(11);
     expect(warn).toHaveBeenCalledOnce();
     store.askBaked(s);
-    expect(asked).toHaveLength(8);
+    expect(asked).toHaveLength(11);
     back();
     store.askBaked(s);
-    expect(asked).toHaveLength(9);
+    expect(asked).toHaveLength(12);
     await vi.advanceTimersByTimeAsync(200_000);
-    expect(asked).toHaveLength(16);
+    expect(asked).toHaveLength(19);
     const got = store.loadBaked(s, 1_000, true);
-    expect(asked).toHaveLength(17);
+    expect(asked).toHaveLength(20);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(await got).toBeNull();
+  });
+
+  it("a video that is begun in a long pause gets more than the one try that ends it", async () => {
+    let up = false;
+    const { store, there, times } = await network((init) => (up ? file(init) : lost(init)));
+    store.askBaked(s);
+    // (tried in vain for 70 s: the next try would be in a minute, and the last)
+    await vi.advanceTimersByTimeAsync(70_000);
+    const before = times().length;
+    const got = store.loadBaked(s, 60_000, true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    up = true;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await got).toBe(await there());
+    expect(times().slice(before)).toEqual([70, 70.8, 72.8, 77.8]);
+  });
+
+  it("a picture waits its time from when the file was last begun to be asked for, however long the page has been open", async () => {
+    const { store } = await network(lost);
+    store.askBaked(s);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    let done = false;
+    const got = store.loadBaked(s, 20_000).finally(() => (done = true));
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await got).toBeNull();
+  });
+
+  it("whoever gives up earlier is not kept waiting", async () => {
+    const { store } = await network(() => new Promise(() => {}));
+    const stop = new AbortController();
+    let done = false;
+    const got = store.loadBaked(s, 60_000, true, stop.signal).finally(() => (done = true));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(done).toBe(false);
+    stop.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toBe(true);
+    expect(await got).toBeNull();
+    // (…and one that had given up before it asked)
+    expect(await Promise.race([store.loadBaked(s, 60_000, true, stop.signal), vi.advanceTimersByTimeAsync(1).then(() => "late")])).toBeNull();
   });
 
   it("a connection that brings nothing is given up after 15 s, the first one after 4 s, and a slow one that brings something is not", async () => {
@@ -344,6 +387,35 @@ describe("fetching it", () => {
     expect(now.mesh).toBe(first.mesh);
     expect(now.skins).not.toBe(first.skins);
     expect([...now.skins.keys()].sort()).toEqual([...new Set(first.mesh.baked!.skins.map((k) => k.detail).filter((n) => n in SKINS))].sort());
+  });
+
+  it("a video and a picture wait for the height maps too, and one that hangs keeps no other off the model", async () => {
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 8 }));
+    const many = IDS.find((x) => new Set(made(x).mesh.baked!.skins.map((k) => k.detail).filter((n) => n in SKINS)).size > 1)!;
+    const two = sculpture(many);
+    const waiting: (() => void)[] = [];
+    const { store, asked } = await network(
+      () => new Response(new Uint8Array(made(many).raw)),
+      () => new Promise((give) => waiting.push(() => give(new Response("map")))),
+    );
+    const maps = new Set(made(many).mesh.baked!.skins.map((k) => k.detail).filter((n) => n in SKINS)).size;
+    let done = false;
+    const got = store.loadBaked(two, 60_000, true).finally(() => (done = true));
+    for (let i = 0; i < 1000 && asked.length < 1 + maps; i++) await breath();
+    await vi.advanceTimersByTimeAsync(3_000);
+    // (a wall has the model by now, without them)
+    const first = store.bakedNow(two) as BakedModel;
+    expect(first.skins.size).toBe(0);
+    expect(store.allOf(first)).toBe(false);
+    waiting[0]();
+    for (let i = 0; i < 1000 && store.bakedNow(two) === first; i++) await breath();
+    expect((store.bakedNow(two) as BakedModel).skins.size).toBe(1);
+    expect(done).toBe(false);
+    waiting.slice(1).forEach((give) => give());
+    for (let i = 0; i < 1000 && !done; i++) await breath();
+    const model = (await got)!;
+    expect(model.skins.size).toBe(maps);
+    expect(store.allOf(model)).toBe(true);
   });
 
   it("the bench may hand one over itself", async () => {

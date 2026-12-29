@@ -46,8 +46,8 @@ export interface ProgramFrameInput {
   begins?: boolean;
   /** …it is the picture that leaves in a change: the song's clock has run out of its section already, and it goes as it was */
   leaving?: boolean;
-  /** …how long the section has been on the stage (s) and how open 立體主角 stood when it came (`openOf`): asked where the song's clock did not bring it (cued by hand, held) */
-  came?: { ago: number; from: number } | null;
+  /** …a live stage tells how long the section has been on it (s), and how open 立體主角 stood when it came (`openOf`; null: as the section before it in the song leaves it). Without this both go by the song's clock (a file) */
+  came?: { ago: number; from: number | null } | null;
   /** …only these sections' lines are part of what is played (循環段落, a section somebody went to) */
   among?: SectionRange | null;
   /** …the song played into this section (false after a jump, on a loop's pass and while it stands still) */
@@ -147,14 +147,17 @@ const CUTS_IN = 0.5;
 function unfolding(f: ProgramFrameInput, plan: NonNullable<Project["plan"]>, program: NonNullable<ReturnType<typeof activeProgram>>, open: number): ProgramDraw["unfolding"] {
   const { section: sec, sectionIndex: i, change } = f.look;
   if (!sec || i == null || f.still || f.leaving || !change.arrives || !(change.seconds > 0)) return undefined;
-  const played = f.songAt != null && !f.kept;
-  const came = !played ? f.came : i > 0 ? { ago: f.songAt! - sec.start, from: openOf(planSection(plan, program, plan.sections[i - 1], i - 1).params[0]) } : null;
-  if (!came || !(came.ago >= 0)) return undefined;
+  // A stage goes by what has been on its wall, and by its own time, which goes on where the song is paused. A file goes
+  // by the song
+  const came = f.came ?? (f.songAt != null && !f.kept ? { ago: f.songAt - sec.start, from: null } : null);
+  const from = came?.from ?? (i > 0 ? openOf(planSection(plan, program, plan.sections[i - 1], i - 1).params[0]) : null);
+  if (!came || from == null || !(came.ago >= 0)) return undefined;
   const bpm = f.project.analysis?.bpm;
   const bar = typeof bpm === "number" && bpm > 0 ? 240 / bpm : UNFOLDS[1];
   const x = came.ago / Math.min(Math.max(UNFOLDS[0], Math.min(UNFOLDS[1], bar)), (sec.end - sec.start) / 2);
   const to = openOf(open);
-  return x < 1 ? { parts: lerp(came.from, to, x), ...(to - came.from > CUTS_IN ? { frame: open } : {}) } : undefined;
+  // (what closes does so with the change, also where the music hardly falls)
+  return x < 1 && to > from ? { parts: lerp(from, to, x), ...(to - from > CUTS_IN ? { frame: open } : {}) } : undefined;
 }
 
 /**
@@ -189,6 +192,9 @@ function monumentOf(f: ProgramFrameInput, program: NonNullable<ReturnType<typeof
 }
 
 const blendPose = (a: MonumentPose, b: MonumentPose, t: number): MonumentPose => ({ open: lerp(a.open, b.open, t), lit: lerp(a.lit, b.lit, t), back: lerp(a.back, b.back, t), surge: lerp(a.surge, b.surge, t) });
+
+/** How far a subject's parts stand open in this picture (0–1). */
+export const openness = (pd: ProgramDraw): number => pd.unfolding?.parts ?? openOf(pd.params[0]);
 
 /** The lookKey of a slot drawn with a program (the mode and parameters are part of the look). */
 export function programLookKey(base: string, pd: ProgramDraw | null): string {
@@ -230,6 +236,8 @@ export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: 
     palette: cur.palette.map((c, i) => lerpRgb(prev.palette[i] ?? c, c, e)) as ProgramDraw["palette"],
     zone: at == null ? lerp4(prev.zone, cur.zone, e) : e >= at ? cur.zone : prev.zone,
     turn: prev.turn === cur.turn ? cur.turn : lerp(prev.turn ?? 0, cur.turn ?? 0, e),
+    // (a chorus that is taken back while its subject opens: it closes from where it stands, not from wide open)
+    ...(prev.unfolding && !cur.unfolding && prev.section !== cur.section ? { unfolding: { parts: lerp(prev.unfolding.parts, openOf(cur.params[0]), e) } } : {}),
     // the piece's curve is one over the whole song; only a cue out of song order has something to blend
     ...(prev.monument && cur.monument ? { monument: { ...cur.monument, pose: blendPose(prev.monument.pose, cur.monument.pose, e) } } : {}),
   };
