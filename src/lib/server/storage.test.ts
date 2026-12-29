@@ -21,6 +21,7 @@ import {
   updateProject,
 } from "./storage";
 import { planHash } from "@/lib/plan-hash";
+import { composeSculptureProgram } from "@/lib/stage/sculpture/compose";
 import { songHeader } from "./song-header";
 
 let root: string;
@@ -148,6 +149,29 @@ describe("projects", () => {
     await fs.writeFile(`${file}.other`, (await fs.readFile(file, "utf8")).replace("#202020", "#303030"));
     await fs.rename(`${file}.other`, file);
     expect(await listed()).toEqual(["#303030", "#33ff66"]);
+  });
+
+  it("says which 立體主角 of the library stands on a song's wall, however it came there", async () => {
+    const p = await createProject({ meta, analysis: null, audio: { tempPath: await upload(), ext: "wav" } });
+    const plain = planWithPalette(["#101010", "#ff3366"]);
+    const program = composeSculptureProgram({ model: "peony", sections: plain.sections, seed: 1 })!;
+    const on = async (plan: DesignPlan) => {
+      await updateProject(p.id, (d) => void (d.plan = plan));
+      return (await listProjects()).find((s) => s.id === p.id)!.wallModel;
+    };
+    const poster = { on: true, style: "print", inks: "ember", subject: "own", glyph: "歌", vary: 3 } as const;
+    expect(await on(plain)).toBeUndefined();
+    expect(await on({ ...plain, sceneProgram: program })).toBe("peony");
+    // (Claude's own picture around a library model has no recipe)
+    const written = { ...program, recipe: undefined };
+    expect(await on({ ...plain, sceneProgram: written })).toBe("peony");
+    // 專屬畫面 switched off: the wall shows the built-in scenes, but a poster still prints the model
+    const off = { ...plain, sceneProgram: { ...written, enabled: false } };
+    expect(await on(off)).toBeUndefined();
+    expect(await on({ ...off, poster })).toBe("peony");
+    expect(await on({ ...off, poster: { ...poster, subject: "umbrella" } })).toBe("umbrella");
+    expect(await on({ ...off, poster: { ...poster, subject: "none" } })).toBeUndefined();
+    expect(await on({ ...plain, sceneProgram: written, poster: { ...poster, on: false, subject: "umbrella" } })).toBe("peony");
   });
 
   it("keeps the library thumbnail and lists it only while it shows the current plan", async () => {

@@ -126,7 +126,7 @@ describe("POST /api/projects/[id]/poster", () => {
 
 describe("POST /api/projects/[id]/poster { look }: one song of 整批換風格", () => {
   const STILL = "data:image/jpeg;base64,/9j/4AAQ";
-  const turn = async (id: string, look: string, still?: { url: string; updatedAt: string }) => {
+  const turn = async (id: string, look: string, still?: { url: string; updatedAt: string; model?: string }) => {
     const r = await post(id, { look, still });
     expect(r.status).toBe(200);
     return (await r.json()) as { changed: boolean; summary: ProjectSummary; plan: DesignPlan };
@@ -170,6 +170,10 @@ describe("POST /api/projects/[id]/poster { look }: one song of 整批換風格",
     expect(summary.thumb).toBe(STILL);
     expect((await stored(song.id)).thumb).toEqual({ url: STILL, plan: planHash(plan) });
     expect((await turn(song.id, "poster")).summary.thumb).toMatch(/^data:image\/png/);
+    // (with the version of the 立體主角 it shows, or the library would take it for an old picture)
+    expect((await turn(song.id, "cinema", { url: STILL, updatedAt: song.updatedAt, model: "5ed62c4a47" })).summary).toMatchObject({ thumb: STILL, thumbModel: "5ed62c4a47" });
+    expect((await stored(song.id)).thumb).toEqual({ url: STILL, plan: planHash(plan), model: "5ed62c4a47" });
+    await turn(song.id, "poster");
     // somebody designed it again in another window; the page that presses still has the old list
     await tick();
     await updateProject(song.id, (p) => void (p.plan = { ...p.plan!, keyVisual: { ...p.plan!.keyVisual, title: "新的設計" } }));
@@ -285,8 +289,8 @@ describe("POST /api/projects/[id]/poster { look }: one song of 整批換風格",
 
   it("answers in Chinese when it cannot: a bad body, no song, no design, a run in progress", async () => {
     const song = await makeSong();
-    const still = (url: unknown) => ({ look: "cinema", still: { url, updatedAt: song.updatedAt } });
-    const bad = [{ look: "film" }, { look: null }, { look: "poster", salt: 1 }, still("data:image/png;base64,AAAA"), still(`data:image/jpeg;base64,${"A".repeat(48_000)}`), still(7), { look: "cinema", still: STILL }, { look: "cinema", still: null }, { look: "cinema", given: 7 }, { look: "cinema", given: null }];
+    const still = (url: unknown, model?: unknown) => ({ look: "cinema", still: { url, updatedAt: song.updatedAt, model } });
+    const bad = [{ look: "film" }, still(STILL, 7), still(STILL, "../x"), still(STILL, null), { look: null }, { look: "poster", salt: 1 }, still("data:image/png;base64,AAAA"), still(`data:image/jpeg;base64,${"A".repeat(48_000)}`), still(7), { look: "cinema", still: STILL }, { look: "cinema", still: null }, { look: "cinema", given: 7 }, { look: "cinema", given: null }];
     for (const body of bad) expect((await post(song.id, body)).status, JSON.stringify(body).slice(0, 80)).toBe(400);
     expect((await post(song.id, still(`data:image/jpeg;base64,${"A".repeat(60_000)}`))).status).toBe(413);
     expect((await post("p-does-not-exist", { look: "poster" })).status).toBe(404);

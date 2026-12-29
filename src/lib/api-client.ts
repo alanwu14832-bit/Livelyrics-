@@ -17,6 +17,7 @@ import type {
   AudioAnalysis,
   Band,
   BandSummary,
+  CardStill,
   CollectedVisual,
   MaterialAuthorization,
   DesignPlan,
@@ -246,7 +247,7 @@ export const api = {
    * this. Answers whether it changed (it may have had the look already), what the library says about it now, and
    * its plan.
    */
-  switchLook: (id: string, look: Look, opts: { still?: { url: string; updatedAt: string }; given?: string } = {}) =>
+  switchLook: (id: string, look: Look, opts: { still?: CardStill; given?: string } = {}) =>
     fetch(`/api/projects/${id}/poster`, {
       method: "POST",
       headers: { "content-type": "application/json" },

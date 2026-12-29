@@ -26,7 +26,7 @@ export interface DocWrite {
   data: object;
   /**
    * A small listing record kept next to the document (cloud: its own column, so the library does
-   * not download every analysis). Recomputed from `data` when missing or of another version.
+   * not download every analysis). Made again from `data`, and kept, when missing or of another version.
    */
   summary?: { version: number; value: object };
 }

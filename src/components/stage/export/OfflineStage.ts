@@ -48,6 +48,7 @@ import { hasTypeSystem } from "@/lib/type/resolve";
 import { activeProgram, programCode } from "@/lib/stage/program/model";
 import { storedMonument } from "@/lib/stage/monument/spec";
 import { loopState, type LoopKind } from "@/lib/stage/monument/state";
+import { loadBaked } from "@/lib/stage/sculpture/baked/store";
 import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import { programFrame } from "@/lib/stage/program/runtime";
 import { posterProject, posterViewOf } from "@/lib/poster/view";
@@ -162,6 +163,10 @@ function resolveCjkFamily(project: Project, host: HTMLElement): string | null {
   return family || null;
 }
 
+/** How long a picture waits for 立體主角's file, from when this window first asked for it, and a video, from its start (ms); then the model is drawn from its parts. */
+export const STILL_WAIT_MS = 20_000;
+const VIDEO_WAIT_MS = 60_000;
+
 export class OfflineStage {
   readonly width: number;
   readonly height: number;
@@ -256,6 +261,7 @@ export class OfflineStage {
     this.fullCanvas = makeCanvas(this.width, this.height);
     this.renderer = StageRenderer.create(this.sceneCanvas, {
       preserveDrawingBuffer: true,
+      steady: true,
       onError: (m) => {
         this.rendererError = m;
         console.error(`[Livelyrics] ${m}`);
@@ -322,6 +328,12 @@ export class OfflineStage {
 
   get error(): string | null {
     return this.rendererError;
+  }
+
+  /** What 立體主角 was drawn from in the last frame: its file made in Blender, or its parts; "none": that frame has no model, "missing": it is not in the picture although it should be. */
+  get modelFrom(): "blender" | "parts" | "none" | "missing" {
+    const r = this.renderer;
+    return !r || r.sculptureState === "none" ? "none" : r.sculptureFrom || "missing";
   }
 
   /**
@@ -439,9 +451,15 @@ export class OfflineStage {
       const program = activeProgram(project.plan);
       const code = program ? programCode(program) : null;
       const sheets = posterViewOf(project.plan);
+      const figure = storedSculpture(program?.sculpture);
+      // 立體主角 made in Blender: a video is made once, so it waits for the file longer than a wall or a card does
+      const model = sheets ? sheets.subject : figure;
+      if (model?.baked && this.renderer.kind === "webgl2" && !(await loadBaked(model, this.whole ? STILL_WAIT_MS : VIDEO_WAIT_MS, !this.whole))) {
+        warnings.push("立體主角的檔案沒有下載完成，影片裡會是用基本形狀組成的簡單版本。請確認網路，再匯出一次。");
+      }
       // 雕塑畫面: a file is drawn whole, whatever its size
       this.renderer.setMonumentQuality(1, "exact");
-      const bad = await this.renderer.ensureReady([...scenes], used.size > 0, 20000, this.safety.on, this.typeMode, code ? { ...code, sculpture: storedSculpture(program?.sculpture), monument: storedMonument(program?.monument), poster: sheets ? { style: sheets.poster.style, subject: sheets.subject } : null } : null);
+      const bad = await this.renderer.ensureReady([...scenes], used.size > 0, 20000, this.safety.on, this.typeMode, code ? { ...code, sculpture: figure, monument: storedMonument(program?.monument), poster: sheets ? { style: sheets.poster.style, subject: sheets.subject } : null } : null);
       if (program && this.program.state === "failed") warnings.push(`專屬畫面「${program.title}」無法在這台電腦編譯，影片會改用每段的內建場景。`);
       const piece = storedMonument(program?.monument);
       if (piece && !this.renderer.canDrawMonument(piece)) warnings.push("這台電腦算不出雕塑畫面，影片會改用平面的替代畫面。請換一台有獨立顯示卡的電腦匯出。");

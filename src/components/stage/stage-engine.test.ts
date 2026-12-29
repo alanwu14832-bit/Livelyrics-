@@ -1,6 +1,7 @@
 // The whole live stage: what its parts do together, frame by frame (test-stage.ts).
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { normalizePoster } from "@/lib/poster/spec";
 import { movedBy } from "@/lib/shift";
 import type { Groove } from "@/lib/stage/groove";
 import { DEFAULT_OVERRIDES, type StageState } from "@/lib/stage/protocol";
@@ -24,9 +25,12 @@ const zoomOf = (s: Shot) => (s.of("camera")?.uniforms.uZoom as number | undefine
 const text = (letters: Letter[], from = 0.02) => [...new Set(letters.filter((l) => l.alpha > from).map((l) => l.ch))].join("");
 /** the letters that stand at less than `to` of the strongest one on the wall */
 const dim = (letters: Letter[], to = 0.9) => letters.filter((l) => l.alpha < to * Math.max(...letters.map((m) => m.alpha)));
+/** Where the eye of a 3D model's picture is: told as such, or as the turn and the way into its view. */
+const eyeOf = ({ uEye, uView: v }: Record<string, unknown> = {}) =>
+  (uEye as number[] | undefined) ?? (Array.isArray(v) ? [0, 4, 8].map((c) => -(v[c] * v[12] + v[c + 1] * v[13] + v[c + 2] * v[14])) : undefined);
 /** How a frame stands: the camera (px at the edge of a full HD wall), the way round a 3D model (degrees), how far a 雕塑 is open. */
 const stand = (s: Shot) => {
-  const eye = s.all("model")[0]?.uniforms.uEye as number[] | undefined;
+  const eye = eyeOf(s.all("model")[0]?.uniforms);
   const piece = s.draws.find((d) => d.program === "other" && "uWave" in d.uniforms && "uE" in d.uniforms)?.uniforms;
   return { zoom: 960 * (zoomOf(s) - 1), yaw: eye ? (Math.atan2(eye[0], eye[2]) * 180) / Math.PI : 0, open: (piece?.uE as number | undefined) ?? 0 };
 };
@@ -468,6 +472,89 @@ describe("a song's own picture where the clock is cut, held or frozen (round 46)
     // (the way round the model goes by the stage's own clock as well, and that of a file begins with the song)
     expect(leaps(file).zoom).toBeLessThan(4);
     expect(Math.max(...file.map((x, k) => Math.abs(x.zoom - live[k].zoom)))).toBeLessThan(0.5);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+});
+
+describe("立體主角 opens behind a section's first beat (round 47)", () => {
+  /** how far the petals have come open: the furthest of its parts on their way from the closed shape to the open one */
+  const petals = (s: Shot) => Math.max(...s.all("model").map((d) => (d.uniforms.uMorph as number | undefined) ?? 0));
+  const p = modelSong("peony");
+  const i = p.plan!.sections.findIndex((x) => x.kind === "chorus");
+  const { start } = p.plan!.sections[i];
+  const before = i - 1;
+
+  it("in the exported file as on the stage that plays the song", async () => {
+    modelSong("peony");
+    const times = Array.from({ length: 90 }, (_, k) => start - 0.5 + k / 30);
+    const e = await openExport(p);
+    const file: number[] = [];
+    for (const t of times) file.push(petals(await e.frame(t, 30)));
+    expect(e.errors).toEqual([]);
+    await e.close();
+    const s = await open(p);
+    const live = times.map((t) => petals(s.frame({ t, ...placeAt(p, t) }, F)));
+    expect(s.errors).toEqual([]);
+    live.forEach((x, k) => expect(x, `${times[k]}`).toBeCloseTo(file[k], 4));
+    // on the beat it stands as the verse had it, half a bar later it is on its way, and with the next bar it is open
+    // (the petals take their turns: the first ones are ahead of the whole)
+    expect(live[15]).toBeCloseTo(live[14], 2);
+    expect(live[45]).toBeGreaterThan(0.25);
+    expect(live[45]).toBeLessThan(0.9);
+    expect(live[76]).toBeGreaterThan(0.99);
+  }, 60000);
+
+  it("手動切換: one that is cued by hand as well, wherever the song's clock is, and 凍結畫面 holds it half open", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    // (the band is at another place of the song than its clock)
+    const show = (n: number, sectionIndex: number, freeze = false) =>
+      Array.from({ length: n }, () => petals(s.frame({ t: 60, lineIndex: null, sectionIndex, mode: "live", playing: false, overrides: { ...DEFAULT_OVERRIDES, freeze } }, F)));
+    const verse = show(60, before).at(-1)!;
+    const way = show(30, i);
+    expect(way[0]).toBeCloseTo(verse, 2);
+    way.forEach((x, k) => k && expect(x - way[k - 1], `frame ${k}`).toBeGreaterThanOrEqual(-1e-6));
+    expect(way.at(-1)!).toBeGreaterThan(0.25);
+    expect(way.at(-1)!).toBeLessThan(0.9);
+    const held = show(45, i, true);
+    expect(Math.max(...held) - Math.min(...held)).toBeLessThan(1e-6);
+    expect(held[0]).toBeCloseTo(way.at(-1)!, 1);
+    const on = show(45, i);
+    on.forEach((x, k) => expect(x - (k ? on[k - 1] : held[0]), `frame ${k}`).toBeLessThan(0.05));
+    expect(on.at(-1)!).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("保持段落 and 循環段落: what is open stays open", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    const { end } = p.plan!.sections[i];
+    const seen: number[] = [];
+    // held past its end, and then round and round
+    for (let t = end - 1; t < end + 2; t += F) seen.push(petals(s.frame({ t, lineIndex: null, sectionIndex: i, sectionHeld: true }, F)));
+    for (let round = 0; round < 2; round++) for (let t = start; t < start + 3; t += F) seen.push(petals(s.frame({ t, lineIndex: null, sectionIndex: i, looping: true, among: [i, i] }, F)));
+    expect(Math.min(...seen)).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+});
+
+describe("看板 whose subject is still on its way (round 47)", () => {
+  it("the song's character has the sheet, once and on one flat ground, and the subject's shape and copies come with the subject", async () => {
+    const p = demoSong({ poster: normalizePoster({ on: true, style: "print", inks: "signal", subject: "guitar", glyph: "弦", vary: 1 }) ?? undefined });
+    const sheet = (s: Shot) => s.draws.find((d) => "uShape" in d.uniforms && "uCopies" in d.uniforms)!.uniforms;
+    const times = Array.from({ length: 70 }, (_, k) => 2 + k);
+    // (the file never comes)
+    vi.stubGlobal("fetch", () => new Promise(() => undefined));
+    const s = await open(p);
+    // (the character is there once its face is, which the first frame asks for)
+    expect(sheet(s.frame({ t: 1, ...placeAt(p, 1), lineIndex: null }, 1 / 240)).uGlyphOn).toBe(0);
+    await new Promise((r) => setTimeout(r, 0));
+    const waiting = times.map((t) => sheet(s.frame({ t, ...placeAt(p, t), lineIndex: null }, 1 / 240)));
+    for (const u of waiting) expect([u.uPicOn, u.uGlyphOn, u.uShape, u.uCopies]).toEqual([0, 1, 0, 1]);
+    // it is here: the next sheets are its own
+    modelSong("guitar");
+    const there = times.map((t) => sheet(s.frame({ t, ...placeAt(p, t), lineIndex: null }, 1 / 240)));
+    expect(there.some((u) => (u.uShape as number) > 0 || (u.uCopies as number) > 1)).toBe(true);
     expect(s.errors).toEqual([]);
   }, 60000);
 });

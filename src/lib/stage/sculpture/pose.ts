@@ -11,6 +11,10 @@ export interface PoseInput {
   time: number;
   /** 0–1: how open the section is (uParams.x) */
   open: number;
+  /** …how open the section is that it is framed for, where its light is still on the way there (a chorus is cut to; default: `open`) */
+  frame?: number;
+  /** …and how far its parts have come open by now (0–1, `openOf`), where they are behind its light (a louder section's first bar; default: as open) */
+  parts?: number;
   /** 0–1: how much light (uParams.z) */
   light: number;
   /** 0–1: the bridge's state (its light comes from behind) */
@@ -54,7 +58,9 @@ export interface SculpturePose {
   radius: number;
   /** where the model stands on screen: its box in uv (x0, y0, x1, y1; y up) */
   box: [number, number, number, number];
+  /** how open its light is, and its parts (0–1) */
   open: number;
+  parts: number;
 }
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
@@ -156,11 +162,13 @@ export const FILL = { verse: 0.68, chorus: 1.0, last: 0.08 } as const;
 
 export function poseSculpture(s: Sculpture, p: PoseInput, mesh = sculptureMesh(s)): SculpturePose {
   const open = openOf(p.open);
-  const late = ease((p.songProgress - 0.55) / 0.35) * open;
+  const seen = p.frame == null ? open : openOf(p.frame);
+  const parts = p.parts ?? open;
+  const late = ease((p.songProgress - 0.55) / 0.35) * seen;
   const turn = clamp(p.turn, 0, 1);
 
   // the scene graph: each group's motion about its own frame, then each node's about its part's
-  const placed = (q: PoseInput): { groups: M4[]; nodes: M4[] } => {
+  const placed = (q: PoseInput, open: number): { groups: M4[]; nodes: M4[] } => {
     const groups: M4[] = [];
     s.groups.forEach((g, i) => {
       const a = moved(g.move, 0, q, open);
@@ -178,8 +186,10 @@ export function poseSculpture(s: Sculpture, p: PoseInput, mesh = sculptureMesh(s
     return { groups, nodes };
   };
   // (it is framed as it stands without the beat: a camera that followed every swing would take it back)
-  const rest = placed(p.dance ? { ...p, dance: null } : p);
-  const framed = rest.nodes;
+  const calm = p.dance ? { ...p, dance: null } : p;
+  const rest = placed(calm, parts);
+  // (…and for as open as it is going to be: a framing that followed its parts would have it grow for a whole bar)
+  const framed = parts === seen ? rest.nodes : placed(calm, seen).nodes;
 
   const centre: V3 = [(mesh.min[0] + mesh.max[0]) / 2, (mesh.min[1] + mesh.max[1]) / 2, (mesh.min[2] + mesh.max[2]) / 2];
   const radius = Math.max(0.05, Math.hypot(mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]) / 2);
@@ -189,7 +199,7 @@ export function poseSculpture(s: Sculpture, p: PoseInput, mesh = sculptureMesh(s
   const room = stageRoom(p.zone, p.aspect);
   const strike = p.strike ?? REST;
   const yaw = (s.camera.yaw * (room.side < 0 && !s.camera.keep ? -1 : 1) + 7 * Math.sin(p.time * 0.13) + 36 * (p.songProgress - 0.5) + 26 * turn + strike[0]) * RAD;
-  const pitch = clamp(s.camera.pitch - 3 * open + 1.6 * Math.sin(p.time * 0.09 + 1) + strike[1], -20, 75) * RAD;
+  const pitch = clamp(s.camera.pitch - 3 * seen + 1.6 * Math.sin(p.time * 0.09 + 1) + strike[1], -20, 75) * RAD;
   const focal = s.camera.focal;
   const dist = radius * focal * 1.15 + radius;
   const back: V3 = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
@@ -214,7 +224,7 @@ export function poseSculpture(s: Sculpture, p: PoseInput, mesh = sculptureMesh(s
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   const alone = mesh.nodes.every((n) => n.aside);
   const hulls = mesh.nodes.map((n) => {
-    const k = morphOf(n, open);
+    const k = morphOf(n, seen);
     return k > 0 ? n.hull.map((h, i) => h.map((x, j) => lerp(x, n.morph!.hull[i][j], k)) as V3) : n.hull;
   });
   mesh.nodes.forEach((n, i) => {
@@ -234,17 +244,17 @@ export function poseSculpture(s: Sculpture, p: PoseInput, mesh = sculptureMesh(s
   const h = Math.max(1e-3, y1 - y0);
   const roomH = room.y1 - room.y0;
   const roomW = (room.x1 - room.x0) * p.aspect;
-  const share = (lerp(FILL.verse, FILL.chorus, open) + FILL.last * late) * s.size;
+  const share = (lerp(FILL.verse, FILL.chorus, seen) + FILL.last * late) * s.size;
   // over or under the words there is nowhere to grow into: the whole room is the most it gets
   const want = room.side === 0 ? Math.min(share, 1) : share;
   // as tall as its share of the room; a wide model is held by the room's width instead (withdrawn in a
   // verse like the others), or runs off the frame's far edge when it asks to (never into the words)
-  const bleed = room.side === 0 ? 1.04 * Math.min(s.size, 1) : lerp(1.0, s.camera.bleed, open) * s.size;
-  const size = p.fill ? Math.min((p.fill[0] * p.aspect) / w, p.fill[1] / h) : Math.min((want * roomH) / h, (bleed * roomW * lerp(0.78, 1, open)) / w);
+  const bleed = room.side === 0 ? 1.04 * Math.min(s.size, 1) : lerp(1.0, s.camera.bleed, seen) * s.size;
+  const size = p.fill ? Math.min((p.fill[0] * p.aspect) / w, p.fill[1] / h) : Math.min((want * roomH) / h, (bleed * roomW * lerp(0.78, 1, seen)) / w);
   const over = Math.max(0, size * w - roomW);
   const cx = p.fill ? p.aspect / 2 : ((room.x0 + room.x1) / 2) * p.aspect + (room.side * over) / 2;
   // stands on its floor: a little below the room's middle in a verse
-  const cy = p.fill ? 0.5 : (room.y0 + room.y1) / 2 - 0.02 * (1 - open);
+  const cy = p.fill ? 0.5 : (room.y0 + room.y1) / 2 - 0.02 * (1 - seen);
   // how far the beat's swing would carry it on this wall, and as much of it as `SWING_MOST` leaves
   const onWall = (m: M4, h: V3): [number, number] => {
     const q = point(m, h[0], h[1], h[2]);
@@ -254,7 +264,7 @@ export function poseSculpture(s: Sculpture, p: PoseInput, mesh = sculptureMesh(s
   };
   let reach = 0;
   if (p.dance?.sway) {
-    const over = placed({ ...p, dance: { sway: 1, low: 0, high: 0 } }).nodes;
+    const over = placed({ ...p, dance: { sway: 1, low: 0, high: 0 } }, seen).nodes;
     mesh.nodes.forEach((n, i) => {
       if (n.aside && !alone) return;
       for (const h of hulls[i]) {
@@ -264,7 +274,7 @@ export function poseSculpture(s: Sculpture, p: PoseInput, mesh = sculptureMesh(s
       }
     });
   }
-  const { groups, nodes } = p.dance ? placed({ ...p, dance: { ...p.dance, sway: p.dance.sway * Math.min(1, SWING_MOST / Math.max(1e-6, reach)) } }) : rest;
+  const { groups, nodes } = p.dance ? placed({ ...p, dance: { ...p.dance, sway: p.dance.sway * Math.min(1, SWING_MOST / Math.max(1e-6, reach)) } }, parts) : rest;
   // uv(height units) → clip
   const sx = (2 * size) / p.aspect;
   const sy = 2 * size;
@@ -315,5 +325,6 @@ export function poseSculpture(s: Sculpture, p: PoseInput, mesh = sculptureMesh(s
     radius,
     box: [(cx - (size * w) / 2) / p.aspect, cy - (size * h) / 2, (cx + (size * w) / 2) / p.aspect, cy + (size * h) / 2],
     open,
+    parts,
   };
 }

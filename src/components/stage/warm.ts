@@ -9,7 +9,7 @@
 import { stageAssets } from "@/lib/asset-scope";
 import { backgroundsCanShow, stageBackgrounds } from "@/lib/stage/media/background";
 import { projectSafety } from "@/lib/stage/safety";
-import { loadBaked } from "@/lib/stage/sculpture/baked/store";
+import { askBaked } from "@/lib/stage/sculpture/baked/store";
 import { resolveTypography } from "@/lib/stage/typography";
 import { posterProject, posterViewOf, wallModel } from "@/lib/poster/view";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
@@ -82,7 +82,7 @@ export class ProjectWarmer {
     void warmFonts(project, 20000);
     // (held by this window from then on: the stage finds it there)
     const model = wallModel(project.plan);
-    if (model) void loadBaked(model);
+    if (model) askBaked(model);
     // AI 背景圖: every still the stage will draw (only while the LED safety gate lets them show)
     const stills = backgroundsCanShow(projectSafety(project)) ? stageBackgrounds(project) : [];
     const assets = [...stageAssets(project), ...stills];

@@ -8,6 +8,9 @@
 //   shot.of("camera")?.uniforms.uZoom; shot.letters; s.errors
 //   await s.close();
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { inflateSync } from "node:zlib";
 import { vi } from "vitest";
 import { normalizePoster } from "@/lib/poster/spec";
 import { createDemoProject } from "@/lib/stage/demo";
@@ -20,7 +23,10 @@ import { COMPOSITE_FRAGMENT } from "@/lib/stage/scenes/composite";
 import { FINISH_COMPOSE_FRAGMENT } from "@/lib/stage/scenes/finish";
 import { MEDIA_FRAGMENT } from "@/lib/stage/scenes/media";
 import { TYPE_FRAGMENT } from "@/lib/stage/scenes/type";
+import { decodeBaked } from "@/lib/stage/sculpture/baked/file";
+import { holdBaked } from "@/lib/stage/sculpture/baked/store";
 import { composeSculptureProgram } from "@/lib/stage/sculpture/compose";
+import { libraryModel } from "@/lib/stage/sculpture/library";
 import * as sculpture from "@/lib/stage/sculpture/shader";
 import { lineIndexAt, sectionIndexAt } from "@/lib/timeline";
 import { approxMeasure } from "@/lib/type/text";
@@ -187,7 +193,8 @@ const PASSES: readonly (readonly [string, string])[] = [
 ];
 const passOf = (fragment: string): string =>
   PASSES.find(([, source]) => fragment.includes(source.trim().slice(-160)))?.[0] ??
-  (/uStruck/.test(fragment) ? (/uFloor/.test(fragment) ? "floor" : "model") : /uSectionKind/.test(fragment) ? "program" : "other");
+  // (a model drawn from its parts, or as Blender made it)
+  (/uStruck|uSkins/.test(fragment) ? (/uFloor/.test(fragment) ? "floor" : "model") : /uSectionKind/.test(fragment) ? "program" : "other");
 
 class FakeGl {}
 class FakeTexture {}
@@ -377,8 +384,12 @@ const kinds = (p: Project) => p.plan!.sections.map((s) => ({ id: s.id, kind: s.k
 export const posterSong = (style: string): Project => demoSong({ poster: normalizePoster({ on: true, style, inks: "signal", subject: "auto", vary: 1 }) ?? undefined });
 /** …with a picture of the composer, which stands on the side the words leave. */
 export const composedSong = (form: FormId = "orbits"): Project => demoSong({ sceneProgram: composeSceneProgram({ seed: 4242, forms: [form], weights: { [form]: 1 }, sections: kinds(demoSong()), title: "t" }) });
-/** …with a 3D model in the middle of it. */
-export const modelSong = (model = "lantern"): Project => demoSong({ sceneProgram: composeSculptureProgram({ model: model as never, sections: kinds(demoSong()), seed: 11 }) });
+/** …with a 3D model in the middle of it: as Blender made it, or of its `parts`, where its file cannot be had. */
+export function modelSong(model = "lantern", parts = false): Project {
+  const file = () => readFileSync(path.join(process.cwd(), "public", "models", `${model}.bin`));
+  holdBaked(model, parts ? null : { mesh: decodeBaked(new Uint8Array(inflateSync(file())), libraryModel(model)!.sculpture), skins: new Map() });
+  return demoSong({ sceneProgram: composeSculptureProgram({ model, sections: kinds(demoSong()), seed: 11 }) });
+}
 /** …with a 雕塑. */
 export const pieceSong = (): Project => demoSong({ sceneProgram: composeMonumentProgram({ form: "ribbon", sections: kinds(demoSong()), seed: 11 }) });
 /** …with a photograph in 避開歌詞 in its first verse. */

@@ -96,6 +96,22 @@ export function createSqlDocumentStore(sql: SqlClient, options: SqlStoreOptions 
     return { doc: { id, data, updatedAt: iso(rows[0].updated_ms) } as StoredDoc, version: Number(rows[0].version) };
   };
 
+  /**
+   * Summaries that were made from the documents while listing: kept, so that the next list need not read those again.
+   * Nothing else of a document changes, its date neither; one that was written meanwhile has its own by then.
+   */
+  const keepSummaries = async (kind: DocKind, made: readonly { id: string; version: number; summary: object }[]): Promise<void> => {
+    try {
+      await sql.query(
+        `UPDATE ${DOCS_TABLE} AS d SET summary = m.summary FROM json_to_recordset($2::json) AS m(id text, version integer, summary json) WHERE d.kind = $1 AND d.id = m.id AND d.version = m.version`,
+        [kind, JSON.stringify(made)],
+      );
+    } catch (err) {
+      // (the list itself is there: they are made again next time)
+      console.warn("[livelyrics] summaries not kept:", err instanceof Error ? err.message : err);
+    }
+  };
+
   return {
     mode: "cloud",
 
@@ -158,25 +174,30 @@ export function createSqlDocumentStore(sql: SqlClient, options: SqlStoreOptions 
       // with a summary version, rows carry either their current summary or (stale / missing) the document
       const rows =
         version == null
-          ? await sql.query(`SELECT id, NULL AS summary, data, ${UPDATED_MS} FROM ${DOCS_TABLE} WHERE kind = $1`, [kind])
+          ? await sql.query(`SELECT id, version, NULL AS summary, data, ${UPDATED_MS} FROM ${DOCS_TABLE} WHERE kind = $1`, [kind])
           : await sql.query(
-              `SELECT id,
+              `SELECT id, version,
                 CASE WHEN summary->>'v' = $2 THEN summary->'value' END AS summary,
                 CASE WHEN summary IS NULL OR summary->>'v' IS DISTINCT FROM $2 THEN data END AS data,
                 ${UPDATED_MS}
                FROM ${DOCS_TABLE} WHERE kind = $1`,
               [kind, version],
             );
-      return rows.map((row): ListEntry<T> => {
+      const made: { id: string; version: number; summary: object }[] = [];
+      const entries = rows.map((row): ListEntry<T> => {
         const id = String(row.id);
         const updatedAt = iso(row.updated_ms);
         try {
           if (row.summary != null) return { id, value: parseJson(row.summary) as T };
-          return { id, value: opts.map({ id, data: parseJson(row.data), updatedAt }) };
+          const value = opts.map({ id, data: parseJson(row.data), updatedAt });
+          if (opts.summary != null) made.push({ id, version: Number(row.version), summary: { v: opts.summary, value } });
+          return { id, value };
         } catch (error) {
           return { id, error, updatedAt };
         }
       });
+      if (made.length) await keepSummaries(kind, made);
+      return entries;
     },
   };
 }

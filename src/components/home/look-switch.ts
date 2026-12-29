@@ -5,7 +5,7 @@
 import { errorText, saidNo } from "@/lib/error-text";
 import type { Look } from "@/lib/poster/spec";
 import { isUnknownWall, stillWears, unknownWall } from "@/lib/poster/worn";
-import type { ProjectSummary } from "@/lib/types";
+import type { CardStill, ProjectSummary } from "@/lib/types";
 
 /** This many songs in a row refused: the connection or the server is gone, the rest would fail too. */
 export const GIVE_UP_AFTER = 3;
@@ -40,17 +40,17 @@ export const isStill = (thumb: string | undefined): thumb is string => !!thumb?.
  * (the server alone can only make a rough one).
  */
 export class StillMemory {
-  private readonly stills = new Map<string, string>();
+  private readonly stills = new Map<string, Pick<CardStill, "url" | "model">>();
 
   /** Keep what the cards show now, but for the server's rough frames. */
   see(songs: readonly ProjectSummary[]): void {
-    for (const p of songs) if (isStill(p.thumb)) this.stills.set(inLook(p, lookOfSong(p)), p.thumb);
+    for (const p of songs) if (isStill(p.thumb)) this.stills.set(inLook(p, lookOfSong(p)), { url: p.thumb, ...(p.thumbModel ? { model: p.thumbModel } : {}) });
   }
 
   /** The still of a song in a look it does not wear now, with the date of the song it is of. */
-  of(song: ProjectSummary, look: Look): { url: string; updatedAt: string } | undefined {
-    const url = this.stills.get(inLook(song, look));
-    return url ? { url, updatedAt: song.updatedAt } : undefined;
+  of(song: ProjectSummary, look: Look): CardStill | undefined {
+    const still = this.stills.get(inLook(song, look));
+    return still && { ...still, updatedAt: song.updatedAt };
   }
 }
 

@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import { buildProgramFragment, PROGRAM_CONTRACT_DOC, PROGRAM_PRELUDE, PROGRAM_UNIFORMS, RELATION_CODE, SECTION_KIND_CODE } from "./contract";
 import { EXAMPLE_PROGRAMS, instantiateExample } from "./examples";
 import { activeProgram, canvasZone, keyMomentOf, normalizeSceneProgram, normalizeZone, programSection, sectionComposition } from "./model";
-import { programFrame } from "./runtime";
+import { blendProgramDraw, programFrame, type ProgramFrameInput } from "./runtime";
 import { MAX_LOOP_ITERATIONS, stripComments, validateProgram } from "./validate";
+import { FALL } from "../change";
 import { createDemoProject } from "../demo";
 import { resolveLook } from "../resolve";
 import { initialStageState } from "../protocol";
+import { composeSculptureProgram } from "../sculpture/compose";
+import { openOf } from "../sculpture/pose";
 import { NO_PLACE, stepPlace, uvBox } from "../words-place";
 import { posterProject } from "../../poster/view";
 import { sectionIndexAt } from "../../timeline";
@@ -260,6 +263,63 @@ describe("program normalization and composition", () => {
     expect(of(s.start + 9)[2]).toBeCloseTo(9 / (s.end - s.start), 6);
     expect(of(s.start + 9, s.start + 2)).toEqual(of(s.start + 2));
     expect(of(s.start + 9, s.start + 2)).not.toEqual(of(s.start + 9));
+  });
+});
+
+describe("立體主角 where a section comes (round 47)", () => {
+  const demo = createDemoProject();
+  const sections = demo.plan!.sections;
+  const project = { ...demo, plan: { ...demo.plan!, sceneProgram: composeSculptureProgram({ model: "peony", sections: sections.map(({ id, kind, energy }) => ({ id, kind, energy })), seed: 11 }) } };
+  const at = (t: number, i: number, more: Partial<ProgramFrameInput> = {}, song = project) =>
+    programFrame({ project: song, look: resolveLook(song, { ...initialStageState(song.id), t, sectionIndex: i }, t), t, beat: 0, beatIndex: 0, master: 1, place: NO_PLACE, typeAmt: 0, songAt: t, ...more })!;
+  const open = (i: number) => at(sections[i].end - 0.1, i).params[0];
+  const chorus = sections.findIndex((s) => s.kind === "chorus");
+  const { start } = sections[chorus];
+
+  it("a chorus is lit and framed with its first beat, and the model opens over the bar that follows", () => {
+    // (the demo song has 120 beats a minute: a bar is two seconds)
+    expect(at(start, chorus).unfolding).toEqual({ parts: openOf(open(chorus - 1)), frame: open(chorus) });
+    const way = Array.from({ length: 60 }, (_, k) => at(start + k / 30, chorus).unfolding!.parts);
+    // (at an even pace: each of its parts eases its own stretch)
+    way.forEach((x, k) => expect(x, `frame ${k}`).toBeCloseTo(way[0] + ((openOf(open(chorus)) - way[0]) * k) / 60, 5));
+    expect(at(start + 2, chorus).unfolding).toBeUndefined();
+    // its light goes the way of the change itself, and takes nothing of the opening along
+    const now = blendProgramDraw(at(start, chorus - 1), at(start + 0.05, chorus), 0.3, 0);
+    expect(now.params[0]).toBeGreaterThan(open(chorus - 1));
+    expect(now.params[0]).toBeLessThan(open(chorus));
+    expect(now.unfolding).toEqual(at(start + 0.05, chorus).unfolding);
+  });
+
+  it("a slow song's bar is held to two seconds and a fast one's to 1.6, and a short section has it open by its middle", () => {
+    const bpm = (n: number) => ({ ...project, analysis: { ...project.analysis!, bpm: n } });
+    const over = (song: typeof project) => Array.from({ length: 90 }, (_, k) => k / 30).find((s) => !at(start + s, chorus, {}, song).unfolding);
+    expect(over(bpm(60))).toBeCloseTo(2, 1);
+    expect(over(bpm(135))).toBeCloseTo(240 / 135, 1);
+    expect(over(bpm(230))).toBeCloseTo(1.6, 1);
+    const short = { ...project, plan: { ...project.plan, sections: sections.map((s, i) => (i === chorus ? { ...s, end: s.start + 1.6 } : s)) } };
+    expect(over(short)).toBeCloseTo(0.8, 1);
+  });
+
+  it("nothing of it where the music lets go, where the section is cut to, and in one picture that stands for the section", () => {
+    const falls = sections.findIndex((s, i) => i > 0 && sections[i - 1].energy - s.energy >= FALL);
+    expect(at(sections[falls].start + 0.3, falls).unfolding).toBeUndefined();
+    const cut = { ...project, plan: { ...project.plan, sections: sections.map((s, i) => (i === chorus ? { ...s, transitionIn: "cut" as const } : s)) } };
+    expect(at(start, chorus, {}, cut).unfolding).toBeUndefined();
+    expect(at(start, chorus, { still: true }).unfolding).toBeUndefined();
+    expect(at(sections[0].start, 0).unfolding).toBeUndefined();
+    // (a verse that is hardly more open than the one before it is not cut to)
+    const verse = sections.findIndex((s) => s.kind === "verse");
+    expect(openOf(open(verse)) - openOf(open(verse - 1))).toBeLessThan(0.5);
+    expect(at(sections[verse].start + 0.5, verse).unfolding?.frame).toBeUndefined();
+  });
+
+  it("cued by hand, or held, it goes by how long the section has been on the stage", () => {
+    const came = { ago: 1, from: 0.2 };
+    expect(at(start + 12, chorus, { songAt: null, came }).unfolding!.parts).toBeCloseTo(0.6, 5);
+    expect(at(start + 12, chorus, { songAt: null, came: { ...came, ago: 2.5 } }).unfolding).toBeUndefined();
+    expect(at(start + 12, chorus, { songAt: null }).unfolding).toBeUndefined();
+    expect(at(start + 1, chorus, { kept: true, came }).unfolding!.parts).toBeCloseTo(0.6, 5);
+    expect(at(start + 1, chorus, { kept: true, came: { ago: 14, from: 0 } }).unfolding).toBeUndefined();
   });
 });
 

@@ -20,7 +20,9 @@ export async function proxy(request: NextRequest) {
   url.pathname = "/login";
   url.search = "";
   if (pathname !== "/" || search) url.searchParams.set("next", `${pathname}${search}`);
-  return NextResponse.redirect(url);
+  // (kept by nobody: a file's address leads to the file again once the person has signed in. next.config.ts
+  // tells the browser to keep /ort and /models for a year, and would say so of this answer too)
+  return NextResponse.redirect(url, { headers: { "Cache-Control": "no-store" } });
 }
 
 export const config = {

@@ -161,7 +161,7 @@ const mirrorBall: LibraryEntry = {
       }),
       { shape: "cylinder", mat: "chrome", group: "ball", at: [0, 1.07, 0], r: 0.22, top: 0.16, h: 0.12 },
       { shape: "torus", mat: "chrome", group: "ball", at: [0, 1.27, 0], rot: [90, 0, 0], r: 0.08, tube: 0.018 },
-      { shape: "tube", mat: "chrome", r: 0.014, path: [[-0.115, 3.08, 0], [-0.115, 3.7, 0]] },
+      { shape: "tube", mat: "chrome", r: 0.014, path: [[0, 3.1, 0], [0, 3.7, 0]] },
     ],
     light: { key: 1.6, rim: 1.8, fill: 0.5 },
     camera: { yaw: 0, pitch: -7, focal: 3 },

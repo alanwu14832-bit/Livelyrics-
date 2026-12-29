@@ -12,6 +12,7 @@ import { RELATION_CODE, SECTION_KIND_CODE } from "./contract";
 import { storedMonument } from "../monument/spec";
 import { monumentPose, monumentSeed, type MonumentPose } from "../monument/state";
 import { storedSculpture } from "../sculpture/stored";
+import { openOf } from "../sculpture/pose";
 import { posterFrame } from "../../poster/frame";
 import { posterViewOf } from "../../poster/view";
 import { handOver, NO_PLACE, type WordsPlace } from "../words-place";
@@ -45,6 +46,8 @@ export interface ProgramFrameInput {
   begins?: boolean;
   /** …it is the picture that leaves in a change: the song's clock has run out of its section already, and it goes as it was */
   leaving?: boolean;
+  /** …how long the section has been on the stage (s) and how open 立體主角 stood when it came (`openOf`): asked where the song's clock did not bring it (cued by hand, held) */
+  came?: { ago: number; from: number } | null;
   /** …only these sections' lines are part of what is played (循環段落, a section somebody went to) */
   among?: SectionRange | null;
   /** …the song played into this section (false after a jump, on a loop's pass and while it stands still) */
@@ -122,9 +125,36 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
     ...wordsOf(f.place, f.typeAmt),
     turn: s.mode === 3 ? 1 : 0,
     sculpture: storedSculpture(program.sculpture),
+    unfolding: program.sculpture ? unfolding(f, plan, program, s.params[0]) : undefined,
     monument: monumentOf(f, program, plan),
     poster: posterOf(f, plan),
   };
+}
+
+/** 立體主角 opens over a bar of the song, but not in less than this nor in more (s), and never over more than half of its section. */
+const UNFOLDS = [1.6, 2] as const;
+/** …and a section that opens it by more than this is cut to: it is framed for it with the first beat. */
+const CUTS_IN = 0.5;
+
+/**
+ * 立體主角 where a section has just come (undefined: it is all as open as its section). A louder section's light is there
+ * with the first beat, a chorus's framing too, and the model opens over the bar that follows. It used to do everything at
+ * once: a chorus came on while a chain fell through its light and a balloon's edge ran over the wall, which is light, dark
+ * and light again in a few frames (the flash limiter then takes the light back out of the chorus), and what was seen of
+ * the opening was a jump. The bar goes by at an even pace: every part eases its own stretch of it, and eased twice a
+ * chain fell the height of the wall in a third of a second.
+ */
+function unfolding(f: ProgramFrameInput, plan: NonNullable<Project["plan"]>, program: NonNullable<ReturnType<typeof activeProgram>>, open: number): ProgramDraw["unfolding"] {
+  const { section: sec, sectionIndex: i, change } = f.look;
+  if (!sec || i == null || f.still || f.leaving || !change.arrives || !(change.seconds > 0)) return undefined;
+  const played = f.songAt != null && !f.kept;
+  const came = !played ? f.came : i > 0 ? { ago: f.songAt! - sec.start, from: openOf(planSection(plan, program, plan.sections[i - 1], i - 1).params[0]) } : null;
+  if (!came || !(came.ago >= 0)) return undefined;
+  const bpm = f.project.analysis?.bpm;
+  const bar = typeof bpm === "number" && bpm > 0 ? 240 / bpm : UNFOLDS[1];
+  const x = came.ago / Math.min(Math.max(UNFOLDS[0], Math.min(UNFOLDS[1], bar)), (sec.end - sec.start) / 2);
+  const to = openOf(open);
+  return x < 1 ? { parts: lerp(came.from, to, x), ...(to - came.from > CUTS_IN ? { frame: open } : {}) } : undefined;
 }
 
 /**

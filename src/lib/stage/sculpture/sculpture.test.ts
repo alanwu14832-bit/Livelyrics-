@@ -191,6 +191,23 @@ describe("the library", () => {
 });
 
 describe("the pose", () => {
+  it("in a louder section's first bar its light and its framing are there, and its parts come after them (round 47)", () => {
+    const s = parse([{ shape: "box" }, { shape: "box", group: "lid" }], { groups: [{ id: "lid", at: [0, 1, 0], move: { kind: "open", at: [0, 1, 0] } }] });
+    const quiet = poseSculpture(s, pose({ open: 0.3 }));
+    const loud = poseSculpture(s, pose({ open: 0.9 }));
+    const light = (p: typeof loud) => [p.key, p.keyPower, p.rimPower, p.fill, p.glow];
+    const first = poseSculpture(s, pose({ open: 0.9, parts: 0 }));
+    expect(first.nodes).toEqual(quiet.nodes);
+    expect(light(first)).toEqual(light(loud));
+    expect(first.box).toEqual(loud.box);
+    expect(first.viewProj).toEqual(loud.viewProj);
+    // (cut to: framed for the chorus while its light is still on the way there)
+    const cut = poseSculpture(s, pose({ open: 0.5, frame: 0.9, parts: 0 }));
+    expect(cut.box).toEqual(loud.box);
+    expect(light(cut)).toEqual(light(poseSculpture(s, pose({ open: 0.5 }))));
+    expect(poseSculpture(s, pose({ open: 0.9, parts: 1 }))).toEqual(loud);
+  });
+
   it("opening moves take their turns: the lid first, then what it frees", () => {
     const s = parse([{ shape: "box", group: "lid" }, { shape: "box", group: "page" }], {
       groups: [{ id: "lid", at: [0, 1, 0], move: { kind: "open", at: [0, 1, 0], end: 0.4 } }, { id: "page", at: [2, 1, 0], move: { kind: "open", at: [0, 1, 0], begin: 0.4 } }],

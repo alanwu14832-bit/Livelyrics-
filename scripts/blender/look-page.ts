@@ -3,12 +3,14 @@
 import type { RGB } from "../../src/lib/stage/color";
 import { DEMO_COLORWAYS } from "../../src/lib/stage/demo";
 import { SculpturePass } from "../../src/lib/stage/sculpture/gl";
-import { holdBaked, loadBaked } from "../../src/lib/stage/sculpture/baked/store";
+import { exposure } from "../../src/lib/stage/sculpture/baked/print";
+import { bakedNow, holdBaked, loadBaked } from "../../src/lib/stage/sculpture/baked/store";
 import { StageRenderer, type RenderRequest } from "../../src/lib/stage/gl/renderer";
 import { programKey, validateProgram } from "../../src/lib/stage/program/validate";
 import { libraryModel, LIBRARY_IDS } from "../../src/lib/stage/sculpture/library";
 import { setSource } from "../../src/lib/stage/sculpture/sets";
 import type { PoseInput } from "../../src/lib/stage/sculpture/pose";
+import type { Sculpture } from "../../src/lib/stage/sculpture/spec";
 
 export interface Shot {
   id: string;
@@ -40,13 +42,14 @@ const rgb = (hex: string): RGB => [1, 3, 5].map((i) => parseInt(hex.slice(i, i +
 let seen = "";
 const passes = new Map<string, { gl: WebGL2RenderingContext; pass: SculpturePass }>();
 
-/** The exposure for print the model was given, shut and open. */
-const passLevels = (gl: WebGL2RenderingContext): string => {
-  const pass = [...passes.values()].find((x) => x.gl === gl)!.pass;
-  return [...pass["loaded"].keys()].flatMap((m) => pass["exposed"].get(m) ?? []).map((l) => l.map((x) => x.toFixed(2)).join("×^")).join(" → ");
+/** The exposure for print the model is given as its camera has it, shut and open. */
+const levelsOf = (s: Sculpture): string => {
+  const made = bakedNow(s);
+  return typeof made === "object" ? [0, 1].map((open) => exposure(s, made.mesh, open).map((x) => x.toFixed(2)).join("×^")).join(" → ") : "";
 };
-/** What the pass drew, in numbers. In print: how much of the model is paper, dots, ink (%). Lit: its luminance on the wall at the 10th, 50th, 90th percentile. */
-function measure(gl: WebGL2RenderingContext, tex: WebGLTexture, w: number, h: number, print: boolean): string {
+
+/** What the pass drew, in numbers. In print (`levels`: how it is exposed): how much of the model is paper, dots, ink (%). Lit: its luminance on the wall at the 10th, 50th, 90th percentile. */
+function measure(gl: WebGL2RenderingContext, tex: WebGLTexture, w: number, h: number, levels: string | null): string {
   const f = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, f);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
@@ -57,13 +60,13 @@ function measure(gl: WebGL2RenderingContext, tex: WebGLTexture, w: number, h: nu
   const all: number[] = [];
   for (let i = 0; i < p.length; i += 4) {
     if (p[i + 3] < 250) continue;
-    all.push(print ? (p[i] / 255) * (1 + (p[i + 1] / 255 - 1) * 0.62) : 0.2126 * (p[i] / 255) ** 2.2 + 0.7152 * (p[i + 1] / 255) ** 2.2 + 0.0722 * (p[i + 2] / 255) ** 2.2);
+    all.push(levels !== null ? (p[i] / 255) * (1 + (p[i + 1] / 255 - 1) * 0.62) : 0.2126 * (p[i] / 255) ** 2.2 + 0.7152 * (p[i + 1] / 255) ** 2.2 + 0.0722 * (p[i + 2] / 255) ** 2.2);
   }
   if (!all.length) return "empty";
-  if (print) {
+  if (levels !== null) {
     const toned = (x: number) => { const t = Math.min(1, Math.max(0, (x - 0.13) / 0.47)); return 1 - t * t * (3 - 2 * t); };
     const share = (at: (d: number) => boolean) => Math.round((all.filter((x) => at(toned(x))).length / all.length) * 100);
-    return `[${passLevels(gl)}] paper ${share((d) => d <= 0.3)} dots ${share((d) => d > 0.3 && d <= 0.68)} ink ${share((d) => d > 0.68)}`;
+    return `[${levels}] paper ${share((d) => d <= 0.3)} dots ${share((d) => d > 0.3 && d <= 0.68)} ink ${share((d) => d > 0.68)}`;
   }
   all.sort((a, b) => a - b);
   return [0.1, 0.5, 0.9].map((s) => all[Math.floor(s * (all.length - 1))].toFixed(3)).join("/");
@@ -114,7 +117,7 @@ async function shoot(q: Shot): Promise<{ png: string; ms: number; box: number[];
   const colors = { bg, pri, acc, ink: [0.96, 0.95, 0.92] as RGB, palette: way };
   const tex = q.print ? pass.tone(s, pose, w, h) : pass.draw({ sculpture: s, pose, colors }, w, h);
   if (!tex) throw new Error(pass.failed ?? "not drawn");
-  const told = measure(gl, tex, w, h, !!q.print);
+  const told = measure(gl, tex, w, h, q.print ? levelsOf(s) : null);
   // over a plain backdrop of the song's colours
   const vs = `#version 300 es
 in vec2 a; void main() { gl_Position = vec4(a, 0., 1.); }`;

@@ -14,6 +14,8 @@ from mathutils.geometry import delaunay_2d_cdt  # noqa: E402
 
 m = Model("padlock", seed=2)
 m.skin("steel", detail="none", tone=0.42, rough=0.17)
+# dark iron: links as bright as the hoop flicker where they fall across a dark wall
+m.skin("chain", detail="none", tone=0.26, rough=0.33)
 m.skin("brass", detail="none", rough=0.2, tone=0.92)
 m.skin("worn", detail="none", rough=0.27, tone=0.5)
 m.skin("hole", detail="none")
@@ -212,7 +214,7 @@ for side, s in (("left", -1), ("right", 1)):
         p1, r1, b2 = step(a[k], b[k])
         p2, r2, _ = step(b2, c[k])
         moves = [dict(kind="open", at=[float(x) for x in p1], rot=[float(x) for x in r1], begin=0, end=SWAP), dict(kind="open", at=[float(x) for x in p2], rot=[float(x) for x in r2], begin=SWAP, end=1)]
-        m.add(link(), "steel", group=side, frame=up_ @ a[k], moves=moves, aside=k > 1, smooth=70, dense=0.4)
+        m.add(link(), "chain", group=side, frame=up_ @ a[k], moves=moves, aside=k > 1, smooth=70, dense=0.4)
 
 
 def check():

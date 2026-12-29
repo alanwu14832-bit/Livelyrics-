@@ -14,10 +14,10 @@ import { morphOf, poseSculpture, type PoseInput } from "../pose";
 import { parseSculpture, type Sculpture, type V3 } from "../spec";
 import { decodeBaked, LAYOUT } from "./file";
 import LIST from "./models.json";
-import { levelsOf, lightSeen, PLAIN_LEVELS } from "./print";
+import { exposure, INK, levelsOf, lightSeen, measuredIn, PAPER, PLAIN_LEVELS, PRINT_GAIN } from "./print";
 import SKINS from "./skins.json";
 import { bakedAddress, bakedLine } from "./list";
-import { bakedNow, drawnVersion, holdBaked, loadBaked, modelBounds } from "./store";
+import { BAKED_WAIT_MS, bakedNow, holdBaked, loadBaked, modelBounds, type BakedModel } from "./store";
 
 const PUBLIC = path.join(process.cwd(), "public", "models");
 const IDS = Object.keys(LIST);
@@ -32,6 +32,9 @@ function made(id: string) {
   return f;
 }
 const at = (more: Partial<PoseInput> = {}): PoseInput => ({ time: 12, open: 0.85, light: 0.8, turn: 0, songProgress: 0.4, pulse: 0, zone: [0.07, 0.26, 0.5, 0.86], aspect: 16 / 9, ...more });
+
+/** (frame.ts printedModel turns the camera from sheet to sheet) */
+const turned = (s: Sculpture, yaw: number, pitch: number): Sculpture => ({ ...s, camera: { ...s.camera, yaw: s.camera.yaw + yaw, pitch: s.camera.pitch + pitch } });
 
 /** The place of every `every`-th vertex, in the frame of the part it belongs to. */
 function places(mesh: SculptureMesh, pose: 0 | 1, first: number, count: number, every: number): V3[] {
@@ -70,19 +73,28 @@ describe.each(IDS)("%s", (id) => {
     for (const k of made(id).mesh.baked!.skins) if (k.detail !== "none") expect(Object.keys(SKINS)).toContain(k.detail);
   });
 
-  it.each([0.3, 0.85])("the printer finds paper and ink on it, opened to %s", (open) => {
+  it("is exposed so that a good third of what one sees of it is paper, and some of it ink, from every side a sheet shows", () => {
     const { mesh } = made(id);
-    const seen = lightSeen(mesh, poseSculpture(sculpture(id), at({ time: 0, open }), mesh), open > 0.5 ? 1 : 0);
-    expect(seen.length).toBeGreaterThan(200);
-    const [gain, contrast] = levelsOf(seen);
-    expect(gain).toBeGreaterThanOrEqual(0.7);
-    expect(gain).toBeLessThan(2.6);
-    expect(contrast).toBeGreaterThanOrEqual(0.7);
-    expect(contrast).toBeLessThanOrEqual(1.5);
-    // with its exposure, some of it is lit well enough to be paper and some of it dark enough to be ink
-    const toned = seen.map(([t]) => t * gain);
-    expect(Math.max(...toned)).toBeGreaterThan(0.5);
-    expect(Math.min(...toned)).toBeLessThan(0.34);
+    for (const left of [false, true])
+      for (const [yaw, pitch] of [[0, 0], [-32, -8], [-32, 8], [32, -8], [32, 8]]) {
+        const s = turned(sculpture(id), yaw, pitch);
+        for (const [open, looks] of [[0.3, 0], [0.85, 1]] as const) {
+          const where = `${left ? "left" : "right"} ${yaw}|${pitch}, opened to ${open}`;
+          const [gain, contrast] = exposure(s, mesh, looks, left);
+          expect(gain, where).toBeGreaterThanOrEqual(PRINT_GAIN.least);
+          expect(gain, where).toBeLessThanOrEqual(PRINT_GAIN.most);
+          // (looked at many times closer than the exposure does)
+          const seen = lightSeen(mesh, measuredIn(s, mesh, open, left), looks, 30_000);
+          const all = seen.reduce((sum, [, area]) => sum + area, 0);
+          const share = (is: (tone: number) => boolean) => seen.reduce((sum, [t, area]) => sum + (is(PAPER.at * ((t * gain) / PAPER.at) ** contrast) ? area : 0), 0) / all;
+          const paper = share((t) => t >= PAPER.at);
+          if (gain > PRINT_GAIN.least && gain < PRINT_GAIN.most) expect(Math.abs(paper - PAPER.share), `${where}: ${paper}`).toBeLessThan(0.05);
+          // (what is flat and faces the lamp is all paper, and may stay so; what shades itself has a little less)
+          expect(paper, where).toBeGreaterThan(0.24);
+          expect(paper, where).toBeLessThan(0.87);
+          expect(share((t) => t <= INK.at), where).toBeGreaterThan(0.02);
+        }
+      }
   });
 
   it("what frames it holds it: closed, half way and open, no part of it leaves its own hull", () => {
@@ -177,62 +189,170 @@ describe("the list", () => {
   });
 });
 
+describe("exposed for print", () => {
+  it("as each sheet has it turned, whichever sheet was printed first", () => {
+    const [id] = IDS;
+    const [one, two] = [made(id).mesh, decodeBaked(new Uint8Array(inflateSync(made(id).raw)), sculpture(id))];
+    const [a, b] = [turned(sculpture(id), -32, 8), turned(sculpture(id), 32, -8)];
+    const first = [exposure(a, one, 0.4), exposure(b, one, 0.4)];
+    const other = [exposure(b, two, 0.4), exposure(a, two, 0.4)].reverse();
+    expect(first).toEqual(other);
+    expect(first[0]).not.toEqual(first[1]);
+  });
+});
+
 describe("fetching it", () => {
-  const id = IDS[0];
+  const id = IDS.find((x) => made(x).mesh.baked!.skins.some((k) => k.detail in SKINS))!;
+  const s = sculpture(id);
+  type Answer = (init: RequestInit) => Response | Promise<Response>;
+  const file: Answer = () => new Response(new Uint8Array(made(id).raw));
+  const lost: Answer = () => Promise.reject(new TypeError("Failed to fetch"));
+  const refused: Answer = () => new Response("no", { status: 404 });
+
+  /** A store of its own, on our clock, and a network that gives these answers one after the other, the last one from then on. */
+  async function network(...answers: Answer[]) {
+    vi.resetModules();
+    vi.useFakeTimers();
+    let online = () => {};
+    vi.stubGlobal("addEventListener", (type: string, heard: () => void) => type === "online" && (online = heard));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const began = performance.now();
+    const asked: { url: string; at: number; init: RequestInit }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      asked.push({ url, at: Math.round(performance.now() - began), init });
+      return answers[Math.min(asked.length, answers.length) - 1](init);
+    });
+    const store = await import("./store");
+    /** The model, once it is unpacked (which takes real time, not ours). */
+    const there = async (): Promise<BakedModel> => {
+      for (let i = 0; i < 1000 && typeof store.bakedNow(s) !== "object"; i++) await breath();
+      return store.bakedNow(s) as BakedModel;
+    };
+    return { store, asked, warn, there, back: () => online(), times: () => asked.map((x) => x.at / 1000) };
+  }
+  const real = setTimeout;
+  const breath = () => new Promise((r) => real(r, 5));
+
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
   it("is asked for once, at the address its fingerprint gives it; meanwhile it is on its way, then it is there", async () => {
-    vi.resetModules();
-    const store = await import("./store");
-    const asked: string[] = [];
-    vi.stubGlobal("fetch", async (url: string) => {
-      asked.push(url);
-      return new Response(new Uint8Array(made(id).raw));
-    });
-    const s = sculpture(id);
+    const { store, asked, there } = await network(file);
     expect(store.bakedNow(s)).toBe("loading");
     const [a, b] = [store.loadBaked(s), store.loadBaked(s)];
-    expect((await a)?.mesh.triangles).toBe(bakedLine(id)!.triangles);
-    expect(await b).toBe(await a);
-    expect(store.bakedNow(s)).toBe(await a);
-    expect(asked).toEqual([bakedAddress(id)]);
+    store.askBaked(s);
+    const model = await there();
+    expect(model.mesh.triangles).toBe(bakedLine(id)!.triangles);
+    expect(await a).toBe(model);
+    expect(await b).toBe(model);
+    // (a page that asks for a password answers with a redirect: that is not the file)
+    expect(asked).toEqual([{ url: bakedAddress(id), at: 0, init: expect.objectContaining({ redirect: "error", cache: "default" }) }]);
     expect(bakedAddress(id)).toBe(`/models/${id}.bin?v=${bakedLine(id)!.v}`);
   });
 
-  it("one that cannot be had is asked for twice, then the model is drawn from its parts for good", async () => {
-    vi.resetModules();
-    vi.useFakeTimers();
-    const store = await import("./store");
-    let asked = 0;
-    vi.stubGlobal("fetch", async () => (asked++, new Response("no", { status: 404 })));
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const got = store.loadBaked(sculpture(id));
-    await vi.runAllTimersAsync();
-    vi.useRealTimers();
+  it("one that is not there is asked for twice, then the model is drawn from its parts for good", async () => {
+    const { store, asked, warn } = await network(refused);
+    const got = store.loadBaked(s);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(await got).toBeNull();
-    expect(asked).toBe(2);
-    expect(store.bakedNow(sculpture(id))).toBe("none");
-    expect(await store.loadBaked(sculpture(id))).toBeNull();
-    expect(asked).toBe(2);
+    expect(asked).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(store.bakedNow(s)).toBe("none");
+    expect(await store.loadBaked(s, 60_000, true)).toBeNull();
+    expect(asked).toHaveLength(2);
     expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it("where the connection is lost the wall waits 8 s for it, the asking goes on, and it is there when it comes", async () => {
+    const { store, asked, there, times } = await network(lost, lost, lost, lost, file);
+    const got = store.loadBaked(s);
+    await vi.advanceTimersByTimeAsync(BAKED_WAIT_MS - 1);
+    expect(store.bakedNow(s)).toBe("loading");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await got).toBeNull();
+    expect(store.bakedNow(s)).toBe("none");
+    await vi.advanceTimersByTimeAsync(9_800);
+    expect((await there()).mesh.triangles).toBe(bakedLine(id)!.triangles);
+    expect(times()).toEqual([0, 0.8, 2.8, 7.8, 17.8]);
+    // (after a cut download the browser goes on from what it has. One try goes past what it keeps: a wrong answer in there looks like a lost connection)
+    expect(asked.map((x) => x.init.cache)).toEqual(["default", "default", "default", "reload", "default"]);
+  });
+
+  it("asked for in vain long enough it rests for a minute; the network's return, or a file that is being made, does not wait for that", async () => {
+    const { store, asked, back, warn } = await network(lost);
+    store.askBaked(s);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(asked).toHaveLength(3);
+    back();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(asked).toHaveLength(8);
+    expect(warn).toHaveBeenCalledOnce();
+    store.askBaked(s);
+    expect(asked).toHaveLength(8);
+    back();
+    store.askBaked(s);
+    expect(asked).toHaveLength(9);
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(asked).toHaveLength(16);
+    const got = store.loadBaked(s, 1_000, true);
+    expect(asked).toHaveLength(17);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await got).toBeNull();
+  });
+
+  it("a connection that brings nothing is given up after 15 s, the first one after 4 s, and a slow one that brings something is not", async () => {
+    const silent: Answer = (init) => new Promise((_, no) => init.signal!.addEventListener("abort", () => no(init.signal!.reason)));
+    const { raw } = made(id);
+    const piece = Math.ceil(raw.length / 5);
+    const slow: Answer = () => {
+      let i = 0;
+      return new Response(
+        new ReadableStream({
+          async pull(to) {
+            await new Promise((r) => setTimeout(r, 12_000));
+            to.enqueue(new Uint8Array(raw.subarray(i * piece, ++i * piece)));
+            if (i === 5) to.close();
+          },
+        }),
+      );
+    };
+    const { store, there, times } = await network(silent, silent, slow);
+    store.askBaked(s);
+    for (let i = 0; i < 90; i++) await vi.advanceTimersByTimeAsync(1_000);
+    expect((await there()).mesh.triangles).toBe(bakedLine(id)!.triangles);
+    // (4 s, and 0.8 s of rest: the second try begins while the wall still waits)
+    expect(times()).toEqual([0, 4.8, 21.8]);
+  });
+
+  it("a height map that comes late is put on when it comes: the same mesh, another set of maps", async () => {
+    const waiting: (() => void)[] = [];
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 8 }));
+    const { store, there, asked } = await network(file, () => new Promise((give) => waiting.push(() => give(new Response("map")))));
+    store.askBaked(s);
+    for (let i = 0; i < 1000 && asked.length < 2; i++) await breath();
+    await vi.advanceTimersByTimeAsync(2_500);
+    const first = await there();
+    expect(first.skins.size).toBe(0);
+    waiting.forEach((give) => give());
+    for (let i = 0; i < 1000 && store.bakedNow(s) === first; i++) await breath();
+    const now = store.bakedNow(s) as BakedModel;
+    expect(now.mesh).toBe(first.mesh);
+    expect(now.skins).not.toBe(first.skins);
+    expect([...now.skins.keys()].sort()).toEqual([...new Set(first.mesh.baked!.skins.map((k) => k.detail).filter((n) => n in SKINS))].sort());
   });
 
   it("the bench may hand one over itself", async () => {
     const model = { mesh: made(id).mesh, skins: new Map() };
     holdBaked(id, model);
-    expect(bakedNow(sculpture(id))).toBe(model);
-    expect(await loadBaked(sculpture(id))).toBe(model);
-  });
-
-  it("a picture made here shows the file's version, or none where the parts stood in", () => {
-    holdBaked(id, { mesh: made(id).mesh, skins: new Map() });
-    expect(drawnVersion(sculpture(id))).toBe(bakedLine(id)!.v);
+    expect(bakedNow(s)).toBe(model);
+    expect(await loadBaked(s)).toBe(model);
     holdBaked(id, null);
-    expect(drawnVersion(sculpture(id))).toBeUndefined();
-    expect(drawnVersion({ ...sculpture(id), baked: undefined })).toBeUndefined();
-    expect(drawnVersion(null)).toBeUndefined();
+    expect(bakedNow(s)).toBe("none");
+    expect(await loadBaked(s)).toBeNull();
   });
 });

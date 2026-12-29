@@ -29,7 +29,7 @@ describe("stills for the library's cards", () => {
     // (整批換風格 leaves the date of a song alone)
     const poster = { ...cinema, look: { form: "rain", poster: "print", inks: "ember" } };
     const [was] = thumbCandidates([cinema], new Set());
-    const made = { [was]: STILL };
+    const made = { [was]: { url: STILL } };
     expect(withStill(poster, made).thumb).toBe(FRAME);
     expect(thumbCandidates([poster], new Set([was]))).toHaveLength(1);
     expect(withStill({ ...poster, look: { form: "rain" } }, made).thumb).toBe(STILL);
@@ -37,7 +37,7 @@ describe("stills for the library's cards", () => {
 
   it("take the place of a rough picture, never of a stored still", () => {
     const rough = song("s2", { thumb: FRAME });
-    const made = { [`s2@${rough.updatedAt}@cinema`]: STILL, [`s3@${song("s3").updatedAt}@cinema`]: "data:image/jpeg;base64,CCCC" };
+    const made = { [`s2@${rough.updatedAt}@cinema`]: { url: STILL }, [`s3@${song("s3").updatedAt}@cinema`]: { url: "data:image/jpeg;base64,CCCC" } };
     expect(withStill(song("s1"), made).thumb).toBeUndefined();
     expect(withStill(rough, made).thumb).toBe(STILL);
     expect(withStill(song("s3", { thumb: STILL }), made).thumb).toBe(STILL);
@@ -49,18 +49,15 @@ describe("stills for the library's cards", () => {
 
   it("are made again where the picture shows a 立體主角 as it was before its file was made anew", () => {
     const now = bakedLine("peony")!.v;
-    const model = { form: "model", texture: "peony" };
-    const before = song("s8", { thumb: STILL, look: model });
+    const before = song("s8", { thumb: STILL, wallModel: "peony" });
     const songs = [
       song("s1"),
       before,
-      song("s2", { thumb: STILL, thumbModel: "0123456789", look: { ...model, poster: "print", printed: "peony", picks: "peony/花/2" } }),
-      // as it is now; another picture than a model's; a model this library does not have
-      song("s3", { thumb: STILL, thumbModel: now, look: model }),
-      song("s4", { thumb: STILL, look: { form: "rain", texture: "peony" } }),
-      song("s5", { thumb: STILL, look: { form: "model", texture: "gone" } }),
-      // (its poster prints no model)
-      song("s6", { thumb: STILL, look: { ...model, poster: "print", picks: "none/花/2" } }),
+      song("s2", { thumb: STILL, thumbModel: "0123456789", wallModel: "peony" }),
+      // as it is now; no model on its wall; a model this library does not have
+      song("s3", { thumb: STILL, thumbModel: now, wallModel: "peony" }),
+      song("s4", { thumb: STILL }),
+      song("s5", { thumb: STILL, wallModel: "gone" }),
     ];
     const ids = (max?: number) => thumbCandidates(songs, new Set(), undefined, max).map((s) => s.split("@")[0]);
     // (the song without a picture first, however old)
@@ -69,7 +66,30 @@ describe("stills for the library's cards", () => {
     // the old picture stands until the new one is there
     const [stamp] = thumbCandidates([before], new Set());
     expect(withStill(before, {}).thumb).toBe(STILL);
-    expect(withStill(before, { [stamp]: "data:image/jpeg;base64,CCCC" }).thumb).toBe("data:image/jpeg;base64,CCCC");
+    expect(withStill(before, { [stamp]: { url: "data:image/jpeg;base64,CCCC", model: now } })).toMatchObject({ thumb: "data:image/jpeg;base64,CCCC", thumbModel: now });
     expect(thumbCandidates([before], new Set([stamp]))).toHaveLength(0);
+  });
+
+  it("old ones a few a visit, however often the list is read again meanwhile; a song without a picture never waits for them", () => {
+    const old = [1, 2, 3, 4, 5, 6].map((n) => song(`s${n}`, { thumb: STILL, wallModel: "peony" }));
+    const ids = (stamps: Iterable<string>) => [...stamps].map((s) => s.split("@")[0]);
+    const done = new Set<string>();
+    // (整批換風格 has changed one of them: that one is made besides)
+    const changed = new Set(["s1"]);
+    let renewed = 0;
+    for (let i = 0; i < 6; i++) {
+      const next = thumbCandidates(old, done, changed, 3, renewed)[0];
+      if (!next) break;
+      done.add(next);
+      if (next.split("@")[0] !== "s1") renewed++;
+    }
+    expect(ids(done).sort()).toEqual(["s1", "s4", "s5", "s6"]);
+    expect(renewed).toBe(3);
+    // songs that are designed meanwhile
+    const fresh = [7, 8, 9].map((n) => song(`s${n}`, { thumb: FRAME }));
+    expect(ids(thumbCandidates([...old, ...fresh], done, changed, 3, renewed))).toEqual(["s9", "s8", "s7"]);
+    // the library is opened again: the next ones, after those without a picture
+    expect(ids(thumbCandidates(old, done, changed, 3))).toEqual(["s3", "s2"]);
+    expect(ids(thumbCandidates([...old, ...fresh], done, changed, 4))).toEqual(["s9", "s8", "s7", "s3"]);
   });
 });

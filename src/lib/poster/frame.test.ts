@@ -1,12 +1,17 @@
 // 音樂祭看板: the picture under the words, frame by frame over whole songs.
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { AUDIT_SONGS, auditLyrics } from "../server/designer/testing/audit-songs";
 import { createDemoAnalysis, createDemoPlan, createDemoProject, DEMO_DURATION } from "../stage/demo";
 import { parseHex, type RGB } from "../stage/color";
 import { grooveAt, STILL, type Groove, type LiveCount, type Posed } from "../stage/groove";
 import { HALF_AT, TORN, type PaperEdge } from "../stage/poster/edge";
-import { LIBRARY_IDS } from "../stage/sculpture/library";
+import { decodeBaked } from "../stage/sculpture/baked/file";
+import { LIBRARY_IDS, libraryModel } from "../stage/sculpture/library";
+import type { SculptureMesh } from "../stage/sculpture/mesh";
 import { barsOf } from "../audio/bars";
 import { beatPhaseAt, lineAmong, lineIndexAt, sectionIndexAt, type SectionRange } from "../timeline";
 import { mixUnit } from "../type/rng";
@@ -30,13 +35,13 @@ function shown(lines: LyricLine[], poster: Partial<Poster>, lyricSafe?: LyricSaf
   return posterProject({ ...p, meta, ...(lyricSafe ? { output: { ...DEFAULT_OUTPUT, lyricSafe } } : {}), lyrics: { source: "user", synced: true, lines }, plan: { ...PLAN, poster: { on: true, style: "print", inks: "ember", subject: LIBRARY_IDS[0], glyph: "", vary: 0, ...poster } } });
 }
 /** One frame as the stage asks for it (the words are there while their line is). */
-function frameAt(p: Project, t: number, over: { up?: { at: number; now: number; count?: LiveCount | null }; off?: boolean; master?: number; title?: boolean; clock?: number; held?: boolean; section?: number; crossed?: boolean; muted?: boolean; bars?: boolean; still?: boolean; running?: boolean; card?: boolean; groove?: Groove; among?: SectionRange | null } = {}): PosterDraw | null {
+function frameAt(p: Project, t: number, over: { up?: { at: number; now: number; count?: LiveCount | null }; off?: boolean; master?: number; title?: boolean; clock?: number; held?: boolean; section?: number; crossed?: boolean; muted?: boolean; bars?: boolean; still?: boolean; running?: boolean; card?: boolean; groove?: Groove; among?: SectionRange | null; aspect?: number } = {}): PosterDraw | null {
   const plan = p.plan!;
   const line = over.off ? null : lineAmong(plan, p.lyrics, t, T, over.among ?? null);
   const beatIndex = Math.max(0, BEATS.beats.findLastIndex((b) => b <= t));
   // (`bars`: on the song's own clock, as a stage that plays the track is)
   const bars = over.bars ? barsOf(BEATS, plan.sections) : null;
-  return posterFrame({ groove: over.groove, up: over.up, bars, still: over.still, running: over.running, view: posterViewOf(plan)!, plan, sectionIndex: over.section ?? sectionIndexAt(plan, t), lineIndex: line, t, clock: over.clock, held: over.held, among: over.among, crossed: over.crossed, muted: over.muted, title: over.title, beat: beatPhaseAt(BEATS, t), beatIndex, master: over.master ?? 1 });
+  return posterFrame({ groove: over.groove, up: over.up, bars, still: over.still, running: over.running, view: over.aspect ? { ...posterViewOf(plan)!, aspect: over.aspect } : posterViewOf(plan)!, plan, sectionIndex: over.section ?? sectionIndexAt(plan, t), lineIndex: line, t, clock: over.clock, held: over.held, among: over.among, crossed: over.crossed, muted: over.muted, title: over.title, beat: beatPhaseAt(BEATS, t), beatIndex, master: over.master ?? 1 });
 }
 const lum = (c: RGB) => {
   const [r, g, b] = c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -300,24 +305,59 @@ describe("posterFrame", () => {
     expect(met).toBeGreaterThan(40);
   });
 
-  it("a slender thing alone stands there three times, or on a narrow board of its own", () => {
+  /** The model's outline on the wall (uv), as the stage draws it on this sheet from its file. */
+  const files = new Map<string, SculptureMesh>();
+  const outline = (f: PosterDraw, aspect: number) => {
+    const id = f.subject!.baked!;
+    if (!files.has(id)) files.set(id, decodeBaked(new Uint8Array(inflateSync(readFileSync(path.join(process.cwd(), "public", "models", `${id}.bin`)))), libraryModel(id)!.sculpture));
+    return poseSculpture(f.subject!, { time: f.time, open: f.open, light: 0.8, turn: 0, songProgress: f.songProgress, pulse: 0, zone: f.zone, aspect, fill: f.fill }, files.get(id)).box;
+  };
+
+  it("a slender thing alone stands there three times, all of it in its third of the wall and most of the wall high", () => {
     const thin = LIBRARY_IDS.filter((id) => slender(posterViewOf(shown([], { subject: id }).plan)!.subject!));
     expect(thin).toContain("guitar");
     expect(thin).not.toContain("tram");
-    for (const id of thin.slice(0, 4)) {
-      const f = frameAt(shown([], { style: "print", subject: id }), 43)!;
-      expect(f.copies, id).toBe(3);
-      // the shader shows the middle third of its picture three times: the model stands in the middle of the wall
-      const room = stageRoom(f.zone, 16 / 9);
-      expect((room.x0 + room.x1) / 2).toBeCloseTo(0.5, 2);
-      const sign = frameAt(shown([], { style: "showtime", subject: id }), 43)!;
-      expect([sign.copies, sign.sign < 0.5]).toEqual([1, true]);
-      const own = stageRoom(sign.zone, 16 / 9);
-      expect(own.x1, id).toBeLessThanOrEqual(sign.sign);
-    }
-    const wide = frameAt(shown([], { style: "showtime", subject: "tram" }), 43)!;
-    expect(wide.sign).toBeGreaterThan(0.5);
-    expect(stageRoom(wide.zone, 16 / 9).x1).toBeLessThanOrEqual(wide.sign);
+    for (const id of thin)
+      for (const aspect of [16 / 9, 16 / 10, 4 / 3]) {
+        const at = `${id} ${aspect.toFixed(2)}`;
+        const f = frameAt(shown([], { style: "print", subject: id }), 43, { aspect })!;
+        if (aspect > 1.7) expect(f.copies, at).toBe(3);
+        // (three small ones in tall empty panels are no picture: there it has the wall alone)
+        if (f.copies === 1) {
+          expect(f.fill![0], at).toBeGreaterThan(1);
+          continue;
+        }
+        // the shader shows the middle third of its picture three times
+        const [x0, y0, x1, y1] = outline(f, aspect);
+        expect((x0 + x1) / 2, at).toBeCloseTo(0.5, 2);
+        expect(x1 - x0, at).toBeLessThanOrEqual(0.351);
+        expect(y1 - y0, at).toBeGreaterThan(0.5);
+      }
+    expect(frameAt(shown([], { style: "print", subject: "guitar" }), 43, { aspect: 4 / 3 })!.copies).toBe(1);
+  });
+
+  it("a street sign's board is as wide as what hangs on it: nothing slender loses a side at the wall's edge", () => {
+    const boards = new Set<number>();
+    for (const id of LIBRARY_IDS)
+      for (const aspect of [16 / 9, 4 / 3, 32 / 9])
+        for (const t of [1, 17, 43]) {
+          const at = `${id} ${aspect.toFixed(2)} ${t}`;
+          const f = frameAt(shown([], { style: "showtime", subject: id }), t, { aspect })!;
+          if (!f.alone || !f.subject) continue;
+          boards.add(f.sign);
+          expect(f.copies, at).toBe(1);
+          const room = stageRoom(f.zone, aspect);
+          const [from, to] = f.flip ? [1 - f.sign, 1] : [0, f.sign];
+          expect(room.x0, at).toBeGreaterThanOrEqual(from);
+          expect(room.x1, at).toBeLessThanOrEqual(to);
+          if (!slender(f.subject)) continue;
+          const [x0, , x1] = outline(f, aspect);
+          // (by its outline's box: what is cut of the thing itself is less)
+          expect((Math.max(0, from - x0) + Math.max(0, x1 - to)) / (x1 - x0), at).toBeLessThan(aspect > 1.5 ? 0.12 : 0.2);
+        }
+    expect([...boards].sort()).toEqual([0.4, 0.64]);
+    const board = (subject: string, aspect = 16 / 9) => frameAt(shown([], { style: "showtime", subject }), 43, { aspect })!.sign;
+    expect(["microphone", "lantern", "guitar", "neon", "tram"].map((id) => board(id) < 0.5)).toEqual([true, true, false, false, false]);
   });
 
   it("the people in a tram's windows are not printed, and the song's own model is not touched", () => {

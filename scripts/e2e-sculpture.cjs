@@ -8,8 +8,8 @@
 //   BASE=http://localhost:3401 STUB_PORT=3467 SHOTS=/tmp/shots node scripts/e2e-sculpture.cjs
 //
 // Checks: a model picked in 立體主角 stands on the stage (drawn, not only its backdrop), beside the words,
-// brighter and larger in the chorus, made in Blender (round 47) also where its file comes late, and from its
-// parts where the file cannot be had; its size and its removal (the picture it replaced comes back
+// brighter and larger in the chorus, made in Blender (round 47): where its file is late it is drawn from its
+// parts until the file comes, and where there is no such file it stays so; its size and its removal (the picture it replaced comes back
 // unchanged, without a request to Claude); WebGL1 draws it too; the export draws the same frame twice;
 // the panel fits a 390 px screen; 「替這首歌做一個立體主角」 asks Claude (Opus 5.6) for a model of the song's
 // own, and that model is stored and drawn; a model Claude got wrong is sent back with the reason.
@@ -257,14 +257,22 @@ const LIGHTHOUSE = {
     watch(late, "late");
     let release = () => {};
     const held = new Promise((r) => (release = r));
-    await late.route(file, async (route) => (await held, route.continue()));
+    // (a request the page has given up meanwhile cannot go on: the next one can)
+    await late.route(file, async (route) => (await held, route.continue().catch(() => {})));
     const coming = stageAt(late, id, 34, "&lyrics=0");
     await late.waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-sculpture") === "pending", null, { timeout: WAIT });
     const empty = await halves(late, await late.screenshot());
+    // the wall does not wait for good…
+    const stand = await coming;
+    const simple = await halves(late, stand.png);
+    check("a file that is late: the backdrop at first, then the model from its parts", stand.model === "drawn" && stand.from === "parts" && simple[1 - words] > empty[1 - words] * 1.3, `${empty.map((x) => x.toFixed(1))} → ${simple.map((x) => x.toFixed(1))}, ${stand.model} from ${stand.from}`);
+    // …and what was asked for all along takes over when it comes
     release();
-    const there = await coming;
-    const full = await halves(late, there.png);
-    check("a file that comes late: the backdrop until then, then the model", there.model === "drawn" && there.from === "blender" && full[1 - words] > empty[1 - words] * 1.3, `${empty.map((x) => x.toFixed(1))} → ${full.map((x) => x.toFixed(1))}`);
+    await late.waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-sculpture-from") === "blender", null, { timeout: WAIT });
+    await late.waitForTimeout(5000);
+    const there = await late.screenshot();
+    const full = await halves(late, there);
+    check("…and the one made in Blender when it comes", full[1 - words] > empty[1 - words] * 1.3 && (await difference(late, stand.png, there, 6)).mean > 1, `${simple.map((x) => x.toFixed(1))} → ${full.map((x) => x.toFixed(1))}`);
     await slow.close();
     const cut = await browser.newContext({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
     const without = await cut.newPage();
@@ -274,7 +282,7 @@ const LIGHTHOUSE = {
     const parts = await stageAt(without, id, 34, "&lyrics=0");
     check("a file that cannot be had: the model from its parts", parts.model === "drawn" && parts.from === "parts" && refused === 2 && (await halves(without, parts.png))[1 - words] > empty[1 - words] * 1.3, `${parts.model} from ${parts.from}, asked ${refused} times`);
     if (SHOTS) {
-      fs.writeFileSync(path.join(SHOTS, "sculpture-late.png"), there.png);
+      fs.writeFileSync(path.join(SHOTS, "sculpture-late.png"), there);
       fs.writeFileSync(path.join(SHOTS, "sculpture-parts.png"), parts.png);
     }
     await cut.close();

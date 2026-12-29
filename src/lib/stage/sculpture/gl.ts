@@ -8,11 +8,11 @@
 import type { RGB } from "../color";
 import type { PaperEdge } from "../poster/edge";
 import { BAKED_ATTRIBUTES, BAKED_DEPTH_UNIFORMS, BAKED_UNIFORMS, ONE_POSE_OFFSET, bakedDepthShader, bakedShader, lightsOn } from "./baked/shader";
-import { levelsOf, lightSeen, printKey, type PrintLevels } from "./baked/print";
-import { bakedNow, loadBaked, slopeOf, type BakedModel } from "./baked/store";
+import { exposure, printKey } from "./baked/print";
+import { askBaked, bakedNow, loadBaked, slopeOf, type BakedModel } from "./baked/store";
 import { lampColors, roleColor, type SculptureColors } from "./colors";
 import { sculptureMesh, VERTEX_FLOATS, type SculptureMesh } from "./mesh";
-import { morphOf, poseSculpture, type PoseInput, type SculpturePose } from "./pose";
+import { morphOf, poseSculpture, stageRoom, type PoseInput, type SculpturePose } from "./pose";
 import { draw } from "./math";
 import { DEPTH_UNIFORMS, FLOOR_UNIFORMS, MAX_MATERIALS, MOTES, MOTE_UNIFORMS, SCULPTURE_UNIFORMS, depthShader, floorShader, moteShader, sculptureShader } from "./shader";
 import { FLOORS, MATERIAL_KINDS, type Sculpture, type V3 } from "./spec";
@@ -42,6 +42,8 @@ interface Loaded {
   /** made in Blender: its height maps, one layer each */
   skins: WebGLTexture | null;
   layers: string[];
+  /** …and what they were made from: one that comes late makes them anew */
+  of: BakedModel["skins"] | null;
 }
 /** The pair a model is drawn with: its shadows, itself. */
 interface Pair {
@@ -100,10 +102,18 @@ export class SculpturePass {
   pose: SculpturePose | null = null;
   failed: string | null = null;
 
+  /** models made in Blender can be drawn here (until their shaders turn out not to compile: then their parts are drawn) */
+  private blender: boolean;
+  /** models that stand on the wall as their parts because the file was late: they stay so until `takeOver` */
+  private readonly standing = new WeakSet<object>();
+
+  /** `steady`: a file or a still is being made. A model that was begun from its parts stays so to the end. */
   constructor(
     private readonly gl: GL,
     private readonly gl2: boolean,
+    private readonly steady = false,
   ) {
+    this.blender = gl2;
     // a model has more vertices than a 16-bit index can name
     if (!gl2 && !gl.getExtension("OES_element_index_uint")) {
       this.failed = "OES_element_index_uint";
@@ -134,18 +144,55 @@ export class SculpturePass {
 
   /** Compile the shaders and upload a model ahead of time. */
   prepare(s: Sculpture): boolean {
-    const l = this.programs() ? this.load(s) : null;
-    return !!l && !!this.pairFor(l);
+    const stood = this.standing.has(s.parts);
+    const there = this.ready(s);
+    // (nobody has seen it yet: should its file still come before it is first drawn, it is drawn from that)
+    if (!stood && !this.steady) this.standing.delete(s.parts);
+    // (the first exposure a window measures takes many times as long as the ones after it: not on the beat a poster's first plate lands on)
+    if (there?.l.mesh.baked) exposure(s, there.l.mesh, 0);
+    return !!there;
   }
 
   /** Start fetching the model's file, if it has one; resolves when there is something to prepare. */
   fetch(s: Sculpture): Promise<unknown> {
-    return this.gl2 ? loadBaked(s) : Promise.resolve();
+    return this.blender ? loadBaked(s) : Promise.resolve();
   }
 
   /** The model can be uploaded now (its file is here, or it needs none). */
   here(s: Sculpture): boolean {
-    return !this.gl2 || bakedNow(s) !== "loading";
+    return !this.blender || bakedNow(s) !== "loading";
+  }
+
+  /** The file of a model that stands on the wall as its parts has come by now. */
+  better(s: Sculpture): boolean {
+    return this.blender && !this.steady && this.standing.has(s.parts) && typeof bakedNow(s) === "object";
+  }
+  /** …and it is drawn from that from now on (the caller picks a moment when nobody sees the change). */
+  takeOver(s: Sculpture): void {
+    this.standing.delete(s.parts);
+  }
+
+  /** What a model is drawn from now: its file, or null = its parts. */
+  private source(s: Sculpture): BakedModel | "loading" | null {
+    if (!this.blender || !s.baked) return null;
+    const now = bakedNow(s);
+    if (typeof now === "object") return this.standing.has(s.parts) ? null : now;
+    askBaked(s);
+    if (now === "none") this.standing.add(s.parts);
+    return now === "none" ? null : now;
+  }
+
+  /** A model and the programs it is drawn with; null = nothing can be drawn (see `waiting`, `failed`). */
+  private ready(s: Sculpture): { l: Loaded; pair: Pair } | null {
+    if (!this.programs()) return null;
+    // (twice: where the shaders for models made in Blender do not compile, it is drawn from its parts)
+    for (let i = 0; i < 2; i++) {
+      const l = this.load(s);
+      const pair = l && this.pairFor(l);
+      if (l && pair) return { l, pair };
+      if (!l || this.failed) return null;
+    }
+    return null;
   }
 
   private pairFor(l: Loaded): Pair | null {
@@ -157,7 +204,13 @@ export class SculpturePass {
         ? { depth: this.program(bakedDepthShader, BAKED_DEPTH_UNIFORMS, names), body: this.program(bakedShader, BAKED_UNIFORMS, names) }
         : { depth: this.program(depthShader(this.gl2), DEPTH_UNIFORMS, ["aP"]), body: this.program(sculptureShader(this.gl2), SCULPTURE_UNIFORMS, ["aP", "aN", "aX"]) });
     } catch (e) {
-      this.failed = e instanceof Error ? e.message : String(e);
+      const why = e instanceof Error ? e.message : String(e);
+      if (i) {
+        console.warn(`[livelyrics] models made in Blender cannot be drawn here, their parts are: ${why}`);
+        this.blender = false;
+        return null;
+      }
+      this.failed = why;
       this.progs = null;
       return null;
     }
@@ -178,17 +231,20 @@ export class SculpturePass {
   }
 
   private load(s: Sculpture): Loaded | null {
-    const made = this.gl2 ? bakedNow(s) : "none";
+    const made = this.source(s);
     this.waiting = made === "loading";
-    if (made === "loading") {
-      void loadBaked(s);
-      return null;
-    }
-    this.from = made === "none" ? "parts" : "blender";
-    const mesh = made === "none" ? sculptureMesh(s) : made.mesh;
+    if (made === "loading") return null;
+    this.from = made ? "blender" : "parts";
+    const mesh = made ? made.mesh : sculptureMesh(s);
     const hit = this.loaded.get(mesh);
-    if (hit) return hit;
     const gl = this.gl;
+    if (hit) {
+      if (made && made.skins !== hit.of && !this.steady) {
+        if (hit.skins) gl.deleteTexture(hit.skins);
+        Object.assign(hit, this.skins(made));
+      }
+      return hit;
+    }
     // two songs' models at most (a song change shows both); older ones go
     while (this.loaded.size > 2) {
       const [k, old] = this.loaded.entries().next().value!;
@@ -204,15 +260,16 @@ export class SculpturePass {
     gl.bufferData(gl.ARRAY_BUFFER, mesh.baked ? mesh.baked.bytes : mesh.vertices, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
-    const l = { mesh, vbo, ibo, ...this.skins(made === "none" ? null : made) };
+    const l = { mesh, vbo, ibo, ...this.skins(made) };
     this.loaded.set(mesh, l);
     return l;
   }
 
   /** The height maps of its materials, in one texture of layers. */
-  private skins(made: BakedModel | null): Pick<Loaded, "skins" | "layers"> {
+  private skins(made: BakedModel | null): Pick<Loaded, "skins" | "layers" | "of"> {
+    const of = made?.skins ?? null;
     const layers = made ? [...made.skins.keys()] : [];
-    if (!layers.length) return { skins: null, layers: [] };
+    if (!layers.length) return { skins: null, layers: [], of };
     const gl = this.gl as WebGL2RenderingContext;
     const size = made!.skins.get(layers[0])!.width;
     const tex = gl.createTexture()!;
@@ -228,7 +285,7 @@ export class SculpturePass {
     if (sharp) gl.texParameterf(gl.TEXTURE_2D_ARRAY, sharp.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(6, gl.getParameter(sharp.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number));
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
     gl.activeTexture(gl.TEXTURE0);
-    return { skins: tex, layers };
+    return { skins: tex, layers, of };
   }
 
   private map(): ShadowMap {
@@ -339,8 +396,9 @@ export class SculpturePass {
    */
   tone(s: Sculpture, pose: PoseInput, width: number, height: number, within: WallPart | PaperEdge | null = null): WebGLTexture | null {
     const q = { ...pose, pulse: 0, songProgress: Math.round(pose.songProgress * 240) / 240 };
-    // (its file may have arrived since: then it is another model)
-    const key = `${this.here(s)}|${toneKey(s, q, width, height, within)}`;
+    // (its file, or one of its height maps, may have come since: then it is another picture)
+    const made = this.source(s);
+    const key = `${made && made !== "loading" ? made.skins.size : made}|${toneKey(s, q, width, height, within)}`;
     if (this.surface && this.printed === key && this.printedOf === s.parts) return this.surface.tex;
     const tex = this.draw({ sculpture: s, pose: q, colors: GREYS }, width, height, 1, true, within);
     this.printed = tex ? key : "";
@@ -356,10 +414,10 @@ export class SculpturePass {
   draw(d: SculptureDraw, width: number, height: number, amount = 1, print = false, within: WallPart | PaperEdge | null = null): WebGLTexture | null {
     this.printed = "";
     const progs = this.programs();
-    const l = progs ? this.load(d.sculpture) : null;
-    const pair = l ? this.pairFor(l) : null;
-    const surface = pair ? this.surfaceFor(width, height) : null;
-    if (!progs || !l || !pair || !surface) return null;
+    const there = this.ready(d.sculpture);
+    const surface = there ? this.surfaceFor(width, height) : null;
+    if (!progs || !there || !surface) return null;
+    const { l, pair } = there;
     if (!this.maps) this.maps = [this.map(), this.map()];
     const gl = this.gl;
     const { mesh } = l;
@@ -396,7 +454,7 @@ export class SculpturePass {
     // (a printer's screen has three tones: a model made in Blender is lit for it from nearer the eye, so that
     // more of it is paper than ink. The lit picture keeps the lamp on the words' side)
     const key: V3 = made && print ? printKey(pose) : pose.key;
-    const levels = made && print ? this.levels(d.sculpture, mesh, pose.open) : null;
+    const levels = made && print ? exposure(d.sculpture, mesh, pose.parts, stageRoom(d.pose.zone, d.pose.aspect).side < 0) : null;
     const keyView = lampView(key, 1.9);
     const topView = lampView([0, 1, 0], 1.7);
     gl.enable(gl.DEPTH_TEST);
@@ -405,7 +463,7 @@ export class SculpturePass {
     gl.disable(gl.BLEND);
     gl.useProgram(pair.depth.program);
     this.attributes(l, false);
-    const shapes = mesh.nodes.map((n) => morphOf(n, pose.open));
+    const shapes = mesh.nodes.map((n) => morphOf(n, pose.parts));
     const placeIn = (p: Prog) => {
       if (made) gl.uniform4f(p.loc.get("uFrom") ?? null, ...made.origin, made.step);
     };
@@ -522,7 +580,7 @@ export class SculpturePass {
       if (made) {
         placeIn(pair.body);
         u.f("uUv", made.uvStep);
-        u.f("uWay", made.poses === 2 ? pose.open : 0);
+        u.f("uWay", made.poses === 2 ? pose.parts : 0);
         gl.uniform2f(pair.body.loc.get("uLampMost") ?? null, made.lamps[0] ?? 0, made.lamps[1] ?? 0);
         if (levels) gl.uniform2f(pair.body.loc.get("uLevels") ?? null, levels[0], levels[1]);
         const g2 = gl as WebGL2RenderingContext;
@@ -612,19 +670,6 @@ export class SculpturePass {
     gl.activeTexture(gl.TEXTURE0);
     return surface.tex;
   }
-
-  /** How a model made in Blender is exposed for print: measured once as its camera has it, shut and wide open. */
-  private levels(s: Sculpture, mesh: SculptureMesh, open: number): PrintLevels {
-    let both = this.exposed.get(mesh);
-    if (!both) {
-      const at = (x: number) => poseSculpture(s, { time: 0, open: x, light: 0.6, turn: 0, songProgress: 0.5, pulse: 0, zone: [0.04, 0.3, 0.46, 0.7], aspect: 16 / 9 }, mesh);
-      const [shut, wide] = [at(0.3), at(0.85)];
-      both = [levelsOf(lightSeen(mesh, shut, 0)), levelsOf(lightSeen(mesh, wide, 1))];
-      this.exposed.set(mesh, both);
-    }
-    return [0, 1].map((i) => both[0][i] + (both[1][i] - both[0][i]) * open) as unknown as PrintLevels;
-  }
-  private exposed = new WeakMap<SculptureMesh, [PrintLevels, PrintLevels]>();
 
   /** Dust round the model: light only (added, no cover), hidden by what stands in front of it. */
   private motes(prog: Prog, d: SculptureDraw, pose: SculpturePose, view: Float32Array, lamps: ReturnType<typeof lampColors>, amount: number) {

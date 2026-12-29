@@ -306,6 +306,8 @@ const padlock: LibraryEntry = {
     return {
       materials: {
         steel: { color: "ink", kind: "metal", tone: 0.55, rough: 0.3 },
+        // (dark iron: bright links flicker where they fall across the wall)
+        chain: { color: "ink", kind: "metal", tone: 0.3, rough: 0.4 },
         brass: { color: "acc", kind: "metal", tone: 0.8, rough: 0.24 },
         worn: { color: "acc", kind: "metal", tone: 0.5, rough: 0.42 },
         hole: { color: "bg", kind: "matte", tone: 0.03 },
@@ -333,8 +335,8 @@ const padlock: LibraryEntry = {
         { shape: "tube", mat: "steel", group: "bow", r: 0.075, path: [[0, -0.2, 0], [0, 0.32, 0], [-0.07, 0.52, 0], [-0.29, 0.63, 0], [-0.51, 0.52, 0], [-0.58, 0.32, 0], [-0.58, 0.02, 0]] },
         // the chains: the first links belong to the lock's picture, the rest run up and out of it
         ...["l", "r"].flatMap((g) => [
-          { shape: "tube", mat: "steel", group: g, r: 0.047, closed: true, path: link, repeat: { kind: "line", n: 3, step: [0, 0.42, 0], turn: [0, 90, 0] } },
-          { shape: "tube", mat: "steel", group: g, at: [0, 1.26, 0], rot: [0, 270, 0], r: 0.047, closed: true, path: link, aside: true, repeat: { kind: "line", n: 16, step: [0, 0.42, 0], turn: [0, 90, 0] } },
+          { shape: "tube", mat: "chain", group: g, r: 0.047, closed: true, path: link, repeat: { kind: "line", n: 3, step: [0, 0.42, 0], turn: [0, 90, 0] } },
+          { shape: "tube", mat: "chain", group: g, at: [0, 1.26, 0], rot: [0, 270, 0], r: 0.047, closed: true, path: link, aside: true, repeat: { kind: "line", n: 16, step: [0, 0.42, 0], turn: [0, 90, 0] } },
         ]),
       ],
       light: { key: 1.3, rim: 1.2 },
