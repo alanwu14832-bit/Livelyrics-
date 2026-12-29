@@ -130,6 +130,20 @@ async function difference(page, a, b, shrink = 1) {
 }
 const fmt = (d) => `changed ${(d.changed * 100).toFixed(2)}% mean ${d.mean.toFixed(3)}`;
 
+/**
+ * How far the page's picture gets from `first` with the song standing still, looked at until that is `enough`. (The
+ * picture's own clock goes by the frames drawn since the page was opened: two pages opened one after the other say
+ * nothing about it, and a slow browser needs longer.)
+ */
+async function movedOn(page, first, enough) {
+  let moved = { changed: 0, mean: 0 };
+  for (let i = 0; i < 20 && moved.mean <= enough; i++) {
+    await page.waitForTimeout(2000);
+    moved = await difference(page, first, await page.screenshot(), 6);
+  }
+  return moved;
+}
+
 /** One frame of the export's offline renderer at `time` ("0:21.00"), as PNG bytes. */
 async function exportFrame(page, time) {
   await page.locator("#preview-time").fill(time);
@@ -216,10 +230,8 @@ async function regenerate(page, id, text, suggestion) {
       const q = `&program=composer:${form}&lyrics=0`;
       const verse = await stageAt(lab, id, 14, q);
       const chorus = await stageAt(lab, id, 34, q);
-      const later = await stageAt(lab, id, 42, q);
+      const moved = await movedOn(lab, chorus.png, 0.8);
       const [v, c] = [await meanLuma(lab, verse.png), await meanLuma(lab, chorus.png)];
-      // (the spheres only drift: about 1 in eight seconds, the hall's walk about 40)
-      const moved = await difference(lab, chorus.png, later.png, 6);
       check(`${form}: compiles, opens in the chorus, and moves`, verse.program === "ready" && chorus.program === "ready" && c > v * 1.4 && c < 130 && moved.mean > 0.8, `luma ${v.toFixed(1)} → ${c.toFixed(1)}, moved ${moved.mean.toFixed(2)}`);
       if (SHOTS) {
         fs.mkdirSync(SHOTS, { recursive: true });
