@@ -150,11 +150,14 @@ describe("parseThumbPatch", () => {
   it("accepts a small JPEG data URL with its plan fingerprint, or null", () => {
     expect(parseThumbPatch({ url: "data:image/jpeg;base64,/9j/4AAQ", plan: "abc123" })).toEqual({ url: "data:image/jpeg;base64,/9j/4AAQ", plan: "abc123" });
     expect(parseThumbPatch(null)).toBeNull();
+    // round 47: with the version of its 立體主角's file
+    expect(parseThumbPatch({ url: "data:image/jpeg;base64,/9j/4AAQ", plan: "abc123", model: "5ed62c4a47" })).toEqual({ url: "data:image/jpeg;base64,/9j/4AAQ", plan: "abc123", model: "5ed62c4a47" });
   });
   it("rejects other images, scripts, huge data and bad fingerprints", () => {
     expect(() => parseThumbPatch({ url: "data:image/png;base64,AAAA", plan: "a" })).toThrow();
     expect(() => parseThumbPatch({ url: "javascript:alert(1)", plan: "a" })).toThrow();
     expect(() => parseThumbPatch({ url: "data:image/jpeg;base64," + "A".repeat(60_000), plan: "a" })).toThrow();
     expect(() => parseThumbPatch({ url: "data:image/jpeg;base64,AAAA", plan: "../x" })).toThrow();
+    for (const model of ["", "peony", "5ED62C4A47", "../models/x", 5, null, {}]) expect(() => parseThumbPatch({ url: "data:image/jpeg;base64,AAAA", plan: "a", model })).toThrow();
   });
 });

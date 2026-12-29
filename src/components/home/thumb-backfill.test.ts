@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { bakedLine } from "@/lib/stage/sculpture/baked/list";
 import type { ProjectSummary } from "@/lib/types";
 import { thumbCandidates, withStill } from "./thumb-backfill";
 
@@ -44,5 +45,31 @@ describe("stills for the library's cards", () => {
     const again = { ...rough, updatedAt: "2026-12-09T00:00:00Z" };
     expect(withStill(again, made).thumb).toBe(FRAME);
     expect(thumbCandidates([again], new Set(Object.keys(made)))).toHaveLength(1);
+  });
+
+  it("are made again where the picture shows a 立體主角 as it was before its file was made anew", () => {
+    const now = bakedLine("peony")!.v;
+    const model = { form: "model", texture: "peony" };
+    const before = song("s8", { thumb: STILL, look: model });
+    const songs = [
+      song("s1"),
+      before,
+      song("s2", { thumb: STILL, thumbModel: "0123456789", look: { ...model, poster: "print", printed: "peony", picks: "peony/花/2" } }),
+      // as it is now; another picture than a model's; a model this library does not have
+      song("s3", { thumb: STILL, thumbModel: now, look: model }),
+      song("s4", { thumb: STILL, look: { form: "rain", texture: "peony" } }),
+      song("s5", { thumb: STILL, look: { form: "model", texture: "gone" } }),
+      // (its poster prints no model)
+      song("s6", { thumb: STILL, look: { ...model, poster: "print", picks: "none/花/2" } }),
+    ];
+    const ids = (max?: number) => thumbCandidates(songs, new Set(), undefined, max).map((s) => s.split("@")[0]);
+    // (the song without a picture first, however old)
+    expect(ids()).toEqual(["s1", "s8", "s2"]);
+    expect(ids(2)).toEqual(["s1", "s8"]);
+    // the old picture stands until the new one is there
+    const [stamp] = thumbCandidates([before], new Set());
+    expect(withStill(before, {}).thumb).toBe(STILL);
+    expect(withStill(before, { [stamp]: "data:image/jpeg;base64,CCCC" }).thumb).toBe("data:image/jpeg;base64,CCCC");
+    expect(thumbCandidates([before], new Set([stamp]))).toHaveLength(0);
   });
 });

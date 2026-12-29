@@ -337,14 +337,19 @@ export function parseStill(url: unknown, field: string): string {
   return url;
 }
 
-/** A PATCH `thumb` value: `{ url: "data:image/jpeg;base64,…", plan }` (the library card's picture), or null to drop it. */
+/** The version of a Blender-made model's file (baked/list.ts). */
+export const MODEL_VERSION_RE = /^[0-9a-f]{6,16}$/;
+
+/** A PATCH `thumb` value: `{ url: "data:image/jpeg;base64,…", plan, model? }` (the library card's picture), or null to drop it. */
 export function parseThumbPatch(raw: unknown): ProjectThumb | null {
   if (raw === null) return null;
   const t = raw as Record<string, unknown> | undefined;
   const url = parseStill(t && typeof t === "object" ? t.url : undefined, "thumb.url");
   const plan = t && typeof t === "object" ? t.plan : undefined;
   if (typeof plan !== "string" || !/^[a-z0-9]{1,16}$/.test(plan)) throw new HttpError(400, "thumb.plan 格式錯誤");
-  return { url, plan };
+  const model = t?.model;
+  if (model !== undefined && (typeof model !== "string" || !MODEL_VERSION_RE.test(model))) throw new HttpError(400, "thumb.model 格式錯誤");
+  return { url, plan, ...(model ? { model } : {}) };
 }
 
 // ---------------------------------------------------------------------------

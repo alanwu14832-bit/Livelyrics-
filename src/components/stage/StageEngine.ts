@@ -1405,6 +1405,7 @@ export class StageEngine {
       const finishState = r && finishEnabled(project.output) ? r.finishState() : null;
       this.root.dataset.stageFinish = !finishState ? "off" : finishState === "ready" ? "on" : finishState === "failed" ? "failed" : "pending";
       if (r) this.root.dataset.sceneSculpture = r.sculptureState;
+      if (r) this.root.dataset.sceneSculptureFrom = r.sculptureFrom;
       if (r) this.root.dataset.sceneMonument = r.monumentState;
       this.root.dataset.safety = safety.on ? String(Math.round(safety.brightness * 100)) : "off";
       this.root.dataset.transition = df.transition ? `${df.transition.kind}:${df.transition.progress.toFixed(2)}` : "none";

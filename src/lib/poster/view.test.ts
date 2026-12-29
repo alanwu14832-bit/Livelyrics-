@@ -15,7 +15,7 @@ import { lineIndexAt, sectionIndexAt } from "../timeline";
 import { posterFrame } from "./frame";
 import { INK_SETS } from "./inks";
 import { POSTER_STYLES, type Poster } from "./spec";
-import { activePoster, POSTER_SOURCE, posterProject, posterState, posterViewOf } from "./view";
+import { activePoster, POSTER_SOURCE, posterProject, posterState, posterViewOf, wallModel } from "./view";
 
 function freeze<T>(x: T): T {
   if (x && typeof x === "object" && !Object.isFrozen(x)) {
@@ -170,6 +170,25 @@ describe("posterProject", () => {
     expect(subject("none")).toBeNull();
     expect(subject("own")).toBeNull();
     for (const id of LIBRARY_IDS) expect(subject(id), id).not.toBeNull();
+  });
+
+  it("the model on the wall is the same one asked of the stored design as of the poster over it, and the design's own without one", () => {
+    const own = { ...PROGRAM, sculpture: { library: "lantern" } } as SceneProgram;
+    const names = (poster: unknown, change: (p: Project) => void = () => {}) => {
+      const p = project(poster, (x) => {
+        x.plan!.sceneProgram = structuredClone(own);
+        change(x);
+      });
+      return [wallModel(p.plan)?.baked, wallModel(posterProject(p).plan)?.baked];
+    };
+    expect(names({ ...PRINT, subject: "umbrella" })).toEqual(["umbrella", "umbrella"]);
+    expect(names({ ...PRINT, subject: "own" })).toEqual(["lantern", "lantern"]);
+    expect(names(PRINT)).toEqual([undefined, undefined]);
+    // 電影感: the design's picture, as long as it is on
+    expect(names({ ...PRINT, subject: "umbrella", on: false })).toEqual(["lantern", "lantern"]);
+    expect(names(null, (p) => (p.plan!.sceneProgram!.enabled = false))).toEqual([undefined, undefined]);
+    expect(names(null, (p) => delete p.plan!.sceneProgram!.sculpture)).toEqual([undefined, undefined]);
+    expect(wallModel(null)).toBeNull();
   });
 
   it("a song without lyrics or a duration still has its sheets", () => {

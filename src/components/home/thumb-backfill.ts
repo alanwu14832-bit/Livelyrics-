@@ -3,15 +3,17 @@
 // 作品庫 (m7): a designed song without a saved key still (Project.thumb: songs designed before the
 // design overview saved one, or never opened there) gets one rendered here, quietly, after the page
 // settled — newest first, one at a time (the key still shares the style frames' WebGL queue), a few
-// per visit, but every song whose look 整批換風格 just changed (round 44). The renderer is loaded on demand so
-// the home page stays light; the card shows the drawn palette artwork, or the server's quick frame, until
-// the still is ready.
+// per visit, but every song whose look 整批換風格 just changed (round 44). Then the songs whose picture shows
+// a 立體主角 that has been made anew since (round 47). The renderer is loaded on demand so
+// the home page stays light; the card shows the drawn palette artwork, the server's quick frame, or the old
+// picture, until the still is ready.
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api-client";
 import { Unreached, unreached } from "@/lib/error-text";
 import type { Project, ProjectSummary } from "@/lib/types";
-import { wallName } from "@/lib/poster/worn";
+import { modelOnWall, wallName } from "@/lib/poster/worn";
+import { bakedLine } from "@/lib/stage/sculpture/baked/list";
 
 /** at most this many stills per page visit */
 export const BACKFILL_MAX = 8;
@@ -21,6 +23,13 @@ const AWAY_MS = [2_000, 4_000, 8_000, 16_000, 30_000];
 
 /** No picture, or only the server's quick frame of a new plan: a small PNG without the words (a still is a JPEG). */
 const rough = (thumb: string | undefined): boolean => !thumb || thumb.startsWith("data:image/png");
+
+/** The picture shows the song's 立體主角 as it was before its file was made (anew). */
+function outdated(p: Pick<ProjectSummary, "look" | "thumbModel">): boolean {
+  const line = bakedLine(modelOnWall(p));
+  return !!line && p.thumbModel !== line.v;
+}
+const wanting = (p: ProjectSummary): boolean => rough(p.thumb) || outdated(p);
 
 /**
  * A song as the list has it: once somebody works on it, or its wall goes over to the other look (which leaves
@@ -34,18 +43,18 @@ export function stampOf({ id, updatedAt, plan }: Pick<Project, "id" | "updatedAt
   return stamp({ id, updatedAt, look: poster ? { poster: poster.style, inks: poster.inks } : undefined });
 }
 
-/** A song as its card shows it: with the still that was made on this page, where the stored picture is a rough one. */
+/** A song as its card shows it: with the still that was made on this page, where the stored picture is a rough or an old one. */
 export function withStill(p: ProjectSummary, made: Readonly<Record<string, string>>): ProjectSummary {
-  const still = rough(p.thumb) ? made[stamp(p)] : undefined;
+  const still = wanting(p) ? made[stamp(p)] : undefined;
   return still ? { ...p, thumb: still } : p;
 }
 
-/** The cards that need a still, by `stamp`: designed, not in the middle of a run, no real one yet (newest first); `max` of them, and all of `changed`. */
+/** The cards that need a still, by `stamp`: designed, not in the middle of a run, no real one yet, then those with an old one (newest first); `max` of them, and all of `changed`. */
 export function thumbCandidates(projects: readonly ProjectSummary[], done: ReadonlySet<string>, changed: ReadonlySet<string> = new Set(), max = BACKFILL_MAX): string[] {
   let room = max;
   return projects
-    .filter((p) => p.hasPlan && rough(p.thumb) && p.status !== "processing" && !done.has(stamp(p)))
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    .filter((p) => p.hasPlan && wanting(p) && p.status !== "processing" && !done.has(stamp(p)))
+    .sort((a, b) => Number(rough(b.thumb)) - Number(rough(a.thumb)) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
     .filter((p) => changed.has(p.id) || room-- > 0)
     .map(stamp);
 }
@@ -56,7 +65,7 @@ const NONE: ReadonlySet<string> = new Set();
 
 /** A song got another look, and the server has only its rough frame of it: it needs a still, also where one was made before. */
 export function wantStill(song: ProjectSummary): void {
-  if (rough(song.thumb)) tried.delete(stamp(song));
+  if (wanting(song)) tried.delete(stamp(song));
 }
 
 /**

@@ -57,7 +57,7 @@ const guitar: LibraryEntry = {
       dark: { color: "bg", kind: "satin", tone: 0.08 },
       dot: { color: "ink", kind: "glow", tone: 0.9, glow: 0.35 },
     },
-    groups: [{ id: "g", at: [0, 0.92, 0], rot: [-4, 0, -15], move: [{ kind: "sway", axis: [0, 0, 1], amount: 1.6, period: 11 }, { kind: "bob", at: [0, 0.03, 0], period: 8 }] }],
+    groups: [{ id: "g", at: [-0.42, 1.06, 0], rot: [-4, 0, -38], move: [{ kind: "sway", axis: [0, 0, 1], amount: 1.6, period: 11 }, { kind: "bob", at: [0, 0.03, 0], period: 8 }] }],
     parts: [
       { shape: "extrude", mat: "body", group: "g", smooth: true, depth: 0.17, bevel: 0.05, outline: [[0, -0.66], [0.3, -0.64], [0.47, -0.46], [0.48, -0.22], [0.36, 0], [0.35, 0.16], [0.46, 0.36], [0.5, 0.56], [0.42, 0.66], [0.3, 0.58], [0.17, 0.42], [0.09, 0.37], [-0.09, 0.37], [-0.16, 0.46], [-0.26, 0.68], [-0.4, 0.82], [-0.5, 0.74], [-0.5, 0.5], [-0.4, 0.22], [-0.37, 0.02], [-0.44, -0.2], [-0.47, -0.42], [-0.32, -0.63]] },
       { shape: "extrude", mat: "guard", group: "g", at: [0, 0, 0.09], smooth: true, depth: 0.014, bevel: 0.004, outline: [[-0.32, 0.42], [-0.22, 0.44], [-0.1, 0.34], [0.1, 0.34], [0.24, 0.44], [0.36, 0.5], [0.33, 0.26], [0.27, 0.05], [0.34, -0.2], [0.36, -0.4], [0.22, -0.46], [0.13, -0.3], [-0.02, -0.26], [-0.2, -0.16], [-0.3, 0.1]] },
@@ -80,7 +80,7 @@ const guitar: LibraryEntry = {
       { shape: "cylinder", mat: "chrome", group: "g", at: [-0.075, 2.13, 0.08], rot: [90, 0, 0], r: 0.014, h: 0.04, repeat: { kind: "line", n: 6, step: [0.004, 0.06, 0] } },
       { shape: "box", mat: "chrome", group: "g", at: [-0.19, 2.13, 0.05], size: [0.05, 0.036, 0.016], bevel: 0.007, repeat: { kind: "line", n: 6, step: [0.002, 0.06, 0] } },
     ],
-    camera: { yaw: 24, pitch: 3, focal: 3 },
+    camera: { yaw: 10, pitch: 3, focal: 3 },
     floor: "mirror",
   },
 };
@@ -94,16 +94,20 @@ const turntable: LibraryEntry = {
   model: {
     materials: {
       wood: { color: "acc", kind: "satin", tone: 0.2, rough: 0.4 },
-      deck: { color: "pri", kind: "satin", tone: 0.1, rough: 0.35 },
-      vinyl: { color: "pri", kind: "metal", tone: 0.13, rough: 0.27 },
+      deck: { color: "pri", kind: "satin", tone: 0.12, rough: 0.35 },
+      vinyl: { color: "pri", kind: "metal", tone: 0.1, rough: 0.22 },
+      gap: { color: "pri", kind: "metal", tone: 0.13, rough: 0.12 },
+      rubber: { color: "pri", kind: "matte", tone: 0.05, rough: 0.8 },
+      steel: { color: "pri", kind: "metal", tone: 0.35, rough: 0.28 },
       label: { color: "acc", kind: "satin", tone: 0.75 },
-      ink: { color: "pri", kind: "satin", tone: 0.4 },
+      ink: { color: "pri", kind: "satin", tone: 0.12 },
       chrome: { color: "ink", kind: "metal", tone: 0.85, rough: 0.15 },
       lamp: { color: "acc", kind: "glow", tone: 1, glow: 1.3 },
     },
     groups: [
       { id: "disc", at: [-0.26, 0.4, 0], move: [{ kind: "spin", axis: [0, 1, 0], amount: -9 }] },
-      { id: "arm", at: [0.96, 0.44, -0.62], rot: [0, 6, 0], move: [{ kind: "song", rot: [0, 17, 0] }] },
+      // (the needle, 1.4 from the pivot, goes from the first groove to the last)
+      { id: "arm", at: [0.96, 0.44, -0.62], rot: [0, -16.5, 0], move: [{ kind: "song", rot: [0, -17, 0] }] },
     ],
     parts: [
       { shape: "box", mat: "wood", at: [0, 0.19, 0], size: [2.6, 0.22, 2.02], bevel: 0.05 },
@@ -141,10 +145,12 @@ const mirrorBall: LibraryEntry = {
     materials: {
       tile: { color: "ink", kind: "metal", tone: 0.9, rough: 0.07 },
       tint: { color: "acc", kind: "metal", tone: 0.9, rough: 0.09 },
+      smoke: { color: "ink", kind: "gloss", tone: 0.02, rough: 0.07 },
+      flash: { color: "ink", kind: "glow", tone: 1, rough: 0.1, glow: 1.4 },
       core: { color: "bg", kind: "matte", tone: 0.06 },
       chrome: { color: "ink", kind: "metal", tone: 0.7, rough: 0.2 },
     },
-    groups: [{ id: "ball", at: [0, 1.75, 0], rot: [0, 0, 5], move: [{ kind: "spin", axis: [0, 1, 0], amount: 1.4 }] }],
+    groups: [{ id: "ball", at: [0, 1.75, 0], move: [{ kind: "spin", axis: [0, 1, 0], amount: 1.4 }] }],
     parts: [
       { shape: "sphere", mat: "core", group: "ball", r: 1.075 },
       ...range(13).map((i) => {
@@ -157,8 +163,8 @@ const mirrorBall: LibraryEntry = {
       { shape: "torus", mat: "chrome", group: "ball", at: [0, 1.27, 0], rot: [90, 0, 0], r: 0.08, tube: 0.018 },
       { shape: "tube", mat: "chrome", r: 0.014, path: [[-0.115, 3.08, 0], [-0.115, 3.7, 0]] },
     ],
-    light: { key: 1.2, rim: 1.4 },
-    camera: { yaw: 0, pitch: 2, focal: 3 },
+    light: { key: 1.6, rim: 1.8, fill: 0.5 },
+    camera: { yaw: 0, pitch: -7, focal: 3 },
     floor: "mirror",
   },
 };
@@ -190,7 +196,7 @@ const heart: LibraryEntry = {
         seam: { color: "pri", kind: "metal", tone: 0.6, rough: 0.25 },
         string: { color: "ink", kind: "satin", tone: 0.6 },
       },
-      groups: [{ id: "h", at: [0, 2.0, 0], rot: [0, 0, -7], move: [{ kind: "bob", at: [0.02, 0.09, 0], period: 8 }, { kind: "sway", axis: [0, 1, 0.2], amount: 11, period: 13 }, { kind: "beat", amount: 0.05 }] }],
+      groups: [{ id: "h", at: [0, 2.0, 0], rot: [-11, 0, -7], move: [{ kind: "bob", at: [0.02, 0.09, 0], period: 8 }, { kind: "sway", axis: [0, 1, 0.2], amount: 11, period: 13 }, { kind: "beat", amount: 0.05 }] }],
       parts: [
         { shape: "sheet", mat: "foil", group: "h", rows: face(1) },
         { shape: "sheet", mat: "foil", group: "h", rows: face(-1) },
@@ -198,7 +204,7 @@ const heart: LibraryEntry = {
         { shape: "cylinder", mat: "seam", group: "h", at: [0, -1.12, 0], r: 0.055, top: 0.02, h: 0.1 },
         { shape: "tube", mat: "string", group: "h", r: 0.009, path: curve(12, (t) => [0.13 * Math.sin(t * 8) * t, -1.1 - t * 0.86, 0.12 * Math.sin(t * 6) * t]) },
       ],
-      light: { key: 1.1, rim: 1.3 },
+      light: { key: 1.1, rim: 1.3, fill: 1.9 },
       camera: { yaw: 20, pitch: 2, focal: 3 },
       floor: "mirror",
     };
@@ -217,6 +223,7 @@ const neon: LibraryEntry = {
     return {
       materials: {
         board: { color: "pri", kind: "gloss", tone: 0.07, rough: 0.2 },
+        face: { color: "acc", kind: "gloss", tone: 0.16, rough: 0.3 },
         rim: { color: "ink", kind: "metal", tone: 0.5 },
         hot: { color: "acc", kind: "glow", tone: 1, glow: 1.9 },
         cool: { color: "pri", kind: "glow", tone: 1, glow: 1.6 },
@@ -272,7 +279,7 @@ const keys: LibraryEntry = {
         { shape: "sphere", mat: "spine", group: "all", at: [0, r3(28 * RISE + 0.22), 0], r: 0.17 },
       ],
       lights: [{ at: [0, 1.4, 1.5], color: "acc", power: 0.35 }],
-      camera: { yaw: 20, pitch: 14, focal: 2.8 },
+      camera: { yaw: 20, pitch: 26, focal: 2.8 },
       floor: "mirror",
     };
   })(),

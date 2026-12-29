@@ -87,6 +87,8 @@ export class SculpturePass {
   private pairs: [Pair | null, Pair | null] = [null, null];
   /** the model asked for last is still on its way (its file): nothing was drawn, nothing is wrong */
   waiting = false;
+  /** what the model asked for last is drawn from: its file made in Blender, or its parts */
+  from: "blender" | "parts" = "parts";
   private loaded = new Map<SculptureMesh, Loaded>();
   private surface: Surface | null = null;
   /** a size this machine could not make the target for (not tried again every frame) */
@@ -182,6 +184,7 @@ export class SculpturePass {
       void loadBaked(s);
       return null;
     }
+    this.from = made === "none" ? "parts" : "blender";
     const mesh = made === "none" ? sculptureMesh(s) : made.mesh;
     const hit = this.loaded.get(mesh);
     if (hit) return hit;
@@ -473,6 +476,7 @@ export class SculpturePass {
       gl.uniform1i(L.get("uKeyMap")!, 1);
       gl.uniform1i(L.get("uTopMap")!, 2);
       v("uKeyDir", key);
+      if (made) v("uBoxDir", pose.key);
       v("uRimDir", pose.rim);
       v("uKeyCol", lamps.key, pose.keyPower);
       v("uRimCol", lamps.rim, pose.rimPower);
@@ -509,7 +513,7 @@ export class SculpturePass {
         if (!k) return;
         skinA.set([l.layers.indexOf(k.detail), 1 / k.scale[0], 1 / k.scale[1], ((k.bump / slopeOf(k.detail)) * (k.scale[0] + k.scale[1])) / 2], i * 4);
         skinB.set([k.tint, k.wear, k.coat, k.sheen], i * 4);
-        skinC.set([k.through, k.deep, k.aniso, SOFT_KINDS.has(m.kind) ? 0.45 : 1], i * 4);
+        skinC.set([k.through, m.kind === "glow" ? k.core : k.deep, k.aniso, SOFT_KINDS.has(m.kind) ? 0.45 : 1], i * 4);
       });
       for (const [n, v] of [["uBase", base], ["uTip", tip], ["uFeel", feel], ["uSkinA", skinA], ["uSkinB", skinB], ["uSkinC", skinC]] as const) {
         const at = pair.body.loc.get(`${n}[0]`);

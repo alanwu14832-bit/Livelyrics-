@@ -4,7 +4,10 @@ import type { RGB } from "../../src/lib/stage/color";
 import { DEMO_COLORWAYS } from "../../src/lib/stage/demo";
 import { SculpturePass } from "../../src/lib/stage/sculpture/gl";
 import { holdBaked, loadBaked } from "../../src/lib/stage/sculpture/baked/store";
-import { libraryModel } from "../../src/lib/stage/sculpture/library";
+import { StageRenderer, type RenderRequest } from "../../src/lib/stage/gl/renderer";
+import { programKey, validateProgram } from "../../src/lib/stage/program/validate";
+import { libraryModel, LIBRARY_IDS } from "../../src/lib/stage/sculpture/library";
+import { setSource } from "../../src/lib/stage/sculpture/sets";
 import type { PoseInput } from "../../src/lib/stage/sculpture/pose";
 
 export interface Shot {
@@ -86,7 +89,7 @@ async function shoot(q: Shot): Promise<{ png: string; ms: number; box: number[];
       const set = gl.shaderSource.bind(gl);
       const only = seen;
       const alone = `FRAG = vec4(vec3(${only}), 1.0);`;
-      gl.shaderSource = (x, text) => set(x, text.replace("FRAG = vec4(show(col) * a, a);", alone).replace("FRAG = vec4(clamp(tone, 0.0, 1.0), metal > 0.5 ? 1.0 : paint, deep, 1.0);", alone));
+      gl.shaderSource = (x, text) => set(x, text.replace("FRAG = vec4(show(col) * a, a);", alone).replace(/FRAG = vec4\(clamp\(tone, 0\.0, 1\.0\), [^;]*, deep, 1\.0\);/, alone));
     }
     at = { gl, pass: new SculpturePass(gl, true) };
     passes.set(key, at);
@@ -180,4 +183,49 @@ void main() {
   return { png: out.toDataURL("image/png"), ms: Math.round(performance.now() - t0), box: pass.pose!.box, told };
 }
 
-Object.assign(window, { shoot, holdBaked });
+/** The colours of the menu's pictures: neighbours differ, and each suits its thing. */
+const DRESS: Record<string, string[]> = {
+  warm: ["#120b14", "#7c5cc4", "#f2a03d"], cool: ["#07121a", "#2f86b5", "#ffb27a"], rose: ["#160a12", "#d8557e", "#f4c98a"], green: ["#08130f", "#3aa77a", "#e9d08a"], red: ["#140809", "#c93b3b", "#f0b45c"],
+};
+const WEARS: Record<string, string> = {
+  "paper-boat": "cool", peony: "rose", umbrella: "cool", crane: "cool", tree: "green", balloon: "warm", lantern: "warm", armillary: "warm", streetlamp: "warm", candles: "red", crescent: "cool", door: "warm",
+  hourglass: "warm", "snow-globe": "cool", letter: "rose", tram: "cool", padlock: "red", television: "warm", microphone: "red", guitar: "red", turntable: "warm", "mirror-ball": "rose", heart: "rose", neon: "cool", keys: "warm",
+};
+let stage: { canvas: HTMLCanvasElement; r: StageRenderer } | null = null;
+/** A model's picture for the menus (320 × 180, WebP): the whole stage, its own backdrop and the finish, open as in a chorus, in the middle. */
+async function thumb(id: string): Promise<string> {
+  const model = libraryModel(id)!;
+  if (!stage) {
+    const canvas = document.createElement("canvas");
+    stage = { canvas, r: StageRenderer.create(canvas, { preserveDrawingBuffer: true, onError: (m) => console.error(m.slice(0, 600)) })! };
+    stage.r.setSize(1280, 720);
+  }
+  const set = validateProgram(setSource(model.set));
+  if (!set.ok) throw new Error(set.errors.join(" | "));
+  const program = { key: programKey(set.code), code: set.code, sculpture: { ...model.sculpture, size: model.size ?? 1 } };
+  await stage.r.ensureReady([], false, 30000, false, false, program);
+  const [bg, primary, accent] = DRESS[WEARS[id] ?? "warm"].map(rgb);
+  const request: RenderRequest = {
+    current: {
+      scene: "gradient", lookKey: "thumb",
+      uniforms: { time: 20, clock: 20, bg, primary, accent, speed: 1, density: 1, intensity: 1, reactivity: 0.5, level: 0.3, bass: 0.3, onset: 0, beat: 0, beatIndex: 0, energy: 0.6, pulse: 0, seed: 5 },
+      program: {
+        ...program, songTime: 20, songProgress: 0.4, bar: 0, tempo: 2, master: 1, section: 0, sectionKind: 1, sectionEnergy: 0.6, sectionProgress: 0.5, mode: 2, params: [0.85, 0.7, 0.8, 0.7],
+        ink: rgb("#f2f2f2"), palette: [bg, primary, accent, primary, accent, bg], zone: [0.1, -0.6, 0.9, 0], relation: 0, typeBox: [0, 0, 0, 0], typeAmt: 0,
+      },
+    } as RenderRequest["current"],
+    previous: null, transition: null, clock: 20,
+    finish: { glow: 0.55, mist: 0.3, shaft: 0.5, grade: 0.6, tint: accent, shadow: bg, lyricBox: [0, 0, 0, 0], lyricAmount: 0 } as RenderRequest["finish"],
+  };
+  stage.r.render(request);
+  if (stage.r.sculptureFrom !== "blender") throw new Error(`${id}: drawn from ${stage.r.sculptureFrom ?? "nothing"}`);
+  const out = document.createElement("canvas");
+  out.width = 320;
+  out.height = 180;
+  const x = out.getContext("2d")!;
+  x.imageSmoothingQuality = "high";
+  x.drawImage(stage.canvas, 0, 0, 320, 180);
+  return out.toDataURL("image/webp", 0.82);
+}
+
+Object.assign(window, { shoot, thumb, thumbs: LIBRARY_IDS, holdBaked });

@@ -74,6 +74,8 @@ export interface SceneUniformValues {
 
 /** 雕塑畫面: how long the piece takes to come up once it can be drawn (the live stage). */
 const PIECE_IN_MS = 900;
+/** 立體主角: a model whose file came after its frame was due comes up over this long */
+const MODEL_IN_MS = 700;
 
 /**
  * 專屬畫面 (phase 7): the song's scene program for this slot (see src/lib/stage/program/contract.ts).
@@ -399,8 +401,14 @@ export class StageRenderer {
   private mediaTex = new Map<string, MediaTexture>();
   /** 立體主角: the 3D pass (made when a song first has a model) */
   private sculptures: SculpturePass | null = null;
-  /** 立體主角 in the last frame: none asked for, drawn, or this machine cannot draw it (the backdrop shows alone) */
-  sculptureState: "none" | "drawn" | "failed" = "none";
+  /** 立體主角 in the last frame: none asked for, drawn, its file still on the way, or this machine cannot draw it (the backdrop shows alone) */
+  sculptureState: "none" | "drawn" | "pending" | "failed" = "none";
+  /** …and what it was drawn from */
+  get sculptureFrom(): "blender" | "parts" | "" {
+    return this.sculptureState === "drawn" && this.sculptures ? this.sculptures.from : "";
+  }
+  /** models a frame had to do without while their file was on its way, and when each was first drawn after that (performance.now; 0 = not yet) */
+  private readonly late = new WeakMap<object, number>();
   /** models that failed while they were built or drawn: left out from then on, the show goes on without them */
   private readonly broken = new WeakSet<object>();
   /** models to build and upload while the programs compile (a mesh takes a moment on the main thread) */
@@ -1392,6 +1400,9 @@ export class StageRenderer {
       if (pass.failed) {
         this.sculptureState = "failed";
         this.report("sculpture", `立體主角無法繪製：${pass.failed}`);
+      } else if (pass.waiting) {
+        this.sculptureState = "pending";
+        this.late.set(pd.sculpture.parts, 0);
       }
       return;
     }
@@ -1406,6 +1417,7 @@ export class StageRenderer {
     gl.uniform4f(L.get("uTypeBox")!, ...underLens(pd.typeBox, this.zoom));
     gl.uniform1f(L.get("uTypeAmt")!, this.typeReady ? pd.typeAmt : 0);
     this.handOver(L, "uTypeWas", "uTypeMove", pd.typeOver, this.zoom);
+    gl.uniform1f(L.get("uShow")!, this.arrived(pd.sculpture.parts));
     gl.enable(gl.BLEND);
     // the picture's alpha is the program's foreground mask: leave it
     gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
@@ -1414,6 +1426,17 @@ export class StageRenderer {
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0);
     this.sculptureState = "drawn";
+  }
+
+  /** How much of a model shows: all of it, but one whose file came late comes up instead of popping in. */
+  private arrived(parts: object): number {
+    const since = this.late.get(parts);
+    if (since === undefined) return 1;
+    const now = performance.now();
+    if (!since) this.late.set(parts, now);
+    const t = since ? Math.min(1, (now - since) / MODEL_IN_MS) : 0;
+    if (t >= 1) this.late.delete(parts);
+    return t * t * (3 - 2 * t);
   }
 
   /** One slot: its picture and (unless the caller lays it later) the model that stands in it. */
@@ -1481,7 +1504,8 @@ export class StageRenderer {
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     }
-    this.sculptureState = tex ? "drawn" : "failed";
+    // (one whose file is on its way comes with a later step of the print, as everything on a sheet does)
+    this.sculptureState = tex ? "drawn" : pass.waiting ? "pending" : "failed";
     return tex;
   }
 

@@ -264,7 +264,7 @@ export function coerceProject(raw: unknown, id: string, fallbackTime: string): P
   // the library card's picture (a small key still of some plan)
   // (round 25: or the server's frame of the program, a PNG)
   if (isRecord(raw.thumb) && typeof raw.thumb.url === "string" && raw.thumb.url.length <= THUMB_MAX_CHARS && typeof raw.thumb.plan === "string") {
-    if (raw.thumb.url.startsWith("data:image/jpeg;base64,")) project.thumb = { url: raw.thumb.url, plan: raw.thumb.plan };
+    if (raw.thumb.url.startsWith("data:image/jpeg;base64,")) project.thumb = { url: raw.thumb.url, plan: raw.thumb.plan, ...(typeof raw.thumb.model === "string" ? { model: raw.thumb.model.slice(0, 16) } : {}) };
     else if (raw.thumb.kind === "frame" && raw.thumb.url.startsWith("data:image/png;base64,")) project.thumb = { url: raw.thumb.url, plan: raw.thumb.plan, kind: "frame" };
   }
   sectionsOnBars(project);
@@ -340,6 +340,8 @@ export function summarize(project: Project): ProjectSummary {
   // only a still of the current plan: after a re-design the card falls back to the drawn artwork
   const thumb = currentThumb(project);
   if (thumb) summary.thumb = thumb;
+  // (round 47: with which version of its 立體主角. A summary without it is of a picture from before that)
+  if (thumb && project.thumb?.model) summary.thumbModel = project.thumb.model;
   return summary;
 }
 

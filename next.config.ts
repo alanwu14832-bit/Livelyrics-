@@ -64,6 +64,7 @@ const nextConfig: NextConfig = {
       "./.e2e-shots/**",
       "./scratch/**",
       "./public/ort/**",
+      "./public/models/**",
       "./node_modules/@huggingface/**",
       "./node_modules/onnxruntime-node/**",
       "./node_modules/onnxruntime-web/**",
@@ -75,6 +76,11 @@ const nextConfig: NextConfig = {
       {
         // versioned path (public/ort/<version>/): the files never change under one URL
         source: "/ort/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      {
+        // 立體主角 made in Blender (public/models): their addresses carry a fingerprint (?v=), and so do their skins'
+        source: "/models/:path*",
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
     ];

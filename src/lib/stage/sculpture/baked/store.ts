@@ -1,5 +1,5 @@
-// 立體主角 (round 47): which library models have a Blender version, and fetching it. The list ships with
-// the site (its size, its bounds, the version in its address), so a layout that asks how large a model
+// 立體主角 (round 47): fetching a library model's Blender version. Which models have one ships with the site
+// (list.ts: its size, its bounds, the version in its address), so a layout that asks how large a model
 // is gets the same answer on the server and in every window, whether or not the file has arrived. The
 // files are fetched once per window, ahead of the first frame that shows them.
 
@@ -7,22 +7,8 @@ import type { Sculpture, V3 } from "../spec";
 import type { SculptureMesh } from "../mesh";
 import { sculptureMesh } from "../mesh";
 import { decodeBaked } from "./file";
-import LIST from "./models.json";
+import { bakedAddress, bakedLine } from "./list";
 import SKINS from "./skins.json";
-
-export interface BakedLine {
-  /** the file's own fingerprint: its address changes when it does */
-  v: string;
-  bytes: number;
-  vertices: number;
-  triangles: number;
-  min: V3;
-  max: V3;
-}
-
-const LINES = LIST as unknown as Record<string, BakedLine | undefined>;
-export const bakedLine = (id: string | null | undefined): BakedLine | null => (id && Object.hasOwn(LINES, id) ? LINES[id]! : null);
-export const bakedAddress = (id: string): string => `/models/${id}.bin?v=${bakedLine(id)?.v ?? "0"}`;
 
 /** The model's size as it will be drawn: the Blender version's, else the one built from its parts. */
 export function modelBounds(s: Sculpture): { min: V3; max: V3 } {
@@ -116,6 +102,11 @@ export function loadBaked(s: Sculpture): Promise<BakedModel | null> {
   );
   held.set(id, { state: "loading", done });
   return done;
+}
+
+/** The version of the file a picture made in this window shows `s` with; undefined where the parts stood in, or it has none. */
+export function drawnVersion(s: Sculpture | null): string | undefined {
+  return s?.baked && typeof bakedNow(s) === "object" ? bakedLine(s.baked)?.v : undefined;
 }
 
 /** (tests and the bench hand a file over themselves) */

@@ -4,7 +4,8 @@
 // stored instead is each vertex's *answer* to light from anywhere (precomputed radiance transfer): nine
 // numbers (spherical harmonics up to the second order) that hold its soft shadows, the light its
 // neighbours throw at it, and the light that comes through a thin petal or a sheet of paper. A tenth and
-// an eleventh hold the same for the model's own lamps (a lantern's flame).
+// an eleventh hold the same for the model's own lamps: a small bright ball (a lantern's flame), or whatever
+// shines by itself (a neon tube, a screen), told as points spread over it.
 //
 // Every vertex looks along the same set of directions, so the result has no noise to paint out: that is
 // why this is not Blender's own baker. cc -O3 -march=native -ffast-math -o light light.c -lpthread -lm
@@ -35,11 +36,15 @@ static int32_t H[12];
 #define BOUNCES H[5]
 #define THREADS H[6]
 #define FLOOR H[7]
-static float G[8];   // floor's paint, how far a ray starts from its surface, the model's size, share of light that a lamp's sphere keeps
+#define NE H[8]      // points on what shines by itself
+static float G[8];   // floor's paint, how far a ray starts from its surface, the model's size; then how much of each lamp's own ball is wanted
 static V3 *P, *N;
 static float *Rho, *Tau;     // how much of the light a point sends back, and how much it lets through to its other side
 static int32_t *Pair, *Frame, *Who, (*Tri)[3], *Kind;
 static float (*Frames)[9], (*Lamps)[4];
+static int32_t *Air;          // a frame that turns round a leaning axis: its parts are lit as if there were no floor
+typedef struct { V3 p, n; float lamp, w, near; } Spark; // where, facing which way, whose light; its power · area / π; area / π
+static Spark *Sparks;
 
 // ---------------------------------------------------------------- the tree
 typedef struct { float lo[3], hi[3]; int32_t left, count; } Node; // count > 0: a leaf, `left` its first triangle
@@ -229,7 +234,7 @@ static void *look(void *arg) {
         sum += c;
         Hit h;
         float far = 1e9f;
-        int floor = FLOOR && dirs[k].y < -1e-4f;
+        int floor = FLOOR && !Air[Frame[v]] && dirs[k].y < -1e-4f;
         if (floor) far = (o.y > 0 ? o.y : 0) / -dirs[k].y;
         if (nnodes && trace(o, dirs[k], far, mask, 0, &h)) {
           Face *f = &faces[h.face];
@@ -245,6 +250,7 @@ static void *look(void *arg) {
       for (int j = 0; j < 9; j++) acc[j] *= weight[v];
       // the model's own lamps: small spheres
       for (int l = 0; l < NL; l++) {
+        if (G[3 + l] <= 0) continue;
         enum { S = 24 };
         float got = 0;
         for (int s = 0; s < S; s++) {
@@ -259,7 +265,20 @@ static void *look(void *arg) {
           if (nnodes && trace(o, d, len - G[1], mask, 1, &h)) continue;
           got += c * 0.16f / (0.02f + 1.6f * d2 / (G[2] * G[2]));
         }
-        acc[9 + l] = got / S;
+        acc[9 + l] = got / S * G[3 + l];
+      }
+      // …and what shines by itself (its nearest point is a small disc, not a point: nothing blows up beside it)
+      for (int s = 0; s < NE; s++) {
+        Spark *e = &Sparks[s];
+        V3 d = sub(e->p, o);
+        float c = dot(n, d), c2 = -dot(e->n, d);
+        if (c <= 0 || c2 <= 0) continue;
+        float d2 = dot(d, d), got = e->w * c * c2 / (d2 * (d2 + e->near) + 1e-12f);
+        if (got < 2e-5f) continue;
+        float len = sqrtf(d2);
+        Hit h;
+        if (nnodes && trace(o, mulf(d, 1 / fmaxf(len, 1e-6f)), len - G[1], mask, 1, &h)) continue;
+        acc[9 + (int)e->lamp] += got;
       }
       memcpy(direct[v], acc, sizeof acc);
       hits[v] = malloc(sizeof(Bounce) * (m ? m : 1));
@@ -351,7 +370,9 @@ static void read_all(const char *path) {
   Tri = some(f, 12, NT);
   Kind = some(f, 4, NT);
   Frames = some(f, 36, NF);
+  Air = some(f, 4, NF);
   Lamps = some(f, 16, NL);
+  Sparks = some(f, 36, NE);
   fclose(f);
 }
 

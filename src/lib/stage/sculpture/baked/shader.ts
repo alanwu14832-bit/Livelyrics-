@@ -114,10 +114,11 @@ uniform vec4 uTip[${MAX_MATERIALS}];
 uniform vec4 uFeel[${MAX_MATERIALS}];  // roughness, glow, kind, how metallic
 uniform vec4 uSkinA[${MAX_MATERIALS}]; // its height map (below 0: none), repeats a unit across and along, how deep it is
 uniform vec4 uSkinB[${MAX_MATERIALS}]; // how it darkens its hollows, dulls them; lacquer; velvet
-uniform vec4 uSkinC[${MAX_MATERIALS}]; // light through it; how its colour deepens in creases; highlights drawn out; how it gleams
+uniform vec4 uSkinC[${MAX_MATERIALS}]; // light through it; how its colour deepens in creases (light itself: how hot its core is); highlights drawn out; how it gleams
 uniform float uMirror;
 uniform float uFade;
 uniform float uPrint; // 0, or 1 + how far the eye is from the middle of the model
+uniform vec3 uBoxDir; // print: where the key's soft box hangs in what lacquer, glaze and polish mirror
 uniform vec2 uLevels; // the model's exposure for print (print.ts): how much more light it gets, how far that is drawn apart
 // 音樂祭看板: what only accompanies the model ends where the paper under the picture does (poster/edge.ts)
 uniform float uAside; // this part does: 1 + which print of the sheet it is
@@ -148,9 +149,10 @@ float faceOf(vec3 d, vec3 c, vec3 x, vec2 most, float r) {
 // lit floor. (A bulge mirrors twice the angle it turns by: a box one would call large is a thin line on it.)
 // lit: how much of the key box reaches here; glare: how much brighter the lamps are than what they light (only
 // glass, which gives back a twenty-fifth of what it mirrors, is told)
+vec3 boxDir; // where the soft box of the key lamp hangs (main)
 vec3 roomOf(vec3 d, float r, float lit, float glare, out vec3 struck) {
   const vec3 up = vec3(0.0, 1.0, 0.0);
-  vec3 kc = normalize(uKeyDir + vec3(0.0, 0.1, 0.0));
+  vec3 kc = normalize(boxDir + vec3(0.0, 0.1, 0.0));
   vec3 kx = normalize(cross(up, kc));
   float ky = dot(d, kc);
   // (a bulb of glass shows a window, not a wall of light)
@@ -160,9 +162,9 @@ vec3 roomOf(vec3 d, float r, float lit, float glare, out vec3 struck) {
   float glow = pow(0.5 + 0.5 * ky, mix(7.0, 3.0, r));
   vec3 rc = normalize(vec3(uRimDir.x, 0.12, uRimDir.z));
   float rf = faceOf(d, rc, normalize(cross(up, rc)), vec2(0.26, 1.2), r);
-  vec3 sc = normalize(normalize(vec3(uKeyDir.x, 0.0, uKeyDir.z)) + 0.42 * normalize(vec3(uRimDir.x, 0.0, uRimDir.z)) + vec3(0.0, 0.1, 0.0));
+  vec3 sc = normalize(normalize(vec3(boxDir.x, 0.0, boxDir.z)) + 0.42 * normalize(vec3(uRimDir.x, 0.0, uRimDir.z)) + vec3(0.0, 0.1, 0.0));
   float sf = faceOf(d, sc, normalize(cross(up, sc)), vec2(0.1, 1.0), r);
-  float bf = faceOf(d, up, normalize(vec3(uKeyDir.z, 0.0, -uKeyDir.x)), vec2(0.24, 1.5), r);
+  float bf = faceOf(d, up, normalize(vec3(boxDir.z, 0.0, -boxDir.x)), vec2(0.24, 1.5), r);
   float air = smoothstep(-0.35 - 0.4 * r, 1.0, d.y);
   float far = exp(-abs(d.y + 0.04) * mix(7.5, 2.2, r));
   float low = smoothstep(-0.12, -0.85, d.y);
@@ -181,6 +183,8 @@ void main() {
   vec4 sb = uSkinB[vMat];
   vec4 sc = uSkinC[vMat];
   float rough = feel.x;
+  // (the lamp for print stands by the eye: a flat lacquered board would mirror nothing else, and be white all over)
+  boxDir = uPrint > 0.5 && feel.w < 0.5 ? uBoxDir : uKeyDir;
   float kind = feel.z;
   float metal = feel.w;
   float thru = sc.x;
@@ -248,7 +252,8 @@ void main() {
   rough = clamp(rough + sb.y * (0.6 - h), 0.05, 1.0);
   // light that only comes from its neighbours has taken their colour: creases are deeper, not greyer
   float most = max(base.r, max(base.g, base.b));
-  base *= pow(max(base / max(most, 1e-4), vec3(0.02)), vec3(sc.y * (1.0 - ao) * 1.6));
+  bool burns = kind > 7.5;
+  if (!burns) base *= pow(max(base / max(most, 1e-4), vec3(0.02)), vec3(sc.y * (1.0 - ao) * 1.6));
 
   // ---- the broad light
   // (grain hides the steps of a soft shadow; print would make crumbs of it)
@@ -310,9 +315,13 @@ void main() {
     // (what is painted dark is ink wherever it stands, or a lantern's ribs and a badge's letters are not there)
     tone *= mix(1.0, 0.5 + 0.5 * smoothstep(0.1, 0.42, paint), 1.0 - metal);
     // (a shade lit from inside: paper where the flame is, its rounds told by the lamp and not by the hall's light)
-    float inside = min((lamp.x + lamp.y) * 0.62, 1.0);
-    tone = mix(tone, tone * 0.35, shade * step(0.02, vOwn.x + vOwn.y)) + inside;
-    if (feel.y > 0.05) tone = max(tone, 0.9);
+    // (on anything else a lamp is light like the rest: a dark board stays ink under a neon tube)
+    // (the hall's light gives way to it only as far as it reaches: a page a small flame hardly touches stays as it was)
+    float within = lamp.x + lamp.y;
+    float inside = min(within * 0.62, 1.0) * mix(0.5 * smoothstep(0.15, 0.6, paint), 1.0, shade);
+    tone = mix(tone, tone * 0.35, shade * smoothstep(0.02, 0.1, within)) + inside;
+    // (what shines is paper; only a dark bar of a test card, though it shines too, is dots or ink beside the light ones)
+    if (feel.y > 0.05) tone = max(tone, mix(0.3, 0.9, smoothstep(0.3, 0.65, paint)));
     // (told in finer steps than the models built from parts: a petal over a petal gets its line)
     float deep = clamp(0.5 + (length(uEye - vP) - uPrint + 1.0) / (uSize * 1.7), 0.0, 1.0);
     FRAG = vec4(clamp(tone, 0.0, 1.0), mix(paint, 0.4 + 0.6 * paint, metal), deep, 1.0);
@@ -355,7 +364,9 @@ void main() {
   // an edge the rim lamp grazes (a thin one: it flares with the hits as far as they send it)
   col += uRimCol * (1.0 + uStruck.y) * mix(base, vec3(most), 0.2) * pow(1.0 - nv, 4.0) * smoothstep(-0.1, 0.7, dot(n, uRimDir)) * 0.7 * ao * (1.0 - 0.6 * metal);
   // light of its own: full facing the viewer, and it does not flatten the shape
-  vec3 self = base * feel.y * uGlowK * (0.55 + 0.75 * nv) * mix(0.8, 1.0, ao);
+  // (a neon tube, a flame: nearly white where one looks into the middle of it, its own colour at its edge)
+  float core = burns ? sc.y * smoothstep(0.3, 1.0, nv) : 0.0;
+  vec3 self = mix(base, vec3(most), 0.7 * core) * feel.y * uGlowK * (0.55 + 0.75 * nv + (burns ? sc.y : 0.0) * (1.1 * nv * nv - 0.3)) * mix(0.8, 1.0, ao);
   col += self;
   hit += self * uStruck.z;
   float a = 1.0;
@@ -373,7 +384,7 @@ void main() {
 export const BAKED_UNIFORMS = [
   "uView", "uNode", "uFrom", "uMorph", "uUv", "uWay", "uL[0]", "uLampMost", "uMirror", "uRipple", "uFade", "uSkins",
   "uBase[0]", "uTip[0]", "uFeel[0]", "uSkinA[0]", "uSkinB[0]", "uSkinC[0]",
-  "uKeyMap", "uTopMap", "uKeyLight", "uTopLight", "uKeyDir", "uRimDir", "uKeyCol", "uRimCol", "uFillCol", "uBgLin",
+  "uKeyMap", "uTopMap", "uKeyLight", "uTopLight", "uKeyDir", "uBoxDir", "uRimDir", "uKeyCol", "uRimCol", "uFillCol", "uBgLin",
   "uEye", "uLampA", "uLampB", "uLampColA", "uLampColB", "uGlowK", "uSize", "uAmt", "uPrint", "uAside", "uHalf", "uEdge", "uStruck", "uLevels",
 ] as const;
 

@@ -12,12 +12,14 @@ import { enqueueRender, frameSize } from "@/components/directions/style-frames";
 import { noteWallThumb } from "@/components/home/wall-thumb";
 import { keyMomentOf } from "@/lib/stage/program/model";
 import { backgroundsKey } from "@/lib/stage/media/background";
+import { drawnVersion } from "@/lib/stage/sculpture/baked/store";
 import { withoutMotion } from "@/lib/ai-background";
 import { api } from "@/lib/api-client";
 import { planHash } from "@/lib/plan-hash";
 import { songColors } from "@/lib/poster/colors";
+import { wallModel } from "@/lib/poster/view";
 import { unreached } from "@/lib/error-text";
-import { THUMB_MAX_CHARS, type Project } from "@/lib/types";
+import { THUMB_MAX_CHARS, type Project, type ProjectThumb } from "@/lib/types";
 
 export interface KeyStill {
   url: string;
@@ -127,6 +129,12 @@ export function useKeyStill(project: Project | null): KeyStillState {
 /** The plan each song's library thumbnail was last sent for: a still is sent once, and again when an earlier look comes back. */
 const savedThumbs = new Map<string, string>();
 
+/** Is this the picture of the plan as it is, with its 立體主角 as this window draws it? */
+function shows(thumb: ProjectThumb | undefined, plan: string, model: string | undefined): boolean {
+  // round 25: the server's program frame (kind "frame") is replaced by the full key still
+  return thumb?.plan === plan && thumb.kind !== "frame" && (model === undefined || thumb.model === model);
+}
+
 /**
  * Save a small copy of the key still as the project's library card picture (Project.thumb), when
  * the stored one is missing or shows an older plan. Best effort: the card falls back to the drawn
@@ -144,8 +152,9 @@ export async function saveThumb(project: Project, still: KeyStill): Promise<stri
 /** The same for a song that was read from the server just now: what it has there is what counts, and a failure is the caller's. */
 export async function sendThumb(project: Project, still: KeyStill): Promise<string | null> {
   const plan = planHash(project.plan);
-  // round 25: the server's program frame (kind "frame") is replaced by the full key still
-  if (!plan || (project.thumb?.plan === plan && project.thumb.kind !== "frame")) return null;
+  // (the still was made with the model's file, or with the parts where that could not be had: store.ts)
+  const model = drawnVersion(wallModel(project.plan));
+  if (!plan || shows(project.thumb, plan, model)) return null;
   savedThumbs.set(project.id, plan);
   try {
     const img = new Image();
@@ -160,7 +169,7 @@ export async function sendThumb(project: Project, still: KeyStill): Promise<stri
     let url = canvas.toDataURL("image/jpeg", 0.72);
     if (url.length > THUMB_MAX_CHARS) url = canvas.toDataURL("image/jpeg", 0.5);
     if (url.length > THUMB_MAX_CHARS) return null;
-    const { thumb } = await api.updateProject(project.id, { thumb: { url, plan } }).catch(unreached);
+    const { thumb } = await api.updateProject(project.id, { thumb: { url, plan, ...(model ? { model } : {}) } }).catch(unreached);
     // (整批換風格 or another window was faster: the server keeps the picture that fits the song now)
     if (thumb?.plan !== plan) throw new Error("這首歌的畫面已經換了");
     noteWallThumb(project.id, url, songColors(project.plan));

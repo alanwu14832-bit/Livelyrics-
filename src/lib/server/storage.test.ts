@@ -159,14 +159,23 @@ describe("projects", () => {
       d.thumb = { url, plan: planHash(plan) };
     });
     expect((await getProject(p.id))!.thumb).toEqual({ url, plan: planHash(plan) });
-    expect((await listProjects()).find((s) => s.id === p.id)!.thumb).toBe(url);
+    const card = async () => (await listProjects()).find((s) => s.id === p.id)!;
+    expect((await card()).thumb).toBe(url);
+    // (from before round 47: which version of its 立體主角 it shows is not known)
+    expect(await card()).not.toHaveProperty("thumbModel");
+    await updateProject(p.id, (d) => {
+      d.thumb = { url, plan: planHash(plan), model: "5ed62c4a47" };
+    });
+    expect((await getProject(p.id))!.thumb).toEqual({ url, plan: planHash(plan), model: "5ed62c4a47" });
+    expect(await card()).toMatchObject({ thumb: url, thumbModel: "5ed62c4a47" });
     // every page of the song starts with the same picture beside its title
     expect(await songHeader(p.id)).toEqual({ title: "示範之歌", artist: "Livelyrics Band", palette: ["#101010", "#ff3366"], thumb: url });
     // a re-design: the stored still shows the old plan, the card falls back to the drawn artwork
     await updateProject(p.id, (d) => {
       d.plan = planWithPalette(["#202020", "#33ff66"]);
     });
-    expect((await listProjects()).find((s) => s.id === p.id)!.thumb).toBeUndefined();
+    expect((await card()).thumb).toBeUndefined();
+    expect(await card()).not.toHaveProperty("thumbModel");
     expect(await songHeader(p.id)).toEqual({ title: "示範之歌", artist: "Livelyrics Band", palette: ["#202020", "#33ff66"] });
     expect(await songHeader("../nope")).toBeNull();
     // anything else than a small JPEG data URL is dropped on read

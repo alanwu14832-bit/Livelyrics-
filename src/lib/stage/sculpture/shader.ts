@@ -428,12 +428,14 @@ uniform vec4 uTypeBox;
 uniform float uTypeAmt;
 uniform vec4 uTypeWas;
 uniform vec2 uTypeMove;
+// how much of the model is there (one whose file came late comes up)
+uniform float uShow;
 ${WORDS_MASK}
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
-  vec4 c = TEX(uTex, uv) * (1.0 - 0.9 * wordsMask(uv, 0.02));
+  vec4 c = TEX(uTex, uv) * (uShow * (1.0 - 0.9 * wordsMask(uv, 0.02)));
   float d = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
   FRAG = vec4(max(c.rgb + d * (1.5 / 255.0) * step(0.002, c.a), 0.0), c.a);
 }
 `;
-export const LAY_UNIFORMS = ["uRes", "uTex", "uTypeBox", "uTypeAmt", "uTypeWas", "uTypeMove"] as const;
+export const LAY_UNIFORMS = ["uRes", "uTex", "uTypeBox", "uTypeAmt", "uTypeWas", "uTypeMove", "uShow"] as const;

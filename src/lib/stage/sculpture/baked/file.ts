@@ -29,6 +29,8 @@ export interface Skin {
   through: number;
   /** how much deeper its colour gets where light only arrives from its neighbours */
   deep: number;
+  /** light itself: how much paler and hotter it burns in its middle (a neon tube, a flame) than at its edge */
+  core: number;
   /** −1–1: highlights drawn out along the pattern (a record's grooves, brushed steel), or across it */
   aniso: number;
   /** instead of the material's own */
@@ -120,6 +122,7 @@ const skinOf = (k: Head["skins"][string] | undefined): Skin => ({
   sheen: 0,
   through: 0,
   deep: 0.35,
+  core: 0,
   aniso: 0,
   ...k,
   scale: Array.isArray(k?.scale) ? k.scale : [k?.scale ?? 1, k?.scale ?? 1],

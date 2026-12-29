@@ -1,4 +1,4 @@
-import { bakedLine } from "../baked/store";
+import { bakedLine } from "../baked/list";
 import { parseSculpture, type Sculpture } from "../spec";
 import { MODELS, type LibraryEntry } from "./models";
 

@@ -649,6 +649,8 @@ export interface ProjectThumb {
    * saved (data:image/png); the design overview's full key still (JPEG, lyrics composed) replaces it
    */
   kind?: "frame";
+  /** round 47: the version of the Blender-made 立體主角 it shows (baked/list.ts): once that is made anew, this is an old picture */
+  model?: string;
 }
 
 /** data URL length cap for Project.thumb (≈ 36 KB of JPEG) */
@@ -720,6 +722,8 @@ export interface ProjectSummary {
   hasPlan?: boolean;
   /** the key still of the current plan (data URL), when the design overview has saved one */
   thumb?: string;
+  /** round 47: which version of its 立體主角 that still shows (ProjectThumb.model) */
+  thumbModel?: string;
   /** the plan's key-visual title (the offline designer keeps new titles unique across the library) */
   keyVisualTitle?: string;
   /** the plan's scene program recipe (form/texture/motion#salt) when the composer wrote it */

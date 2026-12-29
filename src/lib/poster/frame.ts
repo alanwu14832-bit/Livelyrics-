@@ -12,7 +12,7 @@ import { hash32, mixUnit } from "../type/rng";
 import { lineIndexAt, sectionIndexAt, type SectionRange } from "../timeline";
 import { BOTTOM_BAND } from "../type/frame";
 import type { DesignPlan, LyricSafeArea } from "../types";
-import { sculptureMesh } from "../stage/sculpture/mesh";
+import { modelBounds } from "../stage/sculpture/baked/store";
 import type { Bars } from "../audio/bars";
 import { apart, contrast, inksFor, luminance, printsOn, type Pair } from "./inks";
 import { movesOf, type Moves } from "./moves";
@@ -151,12 +151,16 @@ export function printedModel(s: Sculpture, turn: number, scale: number, reach = 
 }
 
 const slim = new WeakMap<object, boolean>();
-/** A thing much taller than it is wide (a lantern, a bottle, a tower): alone, one of it leaves most of the wall empty. */
+/**
+ * A thing taller than it is wide, from whichever side (a lantern, a microphone, a guitar): alone, one of it leaves most
+ * of a 16:9 wall empty. Three of them share it: each has a third, which is .59 as wide as high, and still stands there
+ * nearly as tall as the wall.
+ */
 export function slender(s: Sculpture): boolean {
   let is = slim.get(s.parts);
   if (is === undefined) {
-    const { min, max } = sculptureMesh(s);
-    is = Math.hypot(max[0] - min[0], max[2] - min[2]) < 0.72 * (max[1] - min[1]);
+    const { min, max } = modelBounds(s);
+    is = Math.hypot(max[0] - min[0], max[2] - min[2]) < 0.9 * (max[1] - min[1]);
     slim.set(s.parts, is);
   }
   return is;

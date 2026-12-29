@@ -3,14 +3,15 @@
 // next/font's generated family names) and its band media (decoded images and buffered videos
 // through a MediaSources of its own, with the same crossOrigin="anonymous" handling as the stage,
 // so cloud Blob redirects stay CORS-clean and the stage's own loads hit the cache), AI 背景圖 stills
-// included (the same URLs as the stage, so a cacheable response is there before the item starts).
-// Nothing here renders anything, and nothing throws.
+// included (the same URLs as the stage, so a cacheable response is there before the item starts), and its
+// 立體主角's file, when it is one made in Blender. Nothing here renders anything, and nothing throws.
 
 import { stageAssets } from "@/lib/asset-scope";
 import { backgroundsCanShow, stageBackgrounds } from "@/lib/stage/media/background";
 import { projectSafety } from "@/lib/stage/safety";
+import { loadBaked } from "@/lib/stage/sculpture/baked/store";
 import { resolveTypography } from "@/lib/stage/typography";
-import { posterProject, posterViewOf } from "@/lib/poster/view";
+import { posterProject, posterViewOf, wallModel } from "@/lib/poster/view";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
 import type { FontId, Project } from "@/lib/types";
 import { MediaSources } from "./MediaSources";
@@ -79,6 +80,9 @@ export class ProjectWarmer {
 
   warm(project: Project): void {
     void warmFonts(project, 20000);
+    // (held by this window from then on: the stage finds it there)
+    const model = wallModel(project.plan);
+    if (model) void loadBaked(model);
     // AI 背景圖: every still the stage will draw (only while the LED safety gate lets them show)
     const stills = backgroundsCanShow(projectSafety(project)) ? stageBackgrounds(project) : [];
     const assets = [...stageAssets(project), ...stills];

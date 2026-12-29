@@ -392,6 +392,28 @@ def cut(ob, other, op="DIFFERENCE"):
     return ob
 
 
+def dice(ob, step, axes="xy"):
+    """Cut a mesh along a square grid: a large flat face has no points inside it, and light is kept in points.
+    For boards and walls that a lamp, a tube, a shadow draws on."""
+    bake_down(ob)
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    for ax in axes:
+        k = "xyz".index(ax)
+        at = [v.co[k] for v in bm.verts]
+        lo, hi = min(at), max(at)
+        n = max(1, round((hi - lo) / step))
+        no = [0.0, 0.0, 0.0]
+        no[k] = 1.0
+        for i in range(1, n):
+            co = [0.0, 0.0, 0.0]
+            co[k] = lo + (hi - lo) * i / n
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=step * 0.02, plane_co=co, plane_no=no)
+    bm.to_mesh(ob.data)
+    bm.free()
+    return ob
+
+
 def bake_down(ob):
     """Apply every modifier: the object is its finished mesh from here on."""
     dg = bpy.context.evaluated_depsgraph_get()
@@ -539,6 +561,8 @@ class Model:
         self.rig = rig_of(ident)
         self.items = []
         self.skins = {}
+        self.soft = {}
+        self.sparks = {}
         self.groups = {}
         for g in self.rig["groups"]:
             up = self.groups[g["parent"]]["rest"] if g["parent"] else np.eye(4)
@@ -547,7 +571,17 @@ class Model:
     def skin(self, mat, **kw):
         if mat not in self.rig["materials"]:
             raise SystemExit(f"{self.id}: no material '{mat}' in the library entry")
+        # (what only matters while the light is worked out stays out of the file)
+        self.soft[mat] = kw.pop("soft", 0.0)
         self.skins[mat] = kw
+
+    def shines(self, mat, lamp=0, power=2.0, ball=0.0):
+        """What is made of `mat` (a neon tube, a flame, a screen) throws light on what stands near it, in the colour
+        and with the beat of the library entry's lamp number `lamp`. `ball` = how much of that lamp's own small ball
+        of light is kept beside it (without `shines`, the ball is all there is)."""
+        if self.rig["materials"][mat]["kind"] != "glow" or lamp >= len(self.rig["lights"]):
+            raise SystemExit(f"{self.id}: '{mat}' cannot shine: it needs the kind glow and one of the entry's {len(self.rig['lights'])} lamps")
+        self.sparks[mat] = (lamp, power, ball)
 
     def add(self, ob, mat, group=None, at=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1), frame=None, sheet=0.0, taper=0.6, moves=None, copy=0.0, aside=False, printed=True, smooth=38.0, tip=None, uv=None, morph=None, dense=1.0):
         """Hang a finished object on the rig.
@@ -596,7 +630,20 @@ class Model:
         me.loops.foreach_get("vertex_index", lv)
         me.loop_triangles.foreach_get("loops", tl)
         co, cn = co.reshape(-1, 3).astype(float), cn.reshape(-1, 3).astype(float)
-        if me.uv_layers and uv_mode != "box":
+        dead = np.linalg.norm(cn, axis=1) < 0.5
+        if dead.any():
+            # a sliver without an area has no normal of its own: it takes that of the faces round its point
+            v3 = lv[tl].reshape(-1, 3)
+            fn, vn = np.cross(co[v3[:, 1]] - co[v3[:, 0]], co[v3[:, 2]] - co[v3[:, 0]]), np.zeros_like(co)
+            for k in range(3):
+                np.add.at(vn, v3[:, k], fn)
+            ln = np.linalg.norm(vn, axis=1)
+            vn = np.where(ln[:, None] > 1e-12, vn / np.maximum(ln, 1e-12)[:, None], [0.0, 1.0, 0.0])
+            cn[dead] = vn[lv[dead]]
+            print(f"  {self.id}: {int(dead.sum())} corners of '{ob.name}' belong to slivers: they took their neighbours' normal")
+        if uv_mode == "none":
+            uv = np.zeros((nl, 2))
+        elif me.uv_layers and uv_mode != "box":
             uv = np.empty(nl * 2, np.float32)
             me.uv_layers.active.data.foreach_get("uv", uv)
             uv = uv.reshape(-1, 2).astype(float)
@@ -642,7 +689,9 @@ class Model:
         for it in self.items:
             kind = self.rig["materials"][it["mat"]]["kind"]
             glass = kind == "glass"
-            a = self._read(it["ob"], it["smooth"], it["uv"], it["tip"])
+            # (what has no pattern needs no place on one: no seams, a fifth fewer vertices)
+            plain = self.skins.get(it["mat"], {}).get("detail", "none") == "none" and not it["morph"]
+            a = self._read(it["ob"], it["smooth"], "none" if plain else it["uv"], it["tip"])
             b = self._read(it["morph"]["ob"], it["smooth"], it["uv"], it["tip"], like=a) if it["morph"] else a
             up = self.groups[it["group"]]["rest"] if it["group"] else np.eye(4)
             own = up @ it["m"]
@@ -656,7 +705,7 @@ class Model:
             (p, n), (p2, n2) = world(a), world(b)
             tri = a["tri"][:, ::-1] if flip else a["tri"]
             uv, t = a["uv"] * np.cbrt(abs(np.linalg.det(own[:3, :3]))), a["t"]
-            if it["sheet"]:
+            if it["sheet"] and not plain:
                 # (no two petals are cut from the same place of the pattern)
                 sc = self.skins.get(it["mat"], {}).get("scale", 1.0)
                 uv = uv + [((len(cols["p"]) * 0.618034) % 1) * (sc[0] if hasattr(sc, "__len__") else sc), 0]
@@ -756,6 +805,19 @@ class Model:
             lamps.append([*(m @ np.array([*l["at"], 1.0]))[:3], l.get("r", 0.05)])
         return out, lamps
 
+    def _leaning(self, nodes):
+        """Which parts turn round an axis that leans. Light is told in a part's own frame, so the shade of a floor would
+        come round over their heads with them: they are lit as if they hung in the air."""
+
+        def leans(rest, moves):
+            axes = [rest[:3, :3] @ np.array(m["axis"], float) for m in moves if m["kind"] == "spin"]
+            return any(abs(a[1]) < 0.985 * np.linalg.norm(a) for a in axes)
+
+        group = {}
+        for k, g in self.groups.items():
+            group[k] = bool(g["parent"] and group[g["parent"]]) or leans(g["rest"], g["move"])
+        return [bool(nd["group"] and group[nd["group"]]) or leans(nd["rest"], nd["moves"]) for nd in nodes]
+
     def _bake(self, g, nodes, open_, ndir, bounces, extra=None):
         mats = list(self.rig["materials"])
         M, lamps = self._pose(nodes, open_)
@@ -782,16 +844,57 @@ class Model:
         kind = casts[g["mat"][g["tri"][:, 0]]] * np.where(g["who"][g["tri"][:, 0]] == 2, 2, 1)
         sz = self.radius(g)
         floor = self.rig["floor"] != "none"
-        head = np.array([len(wp), len(g["tri"]), len(M), len(lamps), ndir, bounces, os.cpu_count() or 4, int(floor), 0, 0, 0, 0], np.int32)
-        flt = np.array([0.18 if floor else 0, sz * 0.0016, sz, 0, 0, 0, 0, 0], np.float32)
+        sparks, balls = self._sparks(g, wp, sz, ndir)
+        head = np.array([len(wp), len(g["tri"]), len(M), len(lamps), ndir, bounces, os.cpu_count() or 4, int(floor), len(sparks), 0, 0, 0], np.int32)
+        flt = np.array([0.18 if floor else 0, sz * 0.0016, sz, *balls, 0, 0], np.float32)
         with tempfile.TemporaryDirectory() as d:
             with open(f"{d}/in", "wb") as f:
-                for x, ty in ((head, np.int32), (flt, np.float32), (wp, np.float32), (wn, np.float32), (rho, np.float32), (tau, np.float32), (pair, np.int32), (node, np.int32), (who, np.int32), (g["tri"], np.int32), (kind, np.int32), (np.array(frames), np.float32), (np.array(lamps).reshape(-1, 4), np.float32)):
+                for x, ty in ((head, np.int32), (flt, np.float32), (wp, np.float32), (wn, np.float32), (rho, np.float32), (tau, np.float32), (pair, np.int32), (node, np.int32), (who, np.int32), (g["tri"], np.int32), (kind, np.int32), (np.array(frames), np.float32), (np.array(self._leaning(nodes)), np.int32), (np.array(lamps).reshape(-1, 4), np.float32), (sparks, np.float32)):
                     f.write(np.ascontiguousarray(x, ty).tobytes())
             subprocess.run([_light_tool(), f"{d}/in", f"{d}/out"], check=True)
             raw = open(f"{d}/out", "rb").read()
         nv = len(wp)
         return np.frombuffer(raw, np.float32, nv * 12).reshape(nv, 12).astype(float), np.frombuffer(raw, np.uint8, nv, nv * 48)
+
+    def _sparks(self, g, wp, sz, ndir):
+        """Points spread evenly over what shines by itself, where it stands in this pose; how much of each lamp's own ball is left."""
+        balls, out = [1.0, 1.0, 1.0], []
+        for mat, (lamp, power, ball) in self.sparks.items():
+            balls[lamp] = ball
+            t = g["tri"][g["mat"][g["tri"][:, 0]] == list(self.rig["materials"]).index(mat)]
+            if not len(t):
+                raise SystemExit(f"{self.id}: nothing is made of '{mat}', so it cannot shine")
+            a, b, c = wp[t[:, 0]], wp[t[:, 1]], wp[t[:, 2]]
+            n = np.cross(b - a, c - a)
+            area = np.linalg.norm(n, axis=1) / 2
+            n /= np.maximum(1e-12, 2 * area)[:, None]
+            m = int(clamp(area.sum() / (sz * 0.028) ** 2, 160, 1400) * (1 if ndir > 700 else 0.3))
+            i = np.arange(m)
+            k = np.minimum(np.searchsorted(np.cumsum(area), (i + 0.5) / m * area.sum()), len(t) - 1)
+            u, v = (i * 0.7548776662466927) % 1, (i * 0.5698402909980532) % 1
+            u, v = np.where(u + v > 1, 1 - u, u)[:, None], np.where(u + v > 1, 1 - v, v)[:, None]
+            near = area.sum() / m / math.pi
+            out.append(np.concatenate([a[k] + (b - a)[k] * u + (c - a)[k] * v, n[k], np.tile([lamp, power * near, near], (m, 1))], 1))
+        return (np.concatenate(out) if out else np.empty((0, 9))), balls
+
+    def _soften(self, g, light, p):
+        """Wax, snow, marble: light that enters at one place leaves a little way off (`soft` = how far, in units).
+        Half of the hall's light does, so what stands out of the surface keeps its shape; its own lamps are close and
+        strong, and sink in much deeper (the glowing top of a candle)."""
+        a, b, c = (p[g["tri"][:, k]] for k in range(3))
+        area = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 6
+        own = np.bincount(g["tri"].reshape(-1), np.repeat(area, 3), len(p))
+        for mat, far in self.soft.items():
+            of = g["mat"] == list(self.rig["materials"]).index(mat)
+            for nd in np.unique(g["node"][of]) if far else []:
+                ix = np.nonzero(of & (g["node"] == nd))[0]
+                q, w, was = p[ix].astype(np.float32), own[ix].astype(np.float32), light[ix].astype(np.float32)
+                for s in range(0, len(ix), 400):
+                    d = np.sqrt(np.maximum(0, ((q[s : s + 400, None] - q[None]) ** 2).sum(2)))
+                    for part, reach, share in ((slice(0, 9), far, 0.5), (slice(9, None), far * 2.5, 0.7)):
+                        k = np.exp(-3 * d / reach) * w
+                        light[ix[s : s + 400], part] = was[s : s + 400, part] * (1 - share) + share * (k @ was[:, part] / np.maximum(1e-12, k.sum(1))[:, None])
+        return light
 
     def box(self, g):
         """The subject at rest, both shapes of what changes its own: what the stage frames and turns round."""
@@ -881,6 +984,7 @@ class Model:
         opens = any(m["kind"] == "open" for nd in nodes if not nd["aside"] for m in nd["moves"]) or any(m["kind"] == "open" for q in self.groups.values() for m in q["move"]) or any(nd["morph"] for nd in nodes)
         two = opens if poses is None else poses == 2
         light = [self._bake(g, nodes, k, ndir, bounces) for k in ((0.0, 1.0) if two else (0.0,))]
+        light = [(self._soften(g, l.copy(), g["p2"] if k else g["p"]), ins) for k, (l, ins) in enumerate(light)]
         t2 = time.time()
         path = self._write(g, nodes, light, out)
         used = np.bincount(g["mat"], minlength=len(self.rig["materials"]))
@@ -1019,5 +1123,5 @@ def _hull(p, n):
     i = np.arange(n)
     y = 1 - (2 * (i + 0.5)) / n
     r = np.sqrt(1 - y * y)
-    d = np.stack([np.cos(i * 2.399963) * r, y, np.sin(i * 2.399963) * r], 1)
+    d = np.concatenate([np.stack([np.cos(i * 2.399963) * r, y, np.sin(i * 2.399963) * r], 1), np.eye(3), -np.eye(3)])
     return np.unique((p @ d.T).argmax(0))

@@ -18,8 +18,8 @@ const paperBoat: LibraryEntry = {
     return {
       materials: {
         paper: { color: "ink", tip: "pri", kind: "paper", tone: 0.7, tipTone: 0.62 },
-        sail: { color: "ink", tip: "ink", kind: "paper", tone: 0.6, tipTone: 0.85 },
-        fold: { color: "pri", kind: "paper", tone: 0.36 },
+        sail: { color: "pri", tip: "ink", kind: "paper", tone: 0.5, tipTone: 0.82 },
+        fold: { color: "pri", kind: "paper", tone: 0.24 },
         lamp: { color: "acc", kind: "glow", tone: 1, glow: 1.3 },
         wire: { color: "acc", kind: "metal", tone: 0.5 },
       },
@@ -37,8 +37,8 @@ const paperBoat: LibraryEntry = {
           [hull(1), hull(-1), sail(1)].map((rows, k) => ({ shape: "sheet", mat: k === 2 ? "sail" : "paper", at: [x, 0.02, z], rot: [0, i % 2 ? 16 : -14, 0], scale: s, aside: true, rows, move: { kind: "sway", axis: [0, 0, 1], amount: 4, period: 6 + i } })),
         ),
       ],
-      lights: [{ at: [-1.74, 0.8, 0.1], color: "acc", power: 0.8, group: "boat" }],
-      camera: { yaw: 26, pitch: 6, focal: 2.4 },
+      lights: [{ at: [-1.12, 0.98, 0.04], color: "acc", power: 2.2, group: "boat" }],
+      camera: { yaw: 24, pitch: 14, focal: 2.4 },
       floor: "water",
     };
   })(),
@@ -86,13 +86,14 @@ const umbrella: LibraryEntry = {
   set: "rain",
   model: {
     materials: {
-      cloth: { color: "pri", tip: "pri", kind: "satin", tone: 0.16, tipTone: 0.5, rough: 0.5 },
+      cloth: { color: "pri", tip: "pri", kind: "satin", tone: 0.2, tipTone: 0.62, rough: 0.6 },
       hem: { color: "acc", kind: "satin", tone: 0.6 },
       steel: { color: "ink", kind: "metal", tone: 0.75 },
-      wood: { color: "acc", kind: "gloss", tone: 0.32 },
+      wood: { color: "acc", kind: "gloss", tone: 0.17 },
+      brass: { color: "acc", kind: "metal", tone: 0.6 },
     },
     groups: [
-      { id: "u", at: [0, 0.62, 0], rot: [-26, 0, -17], move: [{ kind: "sway", axis: [0, 0, 1], amount: 2.4, period: 10 }] },
+      { id: "u", at: [0, 0.54, 0], rot: [-26, 0, -17], move: [{ kind: "sway", axis: [0, 0, 1], amount: 2.4, period: 10 }] },
       { id: "top", parent: "u", at: [0, 0, 0], move: [{ kind: "spin", axis: [0, 1, 0], amount: 0.7 }] },
     ],
     parts: [
@@ -128,6 +129,7 @@ const umbrella: LibraryEntry = {
       { shape: "tube", mat: "wood", group: "u", r: 0.055, end: 0.048, path: [[0, 0.32, 0], [0, 0, 0], [0, -0.34, 0], [0.05, -0.5, 0], [0.18, -0.56, 0], [0.3, -0.48, 0], [0.33, -0.34, 0]] },
     ],
     camera: { yaw: 16, pitch: 4, focal: 2.8 },
+    light: { key: 1.25, rim: 1.4, fill: 1 },
     floor: "water",
   },
 };
@@ -161,7 +163,7 @@ const crane: LibraryEntry = {
         flock: { color: "acc", tip: "acc", kind: "paper", tone: 0.45, tipTone: 0.75 },
       },
       groups: [
-        { id: "bird", at: [0, 1.55, 0], rot: [0, 0, 6], move: [{ kind: "bob", at: [0, 0.09, 0], period: 4 }, { kind: "sway", axis: [0, 0, 1], amount: 3, period: 9 }] },
+        { id: "bird", at: [0, 1.55, 0], rot: [13, 0, -4], move: [{ kind: "bob", at: [0, 0.09, 0], period: 4 }, { kind: "sway", axis: [0, 0, 1], amount: 3, period: 9 }] },
         { id: "left", parent: "bird", at: [0, 0.17, 0], move: [{ kind: "sway", axis: [1, 0, 0], amount: 13, period: 4 }] },
         { id: "right", parent: "bird", at: [0, 0.17, 0], move: [{ kind: "sway", axis: [1, 0, 0], amount: -13, period: 4 }] },
       ],
@@ -182,7 +184,7 @@ const crane: LibraryEntry = {
           ];
         }),
       ],
-      camera: { yaw: 28, pitch: 9, focal: 2.6 },
+      camera: { yaw: -40, pitch: 17, focal: 2.6 },
       floor: "mirror",
     };
   })(),
@@ -196,8 +198,9 @@ const tree: LibraryEntry = {
   set: "mist",
   model: {
     materials: {
-      bark: { color: "pri", tip: "pri", kind: "stone", tone: 0.06, tipTone: 0.12 },
-      leaf: { color: "acc", tip: "acc", kind: "paper", tone: 0.32, tipTone: 0.66 },
+      bark: { color: "pri", tip: "pri", kind: "stone", tone: 0.18, tipTone: 0.26 },
+      leaf: { color: "acc", tip: "acc", kind: "paper", tone: 0.24, tipTone: 0.92 },
+      shade: { color: "acc", kind: "matte", tone: 0.1 },
       pale: { color: "acc", tip: "pri", kind: "paper", tone: 0.55, tipTone: 0.6 },
     },
     groups: [{ id: "crown", at: [0.05, 1.5, 0], move: [{ kind: "open", from: 0.82, scale: 1.04 }, { kind: "sway", axis: [0, 0, 1], amount: 1.3, period: 8 }] }, ...([[-1.05, 0.45, 0.1], [1.15, 0.7, -0.12], [0, 1.25, 0.05], [-0.5, 1.0, -0.4], [0.55, 0.95, 0.4], [0.05, 0.6, 0.45]] as P[]).map((at, i) => ({ id: `c${i}`, parent: "crown", at, move: { kind: "sway", axis: [1, 0, 0.4], amount: 1.6, period: r3(5.5 + i * 0.7) } }))],
@@ -218,6 +221,7 @@ const tree: LibraryEntry = {
       })),
       { shape: "petal", mat: "leaf", at: [0, 0.012, 0], rot: [88, 0, 0], length: 0.2, width: 0.13, bend: 12, cup: 0.2, point: 0.7, repeat: { kind: "scatter", n: 30, box: [3.2, 0.004, 2.4], seed: 5, size: [0.6, 1.2], spin: false } },
     ],
+    light: { key: 1.25, rim: 1.3 },
     camera: { yaw: 12, pitch: 5, focal: 2.8 },
     floor: "matte",
   },
@@ -241,8 +245,13 @@ const balloon: LibraryEntry = {
         rope: { color: "ink", kind: "matte", tone: 0.4 },
         wicker: { color: "acc", kind: "cloth", tone: 0.3 },
         flame: { color: "ink", tip: "acc", kind: "glow", tone: 0.8, tipTone: 0.9, glow: 1.6 },
+        // only the one made in Blender has these: its zigzag and its skirt, its tapes and its rim, its burner, who flies it
+        c: { color: "ink", kind: "paper", tone: 0.62 },
+        leather: { color: "pri", kind: "satin", tone: 0.07 },
+        brass: { color: "acc", kind: "metal", tone: 0.75, rough: 0.26 },
+        person: { color: "bg", kind: "matte", tone: 0.16 },
       },
-      groups: [{ id: "all", at: [0, 0.75, 0], move: [{ kind: "bob", at: [0.05, 0.1, 0], period: 12 }, { kind: "sway", axis: [0, 0, 1], amount: 1.8, period: 14 }] }],
+      groups: [{ id: "all", at: [0, 0.75, 0], rot: [-10, 0, 3], move: [{ kind: "bob", at: [0.05, 0.1, 0], period: 12 }, { kind: "sway", axis: [0, 0, 1], amount: 1.8, period: 14 }] }],
       parts: [
         { shape: "lathe", mat: "a", group: "all", arc: 22.5, profile: gore, repeat: { kind: "ring", n: 8, r: 0 } },
         { shape: "lathe", mat: "b", group: "all", arc: 22.5, profile: gore, repeat: { kind: "ring", n: 8, r: 0, start: 22.5 } },
@@ -256,9 +265,9 @@ const balloon: LibraryEntry = {
         { shape: "cylinder", mat: "rope", group: "all", at: [0, -0.2, 0], r: 0.045, h: 0.09 },
         { shape: "lathe", mat: "flame", group: "all", at: [0, -0.11, 0], profile: [[0, 0], [0.035, 0.03], [0.05, 0.1], [0.03, 0.22], [0, 0.34]], move: { kind: "open", from: 0.45, scale: 1.25 } },
       ],
-      lights: [{ at: [0, 0.75, 0], color: "acc", power: 2.4, group: "all" }],
+      lights: [{ at: [0, 0.75, 0], color: "acc", power: 4, group: "all" }],
       light: { key: 0.62, rim: 1.1 },
-      camera: { yaw: 20, pitch: -4, focal: 3 },
+      camera: { yaw: 20, pitch: -11, focal: 2.4 },
       floor: "none",
     };
   })(),

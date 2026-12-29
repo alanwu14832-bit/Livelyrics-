@@ -2,7 +2,9 @@
 //
 //   node scripts/blender/look.cjs <id> <out.png>            a sheet: verse, chorus, two more colours, close up, bridge, print
 //   node scripts/blender/look.cjs <id> <out.png> one '{"open":1,"colors":"rose","crop":[0.3,0.3,0.7,0.7]}'   one picture
+//   … one '[{…},{…}]'  a sheet of these pictures, two to a row; each may name another model: {"id":"lantern"}
 //   … old        the model built from its parts, for comparison (sheet or one)
+//   node scripts/blender/look.cjs thumbs [id …]             the menus' pictures again: public/sculptures/<id>.webp
 //
 // Needs Chromium (Playwright's) and ffmpeg. The pictures are the 3D pass alone: the finish (bloom, grade) is not on them.
 const fs = require("fs");
@@ -13,8 +15,9 @@ const root = path.join(__dirname, "..", "..");
 const { chromium } = require("playwright");
 
 const [id, out, ...rest] = process.argv.slice(2);
-if (!id || !out) {
-  console.error("look.cjs <id> <out.png> [one '{…}'] [old]");
+const menu = id === "thumbs";
+if (!id || (!out && !menu)) {
+  console.error("look.cjs <id> <out.png> [one '{…}'] [old]   |   look.cjs thumbs [id …]");
   process.exit(1);
 }
 const old = rest.includes("old");
@@ -31,7 +34,8 @@ const SHEET = [
   { ...base, colors: "rose", open: 0, print: true },
   { ...base, colors: "rose", open: 1, print: true },
 ];
-const shots = one >= 0 ? [{ ...base, colors: "rose", open: 1, ...JSON.parse(rest[one + 1] ?? "{}") }] : SHEET;
+// (a list of pictures makes a sheet of its own; each may name another model: "id")
+const shots = one >= 0 ? [JSON.parse(rest[one + 1] ?? "{}")].flat().map((q) => ({ ...base, colors: "rose", open: 1, ...q })) : SHEET;
 
 (async () => {
   const { outputFiles } = require("esbuild").buildSync({
@@ -51,6 +55,16 @@ const shots = one >= 0 ? [{ ...base, colors: "rose", open: 1, ...JSON.parse(rest
   });
   await page.goto("http://look.local/");
   await page.addScriptTag({ content: outputFiles[0].text });
+  if (menu) {
+    const all = await page.evaluate(() => window.thumbs);
+    const ids = out ? [out, ...rest] : all;
+    for (const m of ids) {
+      const webp = await page.evaluate((x) => window.thumb(x), m);
+      fs.writeFileSync(path.join(root, "public", "sculptures", `${m}.webp`), Buffer.from(webp.split(",")[1], "base64"));
+    }
+    console.log(`${ids.length} pictures in public/sculptures`);
+    return browser.close();
+  }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "look-"));
   const files = [];
   const told = [];

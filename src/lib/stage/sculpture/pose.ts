@@ -66,6 +66,15 @@ export const ease = (x: number) => {
 const RAD = Math.PI / 180;
 const REST = [0, 0, 0] as const;
 
+/** What the key is worth, before the model's own share of it: little while the picture is shut, much in a chorus. */
+const keyOf = (open: number, light: number): number => lerp(0.8, 1.32, open) * (0.55 + 0.75 * light);
+const FULL_KEY = keyOf(1, 0.9);
+/**
+ * How much of what a quiet part takes from the lamps a model made in Blender gets back (0 none, 1 all of it): in a
+ * verse's light its wood, cloth and brass were a silhouette. As a power of the key itself, so a verse has 1.8 times the
+ * light it had, a chorus what it had, and on the way from one to the other it only ever goes up.
+ */
+const QUIET_BACK = 0.65;
 /**
  * How far the beat swings a part that sways by `amount` degrees of its own: as far again, a slight one up to three times
  * as far (a guitar that leans by a degree and a half in ten seconds would not be seen to answer).
@@ -284,14 +293,16 @@ export function poseSculpture(s: Sculpture, p: PoseInput, mesh = sculptureMesh(s
   const l = p.light;
   const low = p.dance?.low ?? 0;
   const high = p.dance?.high ?? 0;
+  const lamp = keyOf(open, l);
+  const lift = mesh.baked ? Math.max(1, (FULL_KEY / lamp) ** QUIET_BACK) : 1;
   return {
     viewProj: mul(proj, view),
     eye,
     key,
     rim,
-    keyPower: lerp(0.8, 1.32, open) * (0.55 + 0.75 * l) * (1 - 0.55 * turn) * s.light.key,
+    keyPower: lamp * (1 - 0.55 * turn) * s.light.key * lift,
     rimPower: lerp(0.9, 1.5, open) * (0.6 + 0.6 * l) * (1 + 0.7 * turn) * s.light.rim,
-    fill: lerp(0.09, 0.2, open) * (0.7 + 0.5 * l) * (1 - 0.3 * turn) * s.light.fill,
+    fill: lerp(0.09, 0.2, open) * (0.7 + 0.5 * l) * (1 - 0.3 * turn) * s.light.fill * lift,
     glow: lerp(0.5, 1, open) * (0.7 + 0.4 * l) * (1 + 0.06 * p.pulse),
     struck: [LIT.key * low, LIT.rimLow * low + LIT.rimHigh * high, LIT.own * Math.min(1, low + 0.6 * high)],
     nodes,
