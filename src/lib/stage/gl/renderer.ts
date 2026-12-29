@@ -654,7 +654,7 @@ export class StageRenderer {
   prewarmProgram(key: string, code: string, sculpture: Sculpture | null = null) {
     this.programSources.set(key, code);
     if (sculpture && !this.waiting.includes(sculpture)) {
-      this.waiting.push(sculpture);
+      this.awaitSculpture(sculpture);
       this.warm.add("lay");
       if (!this.queue.includes("lay") && !this.programs.has("lay")) this.queue.unshift("lay");
     }
@@ -802,7 +802,13 @@ export class StageRenderer {
     const key = `poster:${programStyle(poster.style)}`;
     this.warm.add(key);
     if (!this.queue.includes(key) && !this.programs.has(key)) this.queue.unshift(key);
-    if (poster.subject && !this.waiting.includes(poster.subject)) this.waiting.push(poster.subject);
+    if (poster.subject && !this.waiting.includes(poster.subject)) this.awaitSculpture(poster.subject);
+  }
+
+  /** 立體主角: queue a model for upload; the file of one made in Blender starts on its way now. */
+  private awaitSculpture(s: Sculpture) {
+    this.waiting.push(s);
+    if (!this.lost && !this.disposed) void this.sculpturePass().fetch(s);
   }
 
   /** Compile a queued program by key. */
@@ -984,6 +990,9 @@ export class StageRenderer {
     if (program) this.prewarmProgram(program.key, program.code, program.sculpture ?? null);
     if (program) this.prewarmMonument(program.monument ?? null);
     if (program) this.prewarmPoster(program.poster ?? null);
+    // (a model's file: at most the time after which its parts are drawn instead)
+    await Promise.all(this.waiting.map((s) => this.sculpturePass().fetch(s)));
+    if (this.lost || this.disposed) return [...this.warm];
     while (this.waiting.length) this.prepareSculpture();
     if (media) this.prewarmMedia();
     this.prewarmFinish();
@@ -1317,8 +1326,11 @@ export class StageRenderer {
   }
 
   private prepareSculpture() {
-    const s = this.waiting.shift();
-    if (!s || this.lost || this.disposed) return;
+    if (this.lost || this.disposed) return;
+    // (one whose file is still on its way is looked at again next time)
+    const i = this.waiting.findIndex((q) => this.sculpturePass().here(q));
+    if (i < 0) return;
+    const [s] = this.waiting.splice(i, 1);
     try {
       this.sculpturePass().prepare(s);
     } catch (e) {

@@ -1,0 +1,17 @@
+{
+  "bark": {"v": "0263f5d3af", "slope": 19.99},
+  "brushed": {"v": "3de58f5723", "slope": 27.41},
+  "crumple": {"v": "9815496875", "slope": 5.79},
+  "grille": {"v": "d9399c7904", "slope": 46.7},
+  "groove": {"v": "74ef912d9e", "slope": 61.02},
+  "hammer": {"v": "d9673f7418", "slope": 6.15},
+  "leather": {"v": "98a4387602", "slope": 52.77},
+  "paper": {"v": "acb3f26570", "slope": 25.01},
+  "plaster": {"v": "b03ed99c46", "slope": 23.11},
+  "rope": {"v": "30d1d493e3", "slope": 17.4},
+  "scratch": {"v": "68fb8fd4ce", "slope": 22.52},
+  "stone": {"v": "6a92dc457d", "slope": 28.12},
+  "vein": {"v": "633839ffce", "slope": 23.74},
+  "weave": {"v": "06f45a6d10", "slope": 43.54},
+  "wood": {"v": "8038c04b5a", "slope": 25.31}
+}

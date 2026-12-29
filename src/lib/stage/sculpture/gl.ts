@@ -1,13 +1,18 @@
 // 立體主角: the renderer's 3D pass. Draws one model into its own multisampled target (premultiplied
 // colour over nothing) in six steps — two shadow maps, the mirrored model, the floor, the model, dust —
-// and hands the texture back; StageRenderer lays it over the picture. WebGL1 has no multisampling:
-// the edges are harder there, everything else is the same.
+// and hands the texture back; StageRenderer lays it over the picture. A library model that has a version
+// made in Blender (round 47, baked/) is drawn from that one, with its own pair of programs; one built from
+// parts (Claude's for a single song, and every model on WebGL1) from its parts. WebGL1 has no
+// multisampling: the edges are harder there, everything else is the same.
 
 import type { RGB } from "../color";
 import type { PaperEdge } from "../poster/edge";
+import { BAKED_ATTRIBUTES, BAKED_DEPTH_UNIFORMS, BAKED_UNIFORMS, ONE_POSE_OFFSET, bakedDepthShader, bakedShader, lightsOn } from "./baked/shader";
+import { levelsOf, lightSeen, printKey, type PrintLevels } from "./baked/print";
+import { bakedNow, loadBaked, slopeOf, type BakedModel } from "./baked/store";
 import { lampColors, roleColor, type SculptureColors } from "./colors";
 import { sculptureMesh, VERTEX_FLOATS, type SculptureMesh } from "./mesh";
-import { poseSculpture, type PoseInput, type SculpturePose } from "./pose";
+import { morphOf, poseSculpture, type PoseInput, type SculpturePose } from "./pose";
 import { draw } from "./math";
 import { DEPTH_UNIFORMS, FLOOR_UNIFORMS, MAX_MATERIALS, MOTES, MOTE_UNIFORMS, SCULPTURE_UNIFORMS, depthShader, floorShader, moteShader, sculptureShader } from "./shader";
 import { FLOORS, MATERIAL_KINDS, type Sculpture, type V3 } from "./spec";
@@ -21,6 +26,8 @@ export interface SculptureDraw {
 }
 
 const SHADOW = 1024;
+/** Kinds with no polish to speak of: what they mirror is only a sheen. */
+const SOFT_KINDS: ReadonlySet<string> = new Set(["matte", "paper", "cloth", "stone"]);
 /** The print's colours: a material's own lightness is all that shows. */
 const GREYS: SculptureColors = { bg: [0, 0, 0], pri: [1, 1, 1], acc: [1, 1, 1], ink: [1, 1, 1], palette: [] };
 
@@ -32,6 +39,14 @@ interface Loaded {
   mesh: SculptureMesh;
   vbo: WebGLBuffer;
   ibo: WebGLBuffer;
+  /** made in Blender: its height maps, one layer each */
+  skins: WebGLTexture | null;
+  layers: string[];
+}
+/** The pair a model is drawn with: its shadows, itself. */
+interface Pair {
+  depth: Prog;
+  body: Prog;
 }
 interface Surface {
   w: number;
@@ -67,7 +82,11 @@ export function scissorOf(part: WallPart, width: number, height: number): [numbe
 }
 
 export class SculpturePass {
-  private progs: { depth: Prog; body: Prog; floor: Prog; motes: Prog } | null | undefined;
+  private progs: { floor: Prog; motes: Prog } | null | undefined;
+  /** compiled when the first model of its kind is drawn: [built from parts, made in Blender] */
+  private pairs: [Pair | null, Pair | null] = [null, null];
+  /** the model asked for last is still on its way (its file): nothing was drawn, nothing is wrong */
+  waiting = false;
   private loaded = new Map<SculptureMesh, Loaded>();
   private surface: Surface | null = null;
   /** a size this machine could not make the target for (not tried again every frame) */
@@ -113,15 +132,39 @@ export class SculpturePass {
 
   /** Compile the shaders and upload a model ahead of time. */
   prepare(s: Sculpture): boolean {
-    return !!this.programs() && !!this.load(s);
+    const l = this.programs() ? this.load(s) : null;
+    return !!l && !!this.pairFor(l);
+  }
+
+  /** Start fetching the model's file, if it has one; resolves when there is something to prepare. */
+  fetch(s: Sculpture): Promise<unknown> {
+    return this.gl2 ? loadBaked(s) : Promise.resolve();
+  }
+
+  /** The model can be uploaded now (its file is here, or it needs none). */
+  here(s: Sculpture): boolean {
+    return !this.gl2 || bakedNow(s) !== "loading";
+  }
+
+  private pairFor(l: Loaded): Pair | null {
+    const i = l.mesh.baked ? 1 : 0;
+    if (this.pairs[i]) return this.pairs[i];
+    const names = BAKED_ATTRIBUTES.map((a) => a[0]);
+    try {
+      return (this.pairs[i] = l.mesh.baked
+        ? { depth: this.program(bakedDepthShader, BAKED_DEPTH_UNIFORMS, names), body: this.program(bakedShader, BAKED_UNIFORMS, names) }
+        : { depth: this.program(depthShader(this.gl2), DEPTH_UNIFORMS, ["aP"]), body: this.program(sculptureShader(this.gl2), SCULPTURE_UNIFORMS, ["aP", "aN", "aX"]) });
+    } catch (e) {
+      this.failed = e instanceof Error ? e.message : String(e);
+      this.progs = null;
+      return null;
+    }
   }
 
   private programs() {
     if (this.progs !== undefined) return this.progs;
     try {
       this.progs = {
-        depth: this.program(depthShader(this.gl2), DEPTH_UNIFORMS, ["aP"]),
-        body: this.program(sculptureShader(this.gl2), SCULPTURE_UNIFORMS, ["aP", "aN", "aX"]),
         floor: this.program(floorShader(this.gl2), FLOOR_UNIFORMS, ["aP"]),
         motes: this.program(moteShader(this.gl2), MOTE_UNIFORMS, ["aP", "aN"]),
       };
@@ -133,7 +176,13 @@ export class SculpturePass {
   }
 
   private load(s: Sculpture): Loaded | null {
-    const mesh = sculptureMesh(s);
+    const made = this.gl2 ? bakedNow(s) : "none";
+    this.waiting = made === "loading";
+    if (made === "loading") {
+      void loadBaked(s);
+      return null;
+    }
+    const mesh = made === "none" ? sculptureMesh(s) : made.mesh;
     const hit = this.loaded.get(mesh);
     if (hit) return hit;
     const gl = this.gl;
@@ -142,18 +191,41 @@ export class SculpturePass {
       const [k, old] = this.loaded.entries().next().value!;
       gl.deleteBuffer(old.vbo);
       gl.deleteBuffer(old.ibo);
+      if (old.skins) gl.deleteTexture(old.skins);
       this.loaded.delete(k);
     }
     const vbo = gl.createBuffer();
     const ibo = gl.createBuffer();
     if (!vbo || !ibo || !mesh.indices.length) return null;
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, mesh.baked ? mesh.baked.bytes : mesh.vertices, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
-    const l = { mesh, vbo, ibo };
+    const l = { mesh, vbo, ibo, ...this.skins(made === "none" ? null : made) };
     this.loaded.set(mesh, l);
     return l;
+  }
+
+  /** The height maps of its materials, in one texture of layers. */
+  private skins(made: BakedModel | null): Pick<Loaded, "skins" | "layers"> {
+    const layers = made ? [...made.skins.keys()] : [];
+    if (!layers.length) return { skins: null, layers: [] };
+    const gl = this.gl as WebGL2RenderingContext;
+    const size = made!.skins.get(layers[0])!.width;
+    const tex = gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.log2(size) + 1, gl.R8, size, size, layers.length);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    layers.forEach((n, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, size, size, 1, gl.RED, gl.UNSIGNED_BYTE, made!.skins.get(n)!));
+    gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    const sharp = gl.getExtension("EXT_texture_filter_anisotropic");
+    if (sharp) gl.texParameterf(gl.TEXTURE_2D_ARRAY, sharp.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(6, gl.getParameter(sharp.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number));
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    gl.activeTexture(gl.TEXTURE0);
+    return { skins: tex, layers };
   }
 
   private map(): ShadowMap {
@@ -233,6 +305,15 @@ export class SculpturePass {
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, l.vbo);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, l.ibo);
+    const made = l.mesh.baked;
+    if (made) {
+      BAKED_ATTRIBUTES.forEach(([name, count, type, whole, at], i) => {
+        if (!all && name !== "aP" && name !== "aP2") return gl.disableVertexAttribArray(i);
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i, count, type, whole, made.stride, made.poses === 2 ? at : (ONE_POSE_OFFSET[name] ?? at));
+      });
+      return;
+    }
     const stride = VERTEX_FLOATS * 4;
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
@@ -255,7 +336,8 @@ export class SculpturePass {
    */
   tone(s: Sculpture, pose: PoseInput, width: number, height: number, within: WallPart | PaperEdge | null = null): WebGLTexture | null {
     const q = { ...pose, pulse: 0, songProgress: Math.round(pose.songProgress * 240) / 240 };
-    const key = toneKey(s, q, width, height, within);
+    // (its file may have arrived since: then it is another model)
+    const key = `${this.here(s)}|${toneKey(s, q, width, height, within)}`;
     if (this.surface && this.printed === key && this.printedOf === s.parts) return this.surface.tex;
     const tex = this.draw({ sculpture: s, pose: q, colors: GREYS }, width, height, 1, true, within);
     this.printed = tex ? key : "";
@@ -272,12 +354,14 @@ export class SculpturePass {
     this.printed = "";
     const progs = this.programs();
     const l = progs ? this.load(d.sculpture) : null;
-    const surface = l ? this.surfaceFor(width, height) : null;
-    if (!progs || !l || !surface) return null;
+    const pair = l ? this.pairFor(l) : null;
+    const surface = pair ? this.surfaceFor(width, height) : null;
+    if (!progs || !l || !pair || !surface) return null;
     if (!this.maps) this.maps = [this.map(), this.map()];
     const gl = this.gl;
     const { mesh } = l;
-    const pose = poseSculpture(d.sculpture, d.pose);
+    const made = mesh.baked;
+    const pose = poseSculpture(d.sculpture, d.pose, mesh);
     this.pose = pose;
     const f32 = (m: ArrayLike<number>) => (m instanceof Float32Array ? m : new Float32Array(m));
     const nodes = pose.nodes.map(f32);
@@ -306,20 +390,35 @@ export class SculpturePass {
       m[15] = 1;
       return m;
     };
-    const keyView = lampView(pose.key, 1.9);
+    // (a printer's screen has three tones: a model made in Blender is lit for it from nearer the eye, so that
+    // more of it is paper than ink. The lit picture keeps the lamp on the words' side)
+    const key: V3 = made && print ? printKey(pose) : pose.key;
+    const levels = made && print ? this.levels(d.sculpture, mesh, pose.open) : null;
+    const keyView = lampView(key, 1.9);
     const topView = lampView([0, 1, 0], 1.7);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
-    gl.useProgram(progs.depth.program);
+    gl.useProgram(pair.depth.program);
     this.attributes(l, false);
+    const shapes = mesh.nodes.map((n) => morphOf(n, pose.open));
+    const placeIn = (p: Prog) => {
+      if (made) gl.uniform4f(p.loc.get("uFrom") ?? null, ...made.origin, made.step);
+    };
+    placeIn(pair.depth);
+    // (what each part of a model made in Blender is told of the lamps, in its own frame: once a frame, for every pass)
+    const asked = made ? nodes.map((m) => lightsOn(m, key, pose.rim, new Float32Array(27))) : null;
     const box = within && isPart(within) ? scissorOf(within, width, height) : null;
     const edge = within && !isPart(within) ? within : null;
-    const aside = progs.body.loc.get("uAside") ?? null;
-    const drawNodes = (loc: WebGLUniformLocation | null, glass: boolean | null, casts = false) => {
+    const aside = pair.body.loc.get("uAside") ?? null;
+    const drawNodes = (prog: Prog, glass: boolean | null, casts = false) => {
+      const loc = prog.loc.get("uNode")!;
+      const shape = prog.loc.get("uMorph") ?? null;
+      const ask = prog.loc.get("uL[0]") ?? null;
       mesh.nodes.forEach((n, i) => {
         if (glass != null && n.glass !== glass) return;
+        if (print && n.printed === false) return;
         // petals in the air throw no shadow on the subject: small soft ones read as stains
         if (casts && n.aside && n.moves.length) return;
         const cut = !casts && n.aside && box;
@@ -329,6 +428,8 @@ export class SculpturePass {
           gl.scissor(cut[0], cut[1], cut[2], cut[3]);
         }
         gl.uniformMatrix4fv(loc, false, nodes[i]);
+        if (shape) gl.uniform1f(shape, shapes[i]);
+        if (ask) gl.uniform3fv(ask, asked![i]);
         gl.drawElements(gl.TRIANGLES, n.count, gl.UNSIGNED_INT, n.first * 4);
         if (cut) gl.disable(gl.SCISSOR_TEST);
       });
@@ -338,8 +439,8 @@ export class SculpturePass {
       gl.viewport(0, 0, SHADOW, SHADOW);
       gl.clearColor(1, 1, 1, 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.uniformMatrix4fv(progs.depth.loc.get("uLight")!, false, view);
-      drawNodes(progs.depth.loc.get("uNode")!, false, true);
+      gl.uniformMatrix4fv(pair.depth.loc.get("uLight")!, false, view);
+      drawNodes(pair.depth, false, true);
     }
 
     // ---- the picture
@@ -371,7 +472,7 @@ export class SculpturePass {
       gl.bindTexture(gl.TEXTURE_2D, this.maps![1].tex);
       gl.uniform1i(L.get("uKeyMap")!, 1);
       gl.uniform1i(L.get("uTopMap")!, 2);
-      v("uKeyDir", pose.key);
+      v("uKeyDir", key);
       v("uRimDir", pose.rim);
       v("uKeyCol", lamps.key, pose.keyPower);
       v("uRimCol", lamps.rim, pose.rimPower);
@@ -392,32 +493,47 @@ export class SculpturePass {
       return { v, f };
     };
     const body = () => {
-      const u = lit(progs.body);
-      const base = new Float32Array(MAX_MATERIALS * 4);
-      const tip = new Float32Array(MAX_MATERIALS * 4);
-      const feel = new Float32Array(MAX_MATERIALS * 4);
+      const u = lit(pair.body);
+      const all = () => new Float32Array(MAX_MATERIALS * 4);
+      const [base, tip, feel, skinA, skinB, skinC] = [all(), all(), all(), all(), all(), all()];
       mesh.materials.slice(0, MAX_MATERIALS).forEach((id, i) => {
         const m = d.sculpture.materials[id];
-        const c = roleColor(m.color, d.colors);
-        const t = roleColor(m.tip, d.colors);
-        for (let k = 0; k < 3; k++) {
-          base[i * 4 + k] = c[k] * c[k] * m.tone;
-          tip[i * 4 + k] = t[k] * t[k] * m.tipTone;
+        const k = made?.skins[i];
+        const c = roleColor(k?.color ?? m.color, d.colors);
+        const t = roleColor(k?.tip ?? m.tip, d.colors);
+        for (let q = 0; q < 3; q++) {
+          base[i * 4 + q] = c[q] * c[q] * (k?.tone ?? m.tone);
+          tip[i * 4 + q] = t[q] * t[q] * (k?.tipTone ?? m.tipTone);
         }
-        feel.set([m.rough, m.glow, MATERIAL_KINDS.indexOf(m.kind), m.kind === "metal" ? 1 : 0], i * 4);
+        feel.set([k?.rough ?? m.rough, m.glow, MATERIAL_KINDS.indexOf(m.kind), m.kind === "metal" ? 1 : 0], i * 4);
+        if (!k) return;
+        skinA.set([l.layers.indexOf(k.detail), 1 / k.scale[0], 1 / k.scale[1], ((k.bump / slopeOf(k.detail)) * (k.scale[0] + k.scale[1])) / 2], i * 4);
+        skinB.set([k.tint, k.wear, k.coat, k.sheen], i * 4);
+        skinC.set([k.through, k.deep, k.aniso, SOFT_KINDS.has(m.kind) ? 0.45 : 1], i * 4);
       });
-      gl.uniform4fv(progs.body.loc.get("uBase[0]")!, base);
-      gl.uniform4fv(progs.body.loc.get("uTip[0]")!, tip);
-      gl.uniform4fv(progs.body.loc.get("uFeel[0]")!, feel);
+      for (const [n, v] of [["uBase", base], ["uTip", tip], ["uFeel", feel], ["uSkinA", skinA], ["uSkinB", skinB], ["uSkinC", skinC]] as const) {
+        const at = pair.body.loc.get(`${n}[0]`);
+        if (at) gl.uniform4fv(at, v);
+      }
+      if (made) {
+        placeIn(pair.body);
+        u.f("uUv", made.uvStep);
+        u.f("uWay", made.poses === 2 ? pose.open : 0);
+        gl.uniform2f(pair.body.loc.get("uLampMost") ?? null, made.lamps[0] ?? 0, made.lamps[1] ?? 0);
+        if (levels) gl.uniform2f(pair.body.loc.get("uLevels") ?? null, levels[0], levels[1]);
+        const g2 = gl as WebGL2RenderingContext;
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(g2.TEXTURE_2D_ARRAY, l.skins ?? this.plainSkin());
+        gl.uniform1i(pair.body.loc.get("uSkins") ?? null, 3);
+      }
       u.f("uAside", 0);
       if (edge) {
-        gl.uniform4f(progs.body.loc.get("uHalf") ?? null, width, height, edge.side, edge.split);
-        gl.uniform4f(progs.body.loc.get("uEdge") ?? null, ...edge.normal, edge.distance, edge.tear);
+        gl.uniform4f(pair.body.loc.get("uHalf") ?? null, width, height, edge.side, edge.split);
+        gl.uniform4f(pair.body.loc.get("uEdge") ?? null, ...edge.normal, edge.distance, edge.tear);
       }
       return u;
     };
     const floor = d.sculpture.floor;
-    const node = progs.body.loc.get("uNode")!;
     if (floor === "mirror" || floor === "water") {
       const u = body();
       this.attributes(l, true);
@@ -427,7 +543,7 @@ export class SculpturePass {
       u.f("uFade", floor === "water" ? 0.5 : 0.34);
       // the nearest surface only, already as faint as a reflection: blended, a shut door would show the room behind it
       gl.disable(gl.BLEND);
-      drawNodes(node, false);
+      drawNodes(pair.body, false);
       gl.enable(gl.BLEND);
       gl.clear(gl.DEPTH_BUFFER_BIT);
     }
@@ -455,10 +571,18 @@ export class SculpturePass {
     u.f("uRipple", 0);
     u.f("uFade", 1);
     u.f("uPrint", print ? 1 + Math.hypot(...pose.eye.map((x, k) => x - pose.centre[k])) : 0);
-    drawNodes(node, false);
+    drawNodes(pair.body, false);
     if (mesh.nodes.some((n) => n.glass)) {
       gl.depthMask(false);
-      drawNodes(node, true);
+      if (made) {
+        // its far wall, then its near one
+        gl.enable(gl.CULL_FACE);
+        gl.cullFace(gl.FRONT);
+        drawNodes(pair.body, true);
+        gl.cullFace(gl.BACK);
+      }
+      drawNodes(pair.body, true);
+      gl.disable(gl.CULL_FACE);
       gl.depthMask(true);
     }
     if (!print) this.motes(progs.motes, d, pose, viewProj, lamps, amount);
@@ -473,6 +597,10 @@ export class SculpturePass {
       g2.bindFramebuffer(g2.READ_FRAMEBUFFER, null);
       g2.bindFramebuffer(g2.DRAW_FRAMEBUFFER, null);
     }
+    if (made) {
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture((gl as WebGL2RenderingContext).TEXTURE_2D_ARRAY, null);
+    }
     for (const unit of [gl.TEXTURE2, gl.TEXTURE1]) {
       gl.activeTexture(unit);
       gl.bindTexture(gl.TEXTURE_2D, null);
@@ -480,6 +608,19 @@ export class SculpturePass {
     gl.activeTexture(gl.TEXTURE0);
     return surface.tex;
   }
+
+  /** How a model made in Blender is exposed for print: measured once as its camera has it, shut and wide open. */
+  private levels(s: Sculpture, mesh: SculptureMesh, open: number): PrintLevels {
+    let both = this.exposed.get(mesh);
+    if (!both) {
+      const at = (x: number) => poseSculpture(s, { time: 0, open: x, light: 0.6, turn: 0, songProgress: 0.5, pulse: 0, zone: [0.04, 0.3, 0.46, 0.7], aspect: 16 / 9 }, mesh);
+      const [shut, wide] = [at(0.3), at(0.85)];
+      both = [levelsOf(lightSeen(mesh, shut, 0)), levelsOf(lightSeen(mesh, wide, 1))];
+      this.exposed.set(mesh, both);
+    }
+    return [0, 1].map((i) => both[0][i] + (both[1][i] - both[0][i]) * open) as unknown as PrintLevels;
+  }
+  private exposed = new WeakMap<SculptureMesh, [PrintLevels, PrintLevels]>();
 
   /** Dust round the model: light only (added, no cover), hidden by what stands in front of it. */
   private motes(prog: Prog, d: SculptureDraw, pose: SculpturePose, view: Float32Array, lamps: ReturnType<typeof lampColors>, amount: number) {
@@ -518,16 +659,31 @@ export class SculpturePass {
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
-    gl.disableVertexAttribArray(2);
+    for (let i = 2; i < this.extra(); i++) gl.disableVertexAttribArray(i);
     gl.depthMask(false);
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.drawArrays(gl.TRIANGLES, 0, MOTES * 6);
     gl.depthMask(true);
   }
 
+  /** how many attributes a model may have switched on */
+  private extra(): number {
+    return this.pairs[1] ? BAKED_ATTRIBUTES.length : 3;
+  }
   private disableExtra() {
-    this.gl.disableVertexAttribArray(1);
-    this.gl.disableVertexAttribArray(2);
+    for (let i = 1; i < this.extra(); i++) this.gl.disableVertexAttribArray(i);
+  }
+
+  private plain: WebGLTexture | null = null;
+  /** (a sampler must have something to read, also where no material has a pattern) */
+  private plainSkin(): WebGLTexture {
+    if (this.plain) return this.plain;
+    const gl = this.gl as WebGL2RenderingContext;
+    this.plain = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.plain);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.R8, 1, 1, 1);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    return this.plain;
   }
 
   dispose() {
@@ -536,8 +692,11 @@ export class SculpturePass {
     for (const l of this.loaded.values()) {
       gl.deleteBuffer(l.vbo);
       gl.deleteBuffer(l.ibo);
+      if (l.skins) gl.deleteTexture(l.skins);
     }
     this.loaded.clear();
+    if (this.plain) gl.deleteTexture(this.plain);
+    this.plain = null;
     for (const m of this.maps ?? []) {
       gl.deleteFramebuffer(m.fbo);
       gl.deleteTexture(m.tex);
@@ -547,7 +706,8 @@ export class SculpturePass {
     if (this.disc) gl.deleteBuffer(this.disc);
     if (this.dust) gl.deleteBuffer(this.dust);
     this.disc = this.dust = null;
-    if (this.progs) for (const p of Object.values(this.progs)) gl.deleteProgram(p.program);
+    for (const p of [this.progs?.floor, this.progs?.motes, ...this.pairs.flatMap((q) => [q?.depth, q?.body])]) if (p) gl.deleteProgram(p.program);
+    this.pairs = [null, null];
     this.progs = undefined;
   }
 }

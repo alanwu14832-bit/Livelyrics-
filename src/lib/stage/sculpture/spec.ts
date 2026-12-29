@@ -119,6 +119,8 @@ export interface Sculpture {
   floor: FloorKind;
   /** the operator's (and the self-check's) size of it on the wall, 1 = as framed */
   size: number;
+  /** a library model that has a version made in Blender (baked/): drawn instead of the parts wherever WebGL2 is */
+  baked?: string;
 }
 
 /** What a model may cost: the mesh is built on the operator's machine and drawn four times a frame. */

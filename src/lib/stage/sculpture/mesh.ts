@@ -8,6 +8,7 @@
 // Pure and deterministic: the stage, the export and the server's check build the same mesh.
 
 import { cross3, dot3, draw, euler, handed, identity, invert, mul, norm, placed, point, scaling, sub3, translate, axisTurn, type M4 } from "./math";
+import type { BakedData } from "./baked/file";
 import { LIMITS, type Sculpture, type SculptureMove, type SculpturePart, type SculptureRepeat, type V3 } from "./spec";
 
 /** position 3, normal 3, ambient light 1, gradient 1, material 1, two-sided 1 */
@@ -30,6 +31,10 @@ export interface SculptureNode {
   aside: boolean;
   /** a few rest-pose points on its hull, for framing */
   hull: V3[];
+  /** false = left out of 看板 (made in Blender, round 47) */
+  printed?: boolean;
+  /** it changes shape as the chorus opens: the same hull points then, and its stretch of the opening */
+  morph?: { hull: V3[]; begin: number; end: number; stagger: number };
 }
 
 export interface SculptureMesh {
@@ -44,6 +49,8 @@ export interface SculptureMesh {
   min: V3;
   max: V3;
   triangles: number;
+  /** made in Blender (round 47): its vertices, and what of the light reaches them (`vertices` is empty) */
+  baked?: BakedData;
 }
 
 interface Geo {

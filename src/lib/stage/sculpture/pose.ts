@@ -3,7 +3,7 @@
 // lamps and every node's matrix. Pure: the live stage, the export and the server's check share it.
 
 import { axisTurn, euler, identity, mul, point, scaling, translate, type M4 } from "./math";
-import { sculptureMesh } from "./mesh";
+import { sculptureMesh, type SculptureNode } from "./mesh";
 import type { Sculpture, SculptureMove, V3 } from "./spec";
 
 export interface PoseInput {
@@ -120,6 +120,14 @@ function moved(moves: readonly SculptureMove[], copy: number, p: PoseInput, open
   return m;
 }
 
+/** 0–1: how far a part that changes shape has got from its closed one to its open one (the same stretch of the opening its hinge turns in). */
+export function morphOf(n: Pick<SculptureNode, "morph" | "copy">, open: number): number {
+  const m = n.morph;
+  if (!m) return 0;
+  const way = clamp((open - m.begin) / Math.max(1e-6, m.end - m.begin), 0, 1);
+  return ease(clamp(way * (1 + m.stagger) - n.copy * m.stagger, 0, 1));
+}
+
 /** The part of the frame the model may stand in (uv, y up): beside the words, or over / under a wide line. */
 export function stageRoom(zone: readonly number[], aspect: number): { x0: number; y0: number; x1: number; y1: number; side: -1 | 0 | 1 } {
   const [zx0, zy0, zx1, zy1] = zone;
@@ -137,8 +145,7 @@ export function stageRoom(zone: readonly number[], aspect: number): { x0: number
 /** How much of its room the model's height takes: withdrawn in a verse, tall in a chorus, tallest at the end. */
 export const FILL = { verse: 0.68, chorus: 1.0, last: 0.08 } as const;
 
-export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
-  const mesh = sculptureMesh(s);
+export function poseSculpture(s: Sculpture, p: PoseInput, mesh = sculptureMesh(s)): SculpturePose {
   const open = openOf(p.open);
   const late = ease((p.songProgress - 0.55) / 0.35) * open;
   const turn = clamp(p.turn, 0, 1);
@@ -197,10 +204,14 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
   // where the model reaches on screen (in units of the frame's height), spinning parts at rest
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   const alone = mesh.nodes.every((n) => n.aside);
+  const hulls = mesh.nodes.map((n) => {
+    const k = morphOf(n, open);
+    return k > 0 ? n.hull.map((h, i) => h.map((x, j) => lerp(x, n.morph!.hull[i][j], k)) as V3) : n.hull;
+  });
   mesh.nodes.forEach((n, i) => {
     if (n.aside && !alone) return;
     const still = n.moves.some((m) => m.kind === "spin" || m.kind === "beat") || (n.group >= 0 && s.groups[n.group].move.some((m) => m.kind === "spin"));
-    for (const h of n.hull) {
+    for (const h of hulls[i]) {
       const w = still ? h : point(framed[i], h[0], h[1], h[2]);
       const c = point(view, w[0], w[1], w[2]);
       const k = focal / Math.max(0.05, -c[2]);
@@ -237,7 +248,7 @@ export function poseSculpture(s: Sculpture, p: PoseInput): SculpturePose {
     const over = placed({ ...p, dance: { sway: 1, low: 0, high: 0 } }).nodes;
     mesh.nodes.forEach((n, i) => {
       if (n.aside && !alone) return;
-      for (const h of n.hull) {
+      for (const h of hulls[i]) {
         const a = onWall(framed[i], h);
         const b = onWall(over[i], h);
         reach = Math.max(reach, 2 * Math.hypot(b[0] - a[0], b[1] - a[1]));

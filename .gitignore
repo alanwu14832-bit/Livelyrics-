@@ -48,3 +48,6 @@ next-env.d.ts
 
 # ONNX Runtime Web WebAssembly, copied from node_modules by next.config.ts (round 15, 「AI 自動對時」)
 /public/ort/
+
+# Python byte code (scripts/blender, round 47)
+__pycache__/
