@@ -27,7 +27,7 @@ vi.mock("motion/react", async () => {
   return { AnimatePresence: plain, MotionConfig: plain, motion: { li: ({ children }: { children?: unknown }) => h("li", null, children as never) } };
 });
 /** the stage: whose stills it has made, and whether this computer can have the model's file */
-const stage = vi.hoisted(() => ({ made: [] as string[], file: true }));
+const stage = vi.hoisted(() => ({ made: [] as string[], file: true, maps: true }));
 vi.mock("@/components/stage/export/OfflineStage", () => ({
   STILL_WAIT_MS: 20_000,
   OfflineStage: class {
@@ -44,6 +44,7 @@ vi.mock("@/components/stage/export/OfflineStage", () => ({
 vi.mock("@/lib/stage/sculpture/baked/store", async (original) => ({
   ...(await original<typeof import("@/lib/stage/sculpture/baked/store")>()),
   loadBaked: async () => (stage.file ? {} : null),
+  allOf: () => stage.maps,
 }));
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -103,7 +104,7 @@ beforeEach(async () => {
   browser = stubDocument();
   vi.stubGlobal("fetch", serve);
   vi.stubGlobal("WebGL2RenderingContext", class {});
-  stage.file = true;
+  stage.file = stage.maps = true;
 });
 afterEach(async () => {
   await leave();
@@ -144,6 +145,11 @@ describe("the library after a 立體主角 has got a new file", () => {
     await open(true);
     expect(stage.made).toEqual([]);
     stage.file = true;
+    // the file is here, but not the maps of its surfaces: a picture made now would only be made again
+    stage.maps = false;
+    await open(true);
+    expect(stage.made).toEqual([]);
+    stage.maps = true;
     await open(true);
     expect([made("off"), made("old")]).toEqual([0, 3]);
   });
