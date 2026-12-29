@@ -114,7 +114,10 @@ async function stageAt(page, id, t, extra = "") {
       backend: stage?.getAttribute("data-stage-backend") ?? null,
     };
   });
-  return { ...info, png: await page.screenshot() };
+  const png = await page.screenshot();
+  // (left open it would go on drawing, and with software GL a press on the overview next to it takes half a minute)
+  await page.goto("about:blank");
+  return { ...info, png };
 }
 
 async function difference(page, a, b, shrink = 1) {
