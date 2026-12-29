@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildProgramFragment, PROGRAM_CONTRACT_DOC, PROGRAM_PRELUDE, PROGRAM_UNIFORMS, RELATION_CODE, SECTION_KIND_CODE } from "./contract";
 import { EXAMPLE_PROGRAMS, instantiateExample } from "./examples";
 import { activeProgram, canvasZone, keyMomentOf, normalizeSceneProgram, normalizeZone, programSection, sectionComposition } from "./model";
-import { blendProgramDraw, programFrame, type ProgramFrameInput } from "./runtime";
+import { blendProgramDraw, cutsOver, programFrame, type ProgramFrameInput } from "./runtime";
 import { MAX_LOOP_ITERATIONS, stripComments, validateProgram } from "./validate";
 import { FALL } from "../change";
 import { createDemoProject } from "../demo";
@@ -283,11 +283,24 @@ describe("立體主角 where a section comes (round 47)", () => {
     // (at an even pace: each of its parts eases its own stretch)
     way.forEach((x, k) => expect(x, `frame ${k}`).toBeCloseTo(way[0] + ((openOf(open(chorus)) - way[0]) * k) / 60, 5));
     expect(at(start + 2, chorus).unfolding).toBeUndefined();
-    // its light goes the way of the change itself, and takes nothing of the opening along
-    const now = blendProgramDraw(at(start, chorus - 1), at(start + 0.05, chorus), 0.3, 0);
-    expect(now.params[0]).toBeGreaterThan(open(chorus - 1));
-    expect(now.params[0]).toBeLessThan(open(chorus));
-    expect(now.unfolding).toEqual(at(start + 0.05, chorus).unfolding);
+    // its light and its colours are there with its framing: a lantern as large as the chorus, still in the verse's green on
+    // its way to blue, was a flash of green ahead of the chorus
+    const [was, is] = [at(start, chorus - 1), at(start + 0.05, chorus)];
+    expect(cutsOver(was, is, 0)).toBe(true);
+    expect(blendProgramDraw(was, is, 0.05, 0)).toBe(is);
+    // (where the music lets go nothing is cut to)
+    expect(cutsOver(was, is, 0.5)).toBe(false);
+  });
+
+  it("a louder section that is framed as the one before it goes there softly: its light and colours on the way, its opening on its own", () => {
+    const i = sections.findIndex((_, k) => k > 0 && at(sections[k].start + 0.05, k).unfolding && at(sections[k].start + 0.05, k).unfolding!.frame == null && Math.abs(open(k) - open(k - 1)) > 0.01);
+    expect(i).toBeGreaterThan(0);
+    const [was, is] = [at(sections[i].start, i - 1), at(sections[i].start + 0.05, i)];
+    expect(cutsOver(was, is, 0)).toBe(false);
+    const now = blendProgramDraw(was, is, 0.3, 0);
+    expect(now.params[0]).toBeGreaterThan(Math.min(open(i - 1), open(i)));
+    expect(now.params[0]).toBeLessThan(Math.max(open(i - 1), open(i)));
+    expect(now.unfolding).toEqual(is.unfolding);
   });
 
   it("a slow song's bar is held to two seconds and a fast one's to 1.6, and a short section has it open by its middle", () => {

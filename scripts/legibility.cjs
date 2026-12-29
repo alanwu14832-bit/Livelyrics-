@@ -110,6 +110,12 @@ async function measureContrast(page, frame, probe, region = null, textBox = fals
       const ry0 = region ? Math.floor(region.y0 * H) : 0;
       const rx1 = region ? Math.ceil(region.x1 * W) : W;
       const ry1 = region ? Math.ceil(region.y1 * H) : H;
+      // (how coloured the flat probe is by itself: the finish may tint it)
+      const chromaAt = (p) => Math.max(P[p * 4], P[p * 4 + 1], P[p * 4 + 2]) - Math.min(P[p * 4], P[p * 4 + 1], P[p * 4 + 2]);
+      const tints = new Uint32Array(256);
+      for (let p = 0; p < N; p++) tints[chromaAt(p)]++;
+      let tint = 0;
+      for (let k = 1; k < 256; k++) if (tints[k] > tints[tint]) tint = k;
       for (let p = 0; p < N; p++) {
         const d = (Sp[p] - grey) * sgn;
         const x = p % W;
@@ -119,13 +125,10 @@ async function measureContrast(page, frame, probe, region = null, textBox = fals
           if (inRegion) glyph[p] = 1;
           else decor[p] = 1;
         } else if (d > 0.03) decor[p] = 1;
-        // a coloured pixel over the grey probe is the type's own colour too (an RGB-split fringe,
-        // an accent echo that happens to match the grey's luminance)
-        else {
-          const i = p * 4;
-          const chroma = Math.max(P[i], P[i + 1], P[i + 2]) - Math.min(P[i], P[i + 1], P[i + 2]);
-          if (chroma > 36) decor[p] = 1;
-        }
+        // a coloured pixel over the grey probe is the type's own colour too (an RGB-split fringe, an accent echo that
+        // happens to match the grey's luminance; round 47: the faint end of one, too, which was counted as edges in the
+        // picture behind a short line; what the type darkens round itself is as grey as the probe)
+        else if (chromaAt(p) > Math.min(36, tint + 14)) decor[p] = 1;
       }
       const gl = [];
       for (let p = 0; p < N; p++) if (glyph[p]) gl.push(La[p]);

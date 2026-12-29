@@ -138,11 +138,11 @@ const CUTS_IN = 0.5;
 
 /**
  * 立體主角 where a section has just come (undefined: it is all as open as its section). A louder section's light is there
- * with the first beat, a chorus's framing too, and the model opens over the bar that follows. It used to do everything at
- * once: a chorus came on while a chain fell through its light and a balloon's edge ran over the wall, which is light, dark
- * and light again in a few frames (the flash limiter then takes the light back out of the chorus), and what was seen of
- * the opening was a jump. The bar goes by at an even pace: every part eases its own stretch of it, and eased twice a
- * chain fell the height of the wall in a third of a second.
+ * with the first beat, a chorus's framing too (and then its light and its colours at once with it, `cutsOver`), and the
+ * model opens over the bar that follows. It used to do everything at once: a chorus came on while a chain fell through its
+ * light and a balloon's edge ran over the wall, which is light, dark and light again in a few frames (the flash limiter
+ * then takes the light back out of the chorus), and what was seen of the opening was a jump. The bar goes by at an even
+ * pace: every part eases its own stretch of it, and eased twice a chain fell the height of the wall in a third of a second.
  */
 function unfolding(f: ProgramFrameInput, plan: NonNullable<Project["plan"]>, program: NonNullable<ReturnType<typeof activeProgram>>, open: number): ProgramDraw["unfolding"] {
   const { section: sec, sectionIndex: i, change } = f.look;
@@ -211,7 +211,7 @@ export const MODE_CUT: Record<number, number> = { 1: 0.5, 2: 0.12, 3: 0.5, 4: 0.
  * words' zone with them where it is in another part of the wall (else it tweens too), and in the dark
  * (`movesDark`); the clocks and the words are the incoming state's. Where the music arrives with the
  * words on another side it is no change at all but a cut (`cutsOver`): the new state, whole, from the
- * first beat on.
+ * first beat on. The same goes for a subject that is framed anew with that beat.
  */
 export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: number, cut = 0.5): ProgramDraw {
   const p = clamp01(progress);
@@ -268,8 +268,13 @@ const movesDark = (e: number, at: number): number => {
  * dark on the one side, lit up on the other and swept its edges outward in the tenth of a second after: light, dark and
  * light again over half the wall where the beat is one change. (A 雕塑 has its place for the whole song and goes nowhere:
  * it opens as it always does.)
+ *
+ * So does one that is framed anew with the beat (`unfolding`, a chorus's 立體主角): only its parts take their time. With
+ * its light and its colours on their way behind the new framing, a lantern stood there for three frames as large as the
+ * chorus and as green as the verse, and then went to blue, which is far darker: a flash of green ahead of every chorus.
  */
-export const cutsOver = (prev: InRoom, cur: InRoom & Pick<ProgramDraw, "monument">, cut: number): boolean => !(cut > 0) && !cur.monument && roomOf(prev) !== roomOf(cur);
+export const cutsOver = (prev: InRoom, cur: InRoom & Pick<ProgramDraw, "monument" | "unfolding">, cut: number): boolean =>
+  !(cut > 0) && !cur.monument && (cur.unfolding?.frame != null || roomOf(prev) !== roomOf(cur));
 
 /**
  * Both slots of a transition draw the same program (the case `blendProgramDraw` merges). Round 41: a model that would

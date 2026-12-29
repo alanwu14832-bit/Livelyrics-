@@ -102,7 +102,8 @@ const notBlank = (page) =>
     const c = document.createElement("canvas");
     c.width = 64;
     c.height = 36;
-    const ctx = c.getContext("2d");
+    // read up to twelve times: without this the browser warns, and the warning counts against the page
+    const ctx = c.getContext("2d", { willReadFrequently: true });
     let best = null;
     for (let i = 0; i < 12; i++) {
       const r = await new Promise((res) =>
