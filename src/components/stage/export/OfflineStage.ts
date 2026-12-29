@@ -34,7 +34,7 @@ import { mediaLayerDraw, mediaLyricBox, mediaVideoTime, printedTime } from "@/li
 import { NO_CLEARANCE, backgroundDraw, backgroundsCanShow, initialBackground, motionDuration, motionSeam, motionTime, shouldMeasure, shownBackground, stageBackgrounds, stepBackground, type BackgroundState, type Box } from "@/lib/stage/media/background";
 import { titleMaterialOf } from "@/lib/title-material";
 import { stageMotionOf } from "@/lib/ai-background";
-import { finishBetween, finishEnabled } from "@/lib/stage/finish";
+import { finishBetween, finishEnabled, streamsFrom } from "@/lib/stage/finish";
 import { MotionBlend } from "../MotionBlend";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo } from "@/lib/stage/media/model";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
@@ -688,7 +688,7 @@ export class OfflineStage {
         })
       : null;
     const pacer = this.pacer;
-    const finish = this.finishDraw(frame, chain);
+    const finish = this.finishDraw(frame, chain, [pd, prevPd]);
     const ok = r.render({
       current: { ...this.slotDraw(frame.current, audio, t, beatIndex), program: noType(pd) },
       previous: frame.previous ? { ...this.slotDraw(frame.previous, audio, t, beatIndex), program: noType(prevPd) } : null,
@@ -779,13 +779,14 @@ export class OfflineStage {
    * 後製 (round 35): the finish for this frame. The two looks of a section change meet along its
    * progress; chain 1 (the background-only picture) has no words, so nothing is cleared for them.
    */
-  private finishDraw(frame: OfflineSceneFrame, chain: 0 | 1) {
-    const part = (look: StageLook) => ({
+  private finishDraw(frame: OfflineSceneFrame, chain: 0 | 1, [draw, was]: [ProgramDraw | null, ProgramDraw | null]) {
+    const part = (look: StageLook, program: ProgramDraw | null) => ({
       colorway: [this.color(look.colorway[0]), this.color(look.colorway[1]), this.color(look.colorway[2])] as const,
       energy: look.section?.energy ?? 0.5,
+      streams: streamsFrom(program?.sculpture),
     });
-    const previous = frame.transition && frame.previous && frame.previousLook ? part(frame.previousLook) : null;
-    return finishBetween(part(frame.look), previous, frame.transition ? frame.transition.progress : null, { place: this.place, amount: chain === 1 ? 0 : this.lyricAmt, typeLayer: this.typeMode });
+    const previous = frame.transition && frame.previous && frame.previousLook ? part(frame.previousLook, was) : null;
+    return finishBetween(part(frame.look, draw), previous, frame.transition ? frame.transition.progress : null, { place: this.place, amount: chain === 1 ? 0 : this.lyricAmt, typeLayer: this.typeMode });
   }
 
   private slotDraw(slot: SceneSlot, audio: StageAudioFrame, t: number, beatIndex: number): SceneDraw {

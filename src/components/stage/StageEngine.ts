@@ -22,7 +22,7 @@ import type { SectionRange } from "@/lib/timeline";
 import { titleMaterialOf } from "@/lib/title-material";
 import { backgroundDraw, backgroundsCanShow, heldBackgrounds, initialLiveBackground, motionDuration, motionSeam, motionTime, shouldMeasure, stageBackgrounds, stepLiveBackground, stepPlate, type Box, type LiveBackground } from "@/lib/stage/media/background";
 import { stageMotionOf } from "@/lib/ai-background";
-import { finishBetween, finishEnabled, type FinishDraw } from "@/lib/stage/finish";
+import { finishBetween, finishEnabled, streamsFrom, type FinishDraw } from "@/lib/stage/finish";
 import type { MediaPixels } from "@/lib/stage/media/draw";
 import { MotionBlend } from "./MotionBlend";
 import { isVideoAsset, mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
@@ -741,6 +741,7 @@ export class StageEngine {
     const part = (target: SceneTarget) => ({
       colorway: [this.color(target.colorway[0]), this.color(target.colorway[1]), this.color(target.colorway[2])] as const,
       energy: eased,
+      streams: streamsFrom((target.program as ProgramDraw | null | undefined)?.sculpture),
     });
     return finishBetween(part(df.current.target), df.transition && df.previous ? part(df.previous.target) : null, df.transition ? df.transition.progress : null, { place: this.place, amount: this.lyricAmt, typeLayer: this.typeMode });
   }

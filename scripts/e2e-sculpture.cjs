@@ -82,15 +82,20 @@ function watch(page, label) {
 /** The stage lab on a stored song at song time `t` (frozen clock): what the type layer says it shows, the loaded web faces, and the frame. */
 async function stageAt(page, id, t, extra = "") {
   await page.goto(`${BASE}/stage-lab?chrome=0&play=0&aq=0&project=${id}&program=plan&t=${t}${extra}`, { waitUntil: "load", timeout: WAIT });
-  await page.waitForFunction(
-    () => {
-      const e = document.querySelector("[data-stage-backend]");
-      return e && e.getAttribute("data-stage-backend") && e.getAttribute("data-scene-program") !== "pending" && e.getAttribute("data-scene-sculpture") !== "pending";
-    },
-    null,
-    { timeout: WAIT },
-  );
+  const settled = () =>
+    page.waitForFunction(
+      () => {
+        const e = document.querySelector("[data-stage-backend]");
+        return e && e.getAttribute("data-stage-backend") && e.getAttribute("data-scene-program") !== "pending" && e.getAttribute("data-scene-sculpture") !== "pending";
+      },
+      null,
+      { timeout: WAIT },
+    );
+  await settled();
   await page.waitForTimeout(5000);
+  // (a model is asked for with the first frame, and on a busy machine its shader takes longer than that)
+  await settled();
+  await page.waitForTimeout(700);
   const info = await page.evaluate(() => {
     const el = document.querySelector("[data-type-layer]");
     return {
@@ -261,7 +266,14 @@ const LIGHTHOUSE = {
     await late.route(file, async (route) => (await held, route.continue().catch(() => {})));
     const coming = stageAt(late, id, 34, "&lyrics=0");
     await late.waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-sculpture") === "pending", null, { timeout: WAIT });
-    const empty = await halves(late, await late.screenshot());
+    // (a picture takes a while on a busy machine: it is the empty wall if the model was still on its way when it had been taken)
+    const waits = () => late.evaluate(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-sculpture") === "pending");
+    let empty = null;
+    while (!empty && (await waits())) {
+      const png = await late.screenshot();
+      if (await waits()) empty = await halves(late, png);
+    }
+    empty ??= [NaN, NaN];
     // the wall does not wait for good…
     const stand = await coming;
     const simple = await halves(late, stand.png);
