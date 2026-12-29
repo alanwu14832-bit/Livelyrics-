@@ -515,13 +515,19 @@ function* occlusion(v: Float32Array, idx: Uint32Array, nodes: readonly Sculpture
   const F = VERTEX_FLOATS;
   // what each vertex is shaded by: 1 = the subject, 2 = its company
   const by = new Uint8Array(v.length / F).fill(1);
+  // (a few large triangles are as much work as thousands of small ones)
+  let points = 0;
   for (const node of nodes) for (let t = node.first; t < node.first + node.count; t += 3) {
-    if (t % 1536 === 0) yield;
+    if (points > 20_000) {
+      points = 0;
+      yield;
+    }
     if (node.aside) by[idx[t]] = by[idx[t + 1]] = by[idx[t + 2]] = 3;
     if (node.glass) continue;
     const [a, b, c] = [idx[t] * F, idx[t + 1] * F, idx[t + 2] * F];
     const len = Math.max(Math.hypot(v[b] - v[a], v[b + 1] - v[a + 1], v[b + 2] - v[a + 2]), Math.hypot(v[c] - v[a], v[c + 1] - v[a + 1], v[c + 2] - v[a + 2]));
     const n = Math.min(48, Math.max(1, Math.ceil(len / (cell * 0.8))));
+    points += (n * n) / 2 + 20;
     for (let i = 0; i <= n; i++)
       for (let j = 0; j <= n - i; j++) {
         const u = i / n;
@@ -634,12 +640,15 @@ function* build(s: Sculpture): Steps<SculptureMesh> {
   const max: V3 = [-Infinity, -Infinity, -Infinity];
   // the subject's bounds (its company is not framed; a model that is all company frames everything)
   const all = [...buckets.values()];
+  let seen = 0;
   for (const b of all.some((x) => !x.node.aside) ? all.filter((x) => !x.node.aside) : all) {
-    for (const v of b.idx)
+    for (const v of b.idx) {
+      if (++seen % 6_000 === 0) yield;
       for (let k = 0; k < 3; k++) {
         min[k] = Math.min(min[k], vertices[v * VERTEX_FLOATS + k]);
         max[k] = Math.max(max[k], vertices[v * VERTEX_FLOATS + k]);
       }
+    }
     yield;
   }
   if (!vertices.length) {
@@ -687,9 +696,11 @@ function hullOf(v: Float32Array, idx: readonly number[], detail: number): V3[] {
 const built = new WeakMap<Sculpture["parts"], SculptureMesh>();
 const begun = new WeakMap<Sculpture["parts"], Steps<SculptureMesh>>();
 
+/** The model's mesh is there. */
+export const meshBuilt = (s: Sculpture): boolean => built.has(s.parts);
 /** Work on the model's mesh for about so long (ms); true once it is there. */
 export function buildMesh(s: Sculpture, ms: number): boolean {
-  if (built.has(s.parts)) return true;
+  if (meshBuilt(s)) return true;
   const steps = begun.get(s.parts) ?? build(s);
   // (one that fails is not gone on with)
   begun.delete(s.parts);

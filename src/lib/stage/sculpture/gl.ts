@@ -8,10 +8,10 @@
 import type { RGB } from "../color";
 import type { PaperEdge } from "../poster/edge";
 import { BAKED_ATTRIBUTES, BAKED_DEPTH_UNIFORMS, BAKED_UNIFORMS, ONE_POSE_OFFSET, bakedDepthShader, bakedShader, lightsOn } from "./baked/shader";
-import { exposure, printKey } from "./baked/print";
+import { exposure, levelsIn, printKey } from "./baked/print";
 import { askBaked, askedSince, bakedNow, loadBaked, slopeOf, type BakedModel } from "./baked/store";
 import { lampColors, roleColor, type SculptureColors } from "./colors";
-import { buildMesh, sculptureMesh, VERTEX_FLOATS, type SculptureMesh } from "./mesh";
+import { buildMesh, meshBuilt, sculptureMesh, VERTEX_FLOATS, type SculptureMesh } from "./mesh";
 import { morphOf, poseSculpture, stageRoom, type PoseInput, type SculpturePose } from "./pose";
 import { draw } from "./math";
 import { DEPTH_UNIFORMS, FLOOR_UNIFORMS, MAX_MATERIALS, MOTES, MOTE_UNIFORMS, SCULPTURE_UNIFORMS, depthShader, floorShader, moteShader, sculptureShader } from "./shader";
@@ -110,8 +110,8 @@ export class SculpturePass {
   private blender: boolean;
   /** models that stand on the wall as their parts because the file was late: they stay so until `takeOver` */
   private readonly standing = new WeakSet<object>();
-  /** meshes whose exposure for print has been measured ahead */
-  private readonly measured = new WeakSet<SculptureMesh>();
+  /** how many of the two poses a mesh's light is measured in for print have been measured ahead */
+  private readonly measured = new WeakMap<SculptureMesh, number>();
 
   /** `steady`: a file or a still is being made. A model that was begun from its parts stays so to the end. */
   constructor(
@@ -148,41 +148,43 @@ export class SculpturePass {
     return { program, loc: new Map(names.map((n) => [n, gl.getUniformLocation(program, n)])) };
   }
 
-  /** Compile the shaders and upload a model ahead of time. */
-  prepare(s: Sculpture): boolean {
+  /** Compile the shaders and upload a model ahead of time; `print`: 看板 prints it. */
+  prepare(s: Sculpture, print = false): boolean {
     const stood = this.standing.has(s.parts);
     const there = this.ready(s);
     // (nobody has seen it yet: should its file still come before it is first drawn, it is drawn from that)
     if (!stood && !this.steady) this.standing.delete(s.parts);
-    if (there?.l.mesh.baked) this.measure(s, there.l.mesh);
+    if (print && there?.l.mesh.baked) while (this.measure(s, there.l.mesh));
     return !!there;
   }
 
-  /** The first exposure a window measures takes many times as long as the ones after it: not on the beat a poster's first plate lands on. */
-  private measure(s: Sculpture, mesh: SculptureMesh): void {
-    exposure(s, mesh, 0);
-    this.measured.add(mesh);
+  /**
+   * The first exposure a window measures takes many times as long as the ones after it: not on the beat a poster's first
+   * plate lands on. One pose at a time; false = both have been.
+   */
+  private measure(s: Sculpture, mesh: SculptureMesh): boolean {
+    const done = this.measured.get(mesh) ?? 0;
+    if (done > 1) return false;
+    levelsIn(s, mesh, done > 0);
+    this.measured.set(mesh, done + 1);
+    return true;
   }
 
   /**
    * A model whose file is late: one piece of what the wall will need of it, made between two frames, so that nothing is
    * left to be made in the frame that shows it. What draws the file first; then, should it take longer, the parts that
-   * stand in for it; and once it is here, the file itself. False = there was nothing to do.
+   * stand in for it; and once it is here, the file itself. Only the one that is `up` on the wall is uploaded: there is
+   * room for a few, and what the wall waits for must not be pushed out again. False = there was nothing to do.
    */
-  brace(s: Sculpture): boolean {
+  brace(s: Sculpture, up: boolean, print: boolean): boolean {
     if (this.steady || !this.blender || !s.baked || !this.programs()) return false;
     const file = bakedNow(s);
     if (file !== "none" && !this.pairs[1]) return !!this.pair(1);
-    if (typeof file === "object") {
-      if (this.loaded.has(file.mesh)) return false;
-      if (this.measured.has(file.mesh)) return !!this.upload(file.mesh, file);
-      this.measure(s, file.mesh);
-      return true;
-    }
+    if (typeof file === "object") return (print && this.measure(s, file.mesh)) || (up && !this.held(file.mesh) && !!this.upload(file.mesh, file));
     if (file !== "none" && askedSince(s) <= OVERDUE_MS) return false;
     if (!buildMesh(s, SLICE_MS)) return true;
     const mesh = sculptureMesh(s);
-    if (!this.loaded.has(mesh)) return !!this.upload(mesh, null);
+    if (up && !this.held(mesh)) return !!this.upload(mesh, null);
     return !this.pairs[0] && !!this.pair(0);
   }
 
@@ -191,9 +193,11 @@ export class SculpturePass {
     return this.blender ? loadBaked(s) : Promise.resolve();
   }
 
-  /** The model can be uploaded now (its file is here, or it needs none). */
+  /** The model can be uploaded now: its file is here, or it needs none, or the parts that stand in for it are put together. */
   here(s: Sculpture): boolean {
-    return !this.blender || bakedNow(s) !== "loading";
+    if (!this.blender || !s.baked) return true;
+    const file = bakedNow(s);
+    return file !== "loading" && (file !== "none" || this.steady || meshBuilt(s));
   }
 
   /** The file of a model that stands on the wall as its parts has come by now, and is ready to be drawn (`brace`). */
@@ -212,8 +216,10 @@ export class SculpturePass {
     const now = bakedNow(s);
     askBaked(s);
     if (typeof now === "object") return this.standing.has(s.parts) ? null : now;
-    if (now === "none") this.standing.add(s.parts);
-    return now === "none" ? null : now;
+    // (a running wall has its parts put together between the frames: as long as they are not finished, nothing stands there)
+    if (now === "loading" || (!this.steady && !buildMesh(s, SLICE_MS))) return "loading";
+    this.standing.add(s.parts);
+    return null;
   }
 
   /** A model and the programs it is drawn with; null = nothing can be drawn (see `waiting`, `failed`). */
@@ -269,14 +275,21 @@ export class SculpturePass {
     if (made === "loading") return null;
     this.from = made ? "blender" : "parts";
     const mesh = made ? made.mesh : sculptureMesh(s);
-    const hit = this.loaded.get(mesh);
+    const hit = this.held(mesh);
     if (!hit) return this.upload(mesh, made);
-    // (the youngest again: it is the last to go)
-    this.loaded.delete(mesh);
-    this.loaded.set(mesh, hit);
     if (made && made.skins !== hit.of && !this.steady) {
       if (hit.skins) this.gl.deleteTexture(hit.skins);
       Object.assign(hit, this.skins(made));
+    }
+    return hit;
+  }
+
+  /** A mesh that has been uploaded; it is the youngest from now on, the last to go. */
+  private held(mesh: SculptureMesh): Loaded | undefined {
+    const hit = this.loaded.get(mesh);
+    if (hit) {
+      this.loaded.delete(mesh);
+      this.loaded.set(mesh, hit);
     }
     return hit;
   }

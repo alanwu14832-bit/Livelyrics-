@@ -336,10 +336,14 @@ export class OfflineStage {
     return !r || r.sculptureState === "none" ? "none" : r.sculptureFrom || "missing";
   }
 
-  /** The last frame lacks something that this computer could not draw, or not in time: the sheet of 音樂祭看板, or 立體主角. */
+  /**
+   * The last frame lacks something that this computer could not draw, or not in time: 立體主角, the song's 雕塑, or one of
+   * the passes (the sheet of 音樂祭看板, the words, the finish…). The song's own program is told by `program`.
+   */
   get partial(): boolean {
-    const sheet = posterViewOf(this.project.plan);
-    return this.modelFrom === "missing" || (!!sheet && !!this.renderer && this.renderer.posterState(sheet.poster.style) !== "ready");
+    const r = this.renderer;
+    const piece = storedMonument(activeProgram(this.project.plan)?.monument);
+    return !!r && (this.modelFrom === "missing" || (!!piece && !r.canDrawMonument(piece)) || r.unready().some((pass) => !pass.startsWith("program:")));
   }
 
   /**
@@ -466,7 +470,7 @@ export class OfflineStage {
       // 立體主角 made in Blender: a video is made once, so it waits for the file longer than a wall or a card does
       const model = sheets ? sheets.subject : figure;
       if (model?.baked && this.renderer.kind === "webgl2") {
-        const made = await loadBaked(model, single ? STILL_WAIT_MS : VIDEO_WAIT_MS, !single, signal);
+        const made = await loadBaked(model, single ? STILL_WAIT_MS : VIDEO_WAIT_MS, !this.whole, signal);
         if (signal?.aborted) return { warnings };
         const lacks = (what: string, so: string) => warnings.push(`立體主角的${what}沒有下載完成，${single ? "這一格" : "影片"}裡${so}。請確認網路，再${single ? "試" : "匯出"}一次。`);
         if (!made) lacks("檔案", "會是用基本形狀組成的簡單版本");

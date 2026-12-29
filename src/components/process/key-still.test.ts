@@ -32,7 +32,10 @@ vi.mock("@/components/stage/export/OfflineStage", () => ({
 vi.mock("@/lib/fonts", async () => ({ ...(await import("@/lib/font-meta")), fontVariables: "" }));
 const loadBaked = vi.fn();
 const bakedNow = vi.fn();
-vi.mock("@/lib/stage/sculpture/baked/store", async (original) => ({ ...(await original<object>()), loadBaked, bakedNow }));
+const askBaked = vi.fn();
+/** all its height maps are here */
+const allOf = vi.fn();
+vi.mock("@/lib/stage/sculpture/baked/store", async (original) => ({ ...(await original<object>()), loadBaked, bakedNow, askBaked, allOf }));
 
 const base: DesignPlan = { ...offlineDesign(demoInput()), poster: undefined };
 const peony: DesignPlan = { ...base, sceneProgram: composeSculptureProgram({ model: "peony", sections: base.sections, seed: 1 })! };
@@ -53,6 +56,9 @@ beforeEach(() => {
   loadBaked.mockResolvedValue({});
   bakedNow.mockReset();
   bakedNow.mockReturnValue({});
+  askBaked.mockReset();
+  allOf.mockReset();
+  allOf.mockReturnValue(true);
   Object.assign(stage, { made: 0, from: "blender", partial: false });
 });
 afterEach(() => {
@@ -81,8 +87,11 @@ describe("a song's picture", () => {
     expect(await helps(song({ ...peony, sceneProgram: { ...peony.sceneProgram!, enabled: false } }, {}))).toBe(false);
   });
 
-  it("is left as it is where the model's file cannot be had, or not be drawn", async () => {
+  it("is left as it is where the model's file or its height maps cannot be had, or it cannot be drawn", async () => {
     loadBaked.mockResolvedValue(null);
+    expect(await (await here())(song(peony, {}))).toBe(false);
+    loadBaked.mockResolvedValue({});
+    allOf.mockReturnValue(false);
     expect(await (await here())(song(peony, {}))).toBe(false);
     vi.unstubAllGlobals();
     loadBaked.mockClear();
@@ -113,12 +122,12 @@ describe("a song's picture", () => {
   }
 
   it("made before its 立體主角 had come stays until that has come, and is made again then", async () => {
-    let come: (file: unknown) => void = () => {};
-    loadBaked.mockImplementation((_: unknown, patience: number) => (patience > 20_000 ? new Promise((r) => (come = r)) : Promise.resolve(null)));
+    vi.useFakeTimers();
+    loadBaked.mockResolvedValue(null);
     bakedNow.mockReturnValue("none");
     stage.from = "parts";
     const { page, seen, ask } = await overview();
-    await settle(50);
+    await settle(5_000);
     expect(seen).toEqual(["loading", "parts"]);
     // (whoever asks for it now gets this one)
     expect((await ask()).model).toBeUndefined();
@@ -126,10 +135,34 @@ describe("a song's picture", () => {
     loadBaked.mockResolvedValue({});
     bakedNow.mockReturnValue({});
     stage.from = "blender";
-    come({});
-    await settle(50);
+    await settle(3_000);
     expect(seen).toEqual(["loading", "parts", now]);
     expect((await ask()).model).toBe(now);
+    expect(stage.made).toBe(2);
+    await page.unmount();
+  });
+
+  it.each([
+    ["comes a few seconds after it", 6_000],
+    ["does not come", Infinity],
+  ])("made before its 立體主角 had come is made again with all of its surface, or without what is late: it %s", async (_, late) => {
+    vi.useFakeTimers();
+    loadBaked.mockResolvedValue(null);
+    bakedNow.mockReturnValue("none");
+    allOf.mockReturnValue(false);
+    stage.from = "parts";
+    const { page, seen } = await overview();
+    await settle(5_000);
+    loadBaked.mockResolvedValue({});
+    bakedNow.mockReturnValue({});
+    stage.from = "blender";
+    await settle(Math.min(late, 9_000));
+    // (it waits a moment, or this one would be the last, on a line that is only slow)
+    expect(stage.made).toBe(1);
+    if (late < Infinity) allOf.mockReturnValue(true);
+    await settle(9_000);
+    // (without all of it, it has no version, and is made again another day)
+    expect(seen).toEqual(["loading", "parts", ...(late < Infinity ? [now] : [])]);
     expect(stage.made).toBe(2);
     await page.unmount();
   });
@@ -156,13 +189,14 @@ describe("a song's picture", () => {
     await settle(30_000);
     await left.page.unmount();
     const open = await overview();
-    loadBaked.mockClear();
-    await settle(700_000);
-    const asked = loadBaked.mock.calls.length;
-    expect(asked).toBeGreaterThan(30);
-    expect(asked).toBeLessThan(50);
-    await settle(300_000);
-    expect(loadBaked).toHaveBeenCalledTimes(asked);
+    const asked = async (ms: number) => {
+      askBaked.mockClear();
+      await settle(ms);
+      return askBaked.mock.calls.length;
+    };
+    expect(await asked(550_000)).toBeGreaterThan(200);
+    await asked(60_000);
+    expect(await asked(300_000)).toBe(0);
     await open.page.unmount();
   });
 
@@ -205,6 +239,27 @@ describe("a song's picture", () => {
     expect(send).not.toHaveBeenCalled();
     // …and the other songs' pictures are not tried for the same end
     expect(await stillHelps(whole(peony, "c", { thumb: good }))).toBe(false);
+  });
+
+  it("whose 立體主角 did not have all of its surface in time is stored where there is none, as one that is worth making again", async () => {
+    stubDocument();
+    const sent: ProjectThumb[] = [];
+    vi.stubGlobal("Image", class { decode = () => Promise.resolve(); });
+    vi.stubGlobal("fetch", async (_: string, init: { body: string }) => {
+      sent.push((JSON.parse(init.body) as { thumb: ProjectThumb }).thumb);
+      return new Response(JSON.stringify({ thumb: sent.at(-1) }), { headers: { "content-type": "application/json" } });
+    });
+    const { keyStill, sendThumb, stillHelps } = await loaded();
+    allOf.mockReturnValue(false);
+    const p = whole(peony, "d");
+    const still = await keyStill(p);
+    expect([still.partial, still.model]).toEqual([undefined, undefined]);
+    expect(await sendThumb(whole(peony, "d", { thumb: song(peony, { model: "0123456789" }).thumb }), still)).toBeNull();
+    await sendThumb(p, still);
+    expect(sent.map(({ model, plan }) => ({ model, plan }))).toEqual([{ model: undefined, plan: planHash(peony) }]);
+    // its surface has come since
+    allOf.mockReturnValue(true);
+    expect(await stillHelps(whole(peony, "d", { thumb: sent[0] }))).toBe(true);
   });
 
   it("made of the model's parts on a computer that can draw no other is final", async () => {

@@ -128,6 +128,13 @@ class FakeEl {
   getContext(kind: string) {
     return kind === "2d" ? (this.flat ??= context2d(this)) : (glNow?.() ?? null);
   }
+  /** (its picture is of no interest: an address that says so) */
+  toBlob(give: (file: Blob | null) => void) {
+    queueMicrotask(() => give(null));
+  }
+  toDataURL() {
+    return "data:,";
+  }
   play() {
     return Promise.resolve();
   }

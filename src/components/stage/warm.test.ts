@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testLyrics, testPlan } from "@/lib/console/test-fixtures";
+import { printedModel } from "@/lib/poster/frame";
+import { normalizePoster } from "@/lib/poster/spec";
 import { wallModel } from "@/lib/poster/view";
 import { bakedNow } from "@/lib/stage/sculpture/baked/store";
+import { meshBuilt } from "@/lib/stage/sculpture/mesh";
 import { posterFaces } from "@/lib/type/poster";
 import { createTypeSystem } from "@/lib/type/edit";
 import type { Project } from "@/lib/types";
-import { figureSong, modelFile } from "./test-stage";
+import { demoSong, figureSong, modelFile } from "./test-stage";
 import { ProjectWarmer, typeFaces } from "./warm";
 
 const lyrics = testLyrics();
@@ -77,6 +80,30 @@ describe("the next song's 立體主角, asked for before it is on stage (round 4
     expect(of("padlock")).toBe(asked);
     warmer.destroy();
   });
+
+  // (print leaves out the people in a tram: its mesh there is not the one 電影感 draws)
+  const sheet = demoSong({ poster: normalizePoster({ on: true, style: "print", inks: "signal", subject: "tram", glyph: "弦", vary: 1 }) ?? undefined });
+  for (const [look, song] of [["電影感", figureSong("umbrella")], ["看板", sheet]] as const)
+    it(`${look}: once the wall would not wait for it any longer, its parts are put together ahead, a little at a time`, async () => {
+      const { pass } = network();
+      // (each look at the clock takes a quarter of a millisecond: that is what the work goes by)
+      const clock = performance.now.bind(performance);
+      let looks = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => clock() + ++looks * 0.25);
+      const model = wallModel(song.plan)!;
+      const drawn = look === "看板" ? printedModel(model, 0, 1) : model;
+      expect(drawn.parts === model.parts).toBe(look !== "看板");
+      const warmer = new ProjectWarmer();
+      warmer.warm(song);
+      await pass(7);
+      const before = looks;
+      await pass(2);
+      expect(looks - before).toBeGreaterThan(50);
+      expect(meshBuilt(drawn)).toBe(false);
+      await pass(20);
+      expect(meshBuilt(drawn)).toBe(true);
+      warmer.destroy();
+    });
 
   it("is left alone when another song is the next one, or when the window goes", async () => {
     const { of, pass } = network();

@@ -13,7 +13,7 @@ import { noteWallThumb } from "@/components/home/wall-thumb";
 import { keyMomentOf } from "@/lib/stage/program/model";
 import { backgroundsKey } from "@/lib/stage/media/background";
 import { bakedLine } from "@/lib/stage/sculpture/baked/list";
-import { bakedNow, loadBaked } from "@/lib/stage/sculpture/baked/store";
+import { allOf, askBaked, bakedNow, loadBaked } from "@/lib/stage/sculpture/baked/store";
 import type { Sculpture } from "@/lib/stage/sculpture/spec";
 import { withoutMotion } from "@/lib/ai-background";
 import { api } from "@/lib/api-client";
@@ -30,7 +30,7 @@ export interface KeyStill {
   t: number;
   /** the program on this renderer: ready, failed (with the log) or none */
   program: { state: "none" | "ready" | "failed"; log?: string };
-  /** the version of the file its 立體主角 has; none where the song has no such model, or the picture shows it made of its parts, or not at all */
+  /** the version of the file its 立體主角 has; none where the song has no such model, or the picture shows it made of its parts, without all of its surface, or not at all */
   model?: string;
   /** that model, where it is made of its parts only because its file had not come yet: the picture is made again once it is here */
   early?: Sculpture;
@@ -39,9 +39,11 @@ export interface KeyStill {
 }
 
 const cache = new Map<string, KeyStill>();
-/** a still that had to do without its model's file waits for that so long, and asks for it again so often where it could not be had */
+/** a still that had to do without its model's file waits for that so long, and looks for it so often */
 const LATE_MS = 600_000;
-const AGAIN_MS = 15_000;
+const LOOK_MS = 2_000;
+/** …and once it is here, so long for the last of its surface (a slow line brings that a few seconds later) */
+const SURFACE_MS = 15_000;
 
 /** this computer draws 立體主角 from its parts or not at all, also where the file made in Blender is there (no WebGL2, or shaders that do not compile) */
 let partsOnly = typeof WebGL2RenderingContext === "undefined";
@@ -95,7 +97,7 @@ async function render(project: Project): Promise<KeyStill> {
     const from = stage.modelFrom;
     if (file && (from === "parts" || from === "missing")) partsOnly = true;
     // (a moment without the model looks the same whatever its version is)
-    const shown = from === "blender" || from === "none" ? bakedLine(model?.baked)?.v : undefined;
+    const shown = from === "none" || (from === "blender" && file && allOf(file)) ? bakedLine(model?.baked)?.v : undefined;
     const early = model?.baked && from === "parts" && !partsOnly ? model : undefined;
     return { url: URL.createObjectURL(blob), width, height, t, program, model: shown, early, ...(stage.partial ? { partial: true } : {}) };
   } finally {
@@ -136,10 +138,16 @@ export function keyStill(project: Project, wanted: () => boolean = () => true): 
 
 /** The file of a model whose still was made without it: true once it is here, false when it is not worth waiting for any longer. */
 async function comes(model: Sculpture, wanted: () => boolean): Promise<boolean> {
+  let here = Infinity;
   for (const since = performance.now(); wanted() && performance.now() - since < LATE_MS; ) {
-    if (await loadBaked(model, LATE_MS)) return true;
-    // (the attempts have ended without it, or it was first asked for long ago: they start again after a rest)
-    await new Promise((r) => setTimeout(r, AGAIN_MS));
+    // (where the attempts have ended without it, they start again after a rest)
+    askBaked(model);
+    const file = bakedNow(model);
+    if (typeof file === "object") {
+      here = Math.min(here, performance.now());
+      if (allOf(file) || performance.now() - here >= SURFACE_MS) return true;
+    }
+    await new Promise((r) => setTimeout(r, LOOK_MS));
   }
   return false;
 }
@@ -195,7 +203,9 @@ export async function stillHelps(project: Project): Promise<boolean> {
   if (!shows(project.thumb, planHash(project.plan), undefined)) return true;
   const model = wallModel(project.plan);
   const line = bakedLine(model?.baked);
-  return !!model && !!line && project.thumb?.model !== line.v && !partsOnly && !!(await loadBaked(model, STILL_WAIT_MS));
+  if (!model || !line || project.thumb?.model === line.v || partsOnly) return false;
+  const file = await loadBaked(model, STILL_WAIT_MS);
+  return !!file && allOf(file);
 }
 
 /** A song's small picture as it was stored, and which version of its 立體主角 it shows. */

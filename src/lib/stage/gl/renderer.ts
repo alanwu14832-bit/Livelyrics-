@@ -434,6 +434,8 @@ export class StageRenderer {
   private readonly broken = new WeakSet<object>();
   /** models to build and upload while the programs compile (a mesh takes a moment on the main thread) */
   private waiting: Sculpture[] = [];
+  /** models a 看板 prints: only theirs is the light that has to be measured (print.ts) */
+  private readonly printed = new WeakSet<object>();
   /** 雕塑畫面: the pass (null = this machine cannot draw it; undefined = no song has asked yet) */
   private monuments: MonumentPass | null | undefined;
   /** 雕塑畫面 in the last frame: none asked for, drawn, still compiling (live: a dark room), or this machine cannot draw it (the flat drawing shows) */
@@ -833,6 +835,7 @@ export class StageRenderer {
     if (!this.queue.includes(key) && !this.programs.has(key)) this.queue.unshift(key);
     // (as it is printed: without the people in a tram, whose mesh is another one)
     const subject = poster.subject && printedModel(poster.subject, 0, 1);
+    if (subject) this.printed.add(subject.parts);
     if (subject && !this.waiting.includes(subject)) this.awaitSculpture(subject);
   }
 
@@ -898,6 +901,11 @@ export class StageRenderer {
       if (!e || e.state !== "ready") pending = true;
     }
     return pending ? "pending" : "ready";
+  }
+
+  /** The passes that were asked for and are not there (yet): once `ensureReady` is over, what this computer cannot draw. */
+  unready(): string[] {
+    return [...this.warm].filter((key) => this.programs.get(key)?.state !== "ready");
   }
 
   /** Forget the low-pass history (another project, safe mode just turned on, a jump in the export). */
@@ -1368,7 +1376,7 @@ export class StageRenderer {
     this.make(s, (pass) => {
       // (its file has come since it was last seen: that is what it comes back from)
       if (this.away(s)) pass.takeOver(s);
-      return pass.prepare(s);
+      return pass.prepare(s, this.printed.has(s.parts));
     });
   }
 
@@ -1376,7 +1384,7 @@ export class StageRenderer {
   private braceSculpture() {
     if (!this.lacking && !this.waiting.length) return;
     for (const s of [this.lacking, ...[...this.waiting].reverse()]) {
-      if (s && !this.broken.has(s.parts) && this.make(s, (pass) => pass.brace(s))) return;
+      if (s && !this.broken.has(s.parts) && this.make(s, (pass) => pass.brace(s, s === this.lacking, this.printed.has(s.parts)))) return;
     }
   }
 

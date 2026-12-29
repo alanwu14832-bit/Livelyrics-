@@ -38,7 +38,7 @@ export function SectionPreview({ project, sectionIndex, className }: { project: 
     const length = Math.max(1, section.end - section.start);
     const began = Date.now();
     // (the preview goes round in this section: the lines of its neighbours are not part of it. The first time it begins
-    // as in the song, so that a chorus is seen to arrive; after that it comes after itself)
+    // as in the song, so that a chorus is seen to arrive, also after another one (`apart`); after that it comes after itself)
     const among: SectionRange = [sectionIndex, sectionIndex];
     let lastLine: number | null = null;
     let lineStartedAt = began;
@@ -61,7 +61,7 @@ export function SectionPreview({ project, sectionIndex, className }: { project: 
 
   return (
     <div ref={holder} className={className} style={{ aspectRatio: "16 / 9", background: "#000", position: "relative" }}>
-      {visible && <StageView project={project} store={store} renderScale={0.6} onStats={onStats} className="h-full w-full" />}
+      {visible && <StageView project={project} store={store} renderScale={0.6} apart onStats={onStats} className="h-full w-full" />}
       <PreviewPoster project={project} stats={stats} />
     </div>
   );

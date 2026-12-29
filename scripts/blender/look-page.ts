@@ -94,7 +94,7 @@ async function shoot(q: Shot): Promise<{ png: string; ms: number; box: number[];
       const alone = `FRAG = vec4(vec3(${only}), 1.0);`;
       gl.shaderSource = (x, text) => set(x, text.replace("FRAG = vec4(show(col) * a, a);", alone).replace(/FRAG = vec4\(clamp\(tone, 0\.0, 1\.0\), [^;]*, deep, 1\.0\);/, alone));
     }
-    at = { gl, pass: new SculpturePass(gl, true) };
+    at = { gl, pass: new SculpturePass(gl, true, true) };
     passes.set(key, at);
   }
   const { gl, pass } = at;

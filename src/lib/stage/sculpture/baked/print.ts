@@ -160,24 +160,28 @@ export function levelsOf(seen: [number, number][]): PrintLevels {
   return [held(PAPER.at / hi, PRINT_GAIN), held(Math.log(INK.at / PAPER.at) / Math.min(-1e-3, Math.log(lo / hi)), CONTRAST)];
 }
 
-const measured = new WeakMap<SculptureMesh, Map<string, readonly [shut: PrintLevels, wide: PrintLevels]>>();
+const measured = new WeakMap<SculptureMesh, Map<string, PrintLevels>>();
 /** The two poses a view is measured in, shut and open. `left` = the model stands left of the words: its camera and its lamp are the other way round (pose.ts). */
 export const measuredIn = (s: Sculpture, mesh: SculptureMesh, open: 0.3 | 0.85, left: boolean): SculpturePose =>
   poseSculpture(s, { time: 0, open, light: 0.6, turn: 0, songProgress: 0.5, pulse: 0, zone: left ? [0.54, 0.3, 0.96, 0.7] : [0.04, 0.3, 0.46, 0.7], aspect: 16 / 9 }, mesh);
-/**
- * How a model made in Blender is exposed for print. Every sheet turns it another way, so each view is measured
- * for itself (once): what a sheet looks like must not depend on which sheet a window happened to print first.
- */
-export function exposure(s: Sculpture, mesh: SculptureMesh, open: number, left = false): PrintLevels {
+/** The levels of a view in one of the two (once). */
+export function levelsIn(s: Sculpture, mesh: SculptureMesh, wide: boolean, left = false): PrintLevels {
   let views = measured.get(mesh);
   if (!views) measured.set(mesh, (views = new Map()));
   const { yaw, pitch } = s.camera;
-  const view = `${yaw}|${pitch}|${left}`;
-  let both = views.get(view);
-  if (!both) {
-    if (views.size > 256) views.clear();
-    views.set(view, (both = [levelsOf(lightSeen(mesh, measuredIn(s, mesh, 0.3, left), 0)), levelsOf(lightSeen(mesh, measuredIn(s, mesh, 0.85, left), 1))]));
+  const view = `${yaw}|${pitch}|${left}|${wide}`;
+  let out = views.get(view);
+  if (!out) {
+    if (views.size > 512) views.clear();
+    views.set(view, (out = levelsOf(lightSeen(mesh, measuredIn(s, mesh, wide ? 0.85 : 0.3, left), wide ? 1 : 0))));
   }
-  const [shut, wide] = both;
+  return out;
+}
+/**
+ * How a model made in Blender is exposed for print. Every sheet turns it another way, so each view is measured
+ * for itself: what a sheet looks like must not depend on which sheet a window happened to print first.
+ */
+export function exposure(s: Sculpture, mesh: SculptureMesh, open: number, left = false): PrintLevels {
+  const [shut, wide] = [levelsIn(s, mesh, false, left), levelsIn(s, mesh, true, left)];
   return [shut[0] + (wide[0] - shut[0]) * open, shut[1] + (wide[1] - shut[1]) * open];
 }
