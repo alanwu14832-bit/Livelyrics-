@@ -17,7 +17,7 @@ import { SCULPTURE_DOC } from "./doc";
 import { scissorOf, toneKey } from "./gl";
 import { LIBRARY_IDS, MODELS, libraryModel } from "./library";
 import { invert, mul, placed, point } from "./math";
-import { sculptureMesh, triangulate, VERTEX_FLOATS } from "./mesh";
+import { buildMesh, sculptureMesh, triangulate, VERTEX_FLOATS } from "./mesh";
 import { LIT, LIT_ROOM, openOf, poseSculpture, stageRoom, SWING_MOST, swingOf, type PoseInput, type SculpturePose } from "./pose";
 import { rasterSculpture } from "./raster";
 import { SETS, setSource } from "./sets";
@@ -150,6 +150,24 @@ describe("the meshes", () => {
     const back = point(mul(invert(m), m), 0.3, -0.7, 1.9);
     [0.3, -0.7, 1.9].forEach((x, i) => expect(back[i]).toBeCloseTo(x, 9));
   });
+
+  it("one that is built a little at a time, between a wall's frames, is the one that is built at once (round 47)", () => {
+    const { sculpture } = libraryModel("door")!;
+    const again = (): Sculpture => ({ ...sculpture, parts: [...sculpture.parts] });
+    const [slowly, begun] = [again(), again()];
+    let times = 1;
+    while (!buildMesh(slowly, 0)) times++;
+    expect(times).toBeGreaterThan(50);
+    // (one that is needed now is finished now)
+    for (let i = 0; i < 40; i++) expect(buildMesh(begun, 0)).toBe(false);
+    const once = sculptureMesh(sculpture);
+    for (const mesh of [sculptureMesh(slowly), sculptureMesh(begun)]) {
+      expect(mesh).not.toBe(once);
+      expect(Buffer.from(mesh.vertices.buffer).equals(Buffer.from(once.vertices.buffer))).toBe(true);
+      expect(Buffer.from(mesh.indices.buffer).equals(Buffer.from(once.indices.buffer))).toBe(true);
+      expect({ ...mesh, vertices: 0, indices: 0 }).toEqual({ ...once, vertices: 0, indices: 0 });
+    }
+  });
 });
 
 describe("the library", () => {
@@ -191,6 +209,23 @@ describe("the library", () => {
 });
 
 describe("the pose", () => {
+  it("in a louder section's first bar its light and its framing are there, and its parts come after them (round 47)", () => {
+    const s = parse([{ shape: "box" }, { shape: "box", group: "lid" }], { groups: [{ id: "lid", at: [0, 1, 0], move: { kind: "open", at: [0, 1, 0] } }] });
+    const quiet = poseSculpture(s, pose({ open: 0.3 }));
+    const loud = poseSculpture(s, pose({ open: 0.9 }));
+    const light = (p: typeof loud) => [p.key, p.keyPower, p.rimPower, p.fill, p.glow];
+    const first = poseSculpture(s, pose({ open: 0.9, parts: 0 }));
+    expect(first.nodes).toEqual(quiet.nodes);
+    expect(light(first)).toEqual(light(loud));
+    expect(first.box).toEqual(loud.box);
+    expect(first.viewProj).toEqual(loud.viewProj);
+    // (cut to: framed for the chorus while its light is still on the way there)
+    const cut = poseSculpture(s, pose({ open: 0.5, frame: 0.9, parts: 0 }));
+    expect(cut.box).toEqual(loud.box);
+    expect(light(cut)).toEqual(light(poseSculpture(s, pose({ open: 0.5 }))));
+    expect(poseSculpture(s, pose({ open: 0.9, parts: 1 }))).toEqual(loud);
+  });
+
   it("opening moves take their turns: the lid first, then what it frees", () => {
     const s = parse([{ shape: "box", group: "lid" }, { shape: "box", group: "page" }], {
       groups: [{ id: "lid", at: [0, 1, 0], move: { kind: "open", at: [0, 1, 0], end: 0.4 } }, { id: "page", at: [2, 1, 0], move: { kind: "open", at: [0, 1, 0], begin: 0.4 } }],

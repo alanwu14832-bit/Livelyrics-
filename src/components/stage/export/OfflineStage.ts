@@ -34,7 +34,7 @@ import { mediaLayerDraw, mediaLyricBox, mediaVideoTime, printedTime } from "@/li
 import { NO_CLEARANCE, backgroundDraw, backgroundsCanShow, initialBackground, motionDuration, motionSeam, motionTime, shouldMeasure, shownBackground, stageBackgrounds, stepBackground, type BackgroundState, type Box } from "@/lib/stage/media/background";
 import { titleMaterialOf } from "@/lib/title-material";
 import { stageMotionOf } from "@/lib/ai-background";
-import { finishBetween, finishEnabled } from "@/lib/stage/finish";
+import { finishBetween, finishEnabled, streamsFrom } from "@/lib/stage/finish";
 import { MotionBlend } from "../MotionBlend";
 import { TREATMENT_CODE, beatAt, resolveMediaFrame, type BeatInfo } from "@/lib/stage/media/model";
 import { hashString, rasterizeMotif } from "@/lib/stage/motif";
@@ -48,6 +48,7 @@ import { hasTypeSystem } from "@/lib/type/resolve";
 import { activeProgram, programCode } from "@/lib/stage/program/model";
 import { storedMonument } from "@/lib/stage/monument/spec";
 import { loopState, type LoopKind } from "@/lib/stage/monument/state";
+import { allOf, loadBaked } from "@/lib/stage/sculpture/baked/store";
 import { storedSculpture } from "@/lib/stage/sculpture/stored";
 import { programFrame } from "@/lib/stage/program/runtime";
 import { posterProject, posterViewOf } from "@/lib/poster/view";
@@ -162,6 +163,10 @@ function resolveCjkFamily(project: Project, host: HTMLElement): string | null {
   return family || null;
 }
 
+/** How long a picture waits for 立體主角's file, from when this window first asked for it, and a video, from its start (ms); then the model is drawn from its parts. */
+export const STILL_WAIT_MS = 20_000;
+const VIDEO_WAIT_MS = 60_000;
+
 export class OfflineStage {
   readonly width: number;
   readonly height: number;
@@ -256,6 +261,7 @@ export class OfflineStage {
     this.fullCanvas = makeCanvas(this.width, this.height);
     this.renderer = StageRenderer.create(this.sceneCanvas, {
       preserveDrawingBuffer: true,
+      steady: true,
       onError: (m) => {
         this.rendererError = m;
         console.error(`[Livelyrics] ${m}`);
@@ -324,6 +330,22 @@ export class OfflineStage {
     return this.rendererError;
   }
 
+  /** What 立體主角 was drawn from in the last frame: its file made in Blender, or its parts; "none": that frame has no model, "missing": it is not in the picture although it should be. */
+  get modelFrom(): "blender" | "parts" | "none" | "missing" {
+    const r = this.renderer;
+    return !r || r.sculptureState === "none" ? "none" : r.sculptureFrom || "missing";
+  }
+
+  /**
+   * The last frame lacks something that this computer could not draw, or not in time: 立體主角, the song's 雕塑, or one of
+   * the passes (the sheet of 音樂祭看板, the words, the finish…). The song's own program is told by `program`.
+   */
+  get partial(): boolean {
+    const r = this.renderer;
+    const piece = storedMonument(activeProgram(this.project.plan)?.monument);
+    return !!r && (this.modelFrom === "missing" || (!!piece && !r.canDrawMonument(piece)) || r.unready().some((pass) => !pass.startsWith("program:")));
+  }
+
   /**
    * 專屬畫面: the song's program on this renderer after prepare(): "none" (the plan has none or it is
    * switched off), "ready", or "failed" with the compiler's log (the built-in scenes are drawn).
@@ -374,8 +396,11 @@ export class OfflineStage {
     return draw;
   }
 
-  /** Fonts, motif texture, every shader the plan uses and the band media. */
-  async prepare(): Promise<PrepareReport> {
+  /**
+   * Fonts, motif texture, every shader the plan uses and the band media. `single`: one frame is wanted, and somebody is
+   * waiting for it. `signal`: nobody wants it any more; it ends early then, and what it reports means nothing.
+   */
+  async prepare({ signal, single = this.whole }: { signal?: AbortSignal; single?: boolean } = {}): Promise<PrepareReport> {
     const warnings: string[] = [];
     const project = this.project;
     if (!this.renderer) warnings.push("這台電腦無法使用 WebGL，無法算出場景畫面。");
@@ -402,6 +427,7 @@ export class OfflineStage {
     const missing = families.filter((f) => ![...weights].every((w) => document.fonts.check(`${w} 64px "${f}"`, text)));
     if (missing.length) warnings.push(`字型「${missing.join("、")}」沒有載入完成，匯出的字形可能和投影不同。請先連上網路開一次投影視窗。`);
     this.lyrics.invalidateFit();
+    if (signal?.aborted) return { warnings };
     if (this.typeMode && !(await this.type.prepare(project))) warnings.push("排版用的字型沒有全部載入完成，匯出的字形可能和投影不同。請先連上網路開一次投影視窗。");
 
     // motif texture
@@ -431,6 +457,7 @@ export class OfflineStage {
     if (this.material) used.add(this.material.id);
     const failed = await this.media.load(project, [...this.assetMap.values(), ...backgrounds, ...this.motions.values(), ...(this.material ? [this.material] : [])], used);
     if (failed.length) warnings.push(`素材無法解碼，將不會出現在影片中：${failed.join("、")}`);
+    if (signal?.aborted) return { warnings };
 
     // shaders: compile everything the plan needs now (the live stage compiles lazily)
     if (this.renderer) {
@@ -439,9 +466,19 @@ export class OfflineStage {
       const program = activeProgram(project.plan);
       const code = program ? programCode(program) : null;
       const sheets = posterViewOf(project.plan);
+      const figure = storedSculpture(program?.sculpture);
+      // 立體主角 made in Blender: a video is made once, so it waits for the file longer than a wall or a card does
+      const model = sheets ? sheets.subject : figure;
+      if (model?.baked && this.renderer.kind === "webgl2") {
+        const made = await loadBaked(model, single ? STILL_WAIT_MS : VIDEO_WAIT_MS, !this.whole, signal);
+        if (signal?.aborted) return { warnings };
+        const lacks = (what: string, so: string) => warnings.push(`立體主角的${what}沒有下載完成，${single ? "這一格" : "影片"}裡${so}。請確認網路，再${single ? "試" : "匯出"}一次。`);
+        if (!made) lacks("檔案", "會是用基本形狀組成的簡單版本");
+        else if (!allOf(made)) lacks("表面紋路", "的表面會比較平滑");
+      }
       // 雕塑畫面: a file is drawn whole, whatever its size
       this.renderer.setMonumentQuality(1, "exact");
-      const bad = await this.renderer.ensureReady([...scenes], used.size > 0, 20000, this.safety.on, this.typeMode, code ? { ...code, sculpture: storedSculpture(program?.sculpture), monument: storedMonument(program?.monument), poster: sheets ? { style: sheets.poster.style, subject: sheets.subject } : null } : null);
+      const bad = await this.renderer.ensureReady([...scenes], used.size > 0, 20000, this.safety.on, this.typeMode, code ? { ...code, sculpture: figure, monument: storedMonument(program?.monument), poster: sheets ? { style: sheets.poster.style, subject: sheets.subject } : null } : null);
       if (program && this.program.state === "failed") warnings.push(`專屬畫面「${program.title}」無法在這台電腦編譯，影片會改用每段的內建場景。`);
       const piece = storedMonument(program?.monument);
       if (piece && !this.renderer.canDrawMonument(piece)) warnings.push("這台電腦算不出雕塑畫面，影片會改用平面的替代畫面。請換一台有獨立顯示卡的電腦匯出。");
@@ -670,7 +707,7 @@ export class OfflineStage {
         })
       : null;
     const pacer = this.pacer;
-    const finish = this.finishDraw(frame, chain);
+    const finish = this.finishDraw(frame, chain, [pd, prevPd]);
     const ok = r.render({
       current: { ...this.slotDraw(frame.current, audio, t, beatIndex), program: noType(pd) },
       previous: frame.previous ? { ...this.slotDraw(frame.previous, audio, t, beatIndex), program: noType(prevPd) } : null,
@@ -761,13 +798,14 @@ export class OfflineStage {
    * 後製 (round 35): the finish for this frame. The two looks of a section change meet along its
    * progress; chain 1 (the background-only picture) has no words, so nothing is cleared for them.
    */
-  private finishDraw(frame: OfflineSceneFrame, chain: 0 | 1) {
-    const part = (look: StageLook) => ({
+  private finishDraw(frame: OfflineSceneFrame, chain: 0 | 1, [draw, was]: [ProgramDraw | null, ProgramDraw | null]) {
+    const part = (look: StageLook, program: ProgramDraw | null) => ({
       colorway: [this.color(look.colorway[0]), this.color(look.colorway[1]), this.color(look.colorway[2])] as const,
       energy: look.section?.energy ?? 0.5,
+      streams: streamsFrom(program?.sculpture),
     });
-    const previous = frame.transition && frame.previous && frame.previousLook ? part(frame.previousLook) : null;
-    return finishBetween(part(frame.look), previous, frame.transition ? frame.transition.progress : null, { place: this.place, amount: chain === 1 ? 0 : this.lyricAmt, typeLayer: this.typeMode });
+    const previous = frame.transition && frame.previous && frame.previousLook ? part(frame.previousLook, was) : null;
+    return finishBetween(part(frame.look, draw), previous, frame.transition ? frame.transition.progress : null, { place: this.place, amount: chain === 1 ? 0 : this.lyricAmt, typeLayer: this.typeMode });
   }
 
   private slotDraw(slot: SceneSlot, audio: StageAudioFrame, t: number, beatIndex: number): SceneDraw {

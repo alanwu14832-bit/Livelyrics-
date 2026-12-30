@@ -4,9 +4,10 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_OUTPUT, normalizeOutput, outputPatchOf, patchOutput } from "@/lib/output";
 import { applyOutputPatch } from "@/lib/server/validate";
-import { brightShare, clearanceAt, finishBetween, finishEnabled, finishFor, finishPixel, leanOf, litBy, type FinishDraw, type FinishWords } from "./finish";
+import { brightShare, clearanceAt, finishBetween, finishEnabled, finishFor, finishPixel, leanOf, litBy, streamsFrom, type FinishDraw, type FinishWords } from "./finish";
 import { FINISH_BLUR_FRAGMENT, FINISH_CENTER_FRAGMENT, FINISH_SHAFT_FRAGMENT, FINISH_SHAFT_SPREAD, FINISH_COMPOSE_FRAGMENT, FINISH_COMPOSE_UNIFORMS, FINISH_DENSITY, FINISH_DOWN_FRAGMENT, FINISH_FLOOR, FINISH_HIT, FINISH_KNEE } from "./scenes/finish";
 import { CLEAR_OF_WORDS } from "./scenes/words-mask";
+import { libraryModel } from "./sculpture/library";
 import { NO_PLACE } from "./words-place";
 
 type RGB = readonly [number, number, number];
@@ -56,6 +57,26 @@ describe("the finish's parameters", () => {
     expect(blue[2]).toBeGreaterThan(blue[0]);
     const warm = leanOf(ACCENT);
     expect(warm[0]).toBeGreaterThan(warm[2]);
+  });
+
+  it("light streams from what shines, not from what is lit", () => {
+    // no model on the wall, and a model with a lamp of its own (the lantern's flame), throw beams…
+    expect(streamsFrom(null)).toBe(1);
+    expect(streamsFrom(undefined)).toBe(1);
+    expect(streamsFrom(libraryModel("lantern")!.sculpture)).toBe(1);
+    // …a guitar's white plate does not
+    expect(streamsFrom(libraryModel("guitar")!.sculpture)).toBe(0);
+    const look = { colorway: [GROUND, PRIMARY, ACCENT] as const, energy: 0.9 };
+    const lit = { ...look, streams: 0 };
+    expect(finishBetween(look, null, null, LINE).shaft).toBeGreaterThan(0.5);
+    expect(finishBetween(lit, null, null, LINE)).toEqual({ ...finishBetween(look, null, null, LINE), shaft: 0 });
+    // a hit adds nothing to beams that are not there
+    expect(litBy(finishBetween(lit, null, null, LINE), { low: 1, high: 1 }).more[2]).toBe(0);
+    // from one to the other along the change, without a step
+    const at = (p: number) => finishBetween(lit, look, p, LINE).shaft;
+    expect(at(0)).toBeCloseTo(finishBetween(look, null, null, LINE).shaft, 9);
+    expect(at(0.5)).toBeCloseTo(at(0) / 2, 9);
+    expect(at(1)).toBe(0);
   });
 
   it("a section change meets in the middle instead of stepping", () => {

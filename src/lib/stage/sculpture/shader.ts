@@ -17,7 +17,7 @@ const io = (gl2: boolean) => ({
     : "precision highp float;\nprecision highp int;\n#define FRAG gl_FragColor\n#define TEX texture2D\n#define VARY varying\n",
 });
 
-const PACK = `
+export const PACK_GLSL = `
 vec4 packDepth(float d) {
   vec4 e = fract(d * vec4(1.0, 255.0, 65025.0, 16581375.0));
   return e - e.yzww * vec4(1.0 / 255.0, 1.0 / 255.0, 1.0 / 255.0, 0.0);
@@ -36,14 +36,15 @@ void main() {
   gl_Position = uLight * uNode * vec4(aP, 1.0);
   vZ = gl_Position.z * 0.5 + 0.5;
 }`,
-  fs: `${io(gl2).fs}${PACK}
+  fs: `${io(gl2).fs}${PACK_GLSL}
 VARY float vZ;
 void main() { FRAG = packDepth(clamp(vZ, 0.0, 0.99999)); }`,
 });
 
 export const DEPTH_UNIFORMS = ["uLight", "uNode"] as const;
 
-const LIGHT = `
+/** The lamps, their shadows, the exposure: shared with the models made in Blender (baked/shader.ts). */
+export const LIGHT_GLSL = `
 uniform sampler2D uKeyMap;
 uniform sampler2D uTopMap;
 uniform mat4 uKeyLight;
@@ -63,7 +64,7 @@ uniform float uGlowK;
 uniform vec3 uStruck; // 律動: how much more light the last hits get out of the key lamp, the rim lamp, the model's own
 uniform float uSize;
 uniform float uAmt;
-${PACK}
+${PACK_GLSL}
 // what they add to a broad surface, held to what a wall may do: the brighter it is without them, the less
 vec3 held(vec3 hit, vec3 lit) {
   const vec3 w = vec3(0.2126, 0.7152, 0.0722);
@@ -136,7 +137,7 @@ void main() {
   }
   gl_Position = uView * w;
 }`,
-  fs: `${io(gl2).fs}${LIGHT}
+  fs: `${io(gl2).fs}${LIGHT_GLSL}
 uniform float uMirror;
 uniform float uFade;
 uniform float uPrint; // 0, or 1 + how far the eye is from the middle of the model
@@ -305,7 +306,7 @@ void main() {
   vP = vec3(uDisc.x + aP.x * uDisc.w, 0.0, uDisc.z + aP.z * uDisc.w);
   gl_Position = uView * vec4(vP, 1.0);
 }`,
-  fs: `${io(gl2).fs}${LIGHT}
+  fs: `${io(gl2).fs}${LIGHT_GLSL}
 uniform vec4 uDisc;
 uniform float uFloor;
 uniform float uTime;
@@ -427,12 +428,14 @@ uniform vec4 uTypeBox;
 uniform float uTypeAmt;
 uniform vec4 uTypeWas;
 uniform vec2 uTypeMove;
+// how much of the model is there (one whose file came late comes up)
+uniform float uShow;
 ${WORDS_MASK}
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
-  vec4 c = TEX(uTex, uv) * (1.0 - 0.9 * wordsMask(uv, 0.02));
+  vec4 c = TEX(uTex, uv) * (uShow * (1.0 - 0.9 * wordsMask(uv, 0.02)));
   float d = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
   FRAG = vec4(max(c.rgb + d * (1.5 / 255.0) * step(0.002, c.a), 0.0), c.a);
 }
 `;
-export const LAY_UNIFORMS = ["uRes", "uTex", "uTypeBox", "uTypeAmt", "uTypeWas", "uTypeMove"] as const;
+export const LAY_UNIFORMS = ["uRes", "uTex", "uTypeBox", "uTypeAmt", "uTypeWas", "uTypeMove", "uShow"] as const;

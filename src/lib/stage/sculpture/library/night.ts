@@ -54,17 +54,18 @@ const armillary: LibraryEntry = {
   set: "night",
   model: {
     materials: {
-      brass: { color: "acc", kind: "metal", tone: 0.82, rough: 0.22 },
-      dark: { color: "pri", kind: "metal", tone: 0.4, rough: 0.34 },
-      core: { color: "pri", tip: "acc", kind: "glow", tone: 0.7, tipTone: 0.9, glow: 0.75 },
+      brass: { color: "acc", kind: "metal", tone: 0.9, rough: 0.13 },
+      dark: { color: "pri", kind: "metal", tone: 0.4, rough: 0.2 },
+      core: { color: "pri", tip: "acc", kind: "glow", tone: 0.7, tipTone: 0.9, glow: 1 },
       star: { color: "acc", kind: "glow", tone: 1, glow: 1.3 },
       wood: { color: "pri", kind: "gloss", tone: 0.12 },
     },
     groups: [
       { id: "all", at: [0, 1.95, 0], rot: [0, 0, 23] },
       { id: "a", parent: "all", at: [0, 0, 0], move: [{ kind: "spin", axis: [0, 1, 0], amount: 0.5 }] },
-      { id: "b", parent: "a", at: [0, 0, 0], rot: [24, 0, 0], move: [{ kind: "spin", axis: [0, 0, 1], amount: -0.7 }] },
-      { id: "c", parent: "b", at: [0, 0, 0], rot: [0, 40, 60], move: [{ kind: "spin", axis: [1, 0, 0], amount: 0.9 }] },
+      // (each turns about its own upright, leant from the last: no ring ever meets the axis)
+      { id: "b", parent: "a", at: [0, 0, 0], rot: [0, 0, -26], move: [{ kind: "spin", axis: [0, 1, 0], amount: -0.7 }] },
+      { id: "c", parent: "b", at: [0, 0, 0], rot: [34, 0, 0], move: [{ kind: "spin", axis: [0, 1, 0], amount: 0.9 }] },
     ],
     parts: [
       // flat engraved rings: a rectangular section turned on the lathe
@@ -88,8 +89,9 @@ const armillary: LibraryEntry = {
       { shape: "lathe", mat: "brass", profile: [[0, 0.16], [0.2, 0.17], [0.12, 0.22], [0.07, 0.3], [0.11, 0.34], [0.06, 0.38], [0.05, 0.4], [0, 0.4]] },
       { shape: "lathe", mat: "wood", profile: [[0, 0], [0.62, 0], [0.64, 0.03], [0.62, 0.07], [0.52, 0.08], [0.5, 0.12], [0.36, 0.14], [0.3, 0.17], [0, 0.17]] },
     ],
-    lights: [{ at: [0, 1.95, 0], color: "pri", power: 0.7 }],
-    camera: { yaw: 24, pitch: 8, focal: 2.8 },
+    lights: [{ at: [0, 1.95, 0], color: "pri", power: 1.6 }],
+    light: { key: 1.3, rim: 1.5 },
+    camera: { yaw: 24, pitch: 16, focal: 2.8 },
     floor: "mirror",
   },
 };
@@ -102,11 +104,13 @@ const streetlamp: LibraryEntry = {
   set: "mist",
   model: {
     materials: {
-      iron: { color: "pri", kind: "satin", tone: 0.1, rough: 0.38 },
+      iron: { color: "pri", kind: "satin", tone: 0.125, rough: 0.38 },
       trim: { color: "acc", kind: "metal", tone: 0.5 },
       flame: { color: "ink", tip: "acc", kind: "glow", tone: 0.8, tipTone: 0.9, glow: 1.5 },
       glass: { color: "acc", kind: "glass", tone: 0.5 },
-      wood: { color: "acc", kind: "satin", tone: 0.2, rough: 0.55 },
+      wood: { color: "acc", kind: "satin", tone: 0.4, rough: 0.55 },
+      leaf: { color: "acc", tip: "pri", kind: "paper", tone: 0.6, tipTone: 0.4 },
+      frost: { color: "acc", tip: "acc", kind: "satin", tone: 0.9, rough: 0.3 },
     },
     parts: [
       { shape: "lathe", mat: "iron", profile: [[0, 0], [0.3, 0], [0.3, 0.06], [0.25, 0.09], [0.24, 0.2], [0.17, 0.26], [0.13, 0.42], [0.15, 0.46], [0.11, 0.5], [0.075, 0.6], [0.06, 1.2], [0.075, 1.23], [0.055, 1.27], [0.045, 2.5], [0.09, 2.54], [0.06, 2.6], [0.1, 2.68], [0.17, 2.74], [0, 2.74]] },
@@ -125,9 +129,9 @@ const streetlamp: LibraryEntry = {
       { shape: "tube", mat: "iron", r: 0.022, path: [[0.42, 0, 0.6], [0.42, 0.3, 0.55], [0.42, 0.47, 0.5], [0.42, 0.47, 0.1], [0.42, 0.62, 0.04], [0.42, 1.1, -0.08]], repeat: { kind: "line", n: 2, step: [1.12, 0, 0] } },
       { shape: "tube", mat: "iron", r: 0.022, path: [[0.42, 0.45, 0.14], [0.42, 0.2, 0.08], [0.42, 0, 0]], repeat: { kind: "line", n: 2, step: [1.12, 0, 0] } },
     ],
-    lights: [{ at: [0, 3.02, 0], color: "acc", power: 3 }],
-    light: { key: 0.6, rim: 0.9 },
-    camera: { yaw: -22, pitch: 5, focal: 3 },
+    lights: [{ at: [0, 2.2, 0], color: "acc", power: 3 }, { at: [0.34, 1.62, 0.62], color: "acc", power: 1.6 }],
+    light: { key: 1, rim: 1.25 },
+    camera: { yaw: -22, pitch: 8, focal: 3 },
     floor: "mirror",
   },
 };
@@ -198,15 +202,15 @@ const crescent: LibraryEntry = {
     ];
     return {
       materials: {
-        moon: { color: "ink", tip: "acc", kind: "stone", tone: 0.5, tipTone: 0.42, glow: 0.2 },
-        star: { color: "acc", kind: "glow", tone: 1, glow: 1.1 },
+        moon: { color: "ink", tip: "acc", kind: "stone", tone: 0.48, tipTone: 0.5, glow: 0.045 },
+        star: { color: "acc", kind: "glow", tone: 1, glow: 0.34 },
         gold: { color: "acc", kind: "metal", tone: 0.85, rough: 0.2 },
         thread: { color: "ink", kind: "matte", tone: 0.5 },
         wood: { color: "pri", kind: "satin", tone: 0.5 },
       },
       groups: [
         { id: "moon", at: [0, 2.0, 0], rot: [0, 0, 14], move: [{ kind: "sway", axis: [0, 0, 1], amount: 2.4, period: 12 }, { kind: "bob", at: [0, 0.05, 0], period: 9 }] },
-        { id: "swing", parent: "moon", at: [-0.02, -0.72, 0], rot: [0, 0, -14], move: [{ kind: "sway", axis: [0, 0, 1], amount: 9, period: 5 }] },
+        { id: "swing", parent: "moon", at: [-0.3, -1.21, 0], rot: [0, 0, -14], move: [{ kind: "sway", axis: [0, 0, 1], amount: 9, period: 5 }] },
       ],
       parts: [
         { shape: "sheet", mat: "moon", group: "moon", rows: face(1) },
@@ -216,7 +220,7 @@ const crescent: LibraryEntry = {
         { shape: "tube", mat: "thread", group: "swing", r: 0.007, path: [[-0.15, 0, 0], [-0.15, -0.94, 0]], repeat: { kind: "line", n: 2, step: [0.3, 0, 0] } },
         { shape: "box", mat: "wood", group: "swing", at: [0, -0.95, 0], size: [0.42, 0.035, 0.17], bevel: 0.012 },
       ],
-      light: { key: 0.9, rim: 1.1 },
+      light: { key: 1, rim: 1.5, fill: 0.8 },
       camera: { yaw: 16, pitch: 0, focal: 3 },
       floor: "none",
     };

@@ -8,6 +8,9 @@
 //   shot.of("camera")?.uniforms.uZoom; shot.letters; s.errors
 //   await s.close();
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { inflateSync } from "node:zlib";
 import { vi } from "vitest";
 import { normalizePoster } from "@/lib/poster/spec";
 import { createDemoProject } from "@/lib/stage/demo";
@@ -20,7 +23,10 @@ import { COMPOSITE_FRAGMENT } from "@/lib/stage/scenes/composite";
 import { FINISH_COMPOSE_FRAGMENT } from "@/lib/stage/scenes/finish";
 import { MEDIA_FRAGMENT } from "@/lib/stage/scenes/media";
 import { TYPE_FRAGMENT } from "@/lib/stage/scenes/type";
+import { decodeBaked } from "@/lib/stage/sculpture/baked/file";
+import { holdBaked } from "@/lib/stage/sculpture/baked/store";
 import { composeSculptureProgram } from "@/lib/stage/sculpture/compose";
+import { libraryModel } from "@/lib/stage/sculpture/library";
 import * as sculpture from "@/lib/stage/sculpture/shader";
 import { lineIndexAt, sectionIndexAt } from "@/lib/timeline";
 import { approxMeasure } from "@/lib/type/text";
@@ -122,6 +128,13 @@ class FakeEl {
   getContext(kind: string) {
     return kind === "2d" ? (this.flat ??= context2d(this)) : (glNow?.() ?? null);
   }
+  /** (its picture is of no interest: an address that says so) */
+  toBlob(give: (file: Blob | null) => void) {
+    queueMicrotask(() => give(null));
+  }
+  toDataURL() {
+    return "data:,";
+  }
   play() {
     return Promise.resolve();
   }
@@ -171,7 +184,7 @@ function standInPage(): void {
 // ---------------------------------------------------------------------------
 
 export interface Draw {
-  /** which pass: see PASSES ("model", "floor", "program" and "other" are told by their uniforms) */
+  /** which pass: see PASSES ("model", "floor", "program", "poster" and "other" are told by their uniforms) */
   program: string;
   uniforms: Record<string, number | number[]>;
 }
@@ -187,7 +200,8 @@ const PASSES: readonly (readonly [string, string])[] = [
 ];
 const passOf = (fragment: string): string =>
   PASSES.find(([, source]) => fragment.includes(source.trim().slice(-160)))?.[0] ??
-  (/uStruck/.test(fragment) ? (/uFloor/.test(fragment) ? "floor" : "model") : /uSectionKind/.test(fragment) ? "program" : "other");
+  // (a model drawn from its parts, or as Blender made it)
+  (/uStruck|uSkins/.test(fragment) ? (/uFloor/.test(fragment) ? "floor" : "model") : /uSectionKind/.test(fragment) ? "program" : /uGround/.test(fragment) ? "poster" : "other");
 
 class FakeGl {}
 class FakeTexture {}
@@ -197,7 +211,8 @@ interface FakeProgram {
   uniforms: Record<string, number | number[]>;
 }
 
-function fakeGl(): { gl: unknown; draws: Draw[] } {
+/** `refused`: the passes whose shaders this computer's driver does not link */
+function fakeGl(refused: readonly string[]): { gl: unknown; draws: Draw[] } {
   const draws: Draw[] = [];
   const numbers = new Map<string, number>();
   let current: FakeProgram | null = null;
@@ -211,7 +226,7 @@ function fakeGl(): { gl: unknown; draws: Draw[] } {
     createProgram: (): FakeProgram => ({ shaders: [], name: "", uniforms: {} }),
     attachShader: (p: FakeProgram, s: { text: string }) => void p.shaders.push(s),
     linkProgram: (p: FakeProgram) => void (p.name = passOf(p.shaders[1]?.text ?? "")),
-    getProgramParameter: () => true,
+    getProgramParameter: (p: FakeProgram, what: number) => what !== constant("LINK_STATUS") || !refused.includes(p.name),
     getShaderInfoLog: () => "",
     getProgramInfoLog: () => "",
     getUniformLocation: (p: FakeProgram, name: string) => ({ p, name }),
@@ -274,10 +289,10 @@ function collectErrors(): string[] {
   return errors;
 }
 
-function standInGl(): Draw[] {
+function standInGl(refused: readonly string[] = []): Draw[] {
   vi.stubGlobal("WebGL2RenderingContext", FakeGl);
   vi.stubGlobal("WebGLTexture", FakeTexture);
-  const { gl, draws } = fakeGl();
+  const { gl, draws } = fakeGl(refused);
   glNow = () => gl;
   return draws;
 }
@@ -336,9 +351,9 @@ export async function openStage(project: Project) {
   return { engine, store, frame, errors, inside, close, setProject: (p: Project) => engine.setProject(p) };
 }
 
-/** The export's stage on the same stand-ins. */
-export async function openExport(project: Project) {
-  const draws = standInGl();
+/** The export's stage on the same stand-ins; `refused`: the passes this computer cannot draw. */
+export async function openExport(project: Project, refused: readonly string[] = []) {
+  const draws = standInGl(refused);
   const errors = collectErrors();
   standInPage();
   const { OfflineStage } = await import("./export/OfflineStage");
@@ -377,8 +392,22 @@ const kinds = (p: Project) => p.plan!.sections.map((s) => ({ id: s.id, kind: s.k
 export const posterSong = (style: string): Project => demoSong({ poster: normalizePoster({ on: true, style, inks: "signal", subject: "auto", vary: 1 }) ?? undefined });
 /** …with a picture of the composer, which stands on the side the words leave. */
 export const composedSong = (form: FormId = "orbits"): Project => demoSong({ sceneProgram: composeSceneProgram({ seed: 4242, forms: [form], weights: { [form]: 1 }, sections: kinds(demoSong()), title: "t" }) });
-/** …with a 3D model in the middle of it. */
-export const modelSong = (model = "lantern"): Project => demoSong({ sceneProgram: composeSculptureProgram({ model: model as never, sections: kinds(demoSong()), seed: 11 }) });
+/** The file of a library model, as the network sends it. */
+export const modelFile = (model: string): Uint8Array<ArrayBuffer> => new Uint8Array(readFileSync(path.join(process.cwd(), "public", "models", `${model}.bin`)));
+/** …and it has come to this window, its height maps with it. */
+export const fileComes = (model: string): void => {
+  const mesh = decodeBaked(new Uint8Array(inflateSync(modelFile(model))), libraryModel(model)!.sculpture);
+  const map = { width: 4, height: 4, close: () => {} } as ImageBitmap;
+  holdBaked(model, { mesh, skins: new Map(mesh.baked!.skins.flatMap((k) => (k.detail === "none" ? [] : [[k.detail, map]]))) });
+};
+/** …with a 3D model in the middle of it, whose file is still to be asked for. */
+export const figureSong = (model: string, more: Partial<Project> = {}): Project => demoSong({ sceneProgram: composeSculptureProgram({ model, sections: kinds(demoSong()), seed: 11 }) }, more);
+/** …as Blender made it, or of its `parts`, where its file cannot be had. */
+export function modelSong(model = "lantern", parts = false): Project {
+  if (parts) holdBaked(model, null);
+  else fileComes(model);
+  return figureSong(model);
+}
 /** …with a 雕塑. */
 export const pieceSong = (): Project => demoSong({ sceneProgram: composeMonumentProgram({ form: "ribbon", sections: kinds(demoSong()), seed: 11 }) });
 /** …with a photograph in 避開歌詞 in its first verse. */

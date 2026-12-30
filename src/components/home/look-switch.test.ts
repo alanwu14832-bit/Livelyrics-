@@ -299,12 +299,13 @@ describe("a song that gets its look back gets its picture back", () => {
     memory.see([cinema, song("b", { thumb: "data:image/png;base64,AAAA" }), song("c")]);
     // the library went over to 看板: the date stays, the card has the server's rough frame
     const poster = { ...cinema, ...POSTER, thumb: "data:image/png;base64,BBBB" };
-    expect(memory.of(poster, "cinema")).toEqual({ url: STILL, updatedAt: cinema.updatedAt });
+    expect(memory.of(poster, "cinema")).toStrictEqual({ url: STILL, updatedAt: cinema.updatedAt });
     expect(memory.of(poster, "poster")).toBeUndefined();
     expect(memory.of(song("b", POSTER), "cinema")).toBeUndefined();
     // …and on the way there again, the poster's own
-    memory.see([{ ...poster, thumb: "data:image/jpeg;base64,CCCC" }]);
-    expect(memory.of(cinema, "poster")?.url).toBe("data:image/jpeg;base64,CCCC");
+    // …with the version of the 立體主角 it shows: the library does not take it for an old picture
+    memory.see([{ ...poster, thumb: "data:image/jpeg;base64,CCCC", thumbModel: "5ed62c4a47" }]);
+    expect(memory.of(cinema, "poster")).toEqual({ url: "data:image/jpeg;base64,CCCC", updatedAt: cinema.updatedAt, model: "5ed62c4a47" });
     // designed again in between: the old picture is another design's
     expect(memory.of({ ...poster, updatedAt: "2026-12-09T00:00:00Z" }, "cinema")).toBeUndefined();
   });

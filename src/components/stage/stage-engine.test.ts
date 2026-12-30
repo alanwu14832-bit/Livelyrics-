@@ -1,10 +1,12 @@
 // The whole live stage: what its parts do together, frame by frame (test-stage.ts).
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { normalizePoster } from "@/lib/poster/spec";
 import { movedBy } from "@/lib/shift";
 import type { Groove } from "@/lib/stage/groove";
 import { DEFAULT_OVERRIDES, type StageState } from "@/lib/stage/protocol";
 import { wordsMaskAt, type HandOver } from "@/lib/stage/scenes/words-mask";
+import { SculpturePass } from "@/lib/stage/sculpture/gl";
 import type { Project } from "@/lib/types";
 import { AHEAD, AHEAD_SOFT } from "@/lib/type/sung";
 import { composedSong, demoSong, modelSong, openExport, openStage, photoSong, pieceSong, placeAt, posterSong, type Letter, type Shot } from "./test-stage";
@@ -24,9 +26,12 @@ const zoomOf = (s: Shot) => (s.of("camera")?.uniforms.uZoom as number | undefine
 const text = (letters: Letter[], from = 0.02) => [...new Set(letters.filter((l) => l.alpha > from).map((l) => l.ch))].join("");
 /** the letters that stand at less than `to` of the strongest one on the wall */
 const dim = (letters: Letter[], to = 0.9) => letters.filter((l) => l.alpha < to * Math.max(...letters.map((m) => m.alpha)));
+/** Where the eye of a 3D model's picture is: told as such, or as the turn and the way into its view. */
+const eyeOf = ({ uEye, uView: v }: Record<string, unknown> = {}) =>
+  (uEye as number[] | undefined) ?? (Array.isArray(v) ? [0, 4, 8].map((c) => -(v[c] * v[12] + v[c + 1] * v[13] + v[c + 2] * v[14])) : undefined);
 /** How a frame stands: the camera (px at the edge of a full HD wall), the way round a 3D model (degrees), how far a 雕塑 is open. */
 const stand = (s: Shot) => {
-  const eye = s.all("model")[0]?.uniforms.uEye as number[] | undefined;
+  const eye = eyeOf(s.all("model")[0]?.uniforms);
   const piece = s.draws.find((d) => d.program === "other" && "uWave" in d.uniforms && "uE" in d.uniforms)?.uniforms;
   return { zoom: 960 * (zoomOf(s) - 1), yaw: eye ? (Math.atan2(eye[0], eye[2]) * 180) / Math.PI : 0, open: (piece?.uE as number | undefined) ?? 0 };
 };
@@ -470,6 +475,330 @@ describe("a song's own picture where the clock is cut, held or frozen (round 46)
     expect(Math.max(...file.map((x, k) => Math.abs(x.zoom - live[k].zoom)))).toBeLessThan(0.5);
     expect(s.errors).toEqual([]);
   }, 60000);
+});
+
+describe("立體主角 opens behind a section's first beat (round 47)", () => {
+  /** how far the petals have come open: the furthest of its parts on their way from the closed shape to the open one */
+  const petals = (s: Shot) => Math.max(...s.all("model").map((d) => (d.uniforms.uMorph as number | undefined) ?? 0));
+  const p = modelSong("peony");
+  const i = p.plan!.sections.findIndex((x) => x.kind === "chorus");
+  const { start } = p.plan!.sections[i];
+  const before = i - 1;
+
+  it("in the exported file as on the stage that plays the song", async () => {
+    modelSong("peony");
+    const times = Array.from({ length: 90 }, (_, k) => start - 0.5 + k / 30);
+    const e = await openExport(p);
+    const file: number[] = [];
+    for (const t of times) file.push(petals(await e.frame(t, 30)));
+    expect(e.errors).toEqual([]);
+    await e.close();
+    const s = await open(p);
+    const live = times.map((t) => petals(s.frame({ t, ...placeAt(p, t) }, F)));
+    expect(s.errors).toEqual([]);
+    live.forEach((x, k) => expect(x, `${times[k]}`).toBeCloseTo(file[k], 4));
+    // on the beat it stands as the verse had it, half a bar later it is on its way, and with the next bar it is open
+    // (the petals take their turns: the first ones are ahead of the whole)
+    expect(live[15]).toBeCloseTo(live[14], 2);
+    expect(live[45]).toBeGreaterThan(0.25);
+    expect(live[45]).toBeLessThan(0.9);
+    expect(live[76]).toBeGreaterThan(0.99);
+  }, 60000);
+
+  it("手動切換: one that is cued by hand as well, wherever the song's clock is, and 凍結畫面 holds it half open", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    // (the band is at another place of the song than its clock)
+    const show = (n: number, sectionIndex: number, freeze = false) =>
+      Array.from({ length: n }, () => petals(s.frame({ t: 60, lineIndex: null, sectionIndex, mode: "live", playing: false, overrides: { ...DEFAULT_OVERRIDES, freeze } }, F)));
+    const verse = show(60, before).at(-1)!;
+    const way = show(30, i);
+    expect(way[0]).toBeCloseTo(verse, 2);
+    way.forEach((x, k) => k && expect(x - way[k - 1], `frame ${k}`).toBeGreaterThanOrEqual(-1e-6));
+    expect(way.at(-1)!).toBeGreaterThan(0.25);
+    expect(way.at(-1)!).toBeLessThan(0.9);
+    const held = show(45, i, true);
+    expect(Math.max(...held) - Math.min(...held)).toBeLessThan(1e-6);
+    expect(held[0]).toBeCloseTo(way.at(-1)!, 1);
+    const on = show(45, i);
+    on.forEach((x, k) => expect(x - (k ? on[k - 1] : held[0]), `frame ${k}`).toBeLessThan(0.05));
+    expect(on.at(-1)!).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("跟音檔: a chorus that is chosen while the song is paused opens as well, by the wall's own time", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    let verse = 0;
+    for (let t = start - 2; t < start - 1; t += F) verse = petals(s.frame({ t, ...placeAt(p, t) }, F));
+    const way = Array.from({ length: 75 }, () => petals(s.frame({ t: start + 0.001, ...placeAt(p, start + 0.001), playing: false }, F)));
+    expect(way[0]).toBeCloseTo(verse, 1);
+    way.forEach((x, k) => k && expect(x - way[k - 1], `frame ${k}`).toBeGreaterThanOrEqual(-1e-6));
+    expect(way[30]).toBeLessThan(0.95);
+    expect(way.at(-1)!).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("跟音檔: gone back to a verse, or to the chorus's own start, it goes on from how it stands", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    const play = (from: number, seconds: number) => Array.from({ length: Math.round(seconds / F) }, (_, k) => petals(s.frame({ t: from + k * F, ...placeAt(p, from + k * F) }, F)));
+    const wide = play(start, 4).at(-1)!;
+    expect(wide).toBeGreaterThan(0.99);
+    expect(Math.min(...play(start, 3))).toBeGreaterThan(0.99);
+    const verse = p.plan!.sections.findIndex((x) => x.kind === "verse");
+    const back = play(p.plan!.sections[verse].start, 1);
+    expect(back[0]).toBeGreaterThan(0.95);
+    back.forEach((x, k) => k && expect(back[k - 1] - x, `frame ${k}`).toBeLessThan(0.35));
+    expect(back.at(-1)!).toBeLessThan(0.2);
+    // …and from there straight to the chorus: from shut
+    const on = play(start, 2.2);
+    expect(on[0]).toBeLessThan(back.at(-1)! + 0.05);
+    on.forEach((x, k) => k && expect(x - on[k - 1], `frame ${k}`).toBeLessThan(0.1));
+    expect(on.at(-1)!).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("跟音檔: 凍結畫面 let go of while the song has run on: it goes on from where it was held", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    const play = (from: number, n: number, freeze: boolean) => Array.from({ length: n }, (_, k) => petals(s.frame({ t: from + k * F, ...placeAt(p, from + k * F), overrides: { ...DEFAULT_OVERRIDES, freeze } }, F)));
+    play(start - 1, 30, false);
+    const held = play(start, 24, false).at(-1)!;
+    expect(held).toBeGreaterThan(0.1);
+    expect(held).toBeLessThan(0.95);
+    play(start + 24 * F, 90, true);
+    const on = play(start + 114 * F, 45, false);
+    on.forEach((x, k) => expect(x - (k ? on[k - 1] : held), `frame ${k}`).toBeLessThan(0.1));
+    expect(on.at(-1)!).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("手動切換: a chorus that was cued too early and is taken back closes from where it stands, and one that is cued again goes on from there", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    const show = (n: number, sectionIndex: number) => Array.from({ length: n }, () => petals(s.frame({ t: 60, lineIndex: null, sectionIndex, mode: "live", playing: false }, F)));
+    show(60, before);
+    const early = show(22, i).at(-1)!;
+    expect(early).toBeGreaterThan(0.1);
+    expect(early).toBeLessThan(0.95);
+    const back = show(8, before);
+    back.forEach((x, k) => expect(x - (k ? back[k - 1] : early), `frame ${k}`).toBeLessThan(0.05));
+    const again = show(75, i);
+    expect(Math.abs(again[0] - back.at(-1)!)).toBeLessThan(0.1);
+    again.forEach((x, k) => k && expect(x - again[k - 1], `frame ${k}`).toBeGreaterThanOrEqual(-1e-6));
+    expect(again.at(-1)!).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("a window that is opened while the song stands at the chorus's start sees it open, and one that is opened in 手動切換 finds it open", async () => {
+    modelSong("peony");
+    const paused = await open(p);
+    const way = Array.from({ length: 75 }, () => petals(paused.frame({ t: start + 0.001, ...placeAt(p, start + 0.001), playing: false }, F)));
+    expect(way[0]).toBeLessThan(0.2);
+    way.forEach((x, k) => k && expect(x - way[k - 1], `frame ${k}`).toBeGreaterThanOrEqual(-1e-6));
+    expect(way.at(-1)!).toBeGreaterThan(0.99);
+    expect(paused.errors).toEqual([]);
+    await paused.close();
+    const cued = await open(p);
+    expect(petals(cued.frame({ t: 60, lineIndex: null, sectionIndex: i, mode: "live", playing: false }, F))).toBeGreaterThan(0.99);
+    expect(cued.errors).toEqual([]);
+  }, 60000);
+
+  it("凍結畫面: a chorus that comes to a frozen stage stands open there, as nothing on it would open one, and stays open when it is let go of", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    const held = (more: Partial<StageState> & { t: number }, n: number, freeze = true) => Array.from({ length: n }, () => petals(s.frame({ playing: false, ...more, overrides: { ...DEFAULT_OVERRIDES, freeze } }, F)));
+    // 手動切換: cued by hand
+    const [verse, chorus] = [before, i].map((sectionIndex) => ({ t: 60, lineIndex: null, sectionIndex, mode: "live" }) as const);
+    expect(held(verse, 30, false).at(-1)!).toBeLessThan(0.2);
+    held(verse, 5);
+    expect(held(chorus, 60).at(-1)!).toBeGreaterThan(0.99);
+    expect(Math.min(...held(chorus, 45, false))).toBeGreaterThan(0.99);
+    // 跟音檔: the song runs into it, and goes on once the wall does
+    const play = (from: number, n: number, freeze: boolean) => Array.from({ length: n }, (_, k) => petals(s.frame({ t: from + k * F, ...placeAt(p, from + k * F), overrides: { ...DEFAULT_OVERRIDES, freeze } }, F)));
+    expect(play(start - 3, 45, false).at(-1)!).toBeLessThan(0.2);
+    expect(play(start - 3 + 45 * F, 75, true).at(-1)!).toBeGreaterThan(0.99);
+    expect(Math.min(...play(start - 3 + 120 * F, 45, false))).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  /** how the subject stands on the wall (the one that comes, where two are on it): how tall it is, how bright its key lamp and how open */
+  const stands = () => {
+    const got: { tall: number; light: number; open: number }[] = [];
+    const draw = SculpturePass.prototype.draw;
+    vi.spyOn(SculpturePass.prototype, "draw").mockImplementation(function (this: SculpturePass, ...x: Parameters<typeof draw>) {
+      const out = draw.apply(this, x);
+      const { box, keyPower, parts } = (this as unknown as { pose: { box: number[]; keyPower: number; parts: number } }).pose;
+      got.push({ tall: box[3] - box[1], light: keyPower, open: parts });
+      return out;
+    });
+    return (frame: () => unknown) => {
+      got.length = 0;
+      frame();
+      return got[0];
+    };
+  };
+  const sections = p.plan!.sections;
+  const last = sections.map((x) => x.kind).lastIndexOf("chorus");
+  /** the song with its breakdown in the dark (全黑) */
+  const dark = { ...p, plan: { ...p.plan!, sections: sections.map((x, k) => (k === last - 1 ? { ...x, scene: "blackout" as const } : x)) } } as Project;
+
+  it("after a black section: as the exported file has it, in a window that was there all along and in one that is opened in the dark", async () => {
+    modelSong("peony");
+    const from = sections[last].start;
+    const times = Array.from({ length: 75 }, (_, k) => from + k * F);
+    const e = await openExport(dark);
+    const file: number[] = [];
+    for (const t of times) file.push(petals(await e.frame(t, 30)));
+    expect(e.errors).toEqual([]);
+    await e.close();
+    expect(file[0]).toBeLessThan(0.2);
+    expect(file.at(-1)!).toBeGreaterThan(0.99);
+    // (the one has seen the chorus before the dark as well)
+    for (const first of [sections[last - 1].start - 1, from - 1]) {
+      const s = await open(dark);
+      const seen: number[] = [];
+      for (let k = Math.round((first - from) / F); k < 0; k++) seen.push(petals(s.frame({ t: from + k * F, ...placeAt(dark, from + k * F) }, F)));
+      expect(Math.max(...seen) > 0.99).toBe(first < sections[last - 1].start);
+      expect(seen.at(-1)).toBe(-Infinity);
+      times.forEach((t, k) => expect(petals(s.frame({ t, ...placeAt(dark, t) }, F)), `from ${first}: ${t}`).toBeCloseTo(file[k], 4));
+      expect(s.errors).toEqual([]);
+      await s.close();
+    }
+  }, 60000);
+
+  it.each(["live", "track"] as const)("%s: a black section cued by mistake and taken back before the wall is dark leaves the chorus open", async (mode) => {
+    modelSong("peony");
+    const s = await open(dark);
+    const live = mode === "live";
+    const show = (n: number, k: number) => Array.from({ length: n }, (_, x) => petals(s.frame({ t: live ? 60 : sections[k].start + x * F, lineIndex: null, sectionIndex: k, mode, playing: !live }, F)));
+    expect(show(90, last).at(-1)!).toBeGreaterThan(0.99);
+    show(6, last - 1);
+    expect(Math.min(...show(60, last))).toBeGreaterThan(0.99);
+    // (…and one that has been dark opens it anew)
+    expect(show(90, last - 1).at(-1)).toBe(-Infinity);
+    expect(show(90, last)[0]).toBeLessThan(0.2);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("設計總覽: every chorus that is looked at opens, whatever was looked at before it", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    const subject = stands();
+    s.engine.setApart(true);
+    const look = (k: number, seconds: number) =>
+      Array.from({ length: Math.round(seconds / F) }, (_, n) => {
+        const length = sections[k].end - sections[k].start;
+        const t = sections[k].start + ((n * F) % length);
+        return subject(() => s.frame({ t, lineIndex: null, sectionIndex: k, among: [k, k], looping: n * F >= length }, F)).open;
+      });
+    for (const k of [i, last, i]) {
+      const length = sections[k].end - sections[k].start;
+      const way = look(k, length + 1);
+      expect(way[0], `section ${k}`).toBeLessThan(0.2);
+      expect(way[30], `section ${k}`).toBeLessThan(0.95);
+      // (…and going round, it stays open)
+      expect(Math.min(...way.slice(75)), `section ${k}`).toBeGreaterThan(0.99);
+    }
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("跟音檔: a chorus somebody has jumped to waits for the song to be loaded before it opens", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    let verse = 0;
+    for (let t = start - 2; t < start - 1; t += F) verse = petals(s.frame({ t, ...placeAt(p, t) }, F));
+    const at = sections[last].start + 0.001;
+    const loads = Array.from({ length: 45 }, () => petals(s.frame({ t: at, ...placeAt(p, at), playing: false, starting: true }, F)));
+    loads.forEach((x, k) => expect(x, `frame ${k}`).toBeCloseTo(verse, 1));
+    const way = Array.from({ length: 75 }, (_, k) => petals(s.frame({ t: at + k * F, ...placeAt(p, at + k * F) }, F)));
+    expect(way[0]).toBeCloseTo(verse, 1);
+    expect(way[20]).toBeLessThan(0.9);
+    expect(way.at(-1)!).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it.each(["live", "track"] as const)("%s: a section cued by mistake and taken back at once: the chorus goes on from what the wall had come to", async (mode) => {
+    modelSong("peony");
+    // (every section has its words, and so the subject, on the same side)
+    const { zone } = p.plan!.sceneProgram!.sections[i];
+    const s = await open({ ...p, plan: { ...p.plan!, typeSystem: { ...p.plan!.typeSystem!, sections: sections.map((x) => ({ sectionId: x.id, zone })) } } } as Project);
+    const subject = stands();
+    const live = mode === "live";
+    const show = (n: number, k: number) => Array.from({ length: n }, (_, x) => subject(() => s.frame({ t: live ? 60 : sections[k].start + x * F, lineIndex: null, sectionIndex: k, mode, playing: !live }, F)));
+    for (const wrong of [i + 1, before]) {
+      const was = show(120, i).at(-1)!;
+      expect(was.open).toBeGreaterThan(0.99);
+      // (an eighth of a second: the wall is on its way to the other section, whose own size and light were never on it)
+      const gone = show(4, wrong).at(-1)!;
+      const back = show(60, i);
+      for (const what of ["tall", "light", "open"] as const) {
+        expect(Math.min(...back.map((x) => x[what])), `section ${wrong}: ${what}`).toBeGreaterThan(Math.min(was[what], gone[what]) * 0.97);
+        expect(back.at(-1)![what], `section ${wrong}: ${what}`).toBeCloseTo(was[what], 1);
+      }
+    }
+    expect(s.errors).toEqual([]);
+  }, 60000);
+
+  it("保持段落 and 循環段落: what is open stays open", async () => {
+    modelSong("peony");
+    const s = await open(p);
+    const { end } = p.plan!.sections[i];
+    const seen: number[] = [];
+    // held past its end, and then round and round
+    for (let t = end - 1; t < end + 2; t += F) seen.push(petals(s.frame({ t, lineIndex: null, sectionIndex: i, sectionHeld: true }, F)));
+    for (let round = 0; round < 2; round++) for (let t = start; t < start + 3; t += F) seen.push(petals(s.frame({ t, lineIndex: null, sectionIndex: i, looping: true, among: [i, i] }, F)));
+    expect(Math.min(...seen)).toBeGreaterThan(0.99);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+});
+
+describe("看板 whose subject is still on its way (round 47)", () => {
+  it("the song's character has the sheet, once and on one flat ground, and the subject's shape and copies come with the subject", async () => {
+    const p = demoSong({ poster: normalizePoster({ on: true, style: "print", inks: "signal", subject: "guitar", glyph: "弦", vary: 1 }) ?? undefined });
+    const sheet = (s: Shot) => s.draws.find((d) => "uShape" in d.uniforms && "uCopies" in d.uniforms)!.uniforms;
+    const times = Array.from({ length: 70 }, (_, k) => 2 + k);
+    // (the file never comes)
+    vi.stubGlobal("fetch", () => new Promise(() => undefined));
+    const s = await open(p);
+    // (the character is there once its face is, which the first frame asks for)
+    expect(sheet(s.frame({ t: 1, ...placeAt(p, 1), lineIndex: null }, 1 / 240)).uGlyphOn).toBe(0);
+    await new Promise((r) => setTimeout(r, 0));
+    const waiting = times.map((t) => sheet(s.frame({ t, ...placeAt(p, t), lineIndex: null }, 1 / 240)));
+    for (const u of waiting) expect([u.uPicOn, u.uGlyphOn, u.uShape, u.uCopies]).toEqual([0, 1, 0, 1]);
+    // it is here: the next sheets are its own
+    modelSong("guitar");
+    const there = times.map((t) => sheet(s.frame({ t, ...placeAt(p, t), lineIndex: null }, 1 / 240)));
+    expect(there.some((u) => (u.uShape as number) > 0 || (u.uCopies as number) > 1)).toBe(true);
+    expect(s.errors).toEqual([]);
+  }, 60000);
+});
+
+describe("a computer that cannot draw all of a picture (round 47)", () => {
+  const cinema = modelSong("lantern");
+  const wall = posterSong("print");
+  const sheet = { ...cinema, plan: { ...cinema.plan!, poster: { ...wall.plan!.poster!, subject: "model" } } } as Project;
+  for (const [name, p, pass, from] of [
+    ["電影感, the pass that lays the 立體主角 over the picture", cinema, "lay", "missing"],
+    ["看板, the sheet with the subject on it", sheet, "poster", "missing"],
+    ["看板, a sheet without one", wall, "poster", "none"],
+    ["電影感, the pass that writes the words", cinema, "type", "blender"],
+    ["看板, the pass that writes the words", wall, "type", "none"],
+    ["雕塑, the piece itself", pieceSong(), "monument", "none"],
+  ] as const) {
+    it(`${name}: the picture is known to lack it`, async () => {
+      for (const refused of [[], [pass]]) {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const e = await openExport(p, refused);
+        close = e.close;
+        await e.frame(24.5);
+        expect([e.stage.partial, e.stage.modelFrom]).toEqual(refused.length ? [true, from] : [false, p === cinema || p === sheet ? "blender" : "none"]);
+        await e.close();
+        close = null;
+      }
+    });
+  }
 });
 
 describe("where the words change sides (round 46)", () => {

@@ -16,6 +16,7 @@ import { coerceMoodboard } from "@/lib/moodboard";
 import { coerceAuthorization, coerceCollected, coerceDismissed } from "@/lib/visuals";
 import { coerceTcString } from "@/lib/sync/timecode";
 import { songColors } from "@/lib/poster/colors";
+import { wallModel } from "@/lib/poster/view";
 import { normalizeOutput } from "@/lib/output";
 import { coerceJob } from "@/lib/band";
 import type {
@@ -58,11 +59,11 @@ const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const STATUSES: readonly ProjectStatus[] = ["new", "processing", "ready", "error"];
 const STALE_TEMP_MS = 12 * 60 * 60 * 1000;
 /**
- * bump when summarize() changes: stored cloud summaries of another version are recomputed (from the whole document,
- * each time the list is read, until the song is written again). `look.picks` (round 44) needed no new version: it is
- * only asked of songs that 整批換風格 has just written.
+ * bump when summarize() changes: stored cloud summaries of another version are made again, from the whole documents,
+ * the next time the list is read. `look.picks` (round 44) needed no new version: it is only asked of songs that
+ * 整批換風格 has just written.
  */
-const SUMMARY_VERSION = 5;
+const SUMMARY_VERSION = 6;
 
 // ---------------------------------------------------------------------------
 // paths (local mode)
@@ -264,7 +265,7 @@ export function coerceProject(raw: unknown, id: string, fallbackTime: string): P
   // the library card's picture (a small key still of some plan)
   // (round 25: or the server's frame of the program, a PNG)
   if (isRecord(raw.thumb) && typeof raw.thumb.url === "string" && raw.thumb.url.length <= THUMB_MAX_CHARS && typeof raw.thumb.plan === "string") {
-    if (raw.thumb.url.startsWith("data:image/jpeg;base64,")) project.thumb = { url: raw.thumb.url, plan: raw.thumb.plan };
+    if (raw.thumb.url.startsWith("data:image/jpeg;base64,")) project.thumb = { url: raw.thumb.url, plan: raw.thumb.plan, ...(typeof raw.thumb.model === "string" ? { model: raw.thumb.model.slice(0, 16) } : {}) };
     else if (raw.thumb.kind === "frame" && raw.thumb.url.startsWith("data:image/png;base64,")) project.thumb = { url: raw.thumb.url, plan: raw.thumb.plan, kind: "frame" };
   }
   sectionsOnBars(project);
@@ -340,6 +341,10 @@ export function summarize(project: Project): ProjectSummary {
   // only a still of the current plan: after a re-design the card falls back to the drawn artwork
   const thumb = currentThumb(project);
   if (thumb) summary.thumb = thumb;
+  // round 47: with which version of its 立體主角 (none: a picture from before that), and which one stands on the wall
+  if (thumb && project.thumb?.model) summary.thumbModel = project.thumb.model;
+  const model = wallModel(project.plan)?.baked;
+  if (model) summary.wallModel = model;
   return summary;
 }
 

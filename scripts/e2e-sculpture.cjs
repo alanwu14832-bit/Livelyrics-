@@ -8,7 +8,8 @@
 //   BASE=http://localhost:3401 STUB_PORT=3467 SHOTS=/tmp/shots node scripts/e2e-sculpture.cjs
 //
 // Checks: a model picked in 立體主角 stands on the stage (drawn, not only its backdrop), beside the words,
-// brighter and larger in the chorus; its size and its removal (the picture it replaced comes back
+// brighter and larger in the chorus, made in Blender (round 47): where its file is late it is drawn from its
+// parts until the file comes, and where there is no such file it stays so; its size and its removal (the picture it replaced comes back
 // unchanged, without a request to Claude); WebGL1 draws it too; the export draws the same frame twice;
 // the panel fits a 390 px screen; 「替這首歌做一個立體主角」 asks Claude (Opus 5.6) for a model of the song's
 // own, and that model is stored and drawn; a model Claude got wrong is sent back with the reason.
@@ -81,15 +82,20 @@ function watch(page, label) {
 /** The stage lab on a stored song at song time `t` (frozen clock): what the type layer says it shows, the loaded web faces, and the frame. */
 async function stageAt(page, id, t, extra = "") {
   await page.goto(`${BASE}/stage-lab?chrome=0&play=0&aq=0&project=${id}&program=plan&t=${t}${extra}`, { waitUntil: "load", timeout: WAIT });
-  await page.waitForFunction(
-    () => {
-      const e = document.querySelector("[data-stage-backend]");
-      return e && e.getAttribute("data-stage-backend") && e.getAttribute("data-scene-program") !== "pending";
-    },
-    null,
-    { timeout: WAIT },
-  );
+  const settled = () =>
+    page.waitForFunction(
+      () => {
+        const e = document.querySelector("[data-stage-backend]");
+        return e && e.getAttribute("data-stage-backend") && e.getAttribute("data-scene-program") !== "pending" && e.getAttribute("data-scene-sculpture") !== "pending";
+      },
+      null,
+      { timeout: WAIT },
+    );
+  await settled();
   await page.waitForTimeout(5000);
+  // (a model is asked for with the first frame, and on a busy machine its shader takes longer than that)
+  await settled();
+  await page.waitForTimeout(700);
   const info = await page.evaluate(() => {
     const el = document.querySelector("[data-type-layer]");
     return {
@@ -98,6 +104,7 @@ async function stageAt(page, id, t, extra = "") {
       line: el?.getAttribute("data-line") ?? null,
       program: document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-program") ?? null,
       model: document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-sculpture") ?? null,
+      from: document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-sculpture-from") ?? null,
       backend: document.querySelector("[data-stage-backend]")?.getAttribute("data-stage-backend") ?? null,
       finish: document.querySelector("[data-stage-finish]")?.getAttribute("data-stage-finish") ?? null,
       faces: [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replace(/["']/g, "")),
@@ -239,14 +246,58 @@ const LIGHTHOUSE = {
     const zone = lantern.sections[lantern.sections.length > 2 ? 2 : 1].zone;
     const words = zone.x + zone.w / 2 < 0.5 ? 0 : 1;
     const [v, c, b] = [await halves(lab, verse.png), await halves(lab, chorus.png), await halves(lab, bare.png)];
-    check("the stage draws the model, not only its backdrop", chorus.model === "drawn" && chorus.program === "ready", `${chorus.backend} / ${chorus.model}`);
+    check("the stage draws the model made in Blender, not only its backdrop", chorus.model === "drawn" && chorus.from === "blender" && chorus.program === "ready", `${chorus.backend} / ${chorus.model} from ${chorus.from}`);
     check("it stands on the other side of the words, and the chorus is brighter than the verse", b[1 - words] > b[words] * 2 && c[1 - words] > v[1 - words] * 1.5, `verse ${v.map((x) => x.toFixed(1))}, chorus ${c.map((x) => x.toFixed(1))}, words ${words ? "right" : "left"}`);
     if (SHOTS) {
       fs.mkdirSync(SHOTS, { recursive: true });
       fs.writeFileSync(path.join(SHOTS, "sculpture-chorus.png"), chorus.png);
     }
     const old = await stageAt(lab, id, 34, "&gl=1");
-    check("WebGL1 draws it too", old.backend === "webgl1" && old.model === "drawn" && (await halves(lab, old.png))[1 - words] > c[1 - words] * 0.6, `${old.backend} / ${old.model}`);
+    check("WebGL1 draws it too, from its parts", old.backend === "webgl1" && old.model === "drawn" && old.from === "parts" && (await halves(lab, old.png))[1 - words] > c[1 - words] * 0.6, `${old.backend} / ${old.model} from ${old.from}`);
+
+    // its file late, then not there at all: a window of its own each time (the other ones hold the file)
+    const file = "**/models/lantern.bin*";
+    const slow = await browser.newContext({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+    const late = await slow.newPage();
+    watch(late, "late");
+    let release = () => {};
+    const held = new Promise((r) => (release = r));
+    // (a request the page has given up meanwhile cannot go on: the next one can)
+    await late.route(file, async (route) => (await held, route.continue().catch(() => {})));
+    const coming = stageAt(late, id, 34, "&lyrics=0");
+    await late.waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-sculpture") === "pending", null, { timeout: WAIT });
+    // (a picture takes a while on a busy machine: it is the empty wall if the model was still on its way when it had been taken)
+    const waits = () => late.evaluate(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-sculpture") === "pending");
+    let empty = null;
+    while (!empty && (await waits())) {
+      const png = await late.screenshot();
+      if (await waits()) empty = await halves(late, png);
+    }
+    empty ??= [NaN, NaN];
+    // the wall does not wait for good…
+    const stand = await coming;
+    const simple = await halves(late, stand.png);
+    check("a file that is late: the backdrop at first, then the model from its parts", stand.model === "drawn" && stand.from === "parts" && simple[1 - words] > empty[1 - words] * 1.3, `${empty.map((x) => x.toFixed(1))} → ${simple.map((x) => x.toFixed(1))}, ${stand.model} from ${stand.from}`);
+    // …and what was asked for all along takes over when it comes
+    release();
+    await late.waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-sculpture-from") === "blender", null, { timeout: WAIT });
+    await late.waitForTimeout(5000);
+    const there = await late.screenshot();
+    const full = await halves(late, there);
+    check("…and the one made in Blender when it comes", full[1 - words] > empty[1 - words] * 1.3 && (await difference(late, stand.png, there, 6)).mean > 1, `${simple.map((x) => x.toFixed(1))} → ${full.map((x) => x.toFixed(1))}`);
+    await slow.close();
+    const cut = await browser.newContext({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+    const without = await cut.newPage();
+    let refused = 0;
+    without.on("pageerror", (e) => problems.push(`[without] pageerror: ${e.message}`));
+    await without.route(file, (route) => (refused++, route.fulfill({ status: 404, body: "no" })));
+    const parts = await stageAt(without, id, 34, "&lyrics=0");
+    check("a file that cannot be had: the model from its parts", parts.model === "drawn" && parts.from === "parts" && refused === 2 && (await halves(without, parts.png))[1 - words] > empty[1 - words] * 1.3, `${parts.model} from ${parts.from}, asked ${refused} times`);
+    if (SHOTS) {
+      fs.writeFileSync(path.join(SHOTS, "sculpture-late.png"), there);
+      fs.writeFileSync(path.join(SHOTS, "sculpture-parts.png"), parts.png);
+    }
+    await cut.close();
 
     await page.getByTestId("sculpture-size").getByRole("slider").focus();
     for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowLeft");
@@ -306,7 +357,7 @@ const LIGHTHOUSE = {
     check("a model it got wrong goes back with the reason", calls[1]?.prompt.includes("teapot") === true);
     check("the song's own model is stored", own?.sculpture?.data?.name === "燈塔" && own.model === "claude-opus-5-6", own ? own.title : "none");
     const lit = await stageAt(lab, id, 34);
-    check("…and drawn", lit.model === "drawn" && lit.program === "ready", `${lit.program} / ${lit.model}`);
+    check("…and drawn, from its parts", lit.model === "drawn" && lit.from === "parts" && lit.program === "ready", `${lit.program} / ${lit.model} from ${lit.from}`);
     if (SHOTS) fs.writeFileSync(path.join(SHOTS, "sculpture-claude.png"), lit.png);
 
     check("no browser error", problems.length === 0, problems.slice(0, 3).join(" | "));

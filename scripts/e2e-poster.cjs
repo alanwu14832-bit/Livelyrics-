@@ -335,13 +335,16 @@ const closeSheet = (page) => page.keyboard.press("Escape");
       await desk.waitForFunction(() => document.querySelector("[data-stage-backend]")?.getAttribute("data-scene-program") === "ready", null, { timeout: WAIT });
       const seen = async () => {
         await desk.waitForTimeout(5000);
-        return inks(desk, await wall.screenshot());
+        const png = await wall.screenshot();
+        return { ...(await inks(desk, png)), png };
       };
       const sheet = await seen();
       await desk.keyboard.press("1");
       const scene = await seen();
       await shot(desk, "poster-override");
-      check("a scene on the number keys takes the poster off the wall", (await wall.getAttribute("data-scene-program")) !== "ready" && scene.three < sheet.three - 0.15, `${(await wall.getAttribute("data-scene-program"))}, three inks ${(sheet.three * 100).toFixed(0)}% → ${(scene.three * 100).toFixed(0)}%`);
+      // (how much three colours cover says nothing here: a dark scene is hardly more than three itself)
+      const off = await apart(desk, sheet.png, scene.png);
+      check("a scene on the number keys takes the poster off the wall", (await wall.getAttribute("data-scene-program")) !== "ready" && scene.ground !== sheet.ground && off > 20, `${await wall.getAttribute("data-scene-program")}, ${sheet.ground} → ${scene.ground}, ${off.toFixed(1)} apart`);
       await desk.keyboard.press("0");
       const again = await seen();
       check("…and 0 puts it back", (await wall.getAttribute("data-scene-program")) === "ready" && Math.abs(again.three - sheet.three) < 0.1 && again.ground === sheet.ground, `${again.ground}, three inks ${(again.three * 100).toFixed(0)}%`);

@@ -649,10 +649,20 @@ export interface ProjectThumb {
    * saved (data:image/png); the design overview's full key still (JPEG, lyrics composed) replaces it
    */
   kind?: "frame";
+  /** round 47: the version of the Blender-made 立體主角 it shows (baked/list.ts): once that is made anew, this is an old picture */
+  model?: string;
 }
 
 /** data URL length cap for Project.thumb (≈ 36 KB of JPEG) */
 export const THUMB_MAX_CHARS = 48_000;
+
+/** The still a card showed, and the song it is of: its date says whether anybody has worked on the song since (整批換風格 gives it back with the look). */
+export interface CardStill {
+  url: string;
+  updatedAt: string;
+  /** ProjectThumb.model */
+  model?: string;
+}
 
 /** A song's place on the playback rig's timecode (phase 5a, one song per hour by default). */
 export interface SongTimecode {
@@ -720,6 +730,10 @@ export interface ProjectSummary {
   hasPlan?: boolean;
   /** the key still of the current plan (data URL), when the design overview has saved one */
   thumb?: string;
+  /** round 47: which version of its 立體主角 that still shows (ProjectThumb.model) */
+  thumbModel?: string;
+  /** round 47: the library's 立體主角 on its wall, by id: the one its poster prints, or the one in its own picture */
+  wallModel?: string;
   /** the plan's key-visual title (the offline designer keeps new titles unique across the library) */
   keyVisualTitle?: string;
   /** the plan's scene program recipe (form/texture/motion#salt) when the composer wrote it */

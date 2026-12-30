@@ -12,6 +12,7 @@ import { RELATION_CODE, SECTION_KIND_CODE } from "./contract";
 import { storedMonument } from "../monument/spec";
 import { monumentPose, monumentSeed, type MonumentPose } from "../monument/state";
 import { storedSculpture } from "../sculpture/stored";
+import { openOf } from "../sculpture/pose";
 import { posterFrame } from "../../poster/frame";
 import { posterViewOf } from "../../poster/view";
 import { handOver, NO_PLACE, type WordsPlace } from "../words-place";
@@ -45,6 +46,8 @@ export interface ProgramFrameInput {
   begins?: boolean;
   /** …it is the picture that leaves in a change: the song's clock has run out of its section already, and it goes as it was */
   leaving?: boolean;
+  /** …a live stage tells how long the section has been on it (s), and how open 立體主角 stood when it came (`openOf`; null: as the section before it in the song leaves it). Without this both go by the song's clock (a file) */
+  came?: { ago: number; from: number | null } | null;
   /** …only these sections' lines are part of what is played (循環段落, a section somebody went to) */
   among?: SectionRange | null;
   /** …the song played into this section (false after a jump, on a loop's pass and while it stands still) */
@@ -122,9 +125,39 @@ export function programFrame(f: ProgramFrameInput): ProgramDraw | null {
     ...wordsOf(f.place, f.typeAmt),
     turn: s.mode === 3 ? 1 : 0,
     sculpture: storedSculpture(program.sculpture),
+    unfolding: program.sculpture ? unfolding(f, plan, program, s.params[0]) : undefined,
     monument: monumentOf(f, program, plan),
     poster: posterOf(f, plan),
   };
+}
+
+/** 立體主角 opens over a bar of the song, but not in less than this nor in more (s), and never over more than half of its section. */
+const UNFOLDS = [1.6, 2] as const;
+/** …and a section that opens it by more than this is cut to: it is framed for it with the first beat. */
+const CUTS_IN = 0.5;
+
+/**
+ * 立體主角 where a section has just come (undefined: it is all as open as its section). A louder section's light is there
+ * with the first beat, a chorus's framing too (and then its light and its colours at once with it, `cutsOver`), and the
+ * model opens over the bar that follows. It used to do everything at once: a chorus came on while a chain fell through its
+ * light and a balloon's edge ran over the wall, which is light, dark and light again in a few frames (the flash limiter
+ * then takes the light back out of the chorus), and what was seen of the opening was a jump. The bar goes by at an even
+ * pace: every part eases its own stretch of it, and eased twice a chain fell the height of the wall in a third of a second.
+ */
+function unfolding(f: ProgramFrameInput, plan: NonNullable<Project["plan"]>, program: NonNullable<ReturnType<typeof activeProgram>>, open: number): ProgramDraw["unfolding"] {
+  const { section: sec, sectionIndex: i, change } = f.look;
+  if (!sec || i == null || f.still || f.leaving || !change.arrives || !(change.seconds > 0)) return undefined;
+  // A stage goes by what has been on its wall, and by its own time, which goes on where the song is paused. A file goes
+  // by the song
+  const came = f.came ?? (f.songAt != null && !f.kept ? { ago: f.songAt - sec.start, from: null } : null);
+  const from = came?.from ?? (i > 0 ? openOf(planSection(plan, program, plan.sections[i - 1], i - 1).params[0]) : null);
+  if (!came || from == null || !(came.ago >= 0)) return undefined;
+  const bpm = f.project.analysis?.bpm;
+  const bar = typeof bpm === "number" && bpm > 0 ? 240 / bpm : UNFOLDS[1];
+  const x = came.ago / Math.min(Math.max(UNFOLDS[0], Math.min(UNFOLDS[1], bar)), (sec.end - sec.start) / 2);
+  const to = openOf(open);
+  // (what closes does so with the change, also where the music hardly falls)
+  return x < 1 && to > from ? { parts: lerp(from, to, x), ...(to - from > CUTS_IN ? { frame: open } : {}) } : undefined;
 }
 
 /**
@@ -160,6 +193,9 @@ function monumentOf(f: ProgramFrameInput, program: NonNullable<ReturnType<typeof
 
 const blendPose = (a: MonumentPose, b: MonumentPose, t: number): MonumentPose => ({ open: lerp(a.open, b.open, t), lit: lerp(a.lit, b.lit, t), back: lerp(a.back, b.back, t), surge: lerp(a.surge, b.surge, t) });
 
+/** How far a subject's parts stand open in this picture (0–1). */
+export const openness = (pd: ProgramDraw): number => pd.unfolding?.parts ?? openOf(pd.params[0]);
+
 /** The lookKey of a slot drawn with a program (the mode and parameters are part of the look). */
 export function programLookKey(base: string, pd: ProgramDraw | null): string {
   return pd ? `${base}|p:${pd.key}:${pd.mode}:${pd.params.map((v) => v.toFixed(2)).join(",")}` : base;
@@ -181,7 +217,7 @@ export const MODE_CUT: Record<number, number> = { 1: 0.5, 2: 0.12, 3: 0.5, 4: 0.
  * words' zone with them where it is in another part of the wall (else it tweens too), and in the dark
  * (`movesDark`); the clocks and the words are the incoming state's. Where the music arrives with the
  * words on another side it is no change at all but a cut (`cutsOver`): the new state, whole, from the
- * first beat on.
+ * first beat on. The same goes for a subject that is framed anew with that beat.
  */
 export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: number, cut = 0.5): ProgramDraw {
   const p = clamp01(progress);
@@ -200,6 +236,8 @@ export function blendProgramDraw(prev: ProgramDraw, cur: ProgramDraw, progress: 
     palette: cur.palette.map((c, i) => lerpRgb(prev.palette[i] ?? c, c, e)) as ProgramDraw["palette"],
     zone: at == null ? lerp4(prev.zone, cur.zone, e) : e >= at ? cur.zone : prev.zone,
     turn: prev.turn === cur.turn ? cur.turn : lerp(prev.turn ?? 0, cur.turn ?? 0, e),
+    // (a chorus that is taken back while its subject opens: it closes from where it stands, not from wide open)
+    ...(prev.unfolding && !cur.unfolding && prev.section !== cur.section ? { unfolding: { parts: lerp(prev.unfolding.parts, openOf(cur.params[0]), e) } } : {}),
     // the piece's curve is one over the whole song; only a cue out of song order has something to blend
     ...(prev.monument && cur.monument ? { monument: { ...cur.monument, pose: blendPose(prev.monument.pose, cur.monument.pose, e) } } : {}),
   };
@@ -238,8 +276,13 @@ const movesDark = (e: number, at: number): number => {
  * dark on the one side, lit up on the other and swept its edges outward in the tenth of a second after: light, dark and
  * light again over half the wall where the beat is one change. (A 雕塑 has its place for the whole song and goes nowhere:
  * it opens as it always does.)
+ *
+ * So does one that is framed anew with the beat (`unfolding`, a chorus's 立體主角): only its parts take their time. With
+ * its light and its colours on their way behind the new framing, a lantern stood there for three frames as large as the
+ * chorus and as green as the verse, and then went to blue, which is far darker: a flash of green ahead of every chorus.
  */
-export const cutsOver = (prev: InRoom, cur: InRoom & Pick<ProgramDraw, "monument">, cut: number): boolean => !(cut > 0) && !cur.monument && roomOf(prev) !== roomOf(cur);
+export const cutsOver = (prev: InRoom, cur: InRoom & Pick<ProgramDraw, "monument" | "unfolding">, cut: number): boolean =>
+  !(cut > 0) && !cur.monument && (cur.unfolding?.frame != null || roomOf(prev) !== roomOf(cur));
 
 /**
  * Both slots of a transition draw the same program (the case `blendProgramDraw` merges). Round 41: a model that would

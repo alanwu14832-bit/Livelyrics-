@@ -8,14 +8,14 @@ import { activePoster } from "@/lib/poster/view";
 import { stillWears } from "@/lib/poster/worn";
 import { withPoster } from "@/lib/server/designer/poster-choice";
 import { lookOfPlan, looksBeside } from "@/lib/server/designer/recent";
-import type { DesignPlan, Project, RecentLook } from "@/lib/types";
+import type { CardStill, DesignPlan, Project, RecentLook } from "@/lib/types";
 import { planHash } from "@/lib/plan-hash";
 import { designRequestFor } from "./directions";
 import { HttpError } from "./http";
 import { withLiveStatus } from "./pipeline";
 import { getProject, listProjects, updateProject } from "./storage";
 import { frameThumb } from "./thumb";
-import { parseStill } from "./validate";
+import { parseModelVersion, parseStill } from "./validate";
 import { settleHandPick } from "./visual-review-state";
 
 const MAX_SALT = 9999;
@@ -29,12 +29,6 @@ export type PosterRequest =
    */
   | { look: Look; still?: CardStill; given?: string };
 
-/** A card's picture, and the song it is of: its date says whether anybody has worked on the song since. */
-export interface CardStill {
-  url: string;
-  updatedAt: string;
-}
-
 export function parsePosterRequest(raw: unknown): PosterRequest {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HttpError(400, "請求內容必須是物件 { salt? } 或 { look, still?, given? }");
   const { salt, look, still, given } = raw as { salt?: unknown; look?: unknown; still?: unknown; given?: unknown };
@@ -44,9 +38,10 @@ export function parsePosterRequest(raw: unknown): PosterRequest {
     if (given !== undefined && typeof given !== "string") throw new HttpError(400, "given 必須是字串");
     const only = given === undefined ? {} : { given };
     if (still === undefined) return { look, ...only };
-    const { url, updatedAt } = (still ?? {}) as { url?: unknown; updatedAt?: unknown };
-    if (typeof updatedAt !== "string") throw new HttpError(400, "still 必須是物件 { url, updatedAt }");
-    return { look, still: { url: parseStill(url, "still.url"), updatedAt }, ...only };
+    const { url, updatedAt, model } = (still ?? {}) as { url?: unknown; updatedAt?: unknown; model?: unknown };
+    if (typeof updatedAt !== "string") throw new HttpError(400, "still 必須是物件 { url, updatedAt, model? }");
+    const version = parseModelVersion(model, "still.model");
+    return { look, still: { url: parseStill(url, "still.url"), updatedAt, ...(version ? { model: version } : {}) }, ...only };
   }
   if (salt === undefined) return { salt: 0 };
   if (typeof salt !== "number" || !Number.isInteger(salt) || salt < 0 || salt > MAX_SALT) throw new HttpError(400, `salt 必須是 0 到 ${MAX_SALT} 的整數`);
@@ -61,11 +56,11 @@ function settledPlan(p: Project): DesignPlan {
 }
 
 /** Put another look on the song's wall: a pick by hand, and its card's picture follows. */
-function wear(p: Project, plan: DesignPlan, still?: string): void {
+function wear(p: Project, plan: DesignPlan, still?: CardStill): void {
   const before = p.plan;
   p.plan = plan;
   settleHandPick(p, before);
-  if (still) p.thumb = { url: still, plan: planHash(plan) };
+  if (still) p.thumb = { url: still.url, plan: planHash(plan), ...(still.model ? { model: still.model } : {}) };
   else if (p.thumb?.plan !== planHash(plan)) p.thumb = frameThumb(p) ?? p.thumb;
 }
 
@@ -127,7 +122,7 @@ export async function switchLook(id: string, look: Look, opts: { still?: CardSti
       const poster = normalizePoster(plan.poster) ?? (req && withPoster({ ...req, lyrics: p.lyrics, meta: p.meta }, plan).poster);
       if (!poster) throw new HttpError(409, "這首歌的設計剛剛在別的視窗改過，請再換一次。");
       // (a still of an older design is no picture of this one)
-      const still = opts.still?.updatedAt === p.updatedAt ? opts.still.url : undefined;
+      const still = opts.still?.updatedAt === p.updatedAt ? opts.still : undefined;
       wear(p, { ...plan, poster: { ...poster, on: look === "poster" } }, still);
     },
     { keepDate: true },

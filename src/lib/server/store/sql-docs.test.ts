@@ -1,6 +1,6 @@
 // The cloud document store against a real Postgres (PGlite, WASM).
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSqlDocumentStore, DOCS_TABLE, type SqlClient } from "./sql-docs";
 import { createTestDatabase, type TestDatabase } from "./testing/pglite";
 
@@ -122,6 +122,26 @@ describe("createSqlDocumentStore", () => {
     expect(mapped.sort()).toEqual([b.id, c.id].sort());
     expect(list).toHaveLength(3);
 
+    // …once: what was made from a document is kept beside it, and nothing else of it changes
+    const again = await store.list("project", { summary: 2, map: () => expect.unreachable("a document was read again") });
+    expect(again).toEqual(list);
+    const rows = async () => (await tdb.db.query<{ id: string; version: number; at: string }>(`SELECT id, version, updated_at::text AS at FROM ${DOCS_TABLE} WHERE kind = 'project' ORDER BY id`)).rows;
+    const before = await rows();
+    expect(before.map((r) => r.version)).toEqual([1, 1, 1]);
+    // (a new version of the site: everything is made anew, also where one document cannot be read, or was written meanwhile)
+    const next = await store.list("project", {
+      summary: 3,
+      map: (doc) => {
+        if (doc.id === a.id) throw new Error("broken");
+        return { id: doc.id, title: "new" };
+      },
+    });
+    expect(next.filter((e) => "error" in e).map((e) => e.id)).toEqual([a.id]);
+    expect(await rows()).toEqual(before);
+    const read: string[] = [];
+    await store.list("project", { summary: 3, map: (doc) => read.push(doc.id) });
+    expect(read).toEqual([a.id]);
+
     // a document the mapper cannot read becomes an error entry, not a failed list
     const broken = await store.list("band", {
       map: () => {
@@ -129,6 +149,43 @@ describe("createSqlDocumentStore", () => {
       },
     });
     expect(broken[0]).toMatchObject({ error: expect.any(Error) });
+  });
+
+  it("keeps no summary of a document that was written while the list was read, and lists on where it cannot keep any", async () => {
+    let between = async () => {};
+    const slow: SqlClient = {
+      async query(text, params) {
+        if (/^UPDATE .* AS d /.test(text)) await between();
+        return tdb.client.query(text, params);
+      },
+    };
+    const store = createSqlDocumentStore(slow, { retryDelayMs: 0 });
+    const doc = await store.create("project", async (id) => ({ data: { id, title: "A" } }));
+    const map = (d: { data: unknown }) => ({ title: (d.data as { title: string }).title });
+    between = async () => void (await store.put("project", doc.id, { data: { id: doc.id, title: "B" }, summary: { version: 2, value: { title: "B" } } }));
+    expect(await store.list("project", { summary: 2, map })).toEqual([{ id: doc.id, value: { title: "A" } }]);
+    between = async () => {};
+    expect(await store.list("project", { summary: 2, map })).toEqual([{ id: doc.id, value: { title: "B" } }]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    between = () => Promise.reject(new Error("read-only"));
+    expect(await store.list("project", { summary: 3, map })).toEqual([{ id: doc.id, value: { title: "B" } }]);
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+
+  it("a preview of the site leaves the summaries of the published one on the same database alone", async () => {
+    const store = createSqlDocumentStore(tdb.client, { retryDelayMs: 0 });
+    const doc = await store.create("project", async (id) => ({ data: { id, title: "A" }, summary: { version: 1, value: { title: "A" } } }));
+    const map = vi.fn(() => ({ title: "made anew" }));
+    for (const [where, reads] of [["preview", 2], ["development", 2], ["production", 1]] as const) {
+      vi.stubEnv("VERCEL_ENV", where);
+      map.mockClear();
+      // the next version's list, twice, then what the published version finds
+      for (let i = 0; i < 2; i++) expect(await store.list("project", { summary: 2, map })).toEqual([{ id: doc.id, value: { title: "made anew" } }]);
+      expect(map).toHaveBeenCalledTimes(reads);
+      expect(await store.list("project", { summary: 1, map: () => ({ title: "read again" }) })).toEqual([{ id: doc.id, value: { title: where === "production" ? "read again" : "A" } }]);
+    }
+    vi.unstubAllEnvs();
   });
 
   it("tolerates two instances creating the table at the same time", async () => {

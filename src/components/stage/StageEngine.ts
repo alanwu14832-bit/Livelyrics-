@@ -22,7 +22,7 @@ import type { SectionRange } from "@/lib/timeline";
 import { titleMaterialOf } from "@/lib/title-material";
 import { backgroundDraw, backgroundsCanShow, heldBackgrounds, initialLiveBackground, motionDuration, motionSeam, motionTime, shouldMeasure, stageBackgrounds, stepLiveBackground, stepPlate, type Box, type LiveBackground } from "@/lib/stage/media/background";
 import { stageMotionOf } from "@/lib/ai-background";
-import { finishBetween, finishEnabled, type FinishDraw } from "@/lib/stage/finish";
+import { finishBetween, finishEnabled, streamsFrom, type FinishDraw } from "@/lib/stage/finish";
 import type { MediaPixels } from "@/lib/stage/media/draw";
 import { MotionBlend } from "./MotionBlend";
 import { isVideoAsset, mediaLayerDraw, mediaLyricBox, mediaVideoTime } from "@/lib/stage/media/draw";
@@ -37,7 +37,7 @@ import { hasTypeSystem, typeModeActive } from "@/lib/type/resolve";
 import { activeProgram, programCode } from "@/lib/stage/program/model";
 import { monumentKey, storedMonument } from "@/lib/stage/monument/spec";
 import { sculptureKey, storedSculpture } from "@/lib/stage/sculpture/stored";
-import { programFrame, programLookKey, wordsOf } from "@/lib/stage/program/runtime";
+import { MODE_CUT, blendProgramDraw, openness, programFrame, programLookKey, sameProgram, wordsOf } from "@/lib/stage/program/runtime";
 import { stepRun, type SectionRun } from "@/lib/poster/run";
 import { posterLookAt } from "@/lib/poster/state";
 import { posterProject, posterState, posterViewOf } from "@/lib/poster/view";
@@ -151,6 +151,8 @@ export class StageEngine {
   private inspect = false;
   /** the layout editor: a stopped song shows its sheet complete */
   private settled = false;
+  /** a preview of one section at a time: each begins as the song brings it, whatever was looked at before */
+  private apart = false;
   private quality = 1;
   /** 雕塑畫面: the share of the frame the piece is drawn at */
   private pieceScale = 1;
@@ -197,6 +199,11 @@ export class StageEngine {
   private within = new Carried();
   /** the moment of the song the picture stands at, and the section: a frozen one stays where it was frozen while the song goes on; into another section it goes as that one is when nothing has led up to it */
   private stands: { t: number; section: number | null; kept: boolean; begins: boolean } | null = null;
+  /** the program's picture as it is on the wall (on its way from another section's, as the renderer merges the two; null: none is up), and the slot that goes in a change */
+  private drawn: ProgramDraw | null = null;
+  private outgoing: SceneSlot | null = null;
+  /** 立體主角: since when (s) its section has been on the stage and how open it stood on the wall then (null: it was not there, and it goes from where the section before it in the song leaves it) */
+  private came: { ago: number; from: number | null } | null = null;
   /** the reactivity the camera goes by: a held picture keeps the one it was held with */
   private react: number | null = null;
   /** …and, for a band, since when what is on the wall has been there, on the ear's clock (s): a pose waits until a sheet has been up a while */
@@ -392,6 +399,9 @@ export class StageEngine {
     this.struck = UNSTRUCK;
     this.heardStruck = null;
     this.heardIn = null;
+    this.came = null;
+    this.drawn = null;
+    this.outgoing = null;
     this.shot = new OneShot();
     this.far = new Carried();
     this.within = new Carried();
@@ -596,6 +606,11 @@ export class StageEngine {
     this.settled = on;
   }
 
+  /** A preview of one section at a time (設計總覽): each begins as the song brings it, not from the one that was looked at before. */
+  setApart(on: boolean) {
+    this.apart = on;
+  }
+
   setTransitionScale(scale: number) {
     this.transitionScale = clamp(scale, 0.1, 50, 1);
   }
@@ -735,6 +750,7 @@ export class StageEngine {
     const part = (target: SceneTarget) => ({
       colorway: [this.color(target.colorway[0]), this.color(target.colorway[1]), this.color(target.colorway[2])] as const,
       energy: eased,
+      streams: streamsFrom((target.program as ProgramDraw | null | undefined)?.sculpture),
     });
     return finishBetween(part(df.current.target), df.transition && df.previous ? part(df.previous.target) : null, df.transition ? df.transition.progress : null, { place: this.place, amount: this.lyricAmt, typeLayer: this.typeMode });
   }
@@ -869,6 +885,7 @@ export class StageEngine {
       kept: words.kept,
       begins: words.begins,
       leaving: words.leaving,
+      came: this.asked || this.apart ? null : this.came,
       clock: this.printClock,
       groove: this.groove,
       share: this.share,
@@ -1103,6 +1120,12 @@ export class StageEngine {
     // its end. The song itself stays at that moment, or a model would turn with the clock in one frame)
     else if (this.stands.section !== look.sectionIndex) this.stands = { ...this.stands, section: look.sectionIndex, kept: true, begins: this.stands.t >= (sung?.end ?? Infinity) };
     const { t: at, kept, begins } = this.stands;
+    // (a section the song has gone into has been here for as long as the song has been in it; one that goes round, is held,
+    // was cued by hand before this stage opened or comes to a stage that is frozen, for long enough: nothing would open it)
+    const since = !live && sung ? Math.max(0, t - sung.start) : 0;
+    if (before?.section !== look.sectionIndex) this.came = before && !frozen ? { ago: since, from: this.drawn && openness(this.drawn) } : { ago: frozen || live || kept ? Infinity : since, from: null };
+    // (a song that loads the part it was sent to has not begun it)
+    else if (this.came && !frozen && !state.starting) this.came = { ...this.came, ago: this.came.ago + dt };
     this.heardIn = { t, byEar, looping, offset: this.offset, section: look.sectionIndex, held: holds, kept };
     if (!holds || this.react == null) this.react = look.params.reactivity;
     if (!holds) {
@@ -1191,8 +1214,18 @@ export class StageEngine {
       previousTarget,
       hold: this.inspect && !state.playing,
     });
-    // the current slot always carries this frame's program values (an outgoing slot keeps its last)
+    // the current slot always carries this frame's program values, an outgoing slot keeps its last. Where that one was on
+    // its way itself (a section cued by mistake and taken back at once), it goes from what the wall had come to: its own
+    // picture was never up, and a chorus would stand there for a moment as small and dark as the verse
     df.current.target.program = pd;
+    const { previous, transition: tr } = df;
+    if (previous?.target.program && previous !== this.outgoing && this.drawn) previous.target.program = this.drawn;
+    this.outgoing = previous;
+    const leaves = (tr && (previous?.target.program as ProgramDraw | null | undefined)) || null;
+    const merges = pd && tr && leaves && sameProgram({ program: leaves }, { program: pd });
+    // (into a black section, or a scene that is held in its place, the picture goes until the change is over: after that a
+    // 立體主角 is there anew, as in the exported file)
+    this.drawn = merges ? blendProgramDraw(leaves, pd, tr.progress, tr.arrives ? 0 : MODE_CUT[TRANSITION_CODE[tr.kind]]) : (pd ?? leaves);
 
     // blackout ramp (smooth ~0.4 s, eased), timed by the wall clock: even a struggling GPU
     // at a few fps reaches full black 0.4 s after B is pressed
@@ -1405,6 +1438,7 @@ export class StageEngine {
       const finishState = r && finishEnabled(project.output) ? r.finishState() : null;
       this.root.dataset.stageFinish = !finishState ? "off" : finishState === "ready" ? "on" : finishState === "failed" ? "failed" : "pending";
       if (r) this.root.dataset.sceneSculpture = r.sculptureState;
+      if (r) this.root.dataset.sceneSculptureFrom = r.sculptureFrom;
       if (r) this.root.dataset.sceneMonument = r.monumentState;
       this.root.dataset.safety = safety.on ? String(Math.round(safety.brightness * 100)) : "off";
       this.root.dataset.transition = df.transition ? `${df.transition.kind}:${df.transition.progress.toFixed(2)}` : "none";

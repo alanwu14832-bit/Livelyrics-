@@ -3,14 +3,18 @@
 // next/font's generated family names) and its band media (decoded images and buffered videos
 // through a MediaSources of its own, with the same crossOrigin="anonymous" handling as the stage,
 // so cloud Blob redirects stay CORS-clean and the stage's own loads hit the cache), AI 背景圖 stills
-// included (the same URLs as the stage, so a cacheable response is there before the item starts).
-// Nothing here renders anything, and nothing throws.
+// included (the same URLs as the stage, so a cacheable response is there before the item starts), and its
+// 立體主角's file, when it is one made in Blender. Nothing here renders anything, and nothing throws.
 
 import { stageAssets } from "@/lib/asset-scope";
 import { backgroundsCanShow, stageBackgrounds } from "@/lib/stage/media/background";
 import { projectSafety } from "@/lib/stage/safety";
+import { allOf, askBaked, bakedNow } from "@/lib/stage/sculpture/baked/store";
+import { buildMesh } from "@/lib/stage/sculpture/mesh";
+import type { Sculpture } from "@/lib/stage/sculpture/spec";
 import { resolveTypography } from "@/lib/stage/typography";
-import { posterProject, posterViewOf } from "@/lib/poster/view";
+import { printedModel } from "@/lib/poster/frame";
+import { activePoster, posterProject, posterViewOf, wallModel } from "@/lib/poster/view";
 import { hasTypeSystem, resolveSystem } from "@/lib/type/resolve";
 import type { FontId, Project } from "@/lib/types";
 import { MediaSources } from "./MediaSources";
@@ -72,13 +76,20 @@ export async function warmFonts(project: Project, timeoutMs = 1500): Promise<voi
   }
 }
 
+/** 立體主角's file: how often it is looked after while its song is the next one (ms), … */
+const TEND_MS = 100;
+/** …and for how long at a time the parts are worked on that will have to stand in for it. */
+const SLICE_MS = 4;
+
 /** Keeps the next item's media warm (one project at a time; a new one replaces it). */
 export class ProjectWarmer {
   private media = new MediaSources();
   private key = "";
+  private asking: ReturnType<typeof setInterval> | undefined;
 
   warm(project: Project): void {
     void warmFonts(project, 20000);
+    this.fetchModel(wallModel(project.plan), !!activePoster(project.plan));
     // AI 背景圖: every still the stage will draw (only while the LED safety gate lets them show)
     const stills = backgroundsCanShow(projectSafety(project)) ? stageBackgrounds(project) : [];
     const assets = [...stageAssets(project), ...stills];
@@ -91,7 +102,26 @@ export class ProjectWarmer {
     this.media.setAssets(project, assets, used);
   }
 
+  /**
+   * 立體主角's file, held by this window from then on: the stage finds it there. A song may be the next one for minutes
+   * while the hall's network is out, and nothing else asks for its model before its first frame: it goes on being asked
+   * for (the loader keeps to its own pauses) until it is here. Once the wall would no longer wait for it, the parts it
+   * would show instead are put together meanwhile, a little at a time: they too are there from the song's first frame.
+   */
+  private fetchModel(model: Sculpture | null, print: boolean): void {
+    clearInterval(this.asking);
+    if (!model?.baked) return;
+    askBaked(model);
+    this.asking = setInterval(() => {
+      const now = bakedNow(model);
+      if (typeof now === "object" && allOf(now)) return clearInterval(this.asking);
+      askBaked(model);
+      if (now === "none") buildMesh(print ? printedModel(model, 0, 1) : model, SLICE_MS);
+    }, TEND_MS);
+  }
+
   destroy(): void {
+    clearInterval(this.asking);
     this.media.destroy();
     this.key = "";
   }

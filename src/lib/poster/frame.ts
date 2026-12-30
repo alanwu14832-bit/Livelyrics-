@@ -12,7 +12,7 @@ import { hash32, mixUnit } from "../type/rng";
 import { lineIndexAt, sectionIndexAt, type SectionRange } from "../timeline";
 import { BOTTOM_BAND } from "../type/frame";
 import type { DesignPlan, LyricSafeArea } from "../types";
-import { sculptureMesh } from "../stage/sculpture/mesh";
+import { modelBounds } from "../stage/sculpture/baked/store";
 import type { Bars } from "../audio/bars";
 import { apart, contrast, inksFor, luminance, printsOn, type Pair } from "./inks";
 import { movesOf, type Moves } from "./moves";
@@ -63,7 +63,7 @@ export interface PosterDraw {
   split: [number, number];
   /** what the picture is told the words take (uv, y up) */
   zone: Room;
-  /** alone and one: how far its outline may fill the wall (of its width and height; over 1 = the wall crops it); null = beside the words, in its board or one of three */
+  /** alone: how far its outline may fill the wall (of its width and height; over 1 = the wall crops it), or its third of it; null = beside the words, or on its board */
   fill: [number, number] | null;
   /** beside words: where a model's accompaniment ends (the rails a tram stands on, its wire): in the edge of the paper it is printed on, else with the picture's half of the wall (uv, y up); null = it runs across the wall */
   aside: PaperEdge | Room | null;
@@ -150,17 +150,26 @@ export function printedModel(s: Sculpture, turn: number, scale: number, reach = 
   return out;
 }
 
-const slim = new WeakMap<object, boolean>();
-/** A thing much taller than it is wide (a lantern, a bottle, a tower): alone, one of it leaves most of the wall empty. */
-export function slender(s: Sculpture): boolean {
-  let is = slim.get(s.parts);
-  if (is === undefined) {
-    const { min, max } = sculptureMesh(s);
-    is = Math.hypot(max[0] - min[0], max[2] - min[2]) < 0.72 * (max[1] - min[1]);
-    slim.set(s.parts, is);
+const builds = new WeakMap<object, { across: number; side: number }>();
+/** How wide a model is for its height: from corner to corner (as wide as any turn can make it), and along its wider side. */
+export function buildOf(s: Sculpture): { across: number; side: number } {
+  let b = builds.get(s.parts);
+  if (!b) {
+    const { min, max } = modelBounds(s);
+    const [x, high, z] = [0, 1, 2].map((k) => max[k] - min[k]);
+    builds.set(s.parts, (b = { across: Math.hypot(x, z) / Math.max(1e-6, high), side: Math.max(x, z) / Math.max(1e-6, high) }));
   }
-  return is;
+  return b;
 }
+/**
+ * A thing taller than it is wide, from whichever side (a lantern, a microphone, a guitar): alone, one of it leaves most
+ * of a 16:9 wall empty. Three of them share it.
+ */
+export const slender = (s: Sculpture): boolean => buildOf(s).across < 0.9;
+/** Three side by side: each fills its third of the wall across (a little over, where it is widest) or the wall's height, whichever comes first… */
+const THIRD: [number, number] = [0.35, 1.05];
+/** …and there are three only where they stand at least so tall: in the thirds of a 4:3 screen a guitar would be a small one in an empty panel. */
+const THIRD_LEAST = 0.6;
 
 /**
  * Where the two halves of a wall meet (uv, y up): the middle of what may be read, which is the box the
@@ -197,7 +206,7 @@ function paperEdge(look: PosterLook, kind: number, lean: readonly [number, numbe
   return kind === 3 ? line(-1, lean[0], -lean[1]) : null;
 }
 
-/** 街頭招牌, nobody singing: the picture's board is this much of the wall (a slender thing's is narrow), the others stand beside it. */
+/** 街頭招牌, nobody singing: the picture's board is this much of the wall (narrow for what stands on that whole), the others stand beside it. */
 export const SIGN_SPLIT = { wide: 0.64, slender: 0.4 } as const;
 
 /** How a photograph lies in its room (uv scale; both shapes as width / height): `whole` 0 fills it and its edges are cut, else all of it is seen, that large a part of the room. */
@@ -385,7 +394,8 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
   // a slender one share the wall, and on every second plate one of them has it
   const second = n % 2 === 1;
   const thin = !!model && slender(model);
-  const copies = alone && thin && !signs && !second && aspect >= 0.8 && look.style !== "matrix" && look.style !== "wave" && look.style !== "collage" ? 3 : 1;
+  const inThirds = thin && aspect >= 0.8 && (THIRD[0] * aspect) / buildOf(model).side >= THIRD_LEAST;
+  const copies = alone && inThirds && !signs && !second && look.style !== "matrix" && look.style !== "wave" && look.style !== "collage" ? 3 : 1;
   const giant = alone && !model && !photo && !!print.glyph;
   // (behind one character as tall as the wall only a cut of the whole ground reads: a disc shows through its strokes.
   // Turned over it stands on the one flat colour)
@@ -422,11 +432,12 @@ export function posterFrame(f: PosterFrameInput): PosterDraw | null {
       wipe = 1;
     }
   }
-  const sign = thin ? SIGN_SPLIT.slender : SIGN_SPLIT.wide;
+  // (the narrow board only for what stands on it whole, as tall as the wall: half a guitar would hang off its edge)
+  const sign = model && buildOf(model).side < 0.93 * SIGN_SPLIT.slender * aspect ? SIGN_SPLIT.slender : SIGN_SPLIT.wide;
   const scale = !alone ? 1.24 : copies > 1 ? 1.16 : 1.3;
   // (a board of lamps has few of them: there the whole outline is what is recognized)
   const near = alone && copies < 2 && !signs && look.style !== "matrix" && !(second && !thin);
-  const fill: PosterDraw["fill"] = !alone || copies > 1 || signs ? null : near ? [...FILL.large] : look.style === "matrix" ? [...FILL.lamps] : [...FILL.whole];
+  const fill: PosterDraw["fill"] = !alone || signs ? null : copies > 1 ? [...THIRD] : near ? [...FILL.large] : look.style === "matrix" ? [...FILL.lamps] : [...FILL.whole];
   // (a section's first line comes onto a sheet that has been up since the section began: it is one sheet, with one
   // count of what the hits have thrown out. By the line's own section, not the one on the wall: sung on into the next
   // one, it is still that sheet)

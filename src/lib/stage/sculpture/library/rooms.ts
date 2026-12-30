@@ -11,12 +11,12 @@ const door: LibraryEntry = {
   set: "studio",
   model: {
     materials: {
-      frame: { color: "pri", kind: "satin", tone: 0.16, rough: 0.5 },
-      leaf: { color: "pri", kind: "satin", tone: 0.26, rough: 0.42 },
-      panel: { color: "pri", kind: "satin", tone: 0.2, rough: 0.45 },
+      frame: { color: "pri", kind: "satin", tone: 0.3, rough: 0.5 },
+      leaf: { color: "pri", kind: "satin", tone: 0.42, rough: 0.42 },
+      panel: { color: "pri", kind: "satin", tone: 0.075, rough: 0.45 },
       brass: { color: "acc", kind: "metal", tone: 0.85, rough: 0.2 },
-      light: { color: "acc", tip: "acc", kind: "glow", tone: 0.95, tipTone: 0.7, glow: 1.15 },
-      stone: { color: "pri", kind: "stone", tone: 0.16 },
+      light: { color: "acc", tip: "acc", kind: "glow", tone: 0.95, tipTone: 0.3, glow: 1.15 },
+      stone: { color: "ink", kind: "stone", tone: 0.22 },
       someone: { color: "bg", kind: "matte", tone: 0.035 },
     },
     // hinged on the left, a hand's width ajar
@@ -46,8 +46,8 @@ const door: LibraryEntry = {
       { shape: "cylinder", mat: "brass", at: [-0.65, 0.42, 0.07], r: 0.022, h: 0.16, repeat: { kind: "line", n: 3, step: [0, 0.88, 0] } },
     ],
     // from the lit room: it reaches the leaf only once that stands open
-    lights: [{ at: [0, 1.4, -0.3], color: "acc", power: 1.4 }],
-    light: { key: 0.55, rim: 1 },
+    lights: [{ at: [0.02, 1.35, -0.26], color: "acc", power: 1.4 }],
+    light: { key: 0.75, rim: 1 },
     camera: { yaw: 22, pitch: 5, focal: 2.8, keep: true },
     floor: "mirror",
   },
@@ -102,14 +102,14 @@ const snowGlobe: LibraryEntry = {
     const pine = ([x, z, k]: P) => ({ shape: "cylinder", mat: "pine", at: [x, 0.98, z], r: 0.2 * k, top: 0, h: 0.3 * k, bevel: 0, repeat: { kind: "line", n: 3, step: [0, 0.17 * k, 0], grow: 0.78 } });
     return {
       materials: {
-        wood: { color: "pri", kind: "gloss", tone: 0.16 },
+        wood: { color: "pri", kind: "gloss", tone: 0.09 },
         brass: { color: "acc", kind: "metal", tone: 0.85, rough: 0.2 },
-        glass: { color: "ink", kind: "glass", tone: 0.75 },
-        snow: { color: "ink", kind: "matte", tone: 0.68 },
-        wall: { color: "pri", kind: "satin", tone: 0.36 },
-        roof: { color: "ink", tip: "ink", kind: "matte", tone: 0.7 },
-        pine: { color: "pri", tip: "pri", kind: "satin", tone: 0.09, tipTone: 0.26 },
-        lamp: { color: "acc", kind: "glow", tone: 1, glow: 1.5 },
+        glass: { color: "ink", kind: "glass", tone: 0.5 },
+        snow: { color: "ink", kind: "matte", tone: 0.52 },
+        wall: { color: "pri", kind: "satin", tone: 0.12 },
+        roof: { color: "ink", tip: "ink", kind: "matte", tone: 0.42 },
+        pine: { color: "pri", tip: "pri", kind: "satin", tone: 0.05, tipTone: 0.16 },
+        lamp: { color: "acc", kind: "glow", tone: 1, glow: 2 },
         flake: { color: "ink", kind: "glow", tone: 0.8, glow: 0.45 },
       },
       groups: [
@@ -135,7 +135,8 @@ const snowGlobe: LibraryEntry = {
         { shape: "sphere", mat: "flake", group: "fall", r: 0.017, repeat: { kind: "scatter", n: 60, box: [1.9, 1.5, 1.9], seed: 3, size: [0.6, 1.4] } },
         { shape: "sphere", mat: "flake", group: "fall2", r: 0.015, repeat: { kind: "scatter", n: 46, box: [1.8, 1.6, 1.8], seed: 8, size: [0.6, 1.5] } },
       ],
-      lights: [{ at: [0.08, 1.2, 0.5], color: "acc", power: 0.45 }],
+      lights: [{ at: [-0.16, 1.14, 0.64], color: "acc", power: 0.9 }],
+      light: { key: 0.72, fill: 1.2 },
       camera: { yaw: 12, pitch: 7, focal: 3 },
       floor: "mirror",
     };
@@ -188,19 +189,20 @@ const letter: LibraryEntry = {
   size: 0.95,
   model: {
     materials: {
-      paper: { color: "ink", tip: "pri", kind: "paper", tone: 0.36, tipTone: 0.36 },
-      flap: { color: "ink", tip: "pri", kind: "paper", tone: 0.42, tipTone: 0.4 },
+      paper: { color: "ink", tip: "pri", kind: "paper", tone: 0.62, tipTone: 0.5 },
+      flap: { color: "ink", tip: "pri", kind: "paper", tone: 0.66, tipTone: 0.58 },
       lining: { color: "acc", tip: "pri", kind: "paper", tone: 0.42, tipTone: 0.3 },
-      sheet: { color: "ink", kind: "paper", tone: 0.62 },
-      ink: { color: "bg", tip: "pri", kind: "matte", tone: 0.1, tipTone: 0.18 },
-      wax: { color: "acc", kind: "gloss", tone: 0.5, rough: 0.28 },
-      stripe: { color: "pri", kind: "paper", tone: 0.4 },
+      sheet: { color: "ink", kind: "paper", tone: 0.78 },
+      ink: { color: "bg", tip: "bg", kind: "matte", tone: 0.03, tipTone: 0.03 },
+      wax: { color: "acc", kind: "gloss", tone: 0.3, rough: 0.28 },
+      stripe: { color: "pri", kind: "paper", tone: 0.045 },
       petal: { color: "acc", tip: "ink", kind: "paper", tone: 0.8, tipTone: 0.7 },
+      light: { color: "acc", kind: "glow", tone: 0.9, glow: 1.1 },
     },
     groups: [
       { id: "env", at: [0, 0.5, 0], rot: [-12, 0, 6], move: [{ kind: "bob", at: [0, 0.07, 0], period: 8 }, { kind: "sway", axis: [0, 0, 1], amount: 2, period: 11 }] },
       { id: "page", parent: "env", at: [0, 0.04, -0.004], move: [{ kind: "open", at: [0, 1.06, 0], begin: 0.25 }] },
-      { id: "flap", parent: "env", at: [0, 1.4, 0.03], rot: [-24, 0, 0], move: [{ kind: "open", at: [0, 0, -0.08], rot: [-164, 0, 0], end: 0.34 }] },
+      { id: "flap", parent: "env", at: [0, 1.4, 0.03], rot: [-16, 0, 0], move: [{ kind: "open", at: [0, 0, -0.08], rot: [-171, 0, 0], end: 0.34 }] },
       { id: "air", parent: "env", at: [0, 1.7, 0.42], move: [{ kind: "open", at: [0, 0.3, 0] }] },
     ],
     parts: [
@@ -231,7 +233,7 @@ const letter: LibraryEntry = {
       { shape: "petal", mat: "petal", group: "air", length: 0.16, width: 0.11, bend: 50, cup: 0.4, aside: true, repeat: { kind: "scatter", n: 26, box: [2.9, 1.9, 0.8], seed: 5, size: [0.5, 1.25], spin: true }, move: [{ kind: "open", from: 0, scale: 1, stagger: 0.6, begin: 0.4 }, { kind: "bob", at: [0.05, 0.1, 0], period: 7, stagger: 1 }] },
     ],
     lights: [{ at: [0, 0.86, 0.02], color: "acc", power: 1.5, group: "env" }],
-    light: { key: 0.72, rim: 1.1 },
+    light: { key: 0.85, rim: 1.1 },
     camera: { yaw: 22, pitch: 9, focal: 2.8 },
     floor: "mirror",
   },
@@ -251,7 +253,11 @@ const tram: LibraryEntry = {
       window: { color: "acc", tip: "acc", kind: "glow", tone: 0.7, tipTone: 0.95, glow: 0.95 },
       lamp: { color: "acc", kind: "glow", tone: 1, glow: 1.9 },
       steel: { color: "ink", kind: "metal", tone: 0.6 },
-      person: { color: "bg", kind: "matte", tone: 0.05 },
+      person: { color: "bg", kind: "matte", tone: 0.14 },
+      // only the car made in Blender has these: its lit saloon, its fittings, its doors and benches
+      cabin: { color: "acc", tip: "ink", kind: "matte", tone: 0.62, tipTone: 0.8, glow: 0.6 },
+      brass: { color: "acc", kind: "metal", tone: 0.75, rough: 0.24 },
+      wood: { color: "acc", kind: "satin", tone: 0.16 },
     },
     groups: [{ id: "car", at: [0, 0.2, 0], move: [{ kind: "bob", at: [0, 0.012, 0], period: 2.6 }] }],
     parts: [
@@ -280,8 +286,8 @@ const tram: LibraryEntry = {
       { shape: "tube", mat: "dark", aside: true, r: 0.009, path: [[-12, 2.18, 0], [-6, 2.15, 0], [0, 2.13, 0], [6, 2.15, 0], [12, 2.18, 0]] },
     ],
     lights: [{ at: [0, 1.12, 0.46], color: "acc", power: 0.8 }, { at: [-2.3, 0.5, 0], color: "acc", power: 0.9 }],
-    light: { key: 0.7, rim: 1.1 },
-    camera: { yaw: -34, pitch: 7, focal: 2.6, bleed: 1.3 },
+    light: { key: 0.85, rim: 1.2, fill: 1.35 },
+    camera: { yaw: -33, pitch: 7, focal: 2.6, bleed: 1.12 },
     floor: "water",
   },
 };
@@ -300,14 +306,21 @@ const padlock: LibraryEntry = {
     return {
       materials: {
         steel: { color: "ink", kind: "metal", tone: 0.55, rough: 0.3 },
+        // (dark iron: bright links flicker where they fall across the wall)
+        chain: { color: "ink", kind: "metal", tone: 0.3, rough: 0.4 },
         brass: { color: "acc", kind: "metal", tone: 0.8, rough: 0.24 },
         worn: { color: "acc", kind: "metal", tone: 0.5, rough: 0.42 },
         hole: { color: "bg", kind: "matte", tone: 0.03 },
         spark: { color: "acc", kind: "glow", tone: 1, glow: 1.4 },
       },
       groups: [
-        { id: "lock", at: [0, 0.95, 0], move: [{ kind: "sway", axis: [0, 0, 1], amount: 2, period: 8 }, { kind: "open", at: [0, -0.16, 0], rot: [0, 0, -7] }] },
-        { id: "bow", parent: "lock", at: [0.29, 0.42, 0], move: [{ kind: "open", at: [0, 0.24, 0], rot: [0, 52, 0] }] },
+        // it swings about the bend of its hoop, where the chains hold it; the hoop springs first, then everything falls
+        { id: "hang", at: [0, 1.61, 0], rot: [-8, 0, 0], move: [{ kind: "sway", axis: [0, 0, 1], amount: 2, period: 8 }, { kind: "open", at: [0, -0.28, 0], end: 0.45 }, { kind: "open", at: [0, -0.2, 0], rot: [0, 0, 6], begin: 0.45 }] },
+        { id: "lock", parent: "hang", at: [0, -0.66, 0] },
+        { id: "bow", parent: "lock", at: [0.29, 0.42, 0], move: [{ kind: "open", at: [0, 0.28, 0], rot: [0, 52, 0], end: 0.45 }] },
+        // the chains made in Blender hang here (each link has its own way down); l and r are those built from parts
+        { id: "left", at: [0, 1.61, 0], move: [{ kind: "sway", axis: [0, 0, 1], amount: 0.8, period: 9 }] },
+        { id: "right", at: [0, 1.61, 0], move: [{ kind: "sway", axis: [0, 0, 1], amount: 0.8, period: 7.5 }] },
         { id: "l", at: [-0.09, 2.02, 0], rot: [0, 0, 24], move: [{ kind: "open", at: [-0.3, 0.16, 0], rot: [0, 0, 8] }, { kind: "sway", axis: [0, 0, 1], amount: 1.2, period: 9 }] },
         { id: "r", at: [0.09, 2.02, 0], rot: [0, 0, -24], move: [{ kind: "open", at: [0.3, 0.16, 0], rot: [0, 0, -8] }, { kind: "sway", axis: [0, 0, 1], amount: 1.2, period: 7.5 }] },
       ],
@@ -322,11 +335,11 @@ const padlock: LibraryEntry = {
         { shape: "tube", mat: "steel", group: "bow", r: 0.075, path: [[0, -0.2, 0], [0, 0.32, 0], [-0.07, 0.52, 0], [-0.29, 0.63, 0], [-0.51, 0.52, 0], [-0.58, 0.32, 0], [-0.58, 0.02, 0]] },
         // the chains: the first links belong to the lock's picture, the rest run up and out of it
         ...["l", "r"].flatMap((g) => [
-          { shape: "tube", mat: "steel", group: g, r: 0.047, closed: true, path: link, repeat: { kind: "line", n: 3, step: [0, 0.42, 0], turn: [0, 90, 0] } },
-          { shape: "tube", mat: "steel", group: g, at: [0, 1.26, 0], rot: [0, 270, 0], r: 0.047, closed: true, path: link, aside: true, repeat: { kind: "line", n: 16, step: [0, 0.42, 0], turn: [0, 90, 0] } },
+          { shape: "tube", mat: "chain", group: g, r: 0.047, closed: true, path: link, repeat: { kind: "line", n: 3, step: [0, 0.42, 0], turn: [0, 90, 0] } },
+          { shape: "tube", mat: "chain", group: g, at: [0, 1.26, 0], rot: [0, 270, 0], r: 0.047, closed: true, path: link, aside: true, repeat: { kind: "line", n: 16, step: [0, 0.42, 0], turn: [0, 90, 0] } },
         ]),
       ],
-      light: { key: 1.1, rim: 1.2 },
+      light: { key: 1.3, rim: 1.2 },
       camera: { yaw: 24, pitch: 4, focal: 3 },
       floor: "mirror",
     };
@@ -354,11 +367,12 @@ const television: LibraryEntry = {
         face: { color: "ink", kind: "satin", tone: 0.42 },
         dark: { color: "bg", kind: "gloss", tone: 0.05 },
         chrome: { color: "ink", kind: "metal", tone: 0.8, rough: 0.18 },
-        s0: { color: "ink", kind: "glow", tone: 0.62, glow: 1 },
-        s1: { color: "acc", kind: "glow", tone: 0.8, glow: 1 },
-        s2: { color: "pri", kind: "glow", tone: 0.85, glow: 1 },
-        s3: { color: "pal3", kind: "glow", tone: 0.7, glow: 1 },
-        s4: { color: "pal2", kind: "glow", tone: 0.45, glow: 1 },
+        brass: { color: "acc", kind: "metal", tone: 0.8, rough: 0.2 },
+        s0: { color: "ink", kind: "glow", tone: 0.8, tipTone: 0.36, glow: 1 },
+        s1: { color: "acc", kind: "glow", tone: 0.72, tipTone: 0.32, glow: 1 },
+        s2: { color: "pri", kind: "glow", tone: 0.6, tipTone: 0.26, glow: 1 },
+        s3: { color: "pal3", kind: "glow", tone: 0.2, tipTone: 0.09, glow: 1 },
+        s4: { color: "pal2", kind: "glow", tone: 0.1, tipTone: 0.05, glow: 1 },
       },
       groups: [{ id: "set", at: [0, 1.4, 0], rot: [0, 0, 0], move: [{ kind: "sway", axis: [0, 1, 0], amount: 2, period: 13 }] }],
       parts: [
@@ -374,7 +388,7 @@ const television: LibraryEntry = {
         { shape: "tube", mat: "chrome", group: "set", r: 0.012, end: 0.008, path: [[0.03, 0.8, -0.1], [0.62, 1.62, -0.16]], repeat: { kind: "mirror", axis: "x" } },
         { shape: "sphere", mat: "chrome", group: "set", at: [0.62, 1.63, -0.16], r: 0.026, repeat: { kind: "mirror", axis: "x" } },
       ],
-      lights: [{ at: [-0.24, 1.2, 1.25], color: "pri", power: 0.85 }],
+      lights: [{ at: [-0.65, 1.1, 1.2], color: "acc", power: 0.85 }, { at: [0.15, 1.1, 1.2], color: "pri", power: 0.85 }],
       light: { key: 0.7, rim: 1.1 },
       camera: { yaw: 22, pitch: 6, focal: 2.8 },
       floor: "mirror",

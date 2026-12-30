@@ -31,6 +31,8 @@ export interface StageViewProps {
   inspect?: boolean;
   /** the layout editor: while the song stands still, a 音樂祭看板 sheet is shown complete, wherever it was stopped */
   settled?: boolean;
+  /** a preview of one section at a time: each begins as the song brings it, whatever was looked at before */
+  apart?: boolean;
   /** called about once per second with renderer statistics */
   onStats?: (stats: StageStats) => void;
   style?: CSSProperties;
@@ -49,6 +51,7 @@ export function StageView({
   transitionScale = 1,
   inspect = false,
   settled = false,
+  apart = false,
   onStats,
   style,
 }: StageViewProps) {
@@ -108,6 +111,10 @@ export function StageView({
   useEffect(() => {
     engineRef.current?.setSettled(settled);
   }, [settled, forceWebGL1, hideModel]);
+
+  useEffect(() => {
+    engineRef.current?.setApart(apart);
+  }, [apart, forceWebGL1, hideModel]);
 
   useEffect(() => {
     engineRef.current?.setOnStats(onStats ?? null);

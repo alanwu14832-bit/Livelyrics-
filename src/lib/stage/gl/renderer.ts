@@ -42,7 +42,7 @@ import { monumentState, type MonumentPose, type MonumentState } from "../monumen
 import { SculpturePass } from "../sculpture/gl";
 import { LAY_FRAGMENT, LAY_UNIFORMS } from "../sculpture/shader";
 import type { Sculpture } from "../sculpture/spec";
-import { photoFit, posterRoom, SIGN_SPLIT, type PosterDraw } from "../../poster/frame";
+import { photoFit, posterRoom, printedModel, SIGN_SPLIT, type PosterDraw } from "../../poster/frame";
 import { MOST_BOARDS, RIM, runOf, type SignsDraw } from "../../poster/signs";
 import { MOST_STRIPS, type StripsDraw } from "../../poster/strips";
 import { lampColour, sharesOf, underLens, type CameraDraw, type Picture } from "../camera";
@@ -74,6 +74,14 @@ export interface SceneUniformValues {
 
 /** 雕塑畫面: how long the piece takes to come up once it can be drawn (the live stage). */
 const PIECE_IN_MS = 900;
+/** 立體主角: a model whose file came after its frame was due comes up over this long */
+const MODEL_IN_MS = 700;
+/** …and how fast its parts, which stood in for it, go down before it does (ms). */
+const PARTS_OUT_MS = 400;
+/** One that has not been on the wall for so long (another song, 黑場) comes on anew: nobody sees what it is drawn from change. */
+const AWAY_MS = 1_000;
+/** 音樂祭看板: a print clock that has not moved for so long stands still (it steps several times a second) */
+const STILL_MS = 1_000;
 
 /**
  * 專屬畫面 (phase 7): the song's scene program for this slot (see src/lib/stage/program/contract.ts).
@@ -111,6 +119,8 @@ export interface ProgramDraw {
   /** 立體主角 (round 41): the model standing in the picture (null = none), and 0..1 the bridge's turn of its light */
   sculpture?: Sculpture | null;
   turn?: number;
+  /** …and where a section has just come: how far the model's parts have opened by now, behind its light, and the openness it is framed for already (runtime.ts, `unfolding`; undefined = all of it as open as `params[0]`) */
+  unfolding?: { parts: number; frame?: number };
   /** 雕塑畫面 (round 42): the piece that is the whole picture (null = the program draws it), where the song has it, and the beats so far */
   monument?: { piece: Monument; pose: MonumentPose; beats: number; seed: number; /** the whole state, decided elsewhere (a loop file) */ state?: MonumentState } | null;
   /** 音樂祭看板 (round 43): the sheet under the words (null = the song has no poster), and its giant character as a picture */
@@ -353,6 +363,8 @@ export interface RendererOptions {
   onContextChange?: (lost: boolean) => void;
   /** keep the drawing buffer after compositing (offline export reads it back with drawImage) */
   preserveDrawingBuffer?: boolean;
+  /** a file or a still is being made: 立體主角 that was begun from its parts stays so, also when its file comes meanwhile */
+  steady?: boolean;
 }
 
 export class StageRenderer {
@@ -399,12 +411,31 @@ export class StageRenderer {
   private mediaTex = new Map<string, MediaTexture>();
   /** 立體主角: the 3D pass (made when a song first has a model) */
   private sculptures: SculpturePass | null = null;
-  /** 立體主角 in the last frame: none asked for, drawn, or this machine cannot draw it (the backdrop shows alone) */
-  sculptureState: "none" | "drawn" | "failed" = "none";
+  /** 立體主角 in the last frame: none asked for, drawn, its file still on the way, or this machine cannot draw it (the backdrop shows alone) */
+  sculptureState: "none" | "drawn" | "pending" | "failed" = "none";
+  /** …and what it was drawn from */
+  get sculptureFrom(): "blender" | "parts" | "" {
+    return this.sculptureState === "drawn" && this.sculptures ? this.sculptures.from : "";
+  }
+  /** models a frame had to do without while their file was on its way, and when each was first drawn after that (performance.now; 0 = not yet) */
+  private readonly late = new WeakMap<object, number>();
+  /** models whose file has come while their parts stand on the wall: since when those are going down */
+  private readonly leaving = new WeakMap<object, number>();
+  /** when each model was last on the wall, or would have been (performance.now) */
+  private readonly shown = new WeakMap<object, number>();
+  /** the model on the wall, while its file is late: nothing is drawn of it yet, or its parts */
+  private lacking: Sculpture | null = null;
+  /**
+   * 音樂祭看板, the sheet that is up: the view its model is printed from (a new one = a new sheet), the print's clock and
+   * since when that has stood still, and whether the song's character has this sheet, the model's file being on its way
+   */
+  private readonly sheet = { view: "", time: NaN, since: 0, lettered: false };
   /** models that failed while they were built or drawn: left out from then on, the show goes on without them */
   private readonly broken = new WeakSet<object>();
   /** models to build and upload while the programs compile (a mesh takes a moment on the main thread) */
   private waiting: Sculpture[] = [];
+  /** models a 看板 prints: only theirs is the light that has to be measured (print.ts) */
+  private readonly printed = new WeakSet<object>();
   /** 雕塑畫面: the pass (null = this machine cannot draw it; undefined = no song has asked yet) */
   private monuments: MonumentPass | null | undefined;
   /** 雕塑畫面 in the last frame: none asked for, drawn, still compiling (live: a dark room), or this machine cannot draw it (the flat drawing shows) */
@@ -654,7 +685,7 @@ export class StageRenderer {
   prewarmProgram(key: string, code: string, sculpture: Sculpture | null = null) {
     this.programSources.set(key, code);
     if (sculpture && !this.waiting.includes(sculpture)) {
-      this.waiting.push(sculpture);
+      this.awaitSculpture(sculpture);
       this.warm.add("lay");
       if (!this.queue.includes("lay") && !this.programs.has("lay")) this.queue.unshift("lay");
     }
@@ -802,7 +833,16 @@ export class StageRenderer {
     const key = `poster:${programStyle(poster.style)}`;
     this.warm.add(key);
     if (!this.queue.includes(key) && !this.programs.has(key)) this.queue.unshift(key);
-    if (poster.subject && !this.waiting.includes(poster.subject)) this.waiting.push(poster.subject);
+    // (as it is printed: without the people in a tram, whose mesh is another one)
+    const subject = poster.subject && printedModel(poster.subject, 0, 1);
+    if (subject) this.printed.add(subject.parts);
+    if (subject && !this.waiting.includes(subject)) this.awaitSculpture(subject);
+  }
+
+  /** 立體主角: queue a model for upload; the file of one made in Blender starts on its way now. */
+  private awaitSculpture(s: Sculpture) {
+    this.waiting.push(s);
+    if (!this.lost && !this.disposed) void this.sculpturePass().fetch(s);
   }
 
   /** Compile a queued program by key. */
@@ -861,6 +901,11 @@ export class StageRenderer {
       if (!e || e.state !== "ready") pending = true;
     }
     return pending ? "pending" : "ready";
+  }
+
+  /** The passes that were asked for and are not there (yet): once `ensureReady` is over, what this computer cannot draw. */
+  unready(): string[] {
+    return [...this.warm].filter((key) => this.programs.get(key)?.state !== "ready");
   }
 
   /** Forget the low-pass history (another project, safe mode just turned on, a jump in the export). */
@@ -958,6 +1003,7 @@ export class StageRenderer {
         for (const [key, entry] of this.programs) if (entry.state === "pending") this.finalize(key, entry);
         this.stepMonument();
         if (this.waiting.length) this.prepareSculpture();
+        this.braceSculpture();
       } else if (this.queue.length) {
         const key = this.queue.shift()!;
         if (!this.programs.has(key)) this.compileKey(key);
@@ -966,8 +1012,10 @@ export class StageRenderer {
           const k = this.queue.shift()!;
           if (!this.programs.has(k)) this.compileKey(k);
         }
-      } else if (!this.stepMonument()) return;
-      else if (this.waiting.length) this.prepareSculpture();
+      } else if (this.stepMonument()) {
+        if (this.waiting.length) this.prepareSculpture();
+        this.braceSculpture();
+      }
     } catch (e) {
       this.report("idle", `著色器預先編譯失敗：${e instanceof Error ? e.message : String(e)}`);
     }
@@ -984,7 +1032,10 @@ export class StageRenderer {
     if (program) this.prewarmProgram(program.key, program.code, program.sculpture ?? null);
     if (program) this.prewarmMonument(program.monument ?? null);
     if (program) this.prewarmPoster(program.poster ?? null);
-    while (this.waiting.length) this.prepareSculpture();
+    // (a model's file: at most the time after which its parts are drawn instead)
+    await Promise.all(this.waiting.map((s) => this.sculpturePass().fetch(s)));
+    if (this.lost || this.disposed) return [...this.warm];
+    while (this.waiting.some((s) => this.sculpturePass().here(s))) this.prepareSculpture();
     if (media) this.prewarmMedia();
     this.prewarmFinish();
     if (safety) this.prewarmSafety();
@@ -1313,19 +1364,58 @@ export class StageRenderer {
 
   /** 立體主角: the pass, made on first use and again after a context restore. */
   private sculpturePass(): SculpturePass {
-    return (this.sculptures ??= new SculpturePass(this.gl, this.gl2));
+    return (this.sculptures ??= new SculpturePass(this.gl, this.gl2, this.opts.steady));
   }
 
   private prepareSculpture() {
-    const s = this.waiting.shift();
-    if (!s || this.lost || this.disposed) return;
+    if (this.lost || this.disposed) return;
+    // (one whose file is still on its way is looked at again next time)
+    const i = this.waiting.findIndex((q) => this.sculpturePass().here(q));
+    if (i < 0) return;
+    const [s] = this.waiting.splice(i, 1);
+    this.make(s, (pass) => {
+      // (its file has come since it was last seen: that is what it comes back from)
+      if (this.away(s)) pass.takeOver(s);
+      return pass.prepare(s, this.printed.has(s.parts));
+    });
+  }
+
+  /** …and one whose file is late: a piece of what comes next, with each frame. What the wall lacks now comes first. */
+  private braceSculpture() {
+    if (!this.lacking && !this.waiting.length) return;
+    for (const s of [this.lacking, ...[...this.waiting].reverse()]) {
+      if (s && !this.broken.has(s.parts) && this.make(s, (pass) => pass.brace(s, s === this.lacking, this.printed.has(s.parts)))) return;
+    }
+  }
+
+  private make(s: Sculpture, work: (pass: SculpturePass) => boolean): boolean {
+    let done = false;
     try {
-      this.sculpturePass().prepare(s);
+      done = work(this.sculpturePass());
     } catch (e) {
       this.broken.add(s.parts);
       this.report("sculpture", `立體主角無法建立：${e instanceof Error ? e.message : String(e)}`);
     }
     this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.quad);
+    return done;
+  }
+
+  /** Nobody has seen this model for a while. (A file and a still are drawn from the same thing to the end.) */
+  private away(s: Sculpture): boolean {
+    const at = this.shown.get(s.parts);
+    return !this.opts.steady && (at === undefined || performance.now() - at > AWAY_MS);
+  }
+
+  /** A model is about to be drawn. One that comes on anew stands there at once, from its file if that has come meanwhile. */
+  private comesOn(s: Sculpture, pass: SculpturePass): boolean {
+    const anew = this.away(s);
+    if (anew) {
+      pass.takeOver(s);
+      this.late.delete(s.parts);
+      this.leaving.delete(s.parts);
+    }
+    this.shown.set(s.parts, performance.now());
+    return anew;
   }
 
   /** 立體主角: the slot's model, lit, over the picture already in `target` (null = the screen). */
@@ -1337,10 +1427,14 @@ export class StageRenderer {
       return;
     }
     const lay = this.layProgram();
-    if (!lay?.program) return;
+    if (!lay?.program) {
+      this.sculptureState = this.programs.get("lay")?.state === "failed" ? "failed" : "pending";
+      return;
+    }
     const gl = this.gl;
     const u = draw.uniforms;
     const pass = this.sculpturePass();
+    this.comesOn(pd.sculpture, pass);
     let tex: WebGLTexture | null = null;
     try {
       tex = pass.draw(
@@ -1349,6 +1443,8 @@ export class StageRenderer {
           pose: {
             time: u.time,
             open: pd.params[0],
+            frame: pd.unfolding?.frame,
+            parts: pd.unfolding?.parts,
             light: pd.params[2],
             turn: pd.turn ?? (pd.mode > 2.5 ? 1 : 0),
             songProgress: pd.songProgress,
@@ -1376,10 +1472,14 @@ export class StageRenderer {
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     }
+    this.lacking = pass.waiting || pass.from === "parts" ? pd.sculpture : null;
     if (!tex) {
       if (pass.failed) {
         this.sculptureState = "failed";
         this.report("sculpture", `立體主角無法繪製：${pass.failed}`);
+      } else if (pass.waiting) {
+        this.sculptureState = "pending";
+        this.late.set(pd.sculpture.parts, 0);
       }
       return;
     }
@@ -1394,6 +1494,7 @@ export class StageRenderer {
     gl.uniform4f(L.get("uTypeBox")!, ...underLens(pd.typeBox, this.zoom));
     gl.uniform1f(L.get("uTypeAmt")!, this.typeReady ? pd.typeAmt : 0);
     this.handOver(L, "uTypeWas", "uTypeMove", pd.typeOver, this.zoom);
+    gl.uniform1f(L.get("uShow")!, this.arrived(pd.sculpture, pass));
     gl.enable(gl.BLEND);
     // the picture's alpha is the program's foreground mask: leave it
     gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
@@ -1402,6 +1503,33 @@ export class StageRenderer {
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0);
     this.sculptureState = "drawn";
+  }
+
+  /**
+   * How much of a model shows: all of it, but one that came late comes up instead of popping in. Where its parts
+   * stood in for it on the wall, they go down first.
+   */
+  private arrived(s: Sculpture, pass: SculpturePass): number {
+    const { parts } = s;
+    const now = performance.now();
+    const eased = (t: number) => t * t * (3 - 2 * t);
+    // (parts that are still coming up do so first)
+    if (pass.better(s) && !this.late.has(parts)) {
+      const since = this.leaving.get(parts) ?? now;
+      this.leaving.set(parts, since);
+      const t = (now - since) / PARTS_OUT_MS;
+      if (t < 1) return 1 - eased(t);
+      this.leaving.delete(parts);
+      this.late.set(parts, 0);
+      pass.takeOver(s);
+      return 0;
+    }
+    const since = this.late.get(parts);
+    if (since === undefined) return 1;
+    if (!since) this.late.set(parts, now);
+    const t = since ? Math.min(1, (now - since) / MODEL_IN_MS) : 0;
+    if (t >= 1) this.late.delete(parts);
+    return eased(t);
   }
 
   /** One slot: its picture and (unless the caller lays it later) the model that stands in it. */
@@ -1450,13 +1578,31 @@ export class StageRenderer {
   }
 
   /** 音樂祭看板: the model in print (its tone picture), or null when it cannot be drawn. */
-  private posterPicture(p: PosterDraw): WebGLTexture | null {
+  private posterPicture(p: NonNullable<ProgramDraw["poster"]>): WebGLTexture | null {
     const s = p.subject;
-    if (!s || this.broken.has(s.parts)) return null;
+    if (!s) return null;
+    if (this.broken.has(s.parts)) {
+      this.sculptureState = "failed";
+      return null;
+    }
     const gl = this.gl;
     const pass = this.sculpturePass();
     let tex: WebGLTexture | null = null;
     const aspect = this.width / Math.max(1, this.height);
+    // What a file brings that came late is printed on the next sheet, or once the song stands still: neither the model's
+    // parts nor the song's character, whichever stood in for it, is cut to it while a sheet is up
+    const { sheet } = this;
+    const view = `${s.camera.yaw}|${s.camera.pitch}|${s.size}`;
+    const now = performance.now();
+    if (p.time !== sheet.time) Object.assign(sheet, { time: p.time, since: now });
+    if (this.comesOn(s, pass) || view !== sheet.view || now - sheet.since > STILL_MS) {
+      if (pass.better(s)) pass.takeOver(s);
+      Object.assign(sheet, { view, lettered: false });
+    }
+    if (sheet.lettered) {
+      this.sculptureState = "pending";
+      return null;
+    }
     try {
       tex = pass.tone(s, { time: p.time, open: p.open, light: 0.8, turn: 0, songProgress: p.songProgress, pulse: 0, zone: p.zone, aspect, fill: p.fill, strike: p.moves.pose.some((d) => d !== 0) ? p.moves.pose : null }, this.width, this.height, p.aside);
     } catch (e) {
@@ -1469,7 +1615,9 @@ export class StageRenderer {
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     }
-    this.sculptureState = tex ? "drawn" : "failed";
+    this.lacking = pass.waiting || pass.from === "parts" ? s : null;
+    this.sculptureState = tex ? "drawn" : pass.waiting ? "pending" : "failed";
+    sheet.lettered = this.sculptureState === "pending" && p.alone && !!p.glyphImage;
     return tex;
   }
 
@@ -1478,7 +1626,9 @@ export class StageRenderer {
     const gl = this.gl;
     const entry = this.posterProgram(p.style);
     if (!entry?.program) {
-      if (this.programs.get(`poster:${programStyle(p.style)}`)?.state === "failed") return false;
+      const failed = this.posterState(p.style) === "failed";
+      if (p.subject) this.sculptureState = failed ? "failed" : "pending";
+      if (failed) return false;
       gl.clearColor(p.ground[0], p.ground[1], p.ground[2], 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
       return true;
@@ -1513,7 +1663,9 @@ export class StageRenderer {
     f3("uDark", p.dark);
     f3("uAcc", p.accent);
     f3("uShapeC", p.shape);
-    f1("uShape", p.shapeKind);
+    // (a picture still on its way: the song's character has the sheet meanwhile, once, and on the one flat ground it can be read on)
+    const late = !!p.subject && !pic && !photo;
+    f1("uShape", late && glyph ? 0 : p.shapeKind);
     const lean = L.get("uLean");
     if (lean) gl.uniform2f(lean, p.lean[0], p.lean[1]);
     f3("uField", p.field ?? p.ground);
@@ -1528,7 +1680,7 @@ export class StageRenderer {
     const sign = photo ? SIGN_SPLIT.wide : p.sign;
     // (the thin line between two prints is the paper they lie on: a street sign's own, not the wall behind it)
     f3("uPart", boards ? p.shape : p.ground);
-    f1("uCopies", photo ? 1 : p.copies);
+    f1("uCopies", photo || late ? 1 : p.copies);
     f1("uSign", sign);
     f1("uFlip", p.flip ? 1 : 0);
     const v = L.get("uVary");

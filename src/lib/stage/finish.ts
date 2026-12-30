@@ -6,6 +6,7 @@ import type { ProjectOutput } from "@/lib/types";
 import type { CameraDraw } from "./camera";
 import { FINISH_CORE, FINISH_DENSITY, FINISH_FLOOR, FINISH_HIT, FINISH_KNEE, FINISH_TINT_MIX } from "./scenes/finish";
 import { clearOfWords, type HandOver } from "./scenes/words-mask";
+import type { Sculpture } from "./sculpture/spec";
 import { handOver, type WordsPlace } from "./words-place";
 
 type RGB = readonly [number, number, number];
@@ -89,6 +90,8 @@ export function finishEnabled(output: Pick<ProjectOutput, "finish"> | null | und
 export function finishFor(opts: {
   colorway: readonly [RGB, RGB, RGB];
   energy: number;
+  /** 0..1 how much of the light the air carries away from it (`streamsFrom`), all of it when not given */
+  streams?: number;
   words: FinishWords;
 }): FinishDraw {
   const e = clamp01(Number.isFinite(opts.energy) ? opts.energy : 0.5);
@@ -96,7 +99,7 @@ export function finishFor(opts: {
   return {
     glow: 0.85 + 0.3 * e,
     mist: 0.3 + 0.1 * e,
-    shaft: 0.35 + 0.35 * e,
+    shaft: (0.35 + 0.35 * e) * clamp01(opts.streams ?? 1),
     grade: 1,
     tint: leanOf(opts.colorway[2]),
     shadow: leanOf(opts.colorway[0]),
@@ -183,10 +186,20 @@ export function finishPixel(base: RGB, glow: RGB, mist: RGB, f: Pick<FinishDraw,
   return [clamp01(col[0]), clamp01(col[1]), clamp01(col[2])];
 }
 
-/** A look's part in the finish: its colorway as display sRGB and its section's energy. */
+/** A look's part in the finish: its colorway as display sRGB, its section's energy and how much its light streams. */
 export interface FinishLook {
   colorway: readonly [RGB, RGB, RGB];
   energy: number;
+  /** `streamsFrom`; 1 when not given */
+  streams?: number;
+}
+
+/**
+ * Light streams from what shines, not from what is lit. A 立體主角 without a lamp of its own throws none: a guitar's
+ * white plate or a paper wing would only drag pale smears into the dark beside it.
+ */
+export function streamsFrom(model: Pick<Sculpture, "lights"> | null | undefined): number {
+  return model && !model.lights.length ? 0 : 1;
 }
 
 /**
@@ -200,6 +213,7 @@ export function finishBetween(current: FinishLook, previous: FinishLook | null, 
   return finishFor({
     colorway: [mixc(from.colorway[0], current.colorway[0]), mixc(from.colorway[1], current.colorway[1]), mixc(from.colorway[2], current.colorway[2])],
     energy: from.energy + (current.energy - from.energy) * p,
+    streams: (from.streams ?? 1) + ((current.streams ?? 1) - (from.streams ?? 1)) * p,
     words,
   });
 }

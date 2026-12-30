@@ -87,7 +87,7 @@ export async function runLoopExport(job: LoopJob): Promise<ExportResult> {
   let writer: ClipWriter | null = null;
   let made: string | null = null;
   try {
-    const report = await stage.prepare();
+    const report = await stage.prepare({ signal });
     if (signal.aborted) throw new ExportCanceled();
     if (!stage.renderLoopFrame(0, job)) throw new Error("這台電腦畫不出雕塑畫面，沒辦法匯出循環檔。請換一台有獨立顯示卡的電腦，或更新瀏覽器。");
     const base = exportBaseName(project.meta?.title || project.meta?.fileName || "livelyrics", stage.width, stage.height, rate);
@@ -183,7 +183,8 @@ export async function runExport(job: ExportJob): Promise<ExportResult> {
   const writers: Array<{ variant: ExportVariant; name: string; writer: ClipWriter; plan: VideoPlan; audio: AudioCodecChoice | null }> = [];
   const created: string[] = [];
   try {
-    const report = await stage.prepare();
+    const report = await stage.prepare({ signal });
+    check();
     for (const w of report.warnings) warn(w);
     if (!stage.webgl && settings.variants.some((v) => v !== "lyrics")) throw new Error("這台電腦無法使用 WebGL，無法算出場景畫面。");
     check();
@@ -335,7 +336,7 @@ export async function renderPreview(
 ): Promise<{ full: string; background: string; matte: string; warnings: string[]; width: number; height: number }> {
   const stage = new OfflineStage(project);
   try {
-    const { warnings } = await stage.prepare();
+    const { warnings } = await stage.prepare({ signal, single: true });
     if (signal?.aborted) throw new RenderCanceled();
     // the stage needs the page's DOM (the lyric layer, next/font faces, media elements), so it
     // cannot move to a worker; with a signal it yields between pre-roll frames and can be cancelled

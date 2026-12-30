@@ -6,6 +6,7 @@
 
 import { normalizeOutput } from "../output";
 import { beatStarts } from "../stage/media/model";
+import { activeProgram } from "../stage/program/model";
 import { storedSculpture } from "../stage/sculpture/stored";
 import type { Sculpture } from "../stage/sculpture/spec";
 import { isTimed, type StageState } from "../stage/protocol";
@@ -76,6 +77,15 @@ function subjectOf(plan: DesignPlan, poster: Poster): Sculpture | null {
   if (poster.subject === "none" || poster.subject === "still") return null;
   if (poster.subject !== "own") return storedSculpture({ library: poster.subject });
   return storedSculpture(plan.sceneProgram?.sculpture ?? null);
+}
+
+/** The 立體主角 on a song's wall: what its poster prints, or the model in the design's own picture. A stored plan, or one made by `posterProject`. */
+export function wallModel(plan: DesignPlan | null | undefined): Sculpture | null {
+  if (!plan) return null;
+  const view = posterViewOf(plan);
+  if (view) return view.subject;
+  const poster = activePoster(plan);
+  return poster ? subjectOf(plan, poster) : storedSculpture(activeProgram(plan)?.sculpture);
 }
 
 /** Every beat of a song, from its start to its end. */
